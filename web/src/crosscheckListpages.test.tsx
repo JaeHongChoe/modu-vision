@@ -11,6 +11,10 @@ import { ApiError } from './api/types';
 import { waitForRecords } from './screens/access/recordPreparation';
 import { AfterSettlement, disputes } from './screens/inspection/ReviewNext';
 import { OperationOverview } from './screens/operation/OperationOverview';
+import { readStatusNow, statusKey, statusQuery } from './api/statusReads';
+import { common } from './messages';
+import { overview } from './messages.operation';
+import { operatingFirst, resumeRows } from './domain/resumeRows';
 import { groupRows, openingRun, TodayQueue, useQueueRows } from './screens/access/TodayQueue';
 
 /**
@@ -368,16 +372,17 @@ it('모델 조치가 있으면 검사자의 지금 할 일에 불합격 두 번�
     '불합격 두 번째 확인 4장',
   );
 });
-it.fails('LG9 모델 조치가 없어도 검사자의 지금 할 일에 불합격 두 번째 확인이 나온다', () => {
+it('LG9 모델 조치가 없어도 검사자의 지금 할 일에 불합격 두 번째 확인이 나온다', () => {
   expect(todo(0, { items: [rejectCheck] })).toContain('불합격 두 번째 확인 4장');
 });
 
-it.fails('LG12 이견 정리 뒤 남은 장수를 읽는 동안 읽는 중이라고 말한다', () => {
+it('LG12 이견 정리 뒤 남은 장수를 읽는 동안 읽는 중이라고 말한다', () => {
   const cache = still();
   const html = view(cache, <AfterSettlement projectId="p" />);
   const blank = view(cache, null);
   cache.clear();
   expect(html).not.toBe(blank);
+  expect(html).toContain('확인하는 중입니다');
 });
 
 it('한 곳은 준비 중이고 한 곳은 읽지 못했으면 두 이름을 각자의 문장에 적는다', () => {
@@ -401,4 +406,142 @@ it('한 곳은 준비 중이고 한 곳은 읽지 못했으면 두 이름을 각
   expect(failed).toContain(other.name);
   expect(failed).toContain('다시 시도');
   expect(html).not.toMatch(/\d장/);
+});
+
+// ---------------------------------------------------------------- 네 번째 읽기: 이웃 사례
+
+const NONE = '검사 목록에 확인할 사진이 없습니다.';
+const secondKey = ['review-queue', 'p', 'second', false];
+
+/** 검사 목록은 비었고 받은 상태다. 나머지는 `prepare`가 정한다. 할 일의 칸이 없으면 화면 전체를 돌려준다. */
+async function overviewAfter(
+  prepare: (cache: QueryClient) => Promise<void> | void,
+  { activeModelId = null, ...more }: { activeModelId?: string | null } & Partial<Project> = {},
+) {
+  const cache = still();
+  const items = activeModelId
+    ? [{ id: activeModelId, projectId: 'p', createdAt: '2026-12-24T03:00:00Z' }]
+    : [];
+  cache.setQueryData(['models', 'p'], { items, activeModelId });
+  for (const archive of ['available', 'deleted'])
+    cache.setQueryData(['inspections', 'p', archive, 'history'], { items: [], unreadable: [] });
+  try {
+    await prepare(cache);
+    const html = view(cache, <OperationOverview project={{ ...project, ...more }} />);
+    const from = html.indexOf('aria-labelledby="op-todo"');
+    return from < 0 ? html : html.slice(from, html.indexOf('</section>', from) + 1 || undefined);
+  } finally {
+    cache.clear();
+  }
+}
+const refuse = (cache: QueryClient, error: Error) =>
+  cache.fetchQuery({ queryKey: secondKey, queryFn: () => Promise.reject(error) }).catch(() => {});
+
+for (const earlier of [false, true])
+  it(`LG9 이웃: 검사자의 두 번째 확인을 읽지 못하면 없다고 하지 않고 다시 시도를 준다 (앞선 답 ${earlier})`, async () => {
+    const html = await overviewAfter(async (cache) => {
+      received.add(JSON.stringify(secondKey));
+      if (earlier) cache.setQueryData(secondKey, { items: [] });
+      await refuse(cache, new Error('끊김'));
+      expect(cache.getQueryState(secondKey)?.status).toBe('error');
+    });
+    expect(html).toContain(overview.todo.secondError);
+    expect(html).toContain(common.retry);
+    expect(html).not.toContain(NONE);
+  });
+
+it('LG12 이웃: 앞서 받은 이견의 장수가 있어도 새 답 전에는 읽는 중이라고만 하고 단추가 없다', () => {
+  const cache = new QueryClient();
+  cache.setQueryData(['review-queue', 'p', 'disputed'], {
+    items: [waiting('r-1', 3, { id: 'blocked/r-1', kind: 'blocked', disputed: true })],
+  });
+  const html = view(cache, <AfterSettlement projectId="p" />, {
+    queue: () => new Promise(() => {}),
+  });
+  cache.clear();
+  expect(html).toContain('확인하는 중입니다');
+  expect(html).not.toMatch(/3장|<button/);
+});
+
+/** 담당자가 직접 불합격으로 판정해 다른 사람의 확인을 기다리는 사진 세 장. 담당자의 목록에는 오지 않는다. */
+const manager = {
+  activeModelId: 'm',
+  access: { actions: ['inspect', 'review', 'manage'] },
+  passEvidence: { modelId: 'm', field: { secondChecksPending: 3 } },
+} as unknown as Partial<Project>;
+const managed = (status?: (cache: QueryClient) => Promise<void> | void) =>
+  overviewAfter(async (cache) => {
+    const key = ['review-queue', 'p', 'second', true];
+    received.add(JSON.stringify(key));
+    cache.setQueryData(key, { items: [] });
+    await status?.(cache);
+  }, manager);
+const elsewhere = overview.todo.secondElsewhere(3);
+
+const statusOf = (activeModelId: string) => ({
+  activeModelId,
+  failedAlerts: [],
+  storageIssues: [],
+  lineKeys: [],
+  watches: [],
+});
+
+it('운영 상태의 답이 아직 없거나 읽지 못했어도 다른 사람을 기다리는 확인을 말한다', async () => {
+  expect(await managed()).toContain(elsewhere);
+  const failed = await managed((cache) =>
+    cache
+      .fetchQuery({ queryKey: statusKey('p'), queryFn: () => Promise.reject(new Error('끊김')) })
+      .catch(() => {}),
+  );
+  expect(failed).toContain(elsewhere);
+  expect(failed).not.toContain(NONE);
+});
+it('운영 상태가 같은 모델을 말하면 다른 사람을 기다리는 확인을 말한다', async () => {
+  const html = await managed((cache) => {
+    cache.setQueryData(statusKey('p'), statusOf('m'));
+  });
+  expect(html).toContain(elsewhere);
+});
+it('운영 상태가 다른 모델을 말하는 동안 할 일의 칸은 없고 모델이 바뀌었다고 말한다', async () => {
+  const html = await managed((cache) => {
+    cache.setQueryData(statusKey('p'), statusOf('other'));
+  });
+  expect(html).toContain('id="op-status"');
+  expect(html).toContain(overview.passCriterion.modelChanged);
+  expect(html).not.toContain('id="op-todo"');
+  expect(html).not.toContain(NONE);
+});
+
+it('늦게 온 앞선 운영 상태의 답은 나중에 물은 답을 덮지 않는다', async () => {
+  const cache = still();
+  const answers: ((answer: object) => void)[] = [];
+  const api = {
+    operationsStatus: () => new Promise((done) => answers.push(done)),
+  } as unknown as Api;
+  const first = cache.fetchQuery(statusQuery(api, 'p'));
+  await vi.waitFor(() => expect(answers).toHaveLength(1));
+  const second = readStatusNow(api, cache, 'p');
+  expect(answers).toHaveLength(2);
+  answers[1]!({ activeModelId: 'new' });
+  await second;
+  answers[0]!({ activeModelId: 'old' });
+  await first.catch(() => {});
+  expect(cache.getQueryData(statusKey('p'))).toEqual({ activeModelId: 'new' });
+  cache.clear();
+});
+
+it('이어하기의 다섯 자리: 운영 중이거나 검사한 적이 있는 프로젝트가 모델 없는 새 프로젝트를 밀어낸다', () => {
+  const fresh = { id: 'new', activeModelId: null };
+  const five = (row: object) =>
+    Array.from({ length: 5 }, (_, i) => ({ ...fresh, id: `${i}`, ...row }));
+  const shows = (others: { id: string; activeModelId: string | null }[], at?: string) =>
+    resumeRows(
+      operatingFirst([fresh, ...others], (row) => (row.id === 'new' ? null : at)),
+      new Set(),
+      false,
+      5,
+    ).some((row) => row.id === 'new');
+  expect(shows(five({}))).toBe(true);
+  expect(shows(five({ activeModelId: 'm' }))).toBe(false);
+  expect(shows(five({}), '2026-12-31T00:00:00Z')).toBe(false);
 });

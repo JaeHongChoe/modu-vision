@@ -1146,7 +1146,6 @@ def _steps(case, rounds=3):
 
 
 @pytest.mark.parametrize("table", ["outbox", "failed_alerts", "mail_outbox", "mail_route", "mail_failed", "mail_accepted"])
-@pytest.mark.xfail(raises=Finding, strict=True, reason="W22")
 def test_a_correction_the_server_knows_is_sent_or_named(at_rest, reviewers, monkeypatch, table):  # noqa: F811
     """The decision can be read and the receiver answers; only the page of a queue is damaged."""
     case = _owed_with_receiver(exits.Case(reviewers, monkeypatch))
@@ -1171,7 +1170,6 @@ def test_the_dispatcher_sends_that_correction_from_the_same_ledger(at_rest, revi
 @pytest.mark.parametrize("receiver, table", [
     *(("off", name) for name in ("drift_fill", "ledger_identity", "live_copy_returns", "restored_numbers", "trend_lookup_fill")),
     *(("on", name) for name in ("alert_first_failure", "hook_revision"))])
-@pytest.mark.xfail(raises=Finding, strict=True, reason="W23")
 def test_one_damaged_page_of_the_ledger_leaves_a_way_out(at_rest, reviewers, monkeypatch, receiver, table):  # noqa: F811
     """Three approvals of what is shown, then the step that the refusal of a waiting correction names, then two more."""
     make = owed_without_receiver if receiver == "off" else _owed_with_receiver
@@ -1189,7 +1187,6 @@ def test_one_damaged_page_of_the_ledger_leaves_a_way_out(at_rest, reviewers, mon
 
 
 @pytest.mark.parametrize("table", ["decision_revisions", "manual_alert_round", "notice_told"])
-@pytest.mark.xfail(raises=Finding, strict=True, reason="W24")
 def test_a_settlement_that_fails_is_a_refusal_with_a_sentence(at_rest, reviewers, monkeypatch, table):  # noqa: F811
     case = _owed_with_receiver(exits.Case(reviewers, monkeypatch))
     _page(case, table)
@@ -1198,7 +1195,6 @@ def test_a_settlement_that_fails_is_a_refusal_with_a_sentence(at_rest, reviewers
         raise Finding(table, said)
 
 
-@pytest.mark.xfail(raises=Finding, strict=True, reason="W25")
 def test_a_smaller_number_of_other_corrections_is_shown_first(at_rest, reviewers, monkeypatch):  # noqa: F811
     """The dialog names photos 1 and 2. Before the approval both are a pass again, 3 (told as a pass) and 4 are rejected."""
     api, _, base, project = reviewers
@@ -1233,7 +1229,6 @@ def test_a_smaller_number_of_other_corrections_is_shown_first(at_rest, reviewers
     assert answer.status_code == 409, answer.text
 
 
-@pytest.mark.xfail(raises=Finding, strict=True, reason="W26")
 def test_the_assistant_says_that_a_correction_waits(at_rest, session, reviewers, monkeypatch):  # noqa: F811
     case = _owed_with_receiver(exits.Case(reviewers, monkeypatch))
     case.receiver.status = 503
@@ -1246,7 +1241,6 @@ def test_the_assistant_says_that_a_correction_waits(at_rest, session, reviewers,
         raise Finding(end["status"], end["text"])
 
 
-@pytest.mark.xfail(raises=Finding, strict=True, reason="W27")
 def test_a_queue_that_cannot_be_read_gives_a_card_that_can_be_approved(at_rest, session, reviewers, monkeypatch):  # noqa: F811
     """The rows of the queue are damaged and their number is not: nothing is owed, so no sentence says that something is
     unknown. ``web/src/assistant/removal.ts`` shows no approval for such a card."""

@@ -7,6 +7,7 @@
 import type { RegionEvaluation, RoutingForecast } from './api/generated';
 import { formatDateTime } from './domain/format';
 import { josa, particle } from './domain/josa';
+import { reviewText } from './domain/reviewCount';
 
 const n = (v: number) => v.toLocaleString('ko-KR');
 
@@ -139,7 +140,7 @@ export const region = {
           : `놓친 불량 ${n(test.missed)}장` +
             (test.defectPhotos ? `(시험 불량 ${n(test.defectPhotos)}장 중)` : ''),
         test.falseRejects == null ? null : `과검출 ${n(test.falseRejects)}장`,
-        test.review == null ? null : `재검 ${n(test.review)}장`,
+        test.review == null ? null : reviewText({ review: test.review }),
       ]
         .filter(Boolean)
         .join(' · '),
@@ -152,7 +153,7 @@ export const region = {
         test.missed == null || test.falseRejects == null
           ? null
           : `과검출 ${n(test.falseRejects)}장`,
-        test.review == null ? null : `재검 ${n(test.review)}장`,
+        test.review == null ? null : reviewText({ review: test.review }),
       ]
         .filter(Boolean)
         .join(' · '),

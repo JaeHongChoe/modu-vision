@@ -15,7 +15,7 @@ AREAS = {
                           "is trained): a person sets it on its own page, and calling this ends the run with a link. Values that are stored "
                           "already are left out of the change; when none is left, the run ends and nothing is saved."),
         "delete_project": "Delete this project and its contents after approval by a user with project management permission.",
-        "home_summary": "List accessible projects with their next action and pending review counts.",
+        "home_summary": "List accessible projects with their next action and pending review counts. The numbers of a project in uncounted or stoppedProjects, and of the placesWithoutNumbers, are not known now (not_complete: a part is missing): say so, never zero or nothing to review.",
     },
     "photos": {
         "reserve_import": "Reserve an import job and return its ID for a subsequent upload.",
@@ -187,7 +187,7 @@ AREAS = {
         "audit_enhancement": "Compare the same model with and without enhancement on fixed cohorts after approval.",
     },
     "review": {
-        "review_queue": "List personal review items, optionally by kind. Use summary for the first available item and full counts per group. A visible focus ID selects its group representative. Always match the returned ID before acting. Only managers and administrators can include other claims or restrict the list to claimed items.",
+        "review_queue": "List personal review items, optionally by kind. Use summary for the first available item and full counts per group. A visible focus ID selects its group representative. Always match the returned ID before acting. Only managers and administrators can include other claims or restrict the list to claimed items. The numbers of a project in unavailable are not known now, and the photos in leftOut wait outside every list and count: say so, never zero or nothing to review.",
         "get_field_settings": "Read the audit sample floor and the good-only model starting mode.",
         "field_settings": "After manager approval, raise the sample floor or shorten its deadline. A lower floor or a longer deadline makes a pass easier: a person sets it on the settings page, and calling this then ends the run with a link.",
         "confirm_line": "Record the human reviewer's explicit line reject, or revert their verdict, at the specified revision after approval. A pass (OK) is never recorded here: a person confirms it on the line review screen, and calling this with OK ends the run with a link to the record. Do not promise a pass. Where this would let another photo or line record count as passed, the run ends with a link instead: a person does it on the page. Say so and do not try another tool for it.",

@@ -9,6 +9,7 @@ import { labelEdit as L, type EarlyCause, type FoldedCause } from '../../message
 import { useOneConfirmPerAct, useReducedPhoto } from '../../components/useReducedPhoto';
 import { useLeftUnconfirmed } from './useLeftUnconfirmed';
 import { useQueryClient } from '@tanstack/react-query';
+import { storeWrite } from '../../api/cacheWrite';
 import { keys, type Dataset } from '../../api';
 import { AssistEditor } from './AssistEditor';
 import { useAssistLeave } from './useAssistLeave';
@@ -93,7 +94,8 @@ import { BoxExitGuard } from './BoxExitGuard';
 import { useHoldEditor } from './useOrganize';
 import { useClaimedPhoto } from '../access/ExpertSlot';
 import { useRemovedMarks } from '../access/removedMarks';
-import { clockText, useBoxEdits, type SaveStatus } from './useBoxEdits';
+import { boxBeforeTrain, SaveLine } from './SaveLine';
+import { useBoxEdits } from './useBoxEdits';
 import { FOOTBAR_RESERVE, useFitHeight } from './useFitHeight';
 import { useStageSize } from './useStageSize';
 import { useEditorPanels } from './useEditorPanels';
@@ -450,7 +452,7 @@ export function DetectionEditor({
         w: (100 * d.w) / size.width,
         h: (100 * d.h) / size.height,
       }));
-      cache.setQueryData<Dataset>(keys.dataset(projectId), (d) =>
+      storeWrite<Dataset>(cache, keys.dataset(projectId), (d) =>
         d?.kind === 'detection'
           ? {
               ...d,
@@ -975,6 +977,7 @@ export function DetectionEditor({
     </div>
   );
 
+  const beforeTrain = boxBeforeTrain(status, edits);
   const saveLine = (
     <SaveLine
       status={status}
@@ -1142,7 +1145,7 @@ export function DetectionEditor({
               };
               edits.recordAccepted(photo.id, { boxes, reviewed: reviewed(photo.id) }, revision);
               if (reviewed(photo.id)) toast(L.reopenedByAssist(positionOf(dataset, cur)));
-              cache.setQueryData<Dataset>(keys.dataset(projectId), (d) =>
+              storeWrite<Dataset>(cache, keys.dataset(projectId), (d) =>
                 d?.kind === 'detection'
                   ? {
                       ...d,
@@ -1536,15 +1539,11 @@ export function DetectionEditor({
       )}
       <div className="footbar">
         <div className="why">
-          {status.kind === 'error' && status.code === KIND_GONE
-            ? L.kindBeforeTrain
-            : status.kind === 'error' && edits.pending && !reloadFailed && !conflict
-              ? edits.onlyEmpty
-                ? S.retryEmptyBeforeTrain
-                : S.retryBeforeTrain
-              : readiness.ready && training.readyNote
-                ? training.readyNote
-                : (readiness.reason ?? M.ready(server?.reviewed ?? reviewedCount(dataset)))}
+          {beforeTrain
+            ? beforeTrain
+            : readiness.ready && training.readyNote
+              ? training.readyNote
+              : (readiness.reason ?? M.ready(server?.reviewed ?? reviewedCount(dataset)))}
           {readiness.ready && training.operate && !training.active && (
             <PhotoEvaluationNote brief projectId={projectId} dataset={dataset} />
           )}
@@ -1561,54 +1560,5 @@ export function DetectionEditor({
         </NextTrainingButton>
       </div>
     </>
-  );
-}
-
-/**
- * 저장 상태 한 줄. 높이가 고정되어 있어 상태가 바뀌어도 편집기가 움직이지 않는다(검토 4장 8번).
- * 실패하면 이유와 `다시 저장`(다시 읽기 실패면 `다시 불러오기`)을 보인다.
- */
-function SaveLine({
-  status,
-  currentId,
-  pending,
-  kindAction,
-  onRetry,
-}: {
-  status: SaveStatus;
-  currentId: string;
-  pending: boolean;
-  /** 종류가 없는 박스: 그 사진을 열거나 종류를 고르는 칸을 펼치는 단추. 칸이 보이면 단추가 없다. */
-  kindAction: string | null;
-  onRetry: () => void;
-}) {
-  if (status.kind === 'error')
-    return (
-      <div className="save-line error" role="alert">
-        <span>{S.failed(status.file, status.message)}</span>
-        {(status.code !== KIND_GONE || kindAction) && (
-          <Button size="sm" disabled={pending} onClick={onRetry}>
-            {kindAction ??
-              (status.code === 'annotation_reload_failed'
-                ? M.retryLoad
-                : status.code === 'revision_conflict'
-                  ? currentId === status.photoId
-                    ? S.dismissConflict
-                    : S.openConflict
-                  : S.retry)}
-          </Button>
-        )}
-      </div>
-    );
-  return (
-    <p className="save-line small muted" role="status">
-      {status.kind === 'saving'
-        ? S.saving
-        : status.kind === 'pending'
-          ? S.pending
-          : status.kind === 'saved'
-            ? S.saved(clockText(status.at))
-            : S.idle}
-    </p>
   );
 }

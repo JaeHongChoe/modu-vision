@@ -22,6 +22,7 @@ export type Scenario =
   | 'question'
   | 'approval'
   | 'approvals'
+  | 'decision'
   | 'rejected'
   | 'training'
   | 'budget'
@@ -47,6 +48,7 @@ const SCENARIOS: readonly string[] = [
   'question',
   'approval',
   'approvals',
+  'decision',
   'rejected',
   'training',
   'budget',
@@ -515,6 +517,49 @@ export function createFakeAssistant(
           emit(done(tool, 400, {}));
         }
         emit({ type: 'final', text: '두 작업을 마쳤습니다.', usage: 500 }, 'done');
+        return;
+      }
+      // 사진을 보고 승인하는 판정 변경. 사진은 시험이 준다.
+      if (scenario === 'decision') {
+        const policyRevision = 'a'.repeat(64);
+        const ok = await approve({
+          type: 'approval',
+          tool: 'review_inspection',
+          text: '판정 변경',
+          target: {
+            project_id: run.project ?? 'a1b2c3d4',
+            jid: 'd'.repeat(32),
+            pid: 2,
+            recordDigest: 'b'.repeat(64),
+            override: true,
+            revision: 1,
+            policyRevision,
+            decision: 'NG',
+            closureReason: null,
+            review: {
+              photoName: 'IMG_002.jpg',
+              modelId: 'job_abcdef0123',
+              revision: 1,
+              policyRevision,
+              mode: 'inspection',
+              trial: false,
+              watch: false,
+              processingFailed: false,
+              imageAvailable: true,
+              previous: 'OK',
+              initial: 'REVIEW',
+              initialClass: false,
+              needsReview: false,
+              inherited: false,
+              reviewAfterUndo: false,
+              outcome: { verdict: 'NG', secondCheck: null },
+            },
+          },
+        });
+        if (!ok) return fail(403);
+        emit(call('review_inspection', 300, '판정 변경 작업을 요청했습니다.'));
+        emit(done('review_inspection', 400, {}));
+        emit({ type: 'final', text: '판정을 바꿨습니다.', usage: 500 }, 'done');
         return;
       }
       if (scenario === 'approval' || scenario === 'rejected') {

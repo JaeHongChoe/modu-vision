@@ -3,7 +3,7 @@ import { Button } from '../../components/Button';
 import { ProgressBar } from '../../components/ProgressBar';
 import { RichText } from '../../components/RichText';
 import { formatBytes } from '../../domain/format';
-import { upload as M } from '../../messages';
+import { board as B, upload as M } from '../../messages';
 import { recorded as recordedMiss } from '../../messages.labelRequests';
 import { photoWork as W } from '../../messages.photowork';
 import type { Uploader } from './useUpload';
@@ -45,11 +45,20 @@ export function UploadPanel({
             {!n && <p>{M.allStored}</p>}
             <div className="acts">
               {remaining > 0 && (
-                <Button size="sm" onClick={uploader.resume}>
+                // 앞의 것이 저장되었는지 모르면, 두 번 들어가지 않는 이어서 보내기를 앞세운다.
+                <Button
+                  size="sm"
+                  variant={uncertain ? 'primary' : undefined}
+                  onClick={uploader.resume}
+                >
                   {M.previousDrop(old)}
                 </Button>
               )}
-              <Button size="sm" variant="primary" onClick={uploader.replace}>
+              <Button
+                size="sm"
+                variant={uncertain && remaining > 0 ? undefined : 'primary'}
+                onClick={uploader.replace}
+              >
                 {n ? M.newDrop(destination, n) : M.dismiss}
               </Button>
             </div>
@@ -123,7 +132,9 @@ export function UploadPanel({
           {state.count === 'checking'
             ? M.cancelChecking
             : state.count === 'unknown'
-              ? M.cancelUnknown
+              ? result.added > 0
+                ? M.cancelPartly(result.added)
+                : M.cancelUnknown
               : M.cancelledBody(result.added)}
         </p>
       )}
@@ -134,7 +145,9 @@ export function UploadPanel({
       {failed.length > 0 && (
         <>
           {/* 결과 한 줄 바로 아래에 다시 보내기. 파일마다의 이유는 접어 두고 펼쳐서 본다. */}
-          {result.interrupted && <p>{M.interrupted}</p>}
+          {result.interrupted && (
+            <p>{result.retryOriginal ? M.interruptedUnknown : M.interrupted}</p>
+          )}
           <p>
             <b>
               {result.retryOriginal
@@ -190,7 +203,16 @@ export function UploadPanel({
           />
         </details>
       )}
-      {!failed.length && <div className="acts">{close}</div>}
+      {!failed.length && (
+        <div className="acts">
+          {state.count === 'unknown' && (
+            <Button size="sm" disabled={uploader.reading} onClick={uploader.readList}>
+              {uploader.reading ? B.readingList : B.readList}
+            </Button>
+          )}
+          {close}
+        </div>
+      )}
     </div>
   );
 }

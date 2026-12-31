@@ -1,4 +1,5 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { storeWrite, useMutation } from './cacheWrite';
 import { useApi } from './context';
 import type {
   AccelerationApi,
@@ -37,7 +38,7 @@ function useAccelerationMutation<T>(
     mutationFn: (input: T) => run(service, input),
     onSuccess: (data) => {
       if (data && typeof data === 'object' && 'runtimes' in data)
-        qc.setQueryData(key(projectId, modelId), data as AccelerationView);
+        storeWrite(qc, key(projectId, modelId), data as AccelerationView);
     },
     onSettled: () => void qc.invalidateQueries({ queryKey: key(projectId, modelId) }),
   });

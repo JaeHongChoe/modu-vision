@@ -1,7 +1,14 @@
 import { expect, test, type Locator, type Page, type TestInfo } from '@playwright/test';
 import { partImage } from './images';
 import { blobPhoto, photosOf, waitForMarks, waitForSeen } from './label-photos';
-import { api, unrouteSettled, upload } from './site-helpers';
+import {
+  api,
+  call,
+  confirmScratchStart,
+  pickStrength,
+  unrouteSettled,
+  upload,
+} from './site-helpers';
 
 /** 화면이 읽기를 기다리는 시간(domain/within.ts의 REREAD_LIMIT_MS)과 그리는 시간 */
 const LIMIT_MS = 8_000;
@@ -92,7 +99,10 @@ async function offered(
 ) {
   const from = Date.now();
   const button = within.getByRole('button', { name });
-  await expect(button).toBeEnabled({ timeout: LIMIT_MS + DRAWN_MS });
+  await expect(button).toBeVisible({ timeout: LIMIT_MS + DRAWN_MS });
+  await expect(button).toBeEnabled({
+    timeout: Math.max(1, from + LIMIT_MS + DRAWN_MS - Date.now()),
+  });
   console.info(name, Date.now() - from, 'ms');
   for (const [width, height] of [
     [1920, 1080],
@@ -267,6 +277,201 @@ test('사진 이동의 답도 목록도 오지 않으면 정한 시간 안에 �
     await expect(notice).toHaveCount(0);
     await expect(page.locator('[id="bin-l:흠"] button.thumb')).toHaveCount(2);
     await expect(page.locator('[id="bin-l:양품"] button.thumb')).toHaveCount(0);
+  } finally {
+    await at.done();
+  }
+});
+
+/* ---------- 다시 보낸 요청에도 끝이 있다 ---------- */
+
+test('답을 잃은 학습 시작을 다시 눌러도 답이 없으면 정한 시간 안에 끝나고, 학습은 하나만 만든다', async ({
+  page,
+}, info) => {
+  const { id } = await api<{ id: string }>('/projects', {
+    name: '다시 누른 시작',
+    task: 'classification',
+    variant: 'goodbad',
+    normalLabel: '양품',
+  });
+  await upload(
+    id,
+    Array.from({ length: 16 }, (_, i) => ({
+      name: `${i}.png`,
+      path: `${i < 8 ? '양품' : '흠'}/${i}.png`,
+      buffer: partImage(i + 400, i >= 8),
+    })),
+  );
+  await page.goto(`/p/${id}/train`);
+  await pickStrength(page, '빠르게');
+  await confirmScratchStart(page);
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const keys: (string | undefined)[] = [];
+  const jobs = new Set<string>();
+  // 처음 요청은 곧바로 끊기고, 그 뒤의 요청은 서버가 받았으나 답이 붙잡힌다.
+  await page.route(/\/training$/, async (route) => {
+    if (route.request().method() !== 'POST') return route.fallback();
+    keys.push(route.request().headers()['idempotency-key']);
+    if (keys.length === 1) return route.abort('connectionreset');
+    const response = await route.fetch();
+    if (response.status() === 202) jobs.add((await response.json()).id);
+    await held;
+    await route.fulfill({ response }).catch(() => undefined);
+  });
+  const start = page.getByRole('button', { name: '학습 시작', exact: true });
+  const unknown = page.getByRole('alert').filter({ hasText: '확인하지 못했습니다' });
+  try {
+    await start.click();
+    await expect(unknown).toBeVisible({ timeout: LIMIT_MS + 1000 + DRAWN_MS });
+    await expect(start).toBeEnabled();
+    const before = keys.length;
+    await start.click();
+    await expect(unknown).toHaveCount(0);
+    await expect.poll(() => keys.length).toBe(before + 1);
+    await expect(unknown).toBeVisible({ timeout: LIMIT_MS + DRAWN_MS });
+    await expect(start).toBeEnabled();
+    await page.screenshot({ path: info.outputPath('다시 누른 시작.png') });
+    // 사람이 누른 것도 다시 보낸 것이다. 화면이 스스로 또 보내지 않는다.
+    expect(keys).toHaveLength(before + 1);
+    expect(new Set(keys).size).toBe(1);
+    expect(jobs.size).toBe(1);
+  } finally {
+    release();
+    for (const job of jobs)
+      await call(`/projects/${id}/jobs/${job}/cancel`, { method: 'POST', json: {} });
+    await unrouteSettled(page);
+  }
+});
+
+/** 사진 하나를 골랐고, 서버가 저장했으나 그 답도 접수 내역도 오지 않는다. */
+async function unheardUpload(page: Page) {
+  // 시험이 주는 파일은 고를 때마다 수정 시각이 달라 다른 파일이 된다. 같은 파일처럼 하나로 둔다.
+  await page.addInitScript(() =>
+    Object.defineProperty(File.prototype, 'lastModified', { get: () => 1_700_000_000_000 }),
+  );
+  const { id } = await api<{ id: string }>('/projects', { task: 'detection', name: '묶음 기억' });
+  await page.goto(`/p/${id}/data`);
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let holding = true;
+  await page.route(/\/(jobs\/[^/?]+|imports)(\?|$)/, async (route) => {
+    if (!holding) return route.fallback();
+    const response = await route.fetch();
+    await held;
+    await route.fulfill({ response }).catch(() => undefined);
+  });
+  const choose = async () => {
+    const chooser = page.waitForEvent('filechooser');
+    // 사진이 이미 목록에 나왔으면 단추의 이름이 다르다.
+    await page
+      .getByRole('button', { name: /^사진 (선택|더 넣기)$/ })
+      .first()
+      .click();
+    await (
+      await chooser
+    ).setFiles({ name: 'part.png', mimeType: 'image/png', buffer: blobPhoto(7).buffer });
+  };
+  await choose();
+  await expect.poll(async () => (await photosOf(id)).length).toBe(1);
+  return {
+    id,
+    choose,
+    /** 그 뒤의 요청은 답한다 */
+    answering: () => {
+      holding = false;
+    },
+    done: async () => {
+      release();
+      await unrouteSettled(page);
+    },
+  };
+}
+const warning = (page: Page) => page.getByText(/중복될 수 있습니다/);
+
+for (const leave of ['안내를 닫은', '다른 화면에 다녀온'] as const)
+  test(`저장되었는지 모르는 묶음은 ${leave} 뒤에도 기억하고, 이어서 보내면 한 장이다`, async ({
+    page,
+  }, info) => {
+    const at = await unheardUpload(page);
+    try {
+      if (leave === '안내를 닫은') {
+        await page.getByRole('button', { name: '업로드 취소' }).click();
+        await page.locator('.upload').getByRole('button', { name: '닫기' }).click();
+      } else {
+        await page.evaluate(() => {
+          (window as unknown as { same: boolean }).same = true;
+        });
+        await page.locator('a[href="/"]').first().click();
+        await expect(page).toHaveURL(/\/$/);
+        await page.goBack();
+        await expect(page).toHaveURL(new RegExp(`/p/${at.id}/data`));
+        expect(await page.evaluate(() => 'same' in window)).toBe(true);
+      }
+      await at.choose();
+      await expect(page.getByText('취소한 업로드의 사진을 다시 선택하셨습니다.')).toBeVisible();
+      await expect(warning(page)).toBeVisible();
+      expect(await photosOf(at.id)).toHaveLength(1);
+      at.answering();
+      const resume = page.getByRole('button', { name: /이어서 보내기/ });
+      await expect(resume).toBeEnabled({ timeout: LIMIT_MS + DRAWN_MS });
+      await expect(page.getByRole('button', { name: /앞선 전송을 그만두고/ })).toBeEnabled();
+      for (const [width, height] of [
+        [1920, 1080],
+        [1366, 768],
+      ] as const) {
+        await page.setViewportSize({ width, height });
+        await page.screenshot({ path: info.outputPath(`묶음-${width}.png`) });
+      }
+      await resume.click();
+      await expect(warning(page)).toHaveCount(0);
+      await expect(page.getByRole('button', { name: '업로드 취소' })).toHaveCount(0);
+      expect(await photosOf(at.id)).toHaveLength(1);
+    } finally {
+      await at.done();
+    }
+  });
+
+test('이어서 보낸 묶음도 답이 없으면 정한 시간 안에 끝난다', async ({ page }, info) => {
+  const at = await unheardUpload(page);
+  try {
+    await page.getByRole('button', { name: '업로드 취소' }).click();
+    await at.choose();
+    const resume = page.getByRole('button', { name: /이어서 보내기/ });
+    await expect(resume).toBeEnabled({ timeout: LIMIT_MS + DRAWN_MS });
+    await resume.click();
+    await expect(page.getByRole('button', { name: '업로드 취소' })).toBeVisible();
+    await expect(page.getByRole('button', { name: '업로드 취소' })).toHaveCount(0, {
+      timeout: LIMIT_MS + DRAWN_MS,
+    });
+    const panel = page.locator('.upload');
+    await expect(panel).toContainText('확인하지 못했습니다');
+    await expect(panel).not.toContainText(/추가된 사진은 없습니다|0장/);
+    await page.screenshot({ path: info.outputPath('이어서 보낸 묶음.png') });
+    expect(await photosOf(at.id)).toHaveLength(1);
+  } finally {
+    await at.done();
+  }
+});
+
+/** 새로 고치면 창이 기억하던 묶음이 사라져 묻지 않고 한 장이 더 들어간다. 고치면 이 표시를 지운다. */
+test('저장되었는지 모르는 묶음은 새로 고친 뒤에도 기억한다', async ({ page }) => {
+  const at = await unheardUpload(page);
+  try {
+    at.answering();
+    await page.reload();
+    await at.choose();
+    const state = async () =>
+      (await warning(page).isVisible()) ? 'warned' : (await photosOf(at.id)).length;
+    await expect.poll(state).not.toBe(1);
+    // 준비가 잘못된 것을 예상한 실패로 세지 않게 여기서부터만 표시한다.
+    test.fail(true, '묶음의 기억이 창에만 있어 새로 고치면 사라진다');
+    const chosen = await state();
+    console.info('새로 고친 뒤 다시 고른 사진:', chosen);
+    expect(chosen).toBe('warned');
   } finally {
     await at.done();
   }

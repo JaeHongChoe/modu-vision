@@ -74,7 +74,7 @@ def _inspect(app, api, pid, project, source, tmp_path, monkeypatch):
     if source == "upload":
         response = api.post(post, files={"files": ("part.png", png())})
     else:
-        response = api.post(post, json=dict(folder="camera", **({"quietSeconds": .1} if source == "watch" else {})))
+        response = api.post(post, json=dict(folder="camera", **({"quietSeconds": .1, "publication": "rename"} if source == "watch" else {})))
     response.raise_for_status()
     run = base + "/inspections/" + response.json()["id"]
     try:

@@ -13,6 +13,7 @@ import {
 import { neverOpens } from '../../domain/nextStep';
 import { reviewLoad } from '../../domain/resultDecision';
 import { progress as M } from '../../messages.counts';
+import { arrivalRule } from '../../messages.folders';
 import '../../styles/pass-progress.css';
 
 /** 허용 뒤의 양 한 줄. 줄지 않으면 화살표 대신 말과 이유로 적는다. */
@@ -84,6 +85,7 @@ export function PassProgressDetails({ forecast }: { forecast?: RoutingForecast }
           )}
           <li>{M.missRule}</li>
           <li>{M.resetRule}</li>
+          <li>{arrivalRule.settledNoPass}</li>
         </ul>
       )}
       <Pace pace={p.pace} />

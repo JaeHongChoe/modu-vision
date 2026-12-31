@@ -59,24 +59,27 @@ const timeline = foldEvents(emptyTimeline(), location.hash === '#plain' ? [plain
 
 createRoot(document.getElementById('root')!).render(
   <MemoryRouter>
-    <RunTimeline
-      timeline={timeline}
-      state="approval"
-      project="demo"
-      projectName="검사"
-      choices={{}}
-      isAdmin={false}
-      unavailable={false}
-      onAnswer={async () => null}
-      onDecide={async (_, approve, visibleMs) => {
-        document.body.dataset.visible = String(visibleMs);
-        if (approve) document.body.dataset.approved = String(performance.now());
-        return null;
-      }}
-      onAttach={async () => true}
-      onStopTraining={async () => null}
-      trainingJob={null}
-      settingsHref="/admin/assistant"
-    />
+    {/* 도우미 창에서 카드가 놓이는 스크롤 칸. 승인은 이 칸에서 글의 끝이 보인 뒤에 받는다. */}
+    <div className="ap-body">
+      <RunTimeline
+        timeline={timeline}
+        state="approval"
+        project="demo"
+        projectName="검사"
+        choices={{}}
+        isAdmin={false}
+        unavailable={false}
+        onAnswer={async () => null}
+        onDecide={async (_, approve, visibleMs) => {
+          document.body.dataset.visible = String(visibleMs);
+          if (approve) document.body.dataset.approved = String(performance.now());
+          return null;
+        }}
+        onAttach={async () => true}
+        onStopTraining={async () => null}
+        trainingJob={null}
+        settingsHref="/admin/assistant"
+      />
+    </div>
   </MemoryRouter>,
 );

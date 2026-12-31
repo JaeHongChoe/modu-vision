@@ -1,5 +1,6 @@
 import { useMutationWithError } from './saveMutation';
-import { useIsMutating, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useIsMutating, useQuery, useQueryClient } from '@tanstack/react-query';
+import { storeWrite, useMutation } from './cacheWrite';
 import { useApi } from './context';
 import { keys } from './hooks';
 import { useSiteApi } from './siteHooks';
@@ -52,9 +53,8 @@ export function useSetEnhancementRecipe(projectId: string, expectedRecipe?: Reso
     mutationKey: queryKey,
     mutationFn: (recipe: EnhancementRecipe | null) =>
       site.setEnhancementRecipe(projectId, recipe, expectedRecipe),
-    onSuccess: async (r) => {
-      await qc.cancelQueries({ queryKey });
-      qc.setQueryData(queryKey, r);
+    onSuccess: (r) => {
+      storeWrite(qc, queryKey, r);
     },
     onError: async () => {
       // 응답이 끊겼어도 서버가 이미 설정을 바꿨을 수 있다.
@@ -99,7 +99,7 @@ export function useCancelRestoration(projectId: string) {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (jobId: string) => site.cancelRestorationJob(projectId, jobId),
-    onSuccess: (j) => qc.setQueryData(ek.job(projectId, j.id), j),
+    onSuccess: (j) => storeWrite(qc, ek.job(projectId, j.id), j),
   });
 }
 

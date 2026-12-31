@@ -26,7 +26,7 @@ from backend.tests.test_crosscheck_allowed_folders_2026_12_20 import (  # noqa: 
 from backend.tests.test_crosscheck_allowed_folders_round2_2026_12_22 import (  # noqa: F401  (fixtures)
     line, reject, sorted_pass, status_of_copy,
 )
-from backend.tests.test_crosscheck_paths import decide, shade, stop, until
+from backend.tests.test_crosscheck_paths import decide, publish, shade, stop, until
 from backend.tests.test_crosscheck_verdict import (  # noqa: F401  (stored_evaluation_pass: autouse fixture)
     allow_exception, goodbad, model_pass, stand_in, stored_evaluation_pass,
 )
@@ -133,7 +133,7 @@ def test_a_planned_pass_that_is_nowhere_is_not_copied_again(unclear, monkeypatch
     if first != "the watch that goes on":
         assert status_of_copy(project)[0] == "unclear" and shown(api, run)["unclear"] == 1
     api.post(run + "/watch/resume").raise_for_status()
-    (share / "in" / "next.png").write_bytes(shade(210))
+    publish(share / "in" / "next.png", shade(210))
     until(lambda: list((share / "out" / "합격").glob("*next.png")))
     stop(api, run)
     a_start(project)
@@ -156,7 +156,7 @@ def test_another_planned_file_that_is_nowhere_is_copied_again(line, monkeypatch,
         return replace(source, src_dir_fd, name, dst_dir_fd, file)
 
     monkeypatch.setattr(live_copies, "_rename", cut)
-    (share / "in" / "part.png").write_bytes(shade(200))
+    publish(share / "in" / "part.png", shade(200))
     until(lambda: lost and not inspection._workers)
     assert shown(api, run) is None
     api.post(run + "/watch/resume").raise_for_status()
@@ -525,10 +525,11 @@ def test_a_project_whose_folders_cannot_be_compared_stops_no_other_at_a_start(tm
             api.post(REG, json=dict(name=name, input=str(share / "in"), output=str(share / "out"))).raise_for_status()
             _, base, project = goodbad(api.app.core, api, name)
             assert allow_exception(api, base).status_code == 200
-            started = api.post(base + "/models/model/inspections/watch", json=dict(folder=name, copyTo=name, quietSeconds=.1))
+            started = api.post(base + "/models/model/inspections/watch", json=dict(
+                folder=name, copyTo=name, quietSeconds=.1, publication="rename"))
             assert started.status_code == 202, started.text
             run = base + "/inspections/" + started.json()["id"]
-            (share / "in" / "part.png").write_bytes(shade(200))
+            publish(share / "in" / "part.png", shade(200))
             until(lambda: list((share / "out" / PASS).glob("*part.png")))
             stop(api, run)
             reject(api, run, project)

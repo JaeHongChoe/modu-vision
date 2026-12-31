@@ -1,5 +1,6 @@
 import { useState, type ReactNode } from 'react';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation } from '../../api/cacheWrite';
 import { useNavigate } from 'react-router-dom';
 import { ApiError, useApi } from '../../api';
 import type { EvaluationStage } from '../../api/types';
@@ -84,7 +85,10 @@ function Offer({ projectId, models, view, operating, fallback }: Props) {
         >
           비교 중지
         </Button>
-        {cancel.isError && '중지 요청을 보내지 못했습니다.'}
+        {cancel.isError &&
+          (cancel.error instanceof ApiError
+            ? cancel.error.message
+            : '중지 요청을 보내지 못했습니다.')}
       </div>
     );
   if (preview.isError)

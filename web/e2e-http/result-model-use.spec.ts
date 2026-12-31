@@ -302,18 +302,25 @@ test('같은 답을 다시 묻는 동안과 그 뒤에 첫 단추와 초점이 �
     const held = new Promise<void>((resolve) => {
       release = resolve;
     });
+    let asked = false;
     await page.route(url, async (route) => {
+      asked = true;
       await held;
       await route.fulfill({ json });
     });
-    const reading = page.waitForRequest(url);
     const read = page.waitForResponse(url);
     try {
-      await page.evaluate(() => {
-        window.dispatchEvent(new Event('offline'));
-        window.dispatchEvent(new Event('online'));
-      });
-      await reading;
+      // 앞의 물음은 답을 받은 뒤 설정 번호를 한 번 더 읽는다. 그동안의 재연결은 새로 묻지 않으므로 물을 때까지 알린다.
+      await expect
+        .poll(async () => {
+          if (!asked)
+            await page.evaluate(() => {
+              window.dispatchEvent(new Event('offline'));
+              window.dispatchEvent(new Event('online'));
+            });
+          return asked;
+        })
+        .toBe(true);
       await meanwhile();
     } finally {
       release();
@@ -403,13 +410,19 @@ test('다른 창에서 바뀐 설정을 프로젝트가 먼저 알려도 앞의 
   await page.route(new RegExp(`/projects/${id}$`), async (route) => {
     const response = await route.fetch();
     const headers = response.headers();
-    // 설정 번호만 다른 창이 바꾼 것처럼 바꾼다. 예상량의 요청은 건드리지 않는다.
+    // 설정 번호만 다른 창이 바꾼 것처럼 바꾼다.
     await route.fulfill({ response, headers: changed ? { ...headers, etag: '"99"' } : headers });
   });
   await page.route('**/routing-forecast', async (route) => {
     asks += 1;
-    if (changed) await held;
-    await route.continue();
+    if (!changed) return route.continue();
+    // 바뀐 뒤에 물은 답은 바뀐 번호를 말한다 (V29)
+    await held;
+    const response = await route.fetch();
+    await route.fulfill({
+      response,
+      json: { ...(await response.json()), settingsRevision: '"99"' },
+    });
   });
   const { latestModelId: model } = await (await request.get(`/api/v2/projects/${id}`)).json();
   await page.goto(`/p/${id}/result/model/${encodeURIComponent(model)}`);

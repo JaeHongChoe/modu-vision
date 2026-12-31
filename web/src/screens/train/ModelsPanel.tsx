@@ -22,6 +22,7 @@ import { Button } from '../../components/Button';
 import { ConfirmDialog } from '../../components/Dialogs';
 import { ErrorBlock, LoadingBlock } from '../../components/StateMessage';
 import { Fold } from '../../components/Fold';
+import { ModelStanding } from '../../components/ModelStanding';
 import { Pill } from '../../components/Tag';
 import { SynthesisRecordView } from '../result/SynthesisRecord';
 import { ModelDescriptionForm } from './ModelDescriptionForm';
@@ -57,7 +58,6 @@ import {
 } from '../../domain/training';
 import { useAcceleration } from '../../api/accelerationHooks';
 import { formatUnix } from '../../domain/format';
-import { standingOf } from '../../domain/standing';
 import { sessionReuseText } from '../../domain/sessionReuse';
 import { missCounts as MC, result, training as M } from '../../messages';
 import { NoInspectionModel } from '../operation/BeforeDesignation';
@@ -66,11 +66,10 @@ import { modelInputBlocked } from '../../domain/tasks';
 import { ComparisonView } from './ComparisonView';
 import { ModelRecord, isLegacyModel, stageText } from '../result/ModelRecord';
 import { record as R } from '../../messages.record';
-import { result2 } from '../../messages.result2';
 import { operation as O } from '../../messages.operation';
 import { sfResult } from '../../messages.sfResult';
 import { DesignateDialog } from '../operation/DesignateDialog';
-import { OperatingPill, operatingStopped } from '../operation/FilesChangedNotice';
+import { operatingStopped } from '../operation/FilesChangedNotice';
 import { useDesignationHistory } from '../operation/DesignationHistory';
 import { operatePath } from '../operation/paths';
 import { ModelTimingDetails } from './ModelTimingView';
@@ -622,69 +621,6 @@ function NameCell({
   );
 }
 
-/**
- * 한 모델의 상태는 하나만 보인다. 결과 화면의 첫 카드와 같은 순서(domain/standing)로 가장 무거운 것이 이기고,
- * 이유와 할 일은 펼친 칸에 둔다. 파일이나 사진 형식 때문에 판단할 것이 없는 모델은 그 사실만 말한다.
- */
-function ModelState({
-  item,
-  designated,
-  stopped,
-}: Pick<RowProps, 'item' | 'designated' | 'stopped'>) {
-  if (item.inputFormatBlocked)
-    return (
-      <Pill tone="warn" title={result.inputHold.reason}>
-        {result.inputHold.tag}
-      </Pill>
-    );
-  if (designated && stopped) return <OperatingPill stopped />;
-  const use = item.modelUse;
-  const refusal = item.inspectionRefusal;
-  // 읽지 못한 평가는 모델이 약하다는 뜻이 아니다.
-  const forbidden =
-    use?.code === 'not_usable'
-      ? { text: use.name, title: use.sentence }
-      : refusal && {
-          text:
-            refusal.reason === 'evaluation_unreadable'
-              ? M.state.refused
-              : result2.decision.badge.improve,
-          title: refusal.message,
-        };
-  if (designated)
-    return forbidden ? (
-      <Pill tone="warn" title={forbidden.title}>
-        {M.state.replace}
-      </Pill>
-    ) : (
-      <OperatingPill stopped={false} />
-    );
-  if (item.filesUnreadable) return <Pill tone="bad">{M.state.unreadable}</Pill>;
-  const { reason } = standingOf<{ text: string; title?: string }>({
-    forbidden,
-    held: item.evaluationRequired && { text: R.reevaluateFirst(item.evaluationRequired) },
-    limited: pretrainingBlocks(item) && {
-      text: M.state.refused,
-      title: `${result2.decision.trialOnly}.`,
-    },
-    warned: item.learningCheckFailed
-      ? { text: M.state.unchecked, title: R.learningCheckFailed }
-      : use && use.code !== 'usable' && { text: use.name, title: use.sentence },
-  });
-  if (reason)
-    return (
-      <Pill tone="warn" {...(reason.title ? { title: reason.title } : {})}>
-        {reason.text}
-      </Pill>
-    );
-  // 서버가 사용 판단을 내지 않은 것과 평가한 기록이 없는 것은 다르다.
-  if (!use)
-    return (
-      <span className="small muted">{listedFigures(item) ? M.state.unjudged : M.state.none}</span>
-    );
-  return <Pill title={use.sentence}>{use.name}</Pill>;
-}
-
 interface FigureCell {
   label: string;
   value: number | null;
@@ -829,7 +765,7 @@ function ModelCard(props: RowProps) {
       <dl className="facts-list small">
         <dt>{M.colState}</dt>
         <dd>
-          <ModelState {...props} />
+          <ModelStanding item={props.item} operating={props.designated} stopped={props.stopped} />
         </dd>
         {figureCells(item, props.columns).map((cell) => (
           <Fragment key={cell.label}>
@@ -898,7 +834,7 @@ function ModelRow(props: RowProps) {
           </td>
         ))}
         <td>
-          <ModelState {...props} />
+          <ModelStanding item={props.item} operating={props.designated} stopped={props.stopped} />
           {item.filesUnreadable && (
             <p role="status" className="small warn-text">
               {result.filesUnreadable}

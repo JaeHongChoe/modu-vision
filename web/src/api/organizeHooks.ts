@@ -2,12 +2,12 @@ import { useSaveMutation, type SaveRequest } from './saveMutation';
 import {
   keepPreviousData,
   useInfiniteQuery,
-  useMutation,
   useMutationState,
   useQueries,
   useQuery,
   useQueryClient,
 } from '@tanstack/react-query';
+import { useMutation } from './cacheWrite';
 import { BIN_FIRST_PAGE } from '../domain/selection';
 import { useApi } from './context';
 import { inTime, keys, readAlready, usePhotoWrite } from './hooks';

@@ -1,6 +1,7 @@
 import { KeyHelp } from '../data/KeyHelp';
 import { useId, useRef, useState } from 'react';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQueryClient } from '@tanstack/react-query';
+import { useWaitingQuery } from '../../api/cacheWrite';
 import { useApi } from '../../api/context';
 import { friendlyMessage } from '../../api/errors';
 import { saidInOutcome, useMovePhotos } from '../../api/hooks';
@@ -198,7 +199,7 @@ export function CandidateReview({ id }: { id: string }) {
   const [cursor, setCursor] = useState('');
   const [index, setIndex] = useState(0);
   const group = useRef<HTMLDivElement>(null);
-  const q = useQuery({
+  const q = useWaitingQuery({
     queryKey: ['fieldPending', id, cursor],
     queryFn: () => service.pending(id, cursor),
   });

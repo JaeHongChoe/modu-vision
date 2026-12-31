@@ -11,7 +11,8 @@ import { Button } from '../../components/Button';
 import { Card } from '../../components/Card';
 import { Fold } from '../../components/Fold';
 import { Pill } from '../../components/Tag';
-import { OperatingPill, operatingStopped } from '../operation/FilesChangedNotice';
+import { ModelStanding } from '../../components/ModelStanding';
+import { operatingStopped } from '../operation/FilesChangedNotice';
 import { WarningBox } from '../../components/Warning';
 import { pretrainingBlocks } from '../../domain/denseReading';
 import { classificationCounts, comparisonEvidence } from '../../domain/comparePhotos';
@@ -25,7 +26,8 @@ import {
   rejectsEveryGood,
 } from '../../domain/comparisonOrder';
 import { judgesQuality } from '../../domain/tasks';
-import { differenceFrom, reviewShare } from '../../domain/training';
+import { reviewNote, reviewsMost } from '../../domain/reviewCount';
+import { differenceFrom } from '../../domain/training';
 import { training as M } from '../../messages';
 import { record as R } from '../../messages.record';
 import { operation as O } from '../../messages.operation';
@@ -107,9 +109,7 @@ export function ComparisonView({
   };
   const numbered = (id: string) => `${name(id)} · ${M.modelNumber(modelNumber(id))}`;
   const mostlyReview =
-    noDefects || sorting
-      ? []
-      : rows.filter((r) => (r.review ?? 0) > 0 && r.review * 2 >= (r.total ?? c.total));
+    noDefects || sorting ? [] : rows.filter((r) => reviewsMost(r, r.total ?? c.total));
   // 차이는 운영 모델이 비교에 들어 있을 때만 참고로 보인다.
   const base = ranked ? rows.find((r) => r.modelId === activeModelId) : undefined;
   const diff = (
@@ -197,7 +197,6 @@ export function ComparisonView({
           <tbody>
             {rows.map((r) => {
               const item = items.find((i) => i.id === r.modelId);
-              const share = reviewShare(r.review, r.total ?? c.total);
               const mark = marks.get(r.modelId);
               const rejected = everyGood.get(r.modelId);
               return (
@@ -214,7 +213,7 @@ export function ComparisonView({
                     <span className="small muted">{M.modelNumber(modelNumber(r.modelId))}</span>
                     <div>
                       {r.modelId === activeModelId && (
-                        <OperatingPill stopped={operatingStopped(project)} />
+                        <ModelStanding item={item} operating stopped={operatingStopped(project)} />
                       )}
                       {r.modelId !== activeModelId &&
                         project.access &&
@@ -293,11 +292,7 @@ export function ComparisonView({
                   {!sorting && (
                     <Count
                       value={r.review}
-                      note={
-                        r.modelReview != null && r.heldPasses != null
-                          ? M.reviewParts(r.modelReview, r.heldPasses)
-                          : share !== null && M.reviewShareNote(share)
-                      }
+                      note={reviewNote(r, r.total ?? c.total)}
                       diff={diff(r, (m) => m.review)}
                     />
                   )}
@@ -449,7 +444,7 @@ function Count({
 }: {
   value: number | null;
   miss?: boolean;
-  note?: string | false;
+  note?: string | null;
   diff: string | null;
 }) {
   return (

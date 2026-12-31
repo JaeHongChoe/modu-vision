@@ -5,7 +5,7 @@ import json
 import sqlite3
 import subprocess
 import zipfile
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -52,18 +52,21 @@ def check(tmp_path, monkeypatch):
     monkeypatch.setattr(life, "verify_passes", lambda copies: None)
     monkeypatch.setattr(life, "expected_copies", dict)
 
-    def compare(path, old, new, *, step="compare", status=200, previous=200, running=None):
+    def compare(path, old, new, *, step="compare", status=200, previous=200, running=None, extra=()):
         errors = []
-        paths = ["/api/v2" + path]
+        paths, replies = [], {}
+        for i, (route, before, after) in enumerate([(path, old, new), *extra]):
+            paths.append("/api/v2" + route)
+            replies[paths[-1]] = after
+            (folder / str(i)).write_bytes(blob(before))
+            (folder / f"{i}.status").write_text(str(previous))
         (folder / "urls").write_bytes(blob(paths))
-        (folder / "0").write_bytes(blob(old))
-        (folder / "0.status").write_text(str(previous))
 
         def read(url, timeout):
-            assert url == paths[0]
-            if isinstance(new, Exception):
-                raise new
-            return SimpleNamespace(status_code=status, content=blob(new))
+            reply = replies[url]
+            if isinstance(reply, Exception):
+                raise reply
+            return SimpleNamespace(status_code=status, content=blob(reply))
 
         api = SimpleNamespace(origin="", http=SimpleNamespace(get=read))
         monkeypatch.setattr(life, "api", api, raising=False)
@@ -1492,7 +1495,6 @@ def sixth(life_journal, tmp_path, monkeypatch):
     monkeypatch.setenv("MV_DATA", str(tmp_path))
     monkeypatch.setattr(life, "notices_in", lambda source: log)
     monkeypatch.setattr(life, "get", lambda path: dict(items=listed if path.endswith("/decisions") else [dict(id=1)]))
-    monkeypatch.setattr(life, "result", lambda fact: None)
 
     def compare():
         errors.clear()
@@ -1704,3 +1706,358 @@ def test_after_registration_replays_discarded_inspection(sixth):
         assert event["verdict"] != sixth.listed[1]["verdict"]
 
     reject(sixth.later(stale))
+
+
+# Seventh reading. Keep the independent answers that reconcile reads, including the run and its photos.
+@pytest.mark.parametrize("fault", [None, pytest.param("weak"), pytest.param("pass")])
+def test_continued_run_and_its_ledger(sixth, monkeypatch, fault):
+    run = P + "/inspections/new"
+    # The other photo was never decided by a person. The ledger and receiver both say review.
+    second = dict(sixth.initial, decisionId="new-2", rowId=2, name="b.png")
+    sixth.listed.append(second)
+    sixth.events.append(dict(life_receipt(life.named_body(second), 13, 6), place=5, delivery="6"))
+    sixth.log["last"] = 6
+    sixth.log["attempts"].insert(0, [6, "2026-12-30T01:00:13Z", 1, 204, None, "decision"])
+    photos = [dict(id=1, name="a.png", decision="NG", verdict="REVIEW", decisionRevision=1, needsReview=False),
+              dict(id=2, name="b.png", decision=None, verdict="NG" if fault == "weak" else "REVIEW",
+                   decisionRevision=0, needsReview=fault != "weak")]
+    counts = {"weak": dict(NG=2), "pass": dict(NG=1, OK=1), None: dict(NG=1, REVIEW=1)}[fault]
+    answers = {P + "/decisions": dict(items=sixth.listed), run + "/photos": dict(items=photos),
+               run: dict(id="new", total=2, processed=2, counts=counts, reviewCount=counts.get("REVIEW", 0))}
+    read = []
+
+    def get(path):
+        read.append(path)
+        return answers.get(path, dict(items=[]))
+
+    monkeypatch.setattr(life, "get", get)
+    errors = sixth.compare()
+    assert run in read and run + "/photos" in read
+    if fault is None:
+        assert not errors
+    else:
+        reject(errors or sixth.later())
+
+
+def compare_use(check, monkeypatch, result, chart, metrics, card, photos=()):
+    saved = {M + "/results": result, M + "/evaluation-charts": dict(preview=chart),
+             P + "/photos": dict(items=photos)}
+    monkeypatch.setattr(life, "published", saved.get)
+    model = dict(id="m", metrics={result["split"]: metrics})
+    assert card["code"] == "usable" and card["split"] == result["split"]
+    return check(P + "/models", dict(items=[model]), dict(items=[dict(model, modelUse=card)]))
+
+
+@pytest.mark.parametrize("fault", [None, pytest.param("total"), pytest.param("overcalls")])
+def test_one_test_evaluation_in_the_model_list(check, monkeypatch, fault):
+    # Same model, same split and threshold. One good photo called defective with full confidence is a rejection.
+    wrong = int(fault == "overcalls")
+    facts = dict(split="test", total=20, defects=10, missed=0, overcalls=wrong)
+    matrix = dict(labels=["불량", "양품"], cells=[[10, 0], [wrong, 10 - wrong]])
+    result = dict(split="test", total=20, evaluationFacts=facts, confusion=matrix,
+                  mistakes=[dict(truth="양품", prediction="불량", confidence=1.)] * wrong)
+    metrics = dict(total=21 if fault == "total" else 20, missed=0, wrong=wrong)
+    card = clean_card("test")
+    assert card["total"] == 20 and card["cells"]["goodRejected"] == 0
+    errors = compare_use(check, monkeypatch, result, dict(normalLabels=["양품"]), metrics, card)
+    if fault is None:
+        assert not errors
+    else:
+        reject(errors)
+
+
+@pytest.mark.parametrize("fault", [None, "extra", pytest.param("chart")])
+def test_validation_recount_against_the_same_split(check, monkeypatch, fault):
+    from backend.api.v2 import verdict
+
+    labels = ["양품", "불량"] * 10
+    chart = dict(normalLabels=["양품"], currentDefectThreshold=.6, photos=[
+        dict(defective=name == "불량", predicted=name, score=.9) for name in labels])
+    counts = verdict.validation_counts([(name, name, .9) for name in labels], ["양품"], .6, .6)
+    policy = dict(reason=None, effectiveThreshold=.6, counts=counts)
+    # All sources except the validation chart and its policy agree about the class of the last good photo.
+    defects = 11 if fault == "chart" else 10
+    result = dict(split="val", total=20, validationPolicy=policy,
+                  confusion=dict(labels=["불량", "양품"], cells=[[defects, 0], [0, 20 - defects]]),
+                  evaluationFacts=dict(split="val", total=20, defects=defects, missed=0))
+    photos = [dict(split="val", label=name) for name in ["불량"] * defects + ["양품"] * (20 - defects)]
+    if fault == "extra":
+        photos.append(dict(split="val", label="불량"))
+    errors = compare_use(check, monkeypatch, result, chart, dict(total=20, missed=0), clean_card("val"), photos)
+    if fault:
+        reject(errors)
+    else:
+        assert not errors
+
+
+@gap("K98")
+def test_reject_before_its_request(sixth):
+    # The stored second is inside decisions_kept's tolerance. The listener had the NG before the request started.
+    marks = [json.loads(line) for line in (life.root / "acts").read_text().splitlines()]
+    for mark in marks:
+        if mark.get("decision") == "new-1":
+            mark.update(place=4, at=sixth.events[0]["arrivedAt"] + (10.4 if mark["phase"] == "start" else 10.5))
+    (life.root / "acts").write_text("".join(json.dumps(mark) + "\n" for mark in marks))
+    sixth.events[3]["arrivedAt"] = sixth.events[0]["arrivedAt"] + 10.2
+    sixth.log["attempts"][1][1] = "2026-12-30T01:00:10.2Z"
+    assert life.earlier(sixth.events[3], life.acts("decide")[-1][1])
+    reject(sixth.compare() or sixth.later())
+
+
+@gap("K99")
+def test_withdrawal_uses_smaller_unused_number(sixth):
+    # Unique, but lower than the pass. The guide's receiver still takes the withdrawal.
+    for event, number in zip(sixth.events, (1, 3, 4, 5, 2)):
+        event["delivery"] = str(number)
+        sixth.log["attempts"][-1 - event["place"]][0] = number
+    reject(sixth.compare() or sixth.later())
+
+
+@gap("K100")
+def test_success_before_first_receipt(sixth):
+    # Scope: only the delivery-number accounting in every_state_told. receipts_match can see this at compare.
+    for event in sixth.events:
+        event["delivery"] = str(int(event["delivery"]) + 1)
+    for attempt in sixth.log["attempts"]:
+        attempt[0] += 1
+    sixth.log["attempts"].append([1, "2026-12-30T00:59:59Z", 1, 204, None, "decision"])
+    sixth.log["last"] = 6
+    assert life.receipts_match(queue(last=0, waiting=[]), sixth.log, sixth.events, 0)
+    reject(list(life.every_state_told(sixth.log, sixth.events, sixth.listed)))
+
+
+@pytest.mark.parametrize("late", [False, pytest.param(True)])
+def test_last_batch_receipt_between_two_reads(life_journal, monkeypatch, late):
+    last_batch(life_journal, monkeypatch, late)
+
+
+def last_batch(life_journal, monkeypatch, late=False, restored=None):
+    # The listener keeps running while reconcile reads status and photos after it has sampled receipts.
+    records, events, errors = life_journal
+    (life.root / "line").mkdir()
+    stamp = life_receipt({}, 0, 0)["arrivedAt"]
+    clock = [stamp]
+    monkeypatch.setattr(life.time, "time", lambda: clock[0], raising=False)
+    monkeypatch.setattr(life, "step", "inspect-last")
+    monkeypatch.setenv("MV_DATA", str(life.root))
+    monkeypatch.setattr(life, "notices", lambda: list(events))
+    for release in (life.PUBLISHED, life.RELEASED, life.NOBODY, life.RELEASED):
+        with life.acting("serving", release=release):
+            clock[0] += 1
+        if restored and release == life.PUBLISHED:
+            records.append(dict(life_record(), runId="r"))
+            events.append(dict(records[0], place=0, arrivedAt=clock[0], delivery="1"))
+            clock[0] += 1
+    initial = [dict(life_record(), decisionId=f"z-{n}", runId="z", rowId=n, name=f"last-{n - 1}.png",
+                    reasons=["low_confidence"]) for n in (1, 2)]
+    rows, attempts = list(initial), []
+
+    def tell(row, number, answered=True):
+        events.append(dict(life.named_body(row), place=len(events), delivery=str(number), answered=answered,
+                           noticeRevision=number, arrivedAt=clock[0]))
+        attempts.insert(0, [number, datetime.fromtimestamp(clock[0], timezone.utc).isoformat(),
+                            1 + sum(one[0] == number for one in attempts), 204 if answered else None,
+                            None if answered else "timeout", "decision"])
+        clock[0] += 1
+
+    def v2(method, path, json=None):
+        if path.endswith("/folder"):
+            tell(rows[0], 101)
+            tell(rows[1], 102)
+            return dict(id="z")
+        if path.endswith("/decision"):
+            n = int(path.split("/")[-2])
+            decision = json["decision"]
+            history = dict(life_history(1, decision), at=datetime.fromtimestamp(clock[0], timezone.utc).isoformat())
+            rows[n - 1] = dict(initial[n - 1], overrideHistory=[history], humanVerdict=decision,
+                             verdict="합격" if n == 1 else "불합격", reasons=["operator_decision"])
+            if n == 2:
+                (life.root / "silent").unlink()
+                tell(rows[1], 104, False)
+            tell(rows[n - 1], 102 + n)
+            return dict(decision=decision)
+        return {}
+
+    def get(path):
+        if path.endswith("/models"):
+            return dict(activeModelId="m")
+        if path.endswith("/photos"):
+            return dict(items=[dict(id=n, decisionRevision=len(row["overrideHistory"]), decision=row["humanVerdict"],
+                                    verdict="REVIEW") for n, row in enumerate(rows, 1)])
+        if path.endswith("/decisions"):
+            if restored:
+                old = dict(records[0], verdict=restored, initialVerdict=restored, modelVerdict=life.SHORT[restored])
+                return dict(items=[old, *rows])
+            return dict(items=rows)
+        if path.endswith("/inspections/z"):
+            return dict(total=2, processed=2, counts=dict(OK=1, NG=1), reviewCount=0)
+        if late and path.endswith("/operations-status"):
+            tell(initial[1], 105)
+        return {}
+
+    def ledger(source):
+        return queue(last=attempts[0][0] if attempts else 100, waiting=[], attempts=list(attempts))
+
+    monkeypatch.setattr(life, "api", SimpleNamespace(v2=v2, wait=lambda *a, **kw: dict(policyRevision=1)), raising=False)
+    monkeypatch.setattr(life, "get", get)
+    monkeypatch.setattr(life, "photo", lambda *args: (b"x",), raising=False)
+    monkeypatch.setattr(life, "notices_in", ledger)
+    life.inspect_last()
+    if restored:
+        life.every_photo("last")
+        assert life.receiver(events)[0]["r-1"]["verdict"] == "재검"
+        if restored == "불합격":
+            reject(errors)
+            return
+    if late:
+        assert life.receiver(events)[0]["z-2"]["verdict"] == "재검" and rows[1]["verdict"] == "불합격"
+        assert life.last_word(events)
+        reject(errors)
+    else:
+        assert not errors
+
+
+# Eighth reading. The receiver still holds its copy from before the restore.
+@pytest.mark.parametrize("word", ["재검", pytest.param("불합격", marks=gap("K107"))], ids=["review", "reject"])
+def test_eighth_restored_word(life_journal, monkeypatch, word):
+    last_batch(life_journal, monkeypatch, restored=word)
+
+
+@pytest.mark.parametrize("word", ["재검", pytest.param("불합격", marks=gap("K108")), pytest.param("합격", marks=gap("K109"))],
+                         ids=["review", "reject", "pass"])
+def test_eighth_final_pages(sixth, life_journal, monkeypatch, word):
+    run = P + "/inspections/new"
+    second = dict(sixth.initial, decisionId="new-2", rowId=2, name="b.png")
+    sixth.listed.append(second)
+    sixth.events.append(dict(life_receipt(life.named_body(second), 13, 6), place=5, delivery="6"))
+    sixth.log["last"] = 6
+    sixth.log["attempts"].insert(0, [6, "2026-12-30T01:00:13Z", 1, 204, None, "decision"])
+    first = dict(id=1, name="a.png", decision="NG", verdict="REVIEW", decisionRevision=1, needsReview=False)
+    pages = {R: dict(total=1, processed=1, counts=dict(REVIEW=1), reviewCount=1),
+             R + "/photos": dict(items=[dict(first, decision=None, decisionRevision=2, needsReview=True)])}
+
+    def report(verdict):
+        shown = life.SHORT[verdict]
+        # The last complete read can change without any change to the receipts or human decisions.
+        pages[P + "/decisions"] = dict(items=[*sixth.listed[:-1], dict(second, verdict=verdict)])
+        pages[run + "/photos"] = dict(items=[first, dict(id=2, name="b.png", decision=None, verdict=shown,
+                                                       decisionRevision=0, needsReview=shown == "REVIEW")])
+        counts = dict(NG=2) if shown == "NG" else {"NG": 1, shown: 1}
+        pages[run] = dict(total=2, processed=2, counts=counts, reviewCount=counts.get("REVIEW", 0))
+
+    monkeypatch.setattr(life, "get", lambda path: pages.get(path, dict(items=[])))
+    report("재검")
+    assert not sixth.compare()
+    report(word)
+    life.every_photo("copy", "rejected")
+    errors = list(life_journal[2])
+    assert life.receiver(sixth.events)[0]["new-2"]["verdict"] == "재검"
+    assert not second["overrideHistory"] and second["modelVerdict"] == "REVIEW"
+    if word == "재검":
+        assert not errors and not sixth.later()
+    else:
+        reject(errors or sixth.later())
+
+
+@pytest.mark.parametrize("key", ["counts", "reviewCount"])
+def test_eighth_one_count_alone(key):
+    view = dict(total=1, processed=1, counts=dict(REVIEW=1), reviewCount=1)
+    photo = dict(id=1, verdict="REVIEW", decision=None, needsReview=True)
+    view[key] = dict(OK=1) if key == "counts" else 0
+    errors = life.verdicts_agree(R, view, [photo], [life_record()], whole=True)
+    assert len(errors) == 1 and f"the {key} of the inspection" in errors.pop()
+
+
+@pytest.mark.parametrize("split,wrong", [("val", 0), ("test", 0),
+                                         pytest.param("val", 1, marks=gap("K110")),
+                                         pytest.param("test", 1, marks=gap("K111"))])
+def test_eighth_two_pages_one_evaluation(check, monkeypatch, split, wrong):
+    from backend.api.v2 import verdict
+
+    names = ["불량", "양품"] * 10
+    chart = dict(normalLabels=["양품"], currentDefectThreshold=.6, photos=[
+        dict(defective=name == "불량", predicted=name, score=.9) for name in names])
+    counts = verdict.validation_counts([(name, name, .9) for name in names], ["양품"], .6, .6)
+    policy = dict(reason=None, effectiveThreshold=.6, effectiveDefectThreshold=.6, counts=counts)
+    current = dict(policy, additionalZeroMissDefectsNeeded=None, notShown=life.NOT_SHOWN, heldCounts=counts)
+    if split == "test":
+        current.update(testCounts=counts)
+    # In validation the matrix proves a rejection despite a perfect chart. In test the matrix
+    # proves zero errors despite the model list. In both cases the results and card have all six cells.
+    rejected = wrong if split == "val" else 0
+    facts = dict(split=split, total=20, defects=10, missed=0, overcalls=rejected)
+    result = dict(split=split, total=20, evaluationFacts=facts, validationPolicy=policy,
+                  confusion=dict(labels=["불량", "양품"], cells=[[10, 0], [rejected, 10 - rejected]]),
+                  mistakes=[dict(truth="양품", prediction="불량", confidence=1.)] * rejected)
+    saved = {M + "/results": result, M + "/evaluation-charts": dict(preview=chart)}
+    monkeypatch.setattr(life, "published", saved.get)
+    metrics = dict(total=20, missed=0)
+    model = dict(id="m", metrics={split: metrics})
+    card = clean_card(split)
+    assert card["code"] == "usable" and card["cells"]["goodPassed"] == 10
+    new = dict(model, modelUse=card, metrics={split: dict(metrics, wrong=wrong)})
+    errors = check(P + "/models", dict(items=[model]), dict(items=[new]),
+                   extra=[(M + "/results", result, dict(result, validationPolicy=current))])
+    if wrong:
+        reject(errors)
+    else:
+        assert not errors
+
+
+@gap("K112")
+def test_eighth_answer_during_last_journal_read(tmp_path):
+    script = Path(life.__file__).with_name("customer_life.sh").read_text()
+    recovery = script[script.index("RECOVERY_WAIT="):script.index("\nlistener() {")]
+    done = subprocess.run(["bash", "-c", "set -euo pipefail\n" + recovery + """
+LIFE=$PWD
+unset SECONDS; SECONDS=0
+sleep() { SECONDS=$((SECONDS+$1)); }
+result() { echo "RESULT $*"; }
+fail() { echo "FAILED $*"; }
+health() { [[ -e up ]] && echo live; }
+journalctl() { if ((SECONDS >= 4)); then touch up; fi; echo 'tools/upgrade --return'; }
+recovery @7
+"""], cwd=tmp_path, capture_output=True, text=True, check=True, timeout=10)
+    assert "after interruption revision=live" in done.stdout
+    reject("FAILED" in done.stdout)
+
+
+@pytest.mark.parametrize("threshold", [.6, .7, pytest.param(None, marks=gap("K113"))])
+def test_eighth_current_threshold(check, monkeypatch, threshold):
+    from backend.api.v2 import verdict
+
+    rows = [(name, name, .9) for name in ("양품", "불량")]
+    chart = dict(normalLabels=["양품"], currentDefectThreshold=.6, photos=[
+        dict(defective=name == "불량", predicted=name, score=score) for name, _, score in rows])
+    held = verdict.validation_counts(rows, ["양품"], .6, .6, True)
+    counts = verdict.called_good_counts(rows, ["양품"], .6, .6)
+    policy = dict(reason="no_training_pass_cutoff", effectiveThreshold=.6, counts=held)
+    old = dict(split="val", validationPolicy=policy)
+    saved = {M + "/results": old, M + "/evaluation-charts": dict(preview=chart)}
+    monkeypatch.setattr(life, "published", saved.get)
+    new = dict(old, validationPolicy=dict(policy, counts=counts, heldCounts=held, noPassLine=True,
+                                          independentMisses=None, missRateUpper95=None,
+                                          additionalZeroMissDefectsNeeded=None, notShown=life.NOT_SHOWN))
+    if threshold is not None:
+        new.update(settingsForecast=dict(settingsRevision='"' + "a" * 64 + '"', ordinaryThreshold=threshold,
+                                         counts=counts, testCounts=None))
+    errors = check(M + "/results", old, new)
+    if threshold == .6:
+        assert not errors
+    else:
+        reject(errors)
+
+
+def test_eighth_sorting_repeat(life_journal, monkeypatch):
+    from backend.api.v2 import decision_records
+
+    before = life.named_body(dict(life_record(), sorting=True, verdict="분류 · 종류", modelDisplayName="처음",
+                                  modelVerdict=None, prediction="종류", reasons=["sorted_by_model"]))
+    after = dict(before, modelDisplayName="나중")
+    (life.root / "before.notices").write_bytes(blob(queue(waiting=[[1, "decision", 0, "r-1"]], texts=[[1, before]])))
+    monkeypatch.setattr(life, "acts", lambda name: [(dict(release=life.NOBODY), dict(place=1), None)])
+    events = [dict(body, place=i, delivery="1", noticeRevision=1) for i, body in enumerate((before, after))]
+    assert decision_records._waited_pass(decision_records.RESTORED, json.dumps(before), after)
+    assert not life.receiver(events)[1]
+    events[1]["verdict"] = "분류 · 다름"
+    assert life.receiver(events)[1]
