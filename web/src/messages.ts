@@ -3209,7 +3209,7 @@ export const inspection = {
     secured_copy_changed:
       '사본을 확보한 뒤 파일 내용이 바뀌거나 파일이 없어져 이 사진을 검사하지 못했습니다.',
     no_completion_signal:
-      '사진이 들어오는 방식이 ‘기본’이어서 저장이 끝난 파일인지 확인할 수 없습니다. 합격 후보는 사람이 확인합니다.',
+      '완료 신호를 확인할 수 없는 사진입니다. 저장이 끝난 파일인지 알 수 없으므로 합격 후보는 사람이 확인합니다.',
     model_files_changed: modelFilesNotice,
     model_files_unconfirmed:
       '운영 모델의 파일이 이 사진을 판정한 파일과 같은지 확인되지 않아 사람이 판정을 확인합니다.',

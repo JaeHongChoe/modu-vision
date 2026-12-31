@@ -100,6 +100,7 @@ function Uncopied({ missing, to }: { missing: UncopiedPhotos; to?: string }) {
               <Link className="link" to={to ?? here} state={{ review: true, photoId: String(photo.id) }}>
                 {photo.name}
               </Link>
+              {photo.message && <> {photo.message}</>}
             </li>
           ))}
         </ul>

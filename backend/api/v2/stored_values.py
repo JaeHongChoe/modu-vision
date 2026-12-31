@@ -295,7 +295,8 @@ def record(raw):
     item.child("policy", _policy)
     item.fields(("passBasis", "alignment", "upright", "handled", "inputStats"), lambda v: isinstance(v, dict))
     item.fields(("approximatePart", "sorting", "trial", "modelWouldPass", "fieldScoreValid", "wouldPass"), _boolean)
-    item.fields(("score", "defectScore", "receivedAt"), _number)
+    item.fields(("score", "defectScore"), _number)
+    item.fields(("receivedAt",), lambda value: moment(value) is not None)
     item.fields(("normalRevision", "passRuleRevision", "regionRevision"), _count)
     item.fields(("prediction", "modelReason", "reasonBefore", "modelId", "modelVersion", "modelDisplayName", "policyVersion",
                  "photoHash", "runId", "partId", "publication", "discovery", "decisionSourceRun"), _text)
@@ -374,19 +375,39 @@ def _sorted(word):
 # result once instead of probing for every other family on every CSV row.
 _PHOTO_FIELDS = {
     **dict.fromkeys(("reason", "processingError", "prediction", "name", "modelId"), _text),
-    **dict.fromkeys(("confidence", "score", "defectScore", "reviewThreshold", "failThreshold", "receivedAt"), _number),
+    **dict.fromkeys(("confidence", "score", "defectScore", "reviewThreshold", "failThreshold"), _number),
     **dict.fromkeys(("heldModelGood", "modelWouldPass"), _boolean),
     **dict.fromkeys(("boxes", "regions", "readings"), _objects),
     **dict.fromkeys(("inspectionRegion", "enhancement"), lambda v: isinstance(v, dict)),
+    "receivedAt": lambda v: moment(v) is not None,
     "photoDigest": lambda v: sha256(v) is not None,   # ``inspection_evidence.DIGEST``
     "candidates": _candidates, "handled": _handled, "verdictAtThreshold": lambda v: v in WORDS,
 }
+
+
+def photo_text(text):
+    """``photo`` of the text of a row. One that is no JSON (Z75) is a photo of which nothing can be read."""
+    try:
+        return photo(json.loads(text))
+    except (ValueError, TypeError):
+        return photo(None)
+
+
+def unproven(result, spec):
+    """Does an inspection that writes the digest of every judged photo hold this result without one (Z68)? A photo that could
+    not be judged may have none: its bytes were never read."""
+    if not spec.get("recordsPhotoDigests") or sha256(result.get("photoDigest")):   # ``inspection_evidence.RECORDS``
+        return False
+    from .inspection import failed
+    return not failed(result)
 
 
 def photo(raw):
     if isinstance(raw, Read):
         return raw
     result = Read(raw)
+    if "photoDigest" in result and result["photoDigest"] is None:   # no version wrote the name without its value
+        result.bad.add("photoDigest")
     for key, value in result.items():
         if value is not None and (check := _PHOTO_FIELDS.get(key)) and not check(value):
             result.wrong(key)
@@ -401,6 +422,13 @@ def photo(raw):
         result.pop("name", None)   # the photo row itself still has its name
     if result.get("verdict") not in WORDS and not (result.get("verdict") is None and result.get("prediction")):
         result.wrong("verdict", "REVIEW")
+    if result.get("verdict") in ("OK", "NG"):
+        # A word that this version does not know beside a verdict that would stand alone (Z67). On a re-check it changes nothing:
+        # a person decides that photo, and the word can be one of a later version.
+        from .decision_reasons import MESSAGES
+        for key in ("reason", "processingError"):
+            if result.get(key) is not None and result[key] not in MESSAGES:
+                result.wrong(key)
     if result.get("reason") == "NG":
         result["verdict"] = "NG"
     elif result.get("verdict") == "OK" and result.get("reason") in pass_invariant.FAILURES:
@@ -413,7 +441,7 @@ def photo(raw):
 
 def apply_photo(item, spec=None):
     """A readable rejection stands even when its context cannot be recovered."""
-    if (marks(spec) or item.get("reason") == UNREADABLE or
+    if (marks(spec) or item.get("reason") == UNREADABLE or spec is not None and unproven(item, spec) or
             spec is not None and spec.get("mode") != "sorting" and item.get("verdict") is None):
         if item.get("decision") != "NG":
             item.update(decision=None, reviewer=None, reviewedAt=None)

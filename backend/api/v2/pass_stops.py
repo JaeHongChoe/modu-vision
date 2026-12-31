@@ -30,7 +30,10 @@ about one photo looks at the history of that photo and says re-check at once. A 
 ledger and open no inspection. The first reader who meets the photo, on whatever page, in a list, a notice or a copy, names
 it (``carried.unreadable_action``), a comparison of that photo in the background writes its record, and everything says the
 same from then on. If the server stops in between, the comparison of its next start does it. Until somebody has met the
-photo the sums can count it as the pass it was."""
+photo the sums can count it as the pass it was. The same holds for a pass whose stored result, or whose inspection's
+settings, cannot be read (R796). A result
+that was changed through the database has moved the change mark of its inspection: the follow-up loop sees that by itself in its
+next round (``carried.look_at_inspections``)."""
 from __future__ import annotations
 
 import json
@@ -87,6 +90,7 @@ class Pass:
     # An inspected photo: does its history hold an action that nobody can read? None: nobody has asked its inspection yet.
     unread: bool | None = None
     intake: dict | None = None          # model, input and holds when the photo came in (``drift_watch.intake``)
+    watched: bool = False               # an inspected photo: its record says that a watch took it in
 
 
 @dataclass(frozen=True)
@@ -335,13 +339,13 @@ class Stops:
             PHOTO, by, record.get("modelId"), judged, field_evidence.assigned(record).get("config"),
             waiting=by == PERSON and (decision_records.unmatched(record, self.state)
                                       or decision_records.awaits_second(record, self.state)), photo=photo, pixels=pixels,
-            intake=intake)
+            intake=intake, watched=record["source"] == "watch")
 
     def photo(self, recipe, item, details, run, *, waiting, unread):
         """The same for the pass of a photo as its inspection holds it (``recipe``: what it was judged with;
         ``waiting``: it is a person's pass that a second person has still to confirm; ``unread``: its history holds an
         action that nobody can read. The caller says it, who has the inspection open: ``photo_history.unreadable``)."""
-        if stored_values.marks(recipe) or item.get("reason") == stored_values.UNREADABLE:
+        if stored_values.marks(recipe) or item.get("reason") == stored_values.UNREADABLE or stored_values.unproven(item, recipe):
             return stored_values.UNREADABLE
         if recipe.get("mode") == "sorting":
             return None
@@ -487,8 +491,13 @@ class Stops:
         if run in self.once("deleted", lambda: inspection.deleted_run_ids(self.state)):
             return None
         with self.originals():
-            _, spec, item = self._original(run, pid)
-            if stored_values.marks(spec) or stored_values.marks(item) or required and item is None:
+            db, spec, item = self._original(run, pid)
+            if item is not None and (stored_values.marks(spec) or stored_values.marks(item)):
+                from . import carried
+
+                carried.unreadable_action(db, {pid})
+            if stored_values.marks(spec) or stored_values.marks(item) or (
+                    stored_values.unproven(item, spec) if item is not None else required):
                 return stored_values.UNREADABLE
         return None
 
@@ -517,7 +526,7 @@ class Stops:
             opened[run] = db, recipes
         db, recipe = opened[run]
         row = db.execute("select result from photos where id=?", (pid,)).fetchone()
-        return db, recipe(pid), stored_values.photo(json.loads(row[0])) if row and row[0] is not None else None
+        return db, recipe(pid), stored_values.photo_text(row[0]) if row and row[0] is not None else None
 
     def _kept(self, run, pid):
         from . import inspection
@@ -865,32 +874,20 @@ def _signal(stops, given):
     said = given.judged.get("withoutSignal") if given.judged else None
     if type(said) is not bool:
         run, pid = given.photo
-        said = stops.once(("signal", run), lambda: _way_of_intake(stops, run, pid, given.intake))
+        said = stops.once(("signal", run, given.watched), lambda: _way_of_intake(stops, run, pid, given.intake, given.watched))
     return watch.NO_SIGNAL if said else None
 
 
-def _way_of_intake(stops, run, pid, intake):
+def _way_of_intake(stops, run, pid, intake, watched):
+    """Read from the settings of the inspection each time (Z65): what is known of its file from outside, its place, size and
+    times, can be the same after a restore. ``watched``: the record says that a watch took the photo in."""
     from . import watch
-    if isinstance(intake, dict) and intake.get("input") == drift_watch.RUN:
+    if isinstance(intake, dict) and intake.get("input") == drift_watch.RUN and not watched:
         return False   # its record says that no watch took the photo in: no file is opened for a sum
-    path = store.v2_dir(stops.project) / "inspections" / run / "run.sqlite"
-    try:
-        info = path.stat()
-        state = str(path), info.st_ino, info.st_size, info.st_mtime_ns
-    except OSError:
-        state = None
-    if state not in _ways:
-        with stops.originals():
-            _, recipe, _ = stops._original(run, pid)
-        if recipe is None or state is None:
-            return True
-        _ways[state] = watch.without_signal(recipe)
-        while len(_ways) > 4096:
-            _ways.pop(next(iter(_ways)), None)
-    return _ways.get(state, True)
-
-
-_ways = {}   # {the file of an inspection as it was read: did its photos come in without a signal}, so no list opens it twice
+    with stops.originals():
+        _, recipe, _ = stops._original(run, pid)
+    # Settings that name no watch do not say how the photo of one came in (Z66).
+    return recipe is None or watch.without_signal(recipe) or watched and not recipe.get("watch")
 
 
 def _line_offered(stops, given):

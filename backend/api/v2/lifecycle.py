@@ -125,6 +125,7 @@ class RemovalSummary(BaseModel):
     secondChecks: int | None = None
     operating: bool | None = None
     undeliveredCorrections: int | None = None
+    unverifiedDecisionIds: list[str] = []
     correctionIds: list[str] = []
     allCorrectionIds: list[str] = []
     correctionSet: str | None = None
@@ -550,12 +551,15 @@ def verify_cleanup(entry, deleted_at):
 
 @router.get(PROJECT + "/removal-holds", openapi_extra=policy("direct", role="admin"))
 def removal_holds(project_id: str, request: Request, run: str | None = None, includeProject: bool = False) -> RejectHolds | RemovalSummary | None:
-    from .project_removal import ending_holds, summary
+    from .project_removal import ending_holds, remember_names, summary
     project = routes._project(request, removing=includeProject and run is None)
+    if includeProject and run is None:
+        # Only a preview. Approval checks the complete set again under the lock.
+        state = store.read_state(project)
+        shown = summary(project, state)
+        remember_names(project, shown)
+        return dict(shown, operating=bool(state.get("activeModelId")))
     with store.project_lock(project):
-        if includeProject and run is None:
-            state = store.read_state(project)
-            return dict(summary(project, state), operating=bool(state.get("activeModelId")))
         return ending_holds(project, store.metadata(project)[0], run)
 
 

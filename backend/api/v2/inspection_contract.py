@@ -278,6 +278,9 @@ class InspectionStatus(BaseModel):
     heldGoodReviewCount: int | None = None
     heldRejectReviewCount: int | None = None
     needsReviewCount: int
+    # Subset of needsReviewCount that no person can decide: the stored record cannot be read and the picture cannot be shown.
+    # They do not keep the results from being copied; the copy names them in ``notCopied``. Absent when there is none.
+    undecidableReviewCount: int | None = None
     # Subset of needsReviewCount whose prediction could not represent the entire source.
     invalidatedReviewCount: int = 0
     # Readable photos whose model used an unsupported training or evaluation image.

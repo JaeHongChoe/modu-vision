@@ -70,7 +70,7 @@ it.each([
 const start = readFileSync(resolve(import.meta.dirname, '../screens/StartScreen.tsx'), 'utf8');
 const panel = readFileSync(resolve(import.meta.dirname, 'AssistantPanel.tsx'), 'utf8');
 
-it.fails.each([
+it.each([
   ['화면', start.split('open={!!receipt}')[1]?.split('</Drawer>')[0]],
   ['도우미', panel.split('{run.removal && (')[1]?.split('{!view && !run.removal')[0]],
 ])('W42: 삭제한 뒤에도 직접 알릴 판정 번호를 모두 볼 수 있다 (%s)', (_, receipt) => {
@@ -88,7 +88,7 @@ it.fails.each([
   );
 });
 
-it.fails('W43: 승인한 프로젝트를 삭제하는 동안 그 사실을 화면에 표시한다', () => {
+it('W43: 승인한 프로젝트를 삭제하는 동안 그 사실을 화면에 표시한다', () => {
   const mutation = /const (\w+) = useDeleteProject\(\)/.exec(start)?.[1];
   if (!mutation) return; // 이름이 바뀌면 이 시험이 실패한다
   expect(start).toMatch(new RegExp(`\\b${mutation}\\.(isPending|status|isIdle)\\b`));

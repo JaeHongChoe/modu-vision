@@ -1,6 +1,11 @@
 """Small independent review-list oracles. Only synthetic files in this test's own project."""
+import io
 import json
+import os
 import sqlite3
+import time
+from contextlib import closing
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -545,3 +550,470 @@ def test_today_separates_ordinary_and_earlier_pass_groups(project):
     assert [(r["kind"], r.get("earlierPass", False), r["group"]["total"]) for r in answer["items"]] == [
         ("inspection", False, 1), ("inspection", True, 4),
     ]
+
+
+def test_partial_project_is_distinct_from_a_stopped_project():
+    from backend.assistant.runtime import Runtime
+
+    compact = object.__new__(Runtime).compact
+    raw = dict(items=[], unavailable={"p": "records_preparing"},
+               leftOut={"q": dict(inspections=1, photos=3)},
+               stoppedProjects=[dict(projectId="q", reason="inspections_unreadable")])
+    reply = compact({}, raw)
+    assert reply["unavailable"] == [{"projectId": "p", "numbers": "not_known"}]
+    assert reply["leftOut"] == [{"projectId": "q", "inspections": 1, "photos": 3}]
+    assert reply["stoppedProjects"] == [{"projectId": "q", "numbers": "not_complete"}]
+
+
+def test_handoff_on_a_page_in_the_other_direction(project, monkeypatch):
+    line = dict(decisionId="line1", source="api", project="p", modelId="active", time=NOW, name="1.png",
+                verdict="재검", modelVerdict="OK", humanVerdict=None, reasons=[], regions=[], overrideHistory=[],
+                answerState="unconfirmed")
+    with ledger.connection(store.v2_dir(project)) as db:
+        assert trends.prepare(db, budget=60) is None and trends._fill_lookup(db)
+        db.execute("insert into mes.decisions values(?,?,?)", ("line1", NOW, json.dumps(line)))
+        trends.record(db, line)
+    original = queue._line_items
+    old = read(project)
+    assert old["counts"] == {"lineWithoutPhoto": 1}
+
+    def between(*args, **kwargs):
+        yield from original(*args, **kwargs)
+        with ledger.connection(store.v2_dir(project)) as db:
+            db.execute("delete from mes.decisions where id='line1'")
+        put(project, photo(1))
+
+    with monkeypatch.context() as patch:
+        patch.setattr(queue, "_line_items", between)
+        during = read(project)
+        assert during["counts"] == old["counts"]
+        before, = old["items"]
+        now, = during["items"]
+        assert before["id"] == now["id"] == "line/line1"
+        # The explanatory note is attached after the snapshot, from the record that was just deleted.
+        assert {**before, "originalNote": None} == {**now, "originalNote": None}
+    assert read(project)["counts"] == {"inspection": 1}
+
+
+@pytest.mark.parametrize("body", ["null", "sample"])
+def test_unread_once_beside_kept_rows(project, monkeypatch, body):
+    from backend.api.v2 import waiting_order
+
+    put(project, photo(1, "합격"), photo(2, "합격"), photo(3))
+    monkeypatch.setattr(waiting_order, "FEW", 0)
+    assert sum(read(project, summary=True)["counts"].values()) == 3
+    with ledger.connection(store.v2_dir(project)) as db:
+        changed = "null" if body == "null" else json.dumps(photo(1, "합격", fieldAssignment={}))
+        db.execute("update mes.decisions set body=? where id=?", (changed, RUN + "-1"))
+    for filled in (False, True):
+        if filled:
+            with ledger.connection(store.v2_dir(project)) as db:
+                assert trends._fill_lookup(db)
+        rows = read(project)["items"]
+        assert sorted(row["photoId"] for row in rows) == ["1", "2", "3"]
+        assert sum(read(project, summary=True)["counts"].values()) == 3
+        if body == "null":
+            assert next(r["reason"] for r in rows if r["photoId"] == "1") == "stored_unreadable"
+
+
+@pytest.fixture
+def inspected(tmp_path, monkeypatch, request):
+    """One actual inspection. Only the model and its inference are stand-ins."""
+    from fastapi.testclient import TestClient
+    from PIL import Image
+    from backend.main import create_app
+    from backend.api.routes_project import _load_project_unfenced
+
+    app = create_app(project_dir=str(tmp_path / "projects"))
+    app.state.device_preference = "cpu"
+    api = TestClient(app, headers={"X-Vision-Token": app.state.api_token})
+    pid = api.post("/api/v2/projects", json=dict(name="판정 확인", task="classification")).raise_for_status().json()["id"]
+    base = f"/api/v2/projects/{pid}"
+    for name in ("OK", "NG"):
+        api.post(base + "/labels", json=dict(name=name)).raise_for_status()
+    api.patch(base, headers={"If-Match": api.get(base).headers["etag"]}, json=dict(normalLabel="OK")).raise_for_status()
+    p = _load_project_unfenced(next(Path(app.state.project_dir).glob("*-" + pid)))
+    with store.transaction(p) as state:
+        store.add_job(state, "model", "training", last_state="done")
+        state.update(activeModelId="model", designationHistory=[dict(
+            id="t", at=NOW, actor="test", origin="designation", modelId="model")])
+    model = Path(p["models_dir"]) / "model"
+    model.mkdir(parents=True, exist_ok=True)
+    (model / "weights.bin").write_bytes(b"stand-in")
+    monkeypatch.setattr(inspection.routes, "_model", lambda *a, **k: {})
+    monkeypatch.setattr(inspection.routes, "_predict", lambda *a, **k: dict(
+        verdict="REVIEW", prediction="OK", confidence=.99, heldModelGood=True))
+    photos = []
+    for n in range(1, 10 if request.node.name == "test_measure_list_and_decision" else 2):
+        out = io.BytesIO()
+        Image.new("RGB", (64, 64), (100, n, 90)).save(out, format="PNG")
+        photos.append(("files", (f"{n}.png", out.getvalue(), "image/png")))
+    runs = {}
+    multiple = "order" in request.fixturenames and request.getfixturevalue("order") == "healthy_first"
+    for _ in range(2 if multiple else 1):
+        run = api.post(base + "/models/model/inspections/upload", files=photos).raise_for_status().json()["id"]
+        url = base + "/inspections/" + run
+        until = time.monotonic() + 30
+        while (summary := api.get(url).raise_for_status().json())["state"] not in ("completed", "needs_review"):
+            assert time.monotonic() < until
+            time.sleep(.05)
+        runs[run] = url, summary
+    # The follow-up enumerates this same folder. Leave its first inspection intact.
+    run = [root.name for root in inspection.home(p).glob("[!.]*") if root.name in runs][-1]
+    url, summary = runs[run]
+
+    def decide(n, verdict):
+        return api.post(f"{url}/photos/{n}/decision", json=dict(
+            decision=verdict, revision=0, policyRevision=summary["policyRevision"], visibleMs=700)).raise_for_status()
+
+    api.get(url + "/photos/1/image").raise_for_status()
+    from backend.api.v2 import shown
+    time.sleep(shown.MIN_SHOWN + .1)
+    decide(1, "OK")
+    assert api.get(url).raise_for_status().json()["counts"].get("OK") == 1
+    yield SimpleNamespace(project=p, api=api, base=base, url=url, run=run, decide=decide,
+                          file=inspection.home(p) / run / "run.sqlite")
+    api.close()
+
+
+def rewrite(case, **changes):
+    with closing(sqlite3.connect(case.file)) as db, db:
+        source = db.execute("select result from photos where id=1").fetchone()[0]
+        db.execute("update photos set result=? where id=1", (json.dumps(dict(json.loads(source), **changes)),))
+    return source
+
+
+def verdict(case):
+    with ledger.connection(store.v2_dir(case.project)) as db:
+        return json.loads(db.execute("select body from mes.decisions where id=?", (case.run + "-1",)).fetchone()[0])["verdict"]
+
+
+def compare_file(case):
+    from backend.api.v2 import carried
+
+    carried.ask_again(store.v2_dir(case.project), case.run, read=True)
+    carried.compare(case.project)
+    until = time.monotonic() + 30
+    while not carried.ready(case.project) and time.monotonic() < until:
+        time.sleep(.05)
+    assert carried.idle(30) and carried.ready(case.project)
+
+
+@pytest.mark.parametrize("order", [
+    "only",
+    "healthy_first",
+])
+def test_followup_finds_a_changed_inspection(inspected, order):
+    from backend.api.v2 import carried, unstarted
+
+    c = inspected
+    rewrite(c, score="bad")
+    assert carried.ready(c.project) and verdict(c) == "합격"
+    # Same boundary as follow_up. A fresh request would itself trigger a comparison.
+    for _ in range(2):
+        with unstarted.logged(store.v2_dir(c.project), "Decision follow-up failed"):
+            carried.look_at_inspections(c.project)
+            if not carried.ready(c.project):
+                carried.compare(c.project)
+        assert carried.idle(30)
+    if verdict(c) == "합격" and daily(c)["passed"] == 1:
+        raise Observation(f"{order}: two turns still leave a pass")
+    assert verdict(c) == "재검" and daily(c)["passed"] == 0
+
+
+def test_explicit_comparison_changes_review_and_search(inspected):
+    c = inspected
+    rewrite(c, score="bad")
+    compare_file(c)
+    assert verdict(c) == "재검"
+    assert daily(c)["waiting"] == 1 and daily(c)["passed"] == 0
+    assert c.api.get(c.base + "/review?summary=true").raise_for_status().json()["counts"] == {"blocked": 1}
+    assert c.api.get(c.base + "/decision-search", params=dict(verdict="합격")).raise_for_status().json()["items"] == []
+    assert c.api.get(c.url).raise_for_status().json()["counts"] == {"REVIEW": 1}
+    import csv
+
+    exported = c.api.get(c.base + "/decisions?format=csv").raise_for_status().content.decode("utf-8-sig")
+    assert [row["판정"] for row in csv.DictReader(io.StringIO(exported))] == ["재검"]
+    record, = c.api.get(c.base + "/decisions").raise_for_status().json()["items"]
+    assert record["verdict"] == "재검" and "stored_unreadable" in record["reasons"]
+
+
+@pytest.mark.xfail(strict=True, raises=Observation, reason="Y20 a previous pass returns on a different model result")
+def test_changed_result_needs_a_new_decision(inspected):
+    c = inspected
+    rewrite(c, score="bad")
+    compare_file(c)
+    assert verdict(c) == "재검"
+    rewrite(c, score=.99, verdict="NG", prediction="NG", heldModelGood=False, reason="NG")
+    compare_file(c)
+    row, = c.api.get(c.url + "/photos").raise_for_status().json()["items"]
+    assert row["verdict"] == "NG"
+    if verdict(c) == "합격" and row.get("decision") == "OK" and daily(c)["passed"] == 1:
+        raise Observation((row["verdict"], row["decision"]))
+
+
+def _load_ok():
+    load = os.getloadavg()[0]
+    assert load < 40, f"load {load:.2f}: stop the measurement"
+    return round(load, 2)
+
+
+def _large_rows(case):
+    """Only synthetic ledger rows. Use the real waiting indexes, no duplicate images or model files."""
+    from backend.api.v2 import waiting_order
+
+    project = case.project
+    folder = store.v2_dir(project)
+    file = folder / ledger.FILE
+    with ledger.connection(folder) as db:
+        page = db.execute("pragma mes.page_size").fetchone()[0]
+        db.execute(f"pragma mes.max_page_count={1_800_000_000 // page}")
+        assert trends.prepare(db, budget=60) is None and trends._fill_lookup(db)
+        db.execute("create temp table nums(n integer primary key)")
+        db.executemany("insert into nums values(?)", ((n,) for n in range(1, 20001)))
+        db.commit()
+        for i in range(40):
+            _load_ok()
+            run = f"{i + 1:032x}"
+            root = inspection.home(project) / run
+            root.mkdir()
+            link = root / "empty"
+            link.touch()
+            for n in range(1, 20001):
+                if n % 100 != 50:
+                    os.link(link, root / str(n))
+            last = db.execute("select max(rowid) from mes.decisions").fetchone()[0]
+            db.execute("""insert into mes.decisions(id,at,body)
+                select ?1||'-'||n,?2,json_object('source','run','decisionId',?1||'-'||n,'rowId',n,'runId',?1,
+                'name',n||'.png','modelId','model','time',?2,'modelVerdict','OK','defectScore',.5,
+                'verdict',case when n%20=0 then '재검' else '합격' end,'reasons',json('[]'),
+                'overrideHistory',json('[]'),'regions',json('[]')) from nums""", (run, NOW))
+            db.execute("""insert into mes.trend_facts(id,at,q,model,trial,final,routed,held,types,name)
+                select ?1||'-'||n,?2,?3,'model',0,case when n%20=0 then 'R' else 'P' end,
+                n%20=0,0,'[]',n||'.png' from nums""", (run, NOW, trends.quarter(NOW)))
+            db.execute("""insert into mes.trend_run_reviews
+                        select ?,cast(n as text),?,'model',1,0 from nums where n%20=0""", (run, trends.quarter(NOW)))
+            index.mark(db, "rowid>?", (last,))
+            db.execute("delete from mes.trend_lookup where dirty=1")
+            db.commit()
+            if i in (0, 19, 39):
+                print("built", i + 1, file.stat().st_size, _load_ok(), flush=True)
+        assert file.stat().st_size < 1_800_000_000
+        db.execute("""update mes.decisions set body=body||' ' where rowid in
+                   (select rowid from mes.decisions where id like ? limit 1990)""", (f"{1:032x}-%",))
+        db.commit()
+        assert db.execute("select count(*) from mes.trend_lookup where dirty=1").fetchone()[0] == 1990
+        while not waiting_order.prepared(db, file, 0):
+            _load_ok()
+        print("journal", db.execute("pragma mes.journal_mode").fetchone(),
+              "bytes", file.stat().st_size, "waiting", db.execute(
+            "select kind,count(*) from mes.trend_waiting group by kind").fetchall(), _load_ok(), flush=True)
+
+
+def _times(case, monkeypatch):
+    from collections import defaultdict
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+    from backend.api.v2 import record_wait, waiting_order
+
+    clock = time.perf_counter
+    stats = defaultdict(list)
+    spans = []
+
+    def observe(owner, name):
+        original = getattr(owner, name)
+
+        def measure(*args, **kwargs):
+            at, cpu = clock(), time.thread_time()
+            try:
+                return original(*args, **kwargs)
+            finally:
+                end = clock()
+                stats[name].append((end - at, time.thread_time() - cpu))
+                if name == "_inspection_snapshot":
+                    spans.extend(((at, 1), (end, -1)))
+
+        monkeypatch.setattr(owner, name, measure)
+
+    for owner, name in ((queue, "_read_queue"), (queue, "_review_items"), (queue, "_inspection_snapshot"),
+                        (queue, "_read_ahead"), (queue, "_unread_photos"), (queue, "_line_read"),
+                        (trends, "begin_complete"), (held_now.Held, "_by_picture"),
+                        (held_now, "read"), (waiting_order, "now"), (waiting_order, "ready"),
+                        (queue, "_keep_names"), (held_now, "waiting_models"), (waiting_order.Order, "there"),
+                        (waiting_order.Order, "after"),
+                        (record_wait.Ledger, "commit"), (record_wait.Ledger, "__exit__")):
+        observe(owner, name)
+
+    def page(offset):
+        start = clock()
+        response = case.api.get(case.base + "/review", params=dict(offset=offset, limit=20))
+        seconds = round(clock() - start, 4)
+        if response.status_code == 503:
+            return seconds, response.json()["code"]
+        assert len(response.raise_for_status().json()["items"]) == 20
+        return seconds, "ok"
+
+    def decide(n):
+        start = clock()
+        case.decide(n, "NG")
+        return round(clock() - start, 4)
+
+    def together(barrier, work, arg):
+        barrier.wait(10)
+        if work is decide:
+            time.sleep(.04)
+        return work(arg)
+
+    def report(label, rows):
+        from itertools import accumulate
+        overlap = max(accumulate(change for _, change in sorted(spans)), default=0)
+        spans.clear()
+        print(label, rows, "load", _load_ok(), "snapshot overlap", overlap, "calls and wall/cpu of longest", {
+            name: (len(observed), *(round(t, 4) for t in max(observed))) for name, observed in stats.items()}, flush=True)
+        stats.clear()
+
+    # 792,000 synthetic rows have their files. The extra actual photos are at the front.
+    offset = 791980
+    report("warm", page(offset))
+    for pos in (0, 396000, offset):
+        report("one " + str(pos), [page(pos) for _ in range(3)])
+    report("alone", decide(2))
+    with ThreadPoolExecutor(max_workers=4) as executor:
+        for n in (0, 0, 0, 3, 4, 5, 6, 7, 8, 9):
+            _load_ok()
+            barrier = Barrier(4)
+            work = [(page, offset)] * 3 + ([(decide, n)] if n else [(page, offset)])
+            results = [executor.submit(together, barrier, f, x) for f, x in work]
+            report("three+decision" if n else "four", [result.result() for result in results])
+
+
+if os.getenv("MV_LIST_TIMES") == "1":
+    def test_measure_list_and_decision(inspected, monkeypatch):
+        import shutil
+
+        old = os.sched_getaffinity(0)
+        os.sched_setaffinity(0, sorted(old)[:4])
+        try:
+            _large_rows(inspected)
+            _times(inspected, monkeypatch)
+        finally:
+            os.sched_setaffinity(0, old)
+            shutil.rmtree(inspected.project["project_dir"])
+
+
+def daily(case):
+    from datetime import datetime, timedelta, timezone
+
+    now = datetime.now(timezone.utc)
+    params = {"start": (now - timedelta(hours=1)).isoformat(), "end": (now + timedelta(hours=1)).isoformat()}
+    return case.api.get(case.base + "/decision-summary", params=params).raise_for_status().json()
+
+
+@pytest.mark.parametrize("damage", ["absent", "not_json", "settings_scalar"])
+@pytest.mark.xfail(strict=True, raises=Observation, reason="Y21 after comparison the day still passes a missing or unreadable original")
+def test_no_daily_pass_after_comparison(inspected, damage):
+    c = inspected
+    assert daily(c)["passed"] == 1
+    with closing(sqlite3.connect(c.file)) as db, db:
+        if damage == "absent":
+            db.execute("update photos set result=null where id=1")
+        elif damage == "settings_scalar":
+            db.execute("update run set spec='null'")
+        else:
+            raw = db.execute("select result from photos where id=1").fetchone()[0].encode()
+    if damage == "not_json":
+        # Ordinary updates must satisfy JSON expression indexes. Change only our closed fixture.
+        previous = c.file.read_bytes()
+        assert raw in previous
+        c.file.write_bytes(previous.replace(raw, b"{" + b" " * (len(raw) - 1)))
+        with closing(sqlite3.connect(c.file)) as db:
+            assert db.execute("select json_valid(result) from photos where id=1").fetchone() == (0,)
+    compare_file(c)
+    numbers = daily(c)
+    if numbers["passed"]:
+        raise Observation((numbers["passed"], numbers["waiting"], verdict(c)))
+
+
+@pytest.mark.xfail(strict=True, raises=Observation, reason="Y22 replacing an existing photo row moves no inspection mark")
+def test_sql_replacement_is_compared(inspected):
+    from backend.api.v2 import carried
+
+    c = inspected
+    with closing(sqlite3.connect(c.file)) as db, db:
+        before = db.execute("select mark from change_mark").fetchone()
+        columns = [row[1] for row in db.execute("pragma table_info(photos)")]
+        fields = ",".join("json_set(result,'$.score','bad')" if col == "result" else col for col in columns)
+        db.execute(f"insert or replace into photos select {fields} from photos where id=1")
+        assert db.execute("select json_extract(result,'$.score') from photos where id=1").fetchone() == ("bad",)
+        after = db.execute("select mark from change_mark").fetchone()
+    # Ask for the same mark comparison as a restart, independently of the stamp failure.
+    assert carried._mark(c.file.parent) == after[0]
+    with ledger.connection(store.v2_dir(c.project)) as db:
+        follows = carried.follows(c.project, c.run, db)
+    if before == after and follows is None and daily(c)["passed"] == 1:
+        raise Observation("the ledger still follows the mark")
+
+
+def test_followup_reads_a_healthy_stamp(inspected):
+    from backend.api.v2 import carried
+
+    c = inspected
+    assert carried.ready(c.project)
+    assert c.run in carried.look_at_inspections(c.project)
+
+
+@pytest.mark.xfail(strict=True, raises=Observation, reason="Y23 a timed out pre-read starts again at the same first record forever")
+def test_preparation_eventually_finishes(project, monkeypatch):
+    from backend.api.v2.errors import ApiV2Error
+
+    put(project, *(photo(i, reasons=["drift_recheck"]) for i in range(1, 511)))
+    assert len(read(project, limit=20)["items"]) == 20
+    real = queue._review_items
+    batches, elapsed = [], 0
+
+    def slow_batch(db, state, which, args, *rest, **kwargs):
+        nonlocal elapsed
+        real(db, state, which, args, *rest, **kwargs)
+        if "ahead" in kwargs.get("into", ""):
+            batches.append(tuple(json.loads(args[0])))
+            elapsed += .6 * trends.FILL_SECONDS
+
+    # The amount of work is real. Model a constant cost per batch without sleeping.
+    monkeypatch.setattr(queue, "_review_items", slow_batch)
+    monkeypatch.setattr(queue, "time", SimpleNamespace(time_ns=time.time_ns, monotonic=lambda: time.monotonic() + elapsed))
+    for _ in range(3):
+        try:
+            answer = read(project, limit=20)
+        except ApiV2Error as exc:
+            assert (exc.status, exc.code) == (503, "records_preparing")
+        else:
+            assert len(answer["items"]) == 20
+            return
+    if len(batches) == 6 and batches[:2] == batches[2:4] == batches[4:] and len(set(batches[0] + batches[1])) == 400:
+        raise Observation("same 400 rows read on each retry")
+
+
+def test_settings_alone_and_a_locked_receipt(inspected):
+    from backend.api.v2 import carried, unstarted
+
+    c = inspected
+    previous = unstarted._stamp(c.file)
+    modified = c.file.stat().st_mtime_ns
+    mark = carried._mark(c.file.parent)
+    assert mark is not None
+    with closing(sqlite3.connect(c.file)) as db, db:
+        db.execute("begin exclusive")
+        original, = db.execute("select spec from run").fetchone()
+        db.execute("update run set spec=json_set(spec,'$.policyState.labels',7)")
+        assert carried._mark(c.file.parent, timeout=0) is None
+    os.utime(c.file, ns=(c.file.stat().st_atime_ns, modified))
+    assert unstarted._stamp(c.file) != previous
+    assert carried._mark(c.file.parent, timeout=0) == mark
+    with closing(sqlite3.connect(c.file)) as db:
+        assert carried._settings_unread(db) == (True, True)
+    compare_file(c)
+    assert verdict(c) == "재검" and daily(c)["passed"] == 0
+    with closing(sqlite3.connect(c.file)) as db, db:
+        db.execute("update run set spec=?", (original,))
+    compare_file(c)
+    assert verdict(c) == "합격" and daily(c)["passed"] == 1

@@ -8,7 +8,7 @@ from datetime import datetime, timezone
 
 import pytest
 
-from backend.api.v2 import decision_records as ledger, drift_watch as watch, field_evidence as field
+from backend.api.v2 import decision_records as ledger, drift_gate, drift_watch as watch, field_evidence as field
 from backend.api.v2 import inspection, line_answers, line_inference, store
 from backend.tests import drift_seed
 from backend.tests.photo_shown import settled_line
@@ -554,6 +554,57 @@ def test_restore_before_hold(tmp_path, monkeypatch):
     run = upload(client, base, ["after.png"])
     terminal(client, run)
     require(not passed(client, run), passed(client, run))
+
+
+def test_a_backup_taken_before_the_watch_made_its_store_begins_the_window_after_the_restore(tmp_path, monkeypatch):
+    """The store comes with the first look after the first decision record. A backup can be taken in between."""
+    from fastapi.testclient import TestClient
+    from backend.api.routes_project import _load_project_unfenced
+    from backend.team_restore import backup, restore
+    from backend.team_server import make_app
+    from backend.tests.test_team_server import ORIGIN, PASSWORD
+
+    data, dist, archive = tmp_path / "data", tmp_path / "dist", tmp_path / "archive.tar.gz"
+    (dist / "assets").mkdir(parents=True)
+    (dist / "index.html").write_text("test", encoding="utf-8")
+    data.mkdir()
+    app = make_app(data, dist, ORIGIN)
+    app.state.accounts.bootstrap("admin", PASSWORD)
+    api = TestClient(app, base_url=ORIGIN)
+    api.headers.update(login(api, "admin"))
+    _, _, project = goodbad(app.state.core, api, "복구")
+    stand_in(monkeypatch, model_pass)
+    stored_allowance(monkeypatch)
+    reference(project)
+    directory = store.v2_dir(project)
+
+    def record(folder, seed, count):
+        with ledger.connection(folder) as db:
+            for item in _rows(seed, "none", count, datetime.now(timezone.utc)):
+                ledger.save(db, dict(item, modelId="model", project=project["id"]))
+
+    record(directory, 21, 200)
+    assert not (directory / drift_gate.FILE).exists()
+    backup(data, archive)
+    assert not (directory / drift_gate.FILE).exists()
+    restore(tmp_path / "restored", archive)
+
+    folder = tmp_path / "restored" / directory.relative_to(data)
+    lost = drift_gate.read(folder)["lost"]
+    assert lost["cause"] == "restored" and lost["at"]
+    restored = _load_project_unfenced(folder.parent)
+    last = watch.position(folder)
+    assert last >= 200
+    watch.tick(folder, force=True)
+    state = store.metadata(restored)[0]
+    assert watch.beginning(state, "model")["seq"] == last and drift_gate.read(folder)["lost"] is None
+    begun = watch.history(state)[-1]
+    assert (begun["event"], begun["cause"], begun["backupAt"]) == ("restarted", "restored", lost["at"])
+    # The 200 records of the backup would fill a window. None of them is in it, and the ones after the restore are.
+    assert watch.window(folder, "model", watch.beginning(state, "model"), stream="run") == []
+    assert watch.unwatched(state, "model", "run") == watch.COLLECTING
+    record(folder, 22, 3)
+    assert len(watch.window(folder, "model", watch.beginning(state, "model"), stream="run")) == 3
 
 
 # T17: an old folder whose receipt has gone counts as uploaded photos

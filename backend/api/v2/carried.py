@@ -372,11 +372,11 @@ def sync(db, root, *, force=False):
         db.execute("update main.change_mark set began=mark where began is not mark")
 
 
-def _mark(root, lacks=None):
+def _mark(root, lacks=None, *, timeout=30):
     """The mark of a stored inspection, or None when it has none, not all of its triggers, or cannot be read. ``lacks``:
     a further question about the open file; None as well when it is answered with yes."""
     try:
-        with closing(sqlite3.connect((root / "run.sqlite").resolve().as_uri() + "?mode=ro", uri=True, timeout=30)) as db:
+        with closing(sqlite3.connect((root / "run.sqlite").resolve().as_uri() + "?mode=ro", uri=True, timeout=timeout)) as db:
             names = {row[0] for row in db.execute(
                 "select name from sqlite_master where name in ('change_mark','evidence') or name like 'mark!_%' escape '!'")}
             # All of its triggers, by name: a later version may have added some of its own. Those of ``mark_actions`` came
@@ -2480,7 +2480,8 @@ def unreadable_action(db, pids):
     (``OWED``), so that a stop before that forgets nothing: the comparison of the next start reads the inspection.
     Nothing is written into the inspection or the ledger here: the caller can hold either. Once for each photo until it was
     read: a file that cannot be written is asked for again at the next start. A reading of the assistant leaves nothing in the
-    project and names nothing: the next reader of a page does."""
+    project and names nothing: the next reader of a page does. A photo whose stored result cannot be read goes the same way
+    (``unreadable_results``)."""
     if read_form.active() or pass_releases.only_asked():
         return
     file = next((row[2] for row in db.execute("pragma database_list") if row[1] == "main"), "")
@@ -2503,6 +2504,12 @@ def unreadable_action(db, pids):
         logging.getLogger(__name__).warning("That an inspection has to be read again could not be noted", exc_info=True)
     if known:   # otherwise a comparison is owed anyway, and it reads what is named
         _name(known, root.name, passing)
+
+
+def unreadable_results(db, items):
+    """The same for whoever meets photos (``items``, as their inspection reads them) whose stored result cannot be read."""
+    if found := {item["id"] for item in items if stored_values.UNREADABLE in (item.get("reason"), item.get("reasonCode"))}:
+        unreadable_action(db, found)
 
 
 def _name(key, run, pids):
@@ -3010,7 +3017,7 @@ def index_gaps(db, deleted=()):
     return found - set(deleted)
 
 
-def _scan(db, name, state=None, *, write=False, root=None, unlinked=None, only=None):
+def _scan(db, name, state=None, *, write=False, root=None, unlinked=None, only=None, also=()):
     """Read one stored inspection (``db`` is its file): what stands on each photo, derived from its whole
     history by the one derivation (``verdicts.photo`` through ``photo_history``), and the index entries
     that follow from it (``index_rows``): the decisions people made themselves, the ones in dispute and the
@@ -3019,7 +3026,7 @@ def _scan(db, name, state=None, *, write=False, root=None, unlinked=None, only=N
     picture again that the evidence lost; ``unlinked`` gets the photos whose reject cannot be linked. ``state``: the
     project's settings, which keep the second person's agreements (``agreed_left``). Returns
     ``(own, disputes, copies, written, held)``; ``held`` are the photos an earlier version's history leaves waiting for
-    a person that did not before. ``only``: this photo alone."""
+    a person that did not before. ``only``: this photo alone. ``also``: photos to read although nobody decided them."""
     from . import inspection
 
     own, disputes, copies, written, held = [], [], [], 0, []
@@ -3040,7 +3047,7 @@ def _scan(db, name, state=None, *, write=False, root=None, unlinked=None, only=N
         + ("left join main.evidence on evidence.pid=photos.id where photos.decision is not null "
            "or json_extract(details,'$.disagreedRevision') is not null or details is not null and "
            + inspection_evidence.NOT_WHOLE if evidence else "where decision is not null"))]
-    for pid in sorted(set(found) | histories) if only is None else (only,):
+    for pid in sorted(set(found) | histories | set(also)) if only is None else (only,):
         row = photo_history.row_of(db, pid)
         details, whole = inspection_evidence.stored(db, pid) if evidence else (None, True)
         recipe = inspection.photo_recipe(db, spec, pid)
@@ -3068,6 +3075,18 @@ def _scan(db, name, state=None, *, write=False, root=None, unlinked=None, only=N
         disputes += rows[1]
         copies += rows[2]
     return own, disputes, copies, written, held
+
+
+def _unread_model_passes(db, name):
+    """Photos that the ledger holds as the model's own pass and whose stored result cannot be read (R796). What people decided
+    is read anyway (``_scan``). Asked only of an inspection that something else than this server has changed."""
+    if not {"id", "result", "decision"} <= {row[1] for row in db.execute("pragma main.table_info(photos)")}:
+        return set()
+    words, spec = ",".join("?" for _ in stored_values.PASS), stored_values.run_spec(db)
+    return {pid for pid, result in db.execute(f"""select p.id,p.result from main.photos p join mes.decisions d on d.id=?||'-'||p.id
+            where p.decision is null and json_valid(p.result)
+            and case when json_valid(d.body) then json_extract(d.body,'$.verdict') end in ({words})""", (name, *stored_values.PASS))
+            if stored_values.marks(found := stored_values.photo(json.loads(result))) or stored_values.unproven(found, spec)}
 
 
 RECORD_KEYS = ("verdict", "humanVerdict", "decisionSourceRun", "regionHistory")
@@ -3235,7 +3254,8 @@ def _reread(project, root, state, differ=()):
         caught, again = record_recovery.catch_up(db, root, in_step=in_step, next_seq=_next)
         changed = enter_differences(db, root.name, state, differ) or changed
         unlinked = {}
-        own, disputes, copies, written, held = _scan(db, root.name, state, write=True, root=root, unlinked=unlinked)
+        moved = _unread_model_passes(db, root.name) if followed and followed[0] and not in_step else ()
+        own, disputes, copies, written, held = _scan(db, root.name, state, write=True, root=root, unlinked=unlinked, also=moved)
         changed = changed or caught or bool(written or again)
         if "id" in {row[1] for row in db.execute("pragma main.table_info(photos)")}:
             here = {row[0] for row in db.execute("select id from main.photos where result is not null or decision is not null")}
@@ -3659,6 +3679,87 @@ def waiting(project):
     return pending or None, lines
 
 
+SETTLED_NS = 10 ** 9   # a file that was changed so shortly ago can change again without looking different
+_looked = {}   # {project store: {inspection: how its files lay there when its mark was the one the ledger follows}}
+_unread_settings = {}   # {project store: the inspections whose settings could not be read at the last look}
+
+
+def _settings_unread(db):
+    """``(are the settings that an inspection judged with damaged (``stored_values.recipe``), does a person's pass stand
+    there)``. The settings have no mark of their own. None for the first: they are no JSON at all, and no comparison could read
+    the inspection either."""
+    from . import inspection
+
+    try:
+        spec = stored_values.recipe(json.loads(db.execute("select spec from run").fetchone()[0]))
+        damaged = any(True for _ in inspection._bad_intervals(db, spec))
+    except (ValueError, TypeError):
+        return None, False
+    return damaged, damaged and db.execute("select 1 from photos where decision='OK' limit 1").fetchone() is not None
+
+
+def _changed(lies):
+    """When a file of an inspection changed last: ``lies`` is what ``unstarted._stamp`` says, the store with its log, and the
+    journal. Each is a mark of ``at_rest`` or None. A file that could not be asked (``object()``) counts as changed now."""
+    (file, log), journal = lies[0] or (None, None), lies[1]
+    return max((part[3] if isinstance(part, tuple) else time.time_ns() for part in (file, log, journal) if part), default=0)
+
+
+def _look_at(project, run, noted, ledger, unread):
+    """One inspection of the look below. False: asked again in the next round."""
+    directory, found = store.v2_dir(project), []
+    mark = _mark(directory / "inspections" / run, lambda db: found.extend(_settings_unread(db)), timeout=0)
+    if mark is None:
+        return False   # in use, or damaged, which ``unstarted`` comes to
+    if (noted is None or noted[0] != mark) and follows(project, run, ledger, waits=(.02, .1)) == record_recovery.UNAVAILABLE:
+        return False
+    damaged, stands = found
+    if damaged is not None and damaged != (run in unread):
+        unread.symmetric_difference_update({run})
+        if stands or not damaged:
+            ask_again(directory, run, read=True)
+    return True
+
+
+def look_at_inspections(project):
+    """In each round of the follow-up loop: was an inspection changed by something else than this server? No reader has to
+    meet it, and none waits for this. Only the state of the files is asked; one that is another than at the last look is
+    opened, for its mark (``follows``) and its settings. The loop compares the project for a mark that the ledger does not
+    follow, and for settings that cannot be read any more or can be read again. So an outside change is known at the latest
+    ``RETRY_SECONDS`` and one round after it was made. The first look of a process reads every mark once. What moves no mark (bytes that were damaged in place) is found by its first reader
+    (``unreadable_action``). A fault at one inspection is told in the log and keeps no other from its look. Returns the
+    inspections that were opened."""
+    from . import inspection, unstarted
+
+    key, directory, home = _key(project), store.v2_dir(project), inspection.home(project)
+    if not ready(project) or not (directory / decision_records.FILE).is_file() or not home.is_dir() or home.is_symlink():
+        return []
+    before, lie = _looked.get(key, {}), {}
+    for root in home.glob("[!.]*"):
+        if not root.is_symlink() and not os.path.islink(root / "run.sqlite") and store.run_file(root):
+            lie[root.name] = unstarted._stamp(root / "run.sqlite")
+    asked = [run for run, stamp in lie.items() if before.get(run) != stamp]
+    known = _looked[key] = {run: stamp for run, stamp in lie.items() if before.get(run) == stamp}
+    if not asked:
+        return []
+    try:
+        deleted = inspection.deleted_run_ids(store.metadata(project)[0])
+    except (ApiV2Error, sqlite3.Error, OSError, ValueError, TypeError):
+        return []   # ``unstarted`` comes to the settings: the rest of the round goes on, and the next one asks again
+    unread = _unread_settings.setdefault(key, set())
+    with decision_records.connection(directory) as ledger:
+        for run in asked:
+            # A ledger that cannot be read ends the look: it is asked outside of what is held for one inspection.
+            noted = run in deleted or ledger.execute("select mark from mes.carry_runs where run=?", (run,)).fetchone()
+            with unstarted.logged(directory, f"The inspection {run} could not be looked at"):   # the next one is looked at all the same
+                if noted is not True and not _look_at(project, run, noted, ledger, unread):
+                    continue
+                # Two changes within one tick of the file system leave the same state: a file so new is looked at again.
+                if time.time_ns() - _changed(lie[run]) > SETTLED_NS:
+                    known[run] = lie[run]
+    return asked
+
+
 def follow_up(app):
     """What a decision leaves to be done afterwards, away from the alert delivery loop: repeats an
     inspection was too busy to take back, and pass copies whose folder could not be reached. What the check of the photo
@@ -3685,6 +3786,7 @@ def follow_up(app):
                     project = unstarted.project_of(folder.parent)
                     settings_back(project)
                     unstarted.inspections_again(app, project)
+                    look_at_inspections(project)
                     if not ready(project) and (_behind.get(_key(project)) or _key(project) in _failed):
                         compare(project)   # no request may come that asks for it
                     if _key(project) in _dirty:

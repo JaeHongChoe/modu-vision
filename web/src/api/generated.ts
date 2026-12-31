@@ -309,6 +309,7 @@ export type AssistantRemoval = {
   secondChecks: number | null;
   undecided: number | null;
   undeliveredCorrections: number | null;
+  unverifiedDecisionIds?: Array<string>;
   correctionIds: Array<string>;
   correctionMessage: string;
 };
@@ -5445,6 +5446,7 @@ export type RemovalSummary = {
   secondChecks?: number | null;
   operating?: boolean | null;
   undeliveredCorrections?: number | null;
+  unverifiedDecisionIds?: Array<string>;
   correctionIds?: Array<string>;
   allCorrectionIds?: Array<string>;
   correctionSet?: string | null;
@@ -7289,7 +7291,7 @@ export type WebhookState = {
   url: string | null;
   reentryRequired?: boolean;
   pendingCount: number;
-  failedCount?: number;
+  failedCount?: number | null;
   attempts: Array<DeliveryAttempt>;
 };
 

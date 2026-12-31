@@ -31,6 +31,7 @@ class WatchLimitChange(WatchLimit):
 class UncopiedPhoto(BaseModel):
     id: int
     name: str
+    message: str | None = None   # why, as it is now. None: nothing is found any more that would keep it out
 
 
 class UncopiedPhotos(BaseModel):
@@ -135,6 +136,11 @@ def end(root, own):
 _late = {}
 
 
+# A pair that a wait can have left: when it began, and how long it was. Any other one gives way to the next (Z70).
+_WAIT = "(" + " and ".join(f"typeof(watch_waits.{name}) in ('real','integer') and watch_waits.{name}>=0 and watch_waits.{name}<253402300800"
+                           for name in ("since", "seconds")) + ")"
+
+
 def finished(db, since, now):
     """In the transaction that ends the wait of a photo, whatever became of it. The next check for notices is told of it,
     also when nothing waits any more. A wait below the least limit is nobody's news."""
@@ -142,15 +148,15 @@ def finished(db, since, now):
     if since is None or now - since <= 60:
         return
     db.execute("create table if not exists watch_waits(id integer primary key check(id=1), since real, seconds real)")
-    db.execute("""insert into watch_waits values(1,?,?) on conflict(id) do update set since=excluded.since,seconds=excluded.seconds
-                  where excluded.seconds>seconds or typeof(seconds) not in ('real','integer')""", (since, now - since))
+    db.execute(f"""insert into watch_waits values(1,?,?) on conflict(id) do update set since=excluded.since,seconds=excluded.seconds
+                  where excluded.seconds>seconds or not {_WAIT}""", (since, now - since))
 
 
 def longest(db, root):
     kept = (db.execute("select since,seconds from watch_waits").fetchone()
             if db.execute("select 1 from sqlite_master where name='watch_waits'").fetchone() else None)
     if kept:   # a length that cannot be read is no wait that anybody can tell of
-        kept = stored_values.moment(kept[0]), stored_values.moment(kept[1]) or 0
+        kept = None if None in (kept := tuple(map(stored_values.moment, kept))) else kept
     return max((row for row in (kept, _late.get(str(root))) if row), key=lambda row: row[1], default=(None, 0))
 
 
@@ -159,11 +165,11 @@ def reported(db, root, seconds):
     if (_late.get(str(root)) or (None, 0))[1] <= seconds:
         _late.pop(str(root), None)
     if db.execute("select 1 from sqlite_master where name='watch_waits'").fetchone():
-        db.execute("delete from watch_waits where seconds<=? or typeof(seconds) not in ('real','integer')", (seconds,))
+        db.execute(f"delete from watch_waits where seconds<=? or not {_WAIT}", (seconds,))
         db.commit()
 
 
-def uncopied(db):
+def uncopied(db, root):
     """The rounds of ``inspection.copy_watch_results`` that ended without a copy have an empty folder name on record. A photo
     that was lost before it could be judged has one too, and is told as lost."""
     from . import watch
@@ -174,8 +180,18 @@ def uncopied(db):
     found = f"""from snapshots s join photos p on p.id=s.pid where s.copied=1 and s.copiedLabel='' and p.result is not null {lost}
                 and coalesce(case when json_valid(p.result) then json_extract(p.result,'$.reason') end,'')!=?"""
     count, = db.execute(f"select count(*) {found}", (watch.STOPPED_WITHOUT_COPY,)).fetchone()
-    return dict(count=count, recent=[dict(id=pid, name=name) for pid, name in db.execute(
-        f"select p.id,p.name {found} order by p.id desc limit {NAMED}", (watch.STOPPED_WITHOUT_COPY,))]) if count else None
+    if not count:
+        return None
+    from . import inspection
+    from .image_cache import refusals
+    rows = db.execute(f"select p.id,p.name,p.result {found} order by p.id desc limit {NAMED}", (watch.STOPPED_WITHOUT_COPY,)).fetchall()
+    refused, spec = refusals(root, [pid for pid, _, _ in rows], db), stored_values.run_spec(db)
+
+    def why(pid, result):
+        if stored_values.marks(result) or stored_values.unproven(result, spec):
+            return stored_values.MESSAGE
+        return refused[pid] and inspection._why_not_copied(refused[pid])
+    return dict(count=count, recent=[dict(id=pid, name=name, message=why(pid, stored_values.photo_text(raw))) for pid, name, raw in rows])
 
 
 def view(db, root, state, intake=None, *, running, now=None):
@@ -185,7 +201,7 @@ def view(db, root, state, intake=None, *, running, now=None):
     now = time.time() if now is None else now
     clock = watch.clock(root)
     counts = watch.waiting_counts(db, intake, late=clock.still("run", clock.debt("run")))
-    if missing := uncopied(db):
+    if missing := uncopied(db, root):
         counts["uncopied"] = missing
     met, seconds, oldest = pace(root), limit(state), counts.pop("oldest")
     waited = 0 if oldest is None else clock.ahead_of(now) - oldest

@@ -6764,7 +6764,7 @@ export type WebhookState = {
   url: string | null;
   reentryRequired?: boolean;
   pendingCount: number;
-  failedCount?: number;
+  failedCount?: number | null;
   attempts: Array<DeliveryAttempt>;
 };
 

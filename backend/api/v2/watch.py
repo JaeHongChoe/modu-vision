@@ -20,7 +20,7 @@ from typing import Literal
 from PIL import Image
 from pydantic import BaseModel, Field
 
-from . import record_recovery, restored_passes, stored_values, watch_progress
+from . import record_recovery, restored_passes, stored_values, watch_journal, watch_progress
 from .errors import ApiV2Error
 from .watch_intake import FileChanged, Snapshot, UndecodablePhoto, digest_now, grew, open_now, opens, secure, signature, snapshot, whole_digest
 
@@ -111,13 +111,12 @@ def _move_waits(root, db, part):
         db.commit()
 
 
-_NO_TIME = "({0} is not null and (typeof({0}) not in ('real','integer') or {0}<0))"
+_TIME = "(typeof({0}) in ('real','integer') and {0}>=0 and {0}<253402300800)"   # ``stored_values.moment``
+_NO_TIME = f"({{0}} is not null and not {_TIME})"
 # Device, inode, size, modification and change time.
 _NO_SIGNATURE = """case when signature is null or signature='' then 0 when not json_valid(signature) then 1
     when json_type(signature)!='array' then 1
     else json_array_length(signature)<5 or """ + " or ".join(f"json_type(signature,'$[{n}]')!='integer'" for n in range(5)) + " end"
-_NO_COPY = """case when keeping is null then 0 when not json_valid(keeping) then 1 when json_type(keeping)!='array' then 1
-    else json_array_length(keeping)!=3 or json_type(keeping,'$[0]')!='text' end"""
 
 
 def _readable(run, journal, now):
@@ -126,7 +125,6 @@ def _readable(run, journal, now):
     its first sighting it waits since now, and a copy that no row names any more is kept for a person (``clean_spool``)."""
     for db, statement in (
             (journal, f"update arrivals set signature='' where {_NO_SIGNATURE}"),
-            (journal, f"update arrivals set keeping=null where {_NO_COPY}"),
             (journal, f"update arrivals set due=?1 where due is null or {_NO_TIME.format('due')}"),
             *((journal, f"update arrivals set {name}=null where {_NO_TIME.format(name)}") for name in ("seen", "unread")),
             (journal, "update arrivals set attempts=0 where typeof(attempts)!='integer' or attempts<0"),
@@ -140,12 +138,26 @@ def _readable(run, journal, now):
         db.commit()
 
 
+def recover(root, run, journal):
+    ensure_activity(run)
+    _readable(run, journal, clock(root).now())
+
+
+def _still_readable(journal, now):
+    """The same of the rows that wait, at each look: a value damaged while the watch runs ends no look either (Z78)."""
+    wrong = " or ".join((_NO_SIGNATURE, "due is null", *(_NO_TIME.format(name) for name in ("due", "seen", "unread")),
+                         "typeof(attempts)!='integer'", "attempts<0"))
+    for row in journal.execute(f"select name from arrivals where done!=1 and ({wrong})").fetchall():
+        journal.execute(f"""update arrivals set signature=case when {_NO_SIGNATURE} then '' else signature end,
+            due=case when {_TIME.format('due')} then due else ?1 end,seen=case when {_TIME.format('seen')} then seen end,
+            unread=case when {_TIME.format('unread')} then unread end,
+            attempts=case when typeof(attempts)='integer' and attempts>=0 then attempts else 0 end where name=?2""", (now, row[0]))
+
+
 def no_later_than_now(root, run, journal):
     """At a start: a stored time that lies in the future counts as now (the clock was put back while the service was off).
     ``_scan`` does the same with the end of a quiet time."""
     now = clock(root).now()
-    ensure_activity(run)
-    _readable(run, journal, now)
     _move_waits(root, journal, "intake")
     _move_waits(root, run, "run")
     for db, statement in (
@@ -250,9 +262,9 @@ def without_signal(recipe):
     """Did this inspection take its photos in by the way without a completion method (``settled``)? A way that cannot be read,
     or that this version does not know, says of no file that it was complete."""
     options = recipe.get("watch")
-    if options is None:
-        return "watch" in stored_values.marks(recipe)
-    return options not in ({}, False) and not (isinstance(options, dict) and options.get("publication") in ("rename", "marker"))
+    if options is None and "watch" not in recipe:   # only a watch writes the name
+        return False
+    return not (isinstance(options, dict) and options.get("publication") in ("rename", "marker"))
 
 
 # Where publication is atomic, every publication is secured here when it is first seen (watch_intake.secure) and read
@@ -381,7 +393,7 @@ def waiting_counts(db, intake=None, *, late=0.):
         columns = {row[1] for row in db.execute("pragma table_info(arrivals)")}
         spool, seen = ("spool", "seen") if {"spool", "seen"} <= columns else ("null", "null")
         unsecured, secured, oldest = db.execute(f"""select count(*)-count({spool}),count({spool}),
-            min(case when done=0 then coalesce({seen},due) end) from arrivals where done!=1""").fetchone()
+            min(case when done=0 and {_TIME.format(f"coalesce({seen},due)")} then coalesce({seen},due) end) from arrivals where done!=1""").fetchone()
         waiting, later = [], 0
         intake = dict(seen=None, unknown=None, kept=None, queue=[
             (None, lost, at) for lost, at in db.execute(f"select {LOST},seen from watch_superseded")]
@@ -397,7 +409,7 @@ def waiting_counts(db, intake=None, *, late=0.):
         recorded, = db.execute("select count(*) from watch_replaced").fetchone()
     else:
         recorded = 0
-    judged, since = db.execute("""select count(*),min(receivedAt) from photos left join snapshots on pid=id
+    judged, since = db.execute(f"""select count(*),min(case when {_TIME.format('receivedAt')} then receivedAt end) from photos left join snapshots on pid=id
                                   where result is null""").fetchone()
     own, times = intake.get("late", 0.), (oldest, *(at for _, gone, at in queue if not gone))
     # A photo whose time cannot be read is counted, and says nothing about how long the oldest one waits.
@@ -479,7 +491,13 @@ def unrecorded(db, options):
 def _ticket(db):
     """The name of one photo from the first look to its record. The number in it says which photos an earlier reading of the
     intake did not know (``waiting_counts``)."""
-    db.execute("update intake set given=given+1")
+    if db.execute(f"update intake set given=given+1 where {watch_journal.GIVEN}").rowcount == 0:
+        # The number cannot be read or has no successor (Z71): on from the highest one that a row still names.
+        there = db.execute("""select max(number) from (select cast(substr(ticket,2,12) as integer) number from arrivals
+            where ticket glob ?1 union all select cast(substr(key,2,12) as integer) from arrivals where key glob ?1
+            union all select cast(substr(key,2,12) as integer) from watch_superseded where key glob ?1)""",
+                           ("t" + "[0-9]" * 12 + "-*",)).fetchone()[0]
+        db.execute("update intake set given=?", ((there or 0) + 1,))
     return f"t{db.execute('select given from intake').fetchone()[0]:012d}-{uuid.uuid4().hex}"
 
 
@@ -552,12 +570,29 @@ def _keep(root, db, name, data, digest, source, where):
     return kept
 
 
+def _kept(raw):
+    """``arrivals.keeping``: (name of the copy, digest of its bytes, is it a link), or None where it names no copy. A copy that is
+    named is taken up whatever the last item is: its bytes are compared with the digest all the same (Z72)."""
+    try:
+        name, digest, linked = json.loads(raw)
+    except (ValueError, TypeError):
+        return None
+    if not (isinstance(name, str) and re.fullmatch("[0-9a-f]{32}", name) and stored_values.sha256(digest)):
+        return None
+    return name, digest, linked if type(linked) in (int, bool) and linked in (0, 1) else 0
+
+
 def _take_up(root, db, options, byte_limit, before_commit, count):
     """The copies that were being made when a look or the service ended. One that holds the bytes its row names is the photo,
     whatever became of the file in the folder. Any other is a part of a copy: the folder says what became of the photo."""
     now = time.time()
     for row in db.execute("select * from arrivals where keeping is not null").fetchall():
-        spool, digest, linked = json.loads(row["keeping"])
+        if not (kept := _kept(row["keeping"])):   # no copy is named: one that is there is kept for a person (``clean_spool``)
+            db.execute("update arrivals set keeping=null where name=?", (row["name"],))
+            before_commit(db)
+            db.commit()
+            continue
+        spool, digest, linked = kept
         photo, failure, whole, proof = None, None, True, None
         try:
             photo = _read_secured(root, dict(row, spool=spool, digest=digest, linked=linked), byte_limit)
@@ -788,7 +823,7 @@ def clean_spool(root, db, journal=None, *, ended=False):
             tables = {row[0] for row in queue.execute("select name from sqlite_master")}
             if "watch_superseded" in tables:
                 kept = {row[0] for row in queue.execute("""select spool from arrivals where done!=1 and spool is not null
-                    union all select json_extract(keeping,'$[0]') from arrivals where keeping is not null
+                    union all select case when json_valid(keeping) then json_extract(keeping,'$[0]') end from arrivals where keeping is not null
                     union all select spool from watch_superseded where spool is not null""")}
             if "watch_kept" in tables:
                 noted = {row[0] for row in queue.execute("select name from watch_kept")}
@@ -1079,6 +1114,7 @@ def admit_stopped(root, db, options, byte_limit, record_skip, *, without_copy=Fa
         _move_waits(root, journal, "intake")
     _take_up(root, queue, options, byte_limit, lambda db: None,
              lambda number: journal is not None and journal.execute("update intake set seen=seen+?", (number,)))
+    _still_readable(queue, now)
     for row in queue.execute("select * from arrivals where done!=1 order by coalesce(seen,due),name").fetchall():
         if _received(row, options["publication"]):
             _supersede(queue, row["name"], row, STOPPED_WITHOUT_COPY, now, options["quietSeconds"])
@@ -1288,7 +1324,7 @@ def waiting_for_marker(db):
     if db.execute("select 1 from sqlite_master where name='watch_marker_count'").fetchone():
         row = db.execute("select waiting from watch_marker_count where id=1").fetchone()
         if row:
-            return row[0]
+            return stored_values.count(row[0])
     return None
 
 
@@ -1445,6 +1481,7 @@ def _scan(root, db, folder, options, suffixes, byte_limit, dir_fd, may_admit, re
         if r["returned"]:   # the last look ended before it could say whether this is another photo
             comparing.add(r["name"])
     present, there = set(finished), {}
+    _still_readable(db, now)
     publication = options["publication"]
     uses_markers = publication == "marker"
     atomic = publication != "settled"

@@ -35,8 +35,10 @@ test('사전 박스: 예산 계산, 만들기, 편집기에서 채택·제외·�
   const unusable: string[] = [];
   for (;;) {
     const attempt = unusable.length;
-    ({ id } = await seedDetection(`e2e 사전 박스 ${attempt + 1}`, 160, 112, attempt));
+    const seed = await seedDetection(`e2e 사전 박스 ${attempt + 1}`, 160, 112, attempt);
+    id = seed.id;
     const ended = await endOfFast(id);
+    const fit = { projectId: id, jobId: ended.id, photos: seed.items.length };
     if (ended.state === 'done') {
       modelId = ended.id;
       await page.goto(`/p/${id}/data`);
@@ -60,11 +62,20 @@ test('사전 박스: 예산 계산, 만들기, 편집기에서 채택·제외·�
       // 한 장에 정답이 여러 개일 수 있어 불량 사진 수와 정답 박스 수를 구별한다.
       expect(calibration.truthBoxes).toBeGreaterThan(0);
       if (calibration.budgets.find((b) => b.budget === 3)!.threshold !== null) break;
-      unusable.push(JSON.stringify(calibration.budgets.map((b) => [b.budget, b.threshold])));
+      unusable.push(
+        JSON.stringify({
+          ...fit,
+          modelId,
+          validationPhotos: calibration.validationPhotos,
+          budgets: calibration.budgets,
+        }),
+      );
     } else {
       // 다른 까닭의 실패는 다시 시도하지 않는다
       expect(ended.failure?.code, `${ended.state} ${ended.error}`).toBe('nothing_learned');
-      unusable.push('nothing_learned');
+      unusable.push(
+        JSON.stringify({ ...fit, modelId: null, budgets: null, failure: ended.failure?.code }),
+      );
     }
     expect(
       unusable.length,

@@ -16,6 +16,10 @@ FILE = "intake.sqlite"
 MOVED = ("arrivals", "watch_superseded", "arrival_seen", "watch_marker_count")
 
 
+# A number that ``watch._ticket`` can have given: its name has room for twelve digits.
+GIVEN = "(typeof(given)='integer' and given between 0 and 999999999998)"
+
+
 class Journal(sqlite3.Connection):
     ended = None   # the event of the worker whose look this is: afterwards the look stores nothing (watch._unless_paused)
 
@@ -39,6 +43,7 @@ def open_for(root, run, ended=None):
         if not _ready(db):
             _create(db, run, watch)
         watch._ensure_publications(db)
+        watch.recover(root, run, db)   # first: what is counted below is what waits after it (Z74)
         _agree(root, db, run, watch)
         watch.no_later_than_now(root, run, db)
         return db
@@ -125,12 +130,12 @@ def _agree(root, db, run, watch):
     db.execute("update intake set seen=? where seen!=?", (seen, seen))
     own = {row[0] for row in db.execute("select ticket from arrivals where ticket is not null")}
     given = max((int(key[1:13]) for key in known | waiting | own if _numbered(key)), default=0)
-    db.execute("update intake set given=? where given<? or typeof(given)!='integer'", (given, given))   # a photo of the inspection keeps its number
+    db.execute(f"update intake set given=? where given<? or not {GIVEN}", (given, given))   # a photo of the inspection keeps its number
     db.commit()
 
 
 def _known_elsewhere(root, db, run, watch, columns):
-    given = stored_values.count(db.execute("select given from intake").fetchone()[0])
+    given = db.execute(f"select case when {GIVEN} then given end from intake").fetchone()[0]
     own = {key for row in db.execute("select key,ticket from arrivals") for key in row if key} | {
         key for key, in db.execute("select key from watch_superseded")}
     later = []
@@ -191,9 +196,9 @@ def snapshot(root):
         named = "ticket" in {row[1] for row in db.execute("pragma table_info(arrivals)")}   # else of an earlier version
         asks = "unknown" in {row[1] for row in db.execute("pragma table_info(intake)")}
         seen, given, unknown = db.execute(
-            f"select seen,{'given' if named else 0},{'unknown' if asks else 'null'} from intake").fetchone()
+            f"select seen,{f'case when {GIVEN} then given end' if named else 0},{'unknown' if asks else 'null'} from intake").fetchone()
         noted = db.execute("select 1 from sqlite_master where name='watch_kept'").fetchone()
-        given = stored_values.count(given)   # what came after a number that nobody can read is not known either
+        # What came after a number that nobody can read is not known either
         found = dict(seen=None if given is None else stored_values.count(seen), given=given or 0, unknown=stored_values.count(unknown),
                     kept=db.execute("select count(*) from watch_kept").fetchone()[0] if noted else None, marker=watch.waiting_for_marker(db),
                     # (ticket, has it a copy, first seen, was its marker taken back)

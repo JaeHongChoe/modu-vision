@@ -13,14 +13,15 @@ from types import SimpleNamespace
 import pytest
 
 from backend.api.v2 import (
-    carried, decision_records, image_cache, inspection, live_copies, pass_stops, photo_tiles, stored_values, watch, watch_journal,
+    carried, decision_records, history_entries, image_cache, inspection, live_copies, pass_stops, photo_tiles, stored_values, watch, watch_journal,
 )
 from backend.api.v2.errors import ApiV2Error
 from backend.engine import project_archive
 from backend.tests.test_crosscheck_paths import watching  # noqa: F401  (fixture)
 from backend.tests.test_crosscheck_verdict import stored_evaluation_pass  # noqa: F401  (autouse fixture)
-from backend.tests.test_crosscheck_verdict import terminal, upload
-from backend.tests.test_crosscheck_watchintake_second_2026_12_31 import camera, digest, picture, refusal  # noqa: F401  (fixture)
+from backend.tests.test_crosscheck_verdict import decide, terminal, upload
+from backend.tests.test_crosscheck_watchintake_second_2026_12_31 import camera, digest, picture, refusal, site  # noqa: F401  (fixture)
+from backend.tests.test_watch_intake_2026_12_30 import until
 from backend.tests.test_published_receipts import FIRST, SECOND, writers
 
 
@@ -134,6 +135,7 @@ def test_every_photo_of_a_published_version_is_shown_after_the_upgrade(watching,
         db.commit()
         old = writers(revision, directory)
         old.attach(db, directory)
+        history_entries.register(db)   # the tables of this version, if they are there by now, ask for its functions
         db.execute("delete from mes.decisions")
         if left == "its record":
             for pid in (1, 2):
@@ -162,6 +164,56 @@ def test_a_copy_refused_whole_names_the_changed_and_the_unreadable_ones(watching
     assert inspection.COPY_CHANGED in said and stored_values.MESSAGE in said and "changed.png" in said and "unreadable.png" in said
     assert {row["name"]: row["message"] for row in refused.json()["details"]["notCopied"]} == {
         "changed.png": inspection.COPY_CHANGED, "unreadable.png": stored_values.MESSAGE}
+
+
+def test_only_what_nobody_can_decide_is_left_out_of_a_copy(watching):  # noqa: F811
+    """R830. Three records that cannot be read. The picture of one is there: a person decides it first. The file of the second is
+    gone and the digest of the third names no file: neither can be shown to anybody, and the copy names both."""
+    api, run, root, _ = finished_upload(watching, ["decide.png", "gone.png", "digest.png", "good.png"])
+    with inspection.connection(root) as db:
+        db.execute("update photos set result=json_set(result,'$.reason',json('[7]')) where id in (1,2)")
+        db.execute("update photos set result=json_set(result,'$.photoDigest','no digest') where id=3")
+        db.execute("drop index unreadable_result_ids")   # as at the first look of this version at an earlier file
+        db.commit()
+
+    def status():
+        now = api.get(run).raise_for_status().json()
+        return now["needsReviewCount"], now.get("undecidableReviewCount"), now["state"]
+
+    assert status() == (3, 1, "needs_review")
+    (root / "2").unlink()
+    assert status() == (3, 2, "needs_review")   # the file of the inspection is the same, the picture is not
+    refused = api.post(run + "/copy", json={"folder": "sorted"})
+    assert (refused.status_code, refused.json()["code"]) == (409, "needs_review")
+    photo = next(row for row in api.get(run + "/photos").raise_for_status().json()["items"] if row["id"] == 1)
+    decide(api, run, api.get(run).json(), 1, "NG", photo["decisionRevision"]).raise_for_status()
+    assert status() == (2, 2, "completed")
+    answer = api.post(run + "/copy", json={"folder": "sorted"}).raise_for_status().json()
+    assert {row["name"] for row in answer["notCopied"]} == {"gone.png", "digest.png"}
+    assert (answer["copied"]["불합격"], sum(answer["copied"].values())) == (1, 2)
+
+
+@pytest.mark.parametrize("mode", ["upload", "watch"])
+def test_a_result_that_is_no_json_ends_no_picture(site, mode):  # noqa: F811
+    """Z75. No statement can store such a text (every index over the results reads it), but one lost byte in the file leaves it.
+    These are the requests that reach ``photo_tiles.display_item``."""
+    url, file, _ = site.start(mode)
+    if mode == "watch":
+        site.api.post(url + "/cancel").raise_for_status()
+        until(lambda: site.api.get(url).raise_for_status().json()["state"] == "aborted")
+    path = file.parent / "run.sqlite"
+    with inspection.connection(file.parent) as db:
+        text = db.execute("select result from photos where id=1").fetchone()[0].encode()[:60]
+    with sqlite3.connect(path) as db:
+        db.execute("pragma wal_checkpoint(truncate)")
+    db.close()
+    data = path.read_bytes()
+    assert text in data
+    path.write_bytes(data.replace(text, b"X" + text[1:]))
+    with inspection.connection(file.parent) as db:
+        assert db.execute("select json_valid(result) from photos where id=1").fetchone()[0] == 0
+    answers = {part: site.api.get(f"{url}/photos/1/{part}").status_code for part in ("view", "image", "tiles/0/0/0")}
+    assert set(answers.values()) <= {200, 404, 409, 422}, answers
 
 
 def test_a_comparison_that_became_due_again_is_not_told_as_a_failed_one(watching, monkeypatch):  # noqa: F811

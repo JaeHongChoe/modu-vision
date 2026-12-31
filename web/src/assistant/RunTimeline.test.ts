@@ -6,6 +6,7 @@ import { approvalAct, RunTimeline } from './RunTimeline';
 import { emptyTimeline, foldEvents, openApproval } from './timeline';
 import { approvalPreview } from './approvalPreview';
 import { call, failed, ok } from './testEvents';
+import { copyResult } from '../messages.inspect';
 import { release } from '../messages.release';
 import { LastAct, QUESTION_READ_MS } from '../screens/inspection/confirmGate';
 import type { RunState, ServerEvent } from './types';
@@ -2396,6 +2397,12 @@ it('복사·보관·삭제할 검사 수량과 영향을 확인하며 대상이�
   expect(roleChange('copy_inspection', destination)).toContain(
     '판정별 복사 폴더 · 사본 (등록 이름 등록)',
   );
+  const left = roleChange('copy_inspection', {
+    ...destination,
+    inspection: { ...inspection, needsReviewCount: 1, undecidableReviewCount: 1 },
+  });
+  expect(left).toContain(copyResult.leavesOut(1));
+  expect(left).not.toMatch(/<button[^>]* disabled[^>]*>승인하고 실행/);
   expect(roleChange('archive_inspection', target)).toContain('보관한 검사는 계속 볼 수 있습니다');
   expect(roleChange('archive_inspection', target)).toContain('운영 모델은 계속 보호합니다');
   expect(deletion(17)).toContain('검사 요약과 변경 이력은 남습니다');

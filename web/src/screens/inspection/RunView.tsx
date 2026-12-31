@@ -1375,7 +1375,8 @@ function CopyResult({ project, run }: { project: Project; run: InspectionRun }) 
     missing,
   } = useFolderChoice(outputs, true, folders.data?.outputMarks);
   const active = isOpenRun(run);
-  const blocked = run.needsReviewCount ?? 0;
+  const undecidable = run.undecidableReviewCount ?? 0;
+  const blocked = (run.needsReviewCount ?? 0) - undecidable;
   const copyError = copy.error instanceof ApiError ? copy.error : null;
   const notCopied = copy.data?.notCopied ?? [];
   const reasons = [...new Set(notCopied.map((photo) => photo.message))];
@@ -1392,6 +1393,7 @@ function CopyResult({ project, run }: { project: Project; run: InspectionRun }) 
         <p className="small">{M.copyPendingWarn(run.reviewCount)}</p>
       )}
       {blocked > 0 && <p role="status">{C.copyBlocked(blocked)}</p>}
+      {undecidable > 0 && <p role="status">{CR.leavesOut(undecidable)}</p>}
       {folders.isLoading && <LoadingBlock />}
       {folders.isError && (
         <ErrorBlock message={M.loadFailed} onRetry={() => void folders.refetch()} />

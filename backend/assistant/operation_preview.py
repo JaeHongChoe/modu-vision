@@ -168,7 +168,7 @@ def _run(project, user, name, target, state):
             access.require_action(access.role(state, user), "manage")
         _require(running)
     elif name == "copy_inspection":
-        _require(not status["needsReviewCount"], REVIEW)
+        _require(status["needsReviewCount"] <= status.get("undecidableReviewCount", 0), REVIEW)
         _require(status["state"] in ("completed", "aborted"))
     else:
         _require(status["state"] in ("completed", "aborted", "failed", "needs_review") and not running)
@@ -204,6 +204,8 @@ def _run(project, user, name, target, state):
     # The work count of a running input changes between frames. Never present it as a final total.
     if name not in ("cancel_inspection", "watch_control"):
         info.update({key: status[key] for key in ("total", "processed", "reviewCount", "needsReviewCount")})
+        if status.get("undecidableReviewCount"):
+            info["undecidableReviewCount"] = status["undecidableReviewCount"]
         with inspection.connection(root) as db:
             db.execute("begin")
             tables = {row[0] for row in db.execute("select name from sqlite_master where type='table'")}

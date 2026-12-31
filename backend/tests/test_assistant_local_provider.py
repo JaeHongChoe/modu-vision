@@ -36,17 +36,20 @@ def free_port():
 @pytest.fixture
 def stub(tmp_path):
     log = tmp_path / "stub.jsonl"
-    port = free_port()
-    server = serve(port, KEY, str(log))
+    # Let the listener choose the port and own it until teardown. A probe would release it.
+    server = serve(0, KEY, str(log))
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
 
     def rows():
         return [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
 
-    yield f"http://127.0.0.1:{port}/v1", rows
-    server.shutdown()
-    server.server_close()
+    try:
+        yield f"http://127.0.0.1:{server.server_port}/v1", rows
+    finally:
+        server.shutdown()
+        thread.join()
+        server.server_close()
 
 
 @pytest.fixture

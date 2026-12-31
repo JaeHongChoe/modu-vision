@@ -98,10 +98,11 @@ describe('멈춘 감시가 가진 사진', () => {
   });
 
   it('판정했으나 결과 폴더에 넣지 못한 사진을 두 화면에서 이름과 결과로 가는 길과 함께 알린다', () => {
-    const missing = { uncopied: { count: 21, recent: [{ id: 7, name: 'a.png' }] } };
+    const missing = { uncopied: { count: 21, recent: [{ id: 7, name: 'a.png', message: '까닭 문장' }] } };
     const all = render([{ state: 'running', watchProgress: progress(missing) }]);
     expect(all).toContain(M.uncopied(21));
     expect(all).toContain(M.uncopiedNames(1, 21));
+    expect(all).toContain('까닭 문장');
     expect(all).toMatch(/href="\/p\/p1\/operate\/inspect\/w0"[^>]*>a\.png</);
     const own = renderToStaticMarkup(
       <StaticRouter location="/p/p1/operate/inspect/w0">

@@ -8,6 +8,7 @@ import io
 import json
 import os
 from pathlib import Path
+import re
 import sqlite3
 import threading
 import time
@@ -31,13 +32,15 @@ def picture(number):
 
 
 def until(reached, seconds=40):
-    """``reached`` until it holds. A status answers 503 while its record file is in use, or while the records are being
-    compared: that is not yet."""
+    """``reached`` until it holds. The status of an inspection answers 503 while its record file is in use, or while the records
+    are being compared: that is not yet. Any other answer, and the same one at any other address, fails at once."""
     def asked():
         try:
             return reached()
         except httpx.HTTPStatusError as exc:
-            if exc.response.json().get("code") not in ("record_file_in_use", carried.CHECK_RUNNING):
+            asks_status = exc.request.method == "GET" and re.fullmatch("/api/v2/projects/[^/]+/inspections/[^/]+", exc.request.url.path)
+            if not (asks_status and exc.response.status_code == 503
+                    and exc.response.json().get("code") in ("record_file_in_use", carried.CHECK_RUNNING)):
                 raise AssertionError(exc.response.text) from exc
     end = time.monotonic() + seconds
     while not (found := asked()):

@@ -3236,7 +3236,7 @@ def _unproven(project, row):
         return False
     wait = max(0, getattr(_asking, "read_until", 0) - time.monotonic())   # as ``_digests``
     with closing(sqlite3.connect((root / "run.sqlite").resolve().as_uri() + "?mode=ro", uri=True, timeout=wait)) as db:
-        return photo_tiles._recorded_digests(db, root, [row["pid"]])[row["pid"]] == photo_tiles.NONE_MATCHES
+        return photo_tiles.recorded_digests(db, root, [row["pid"]])[row["pid"]] == photo_tiles.NONE_MATCHES
 
 
 def _other_picture(project, row, fd, folder, name):

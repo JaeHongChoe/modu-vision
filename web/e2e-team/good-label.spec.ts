@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test';
 import { randomBytes } from 'node:crypto';
 import { partImage } from '../e2e-http/images';
 import { capture, SIZES } from './small-defect';
-import { importPhotos, login, saveGoodLabel, send, train } from './two-people';
+import { importPhotos, jobDone, login, saveGoodLabel, send, train } from './two-people';
 
 /**
  * 양품 이름표를 잘못 고른 채 학습하고 평가하면 양품 사진이 놓친 불량으로 남는다. 혼자 일하는 담당자가 선택을
@@ -56,9 +56,20 @@ test('잘못 고른 양품 이름표를 바로잡으면 놓친 불량의 수를 
     await importPhotos(page, id, images('doubt', 40, 7000, true), '정상');
     expect((await saveGoodLabel(page, project, wrong)).status).toBe(200);
     const model = await train(page, id, { speed: 'fast' });
-    const { mistakes } = (await send(page, `${project}/models/${model}/results`)).value as {
+    // 학습이 끝났어도 결과 계산은 별도 작업일 수 있습니다. 202는 그 작업의 접수증입니다.
+    const path = `${project}/models/${model}/results`;
+    let result = await send(page, path);
+    if (result.status === 202) {
+      expect(result.value).toMatchObject({ kind: 'results', modelId: model, state: 'running' });
+      await jobDone(page, id, result.value.id, 600_000);
+      result = await send(page, path);
+    }
+    expect(result.status, JSON.stringify(result.value)).toBe(200);
+    expect(result.value.modelId).toBe(model);
+    const { mistakes } = result.value as {
       mistakes: { photo: { id: string }; truth?: string }[];
     };
+    expect(Array.isArray(mistakes)).toBe(true);
     return { id, project, model, wrong, right, missed: mistakes.filter((m) => m.truth === right) };
   };
   // 짧게 학습한 모델은 거의 모든 사진을 한 이름표로 판정하기도 하며, 어느 쪽인지는 사진과 장비에 따라 다르다.

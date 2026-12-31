@@ -213,7 +213,7 @@ class InferenceStub:
         self.recheck = None
         self.status = None
         self.lock = threading.Lock()
-        self.port = free_port()
+        self.port = 0
         self.server = None
         self.thread = None
 
@@ -327,6 +327,7 @@ class InferenceStub:
                 self.wfile.write(payload)
 
         self.server = ThreadingHTTPServer(("127.0.0.1", self.port), Handler)
+        self.port = self.server.server_port
         if self.tls:
             self.server.socket = self.tls.wrap_socket(self.server.socket, server_side=True)
         self.server.daemon_threads = True
@@ -684,7 +685,7 @@ class MemoryPlc(PlcEnd):
     def __init__(self, mode):
         self.mode = mode
         self.server = None
-        self.port = free_port()
+        self.port = 0
 
     async def start(self):
         if self.mode == "modbus-client":
@@ -694,9 +695,11 @@ class MemoryPlc(PlcEnd):
             self.server = ModbusTcpServer(ModbusServerContext(devices={1: self.device}, single=False),
                                           address=("127.0.0.1", self.port))
             await self.server.serve_forever(background=True)
+            self.port = self.server.transport.sockets[0].getsockname()[1]
         else:
             from families import FamilyServer
             self.server = await FamilyServer(self.mode, port=self.port).start()
+            self.port = self.server.port
         self.proxy = await FaultProxy(self.port).start()
         return self
 

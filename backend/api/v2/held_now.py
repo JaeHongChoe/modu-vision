@@ -325,8 +325,10 @@ class Held:
         waiting here. A deletion under this release has done so itself and says it (``passesHeld``)."""
         summary = entry["summary"]
         passes = (summary.get("counts") or {}).get("OK")
-        if not (passes and self.release) or entry.get("passesHeld") == self.release or summary.get("mode") == "sorting":
+        if not passes or entry.get("passesHeld") or summary.get("mode") == "sorting":
             return summary
+        if not self.release and not (summary.get("watch") if self.asks else watch.without_signal(summary)):
+            return summary   # a watch: how its photos came in is asked of their records, as every sum asks it (Z77)
         number = passes   # nobody can say any more which of them a person gave
         if self.asks:
             with opened(self.project) as db:

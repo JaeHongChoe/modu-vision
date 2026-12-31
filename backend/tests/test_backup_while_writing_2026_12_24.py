@@ -87,7 +87,7 @@ def run_installation(work):
     from fastapi.testclient import TestClient
 
     from backend.api.routes_project import _load_project_unfenced
-    from backend.api.v2 import decision_records, store
+    from backend.api.v2 import decision_records, drift_gate, store
     from backend.engine.ocr_runtime import files as reading_files
     from backend.team_restore import data_lock
     from backend.team_server import make_app
@@ -140,6 +140,11 @@ def run_installation(work):
                 decision_records.save(db, dict(
                     decisionId="one", time="2026-06-03T01:01:02+09:00", modelId="a", source="run", verdict="재검",
                     initialVerdict="재검", overrideHistory=[]))
+            # The watch makes its store at its first look after the first decision record, which comes a moment later. When it
+            # does not come at all, the case of the stores says so.
+            watched, until = data / "projects" / folders["classification"] / "v2" / drift_gate.FILE, time.monotonic() + 30
+            while not watched.is_file() and time.monotonic() < until:
+                time.sleep(.05)
     return folders
 
 

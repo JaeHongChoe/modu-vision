@@ -1777,7 +1777,9 @@ class Runtime:
             review = await asyncio.to_thread(r["check_deletion"], name, target)
             shown = r.get("reviewed_removal", review)
             if not project_removal.accepts_statements(shown.counts(), review.counts()):
-                reject(412, project_removal.CHANGED + " " + project_removal.statement_text(review.counts()))
+                before = {key for key, _ in shown.corrections.revisions}
+                change = project_removal.additions(before, review.corrections)
+                reject(412, project_removal.CHANGED + change + " " + project_removal.statement_text(review.counts()))
             if (not shown.accepts(review) or review.name != target.get("projectName")
                     or review.project_id != r["project"]):
                 reject(412, project_removal.CHANGED)

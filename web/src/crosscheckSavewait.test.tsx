@@ -3,6 +3,7 @@ import { createHttpApi } from './api/http';
 import { ApiError } from './api/types';
 import { creationRequests } from './api/useOnePress';
 import { REREAD_LIMIT_MS } from './domain/within';
+import { storedAfterLoss } from './screens/inspection/unsaved';
 
 afterEach(() => {
   vi.useRealTimers();
@@ -114,3 +115,22 @@ describe('SV16 두 번째 묶음의 답을 잃고 처음부터 이어서 보낼 
     expect(finished).toBe(true);
   });
 });
+
+it.fails(
+  'SV20 같은 불합격이라도 다른 창의 마감 사유는 보낸 그대로 저장된 것이 아니다',
+  async () => {
+    const attempted = { revision: 0, choice: 'NG', closureReason: '파일을 다시 받습니다.' };
+    const result = await storedAfterLoss(new ApiError('unreachable', ''), attempted, async () => ({
+      id: 1,
+      name: 'part.png',
+      verdict: 'REVIEW',
+      decision: 'NG',
+      decisionRevision: 1,
+      reviewer: null,
+      reviewedAt: null,
+      undoRecords: 'undo',
+      closureReason: '다시 촬영합니다.',
+    }));
+    expect(result.is).not.toBe('stored');
+  },
+);

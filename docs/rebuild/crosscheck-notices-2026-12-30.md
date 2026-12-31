@@ -926,3 +926,76 @@ Development server (`mvr`).
 ## Not checked in the seventh reading
 
 `test_one_verdict_at_every_exit`, the whole backend suite, the hosted lane, the browser cases, a real line request during a deletion, a closed browser tab, a cold disk, a real disk fault, pairs of tables outside the 14, leaf pages of other tables than `decisions`, and W37 to W39 through the assistant.
+
+## Eighth round
+
+Started from 7e05f96fe0. Only the strict marks changed in the two reader files.
+
+- W37–38. If the receipt join fails, `_individual_receipts` looks up each decision separately and `_check_receipts` applies the same test as for a healthy join. A readable pass that stands drops out. A pass that cannot be checked goes in `unverifiedDecisionIds`, with its own explanation. Only known corrections go in `correctionIds`. The approval digest binds both membership and group, as well as the decision and revision. The page and assistant say how many were added and ask the operator to pause inspection and open the dialog again. The page compares its own list even if the server's bounded cache of recent names has expired. That cache gives the reason only and cannot authorize a deletion.
+- W39–40. After a fallback disconnect, `webhook_state` counts only operating alerts that can go to the next address. The restore refusal in `configure` says it could not record the end of the held deliveries and names the removal and backup options.
+- W41. A request scoped to a project whose folder disappeared during its wait now gets the ordinary project 404. A line request checks after taking the lock, before opening a ledger. An unreadable file in a project that still exists keeps its storage error.
+- W42–43. The page and assistant retain the two lists, including the last number, with copy and text download and the location of `deleted-projects.jsonl`. While deletion runs the row says 삭제 중… and its menu is disabled. A lost reply keeps the preview marked as such and reports whether the refreshed list still includes the project.
+- W44. An unreadable failed-alert archive yields a null failure count. The administrator can disconnect with the settings revision and the digest of all pending deliveries. A changed queue still refuses. A new address cannot be saved from this partial reading.
+- W45. When both the decision revision and the settings revision cannot be read, a failed send can be waived only for the exact names and revisions covered by the approved unknown. A failure of the decision revision alone still names the working disconnect.
+- A parameterless DELETE has no previously shown set to echo by design. The answer and record still give the lists. A person approving a preview echoes its digest. The assistant carries its own review. No new customer-life comparison key was found for these removal-only lists. The existing webhook count can be unknown on damage.
+
+### W46. Requests to the same project
+
+Development server, one run each with `opened_release`, a synthetic 898,134,016-byte ledger of 200,003 decisions, actual line and retention PUT requests through the team test client, test model, warm filesystem. Both requests start as the work scan begins. Approval uses a fresh preview after the concurrent writes. Seconds include the whole HTTP request.
+
+| Reading | Load (1 min) | Dialog | Line | Save | Approval | Line | Save |
+|---|---|---:|---:|---:|---:|---:|---:|
+| Before | 22.4–31.3 | 5.194 | 5.369 (200) | 5.212 (200) | 11.983 | 12.004 (missing file exception) | 11.969 (503) |
+| After | 25.0–27.5 | 8.019 | 0.264 (200) | 0.138 (200) | 6.561 | 6.535 (404) | 6.534 (404) |
+
+The work scans took 5.157 s for preview and 5.795 + 6.095 s for approval before, 7.985 s and 6.424 s after. Opening took longer but released the project. The row indicates that the count is being read. The page and assistant now read in batches of 256 without a long preview transaction. Approval alone holds the project lock, reads the correction set again and reserves the ledger through the rename. Within that lock `counting_work` reuses known work counts while the SQLite data version, ledger file and inspection stamps agree. A commit or uncertain reading can require a recount. These timings cover the page with no outstanding send. They do not bound cold storage, a long receipt scan or transport, assistant fingerprinting or a project with settlement writes.
+
+### Writers of the decisions
+
+Static inventory of direct SQL and the paths that call `decision_records.save`. The SQLite reservation serializes writers while held. A writer that takes only SQLite does not wait for the project lock.
+
+| Writer | Protection at the write |
+|---|---|
+| `inspection.review_write`, `_commit_review`, `_commit_state`, `pass_recall.send_back` → `run_record` and `carried.first_record` | Project lock and the inspection/ledger write transaction. First record may remove the previous row. |
+| `inspection._watched_rows`, `record_stopped`, `skipped_frame` | Inspection writer tracking and the inspection/ledger transaction, with the project lock for commits. Catch-up rows use the transaction without an extra project lock. Active inspection protects against deletion. |
+| `carried._save`, `_records`, `_place`, `_reread`, `_compare_photos`, `settle_from_ledger` | Comparison and deletion take the project lock. Background comparison also uses the line writer gate. Run reservation or immediate ledger transaction. |
+| `record_recovery.set_aside` | Startup comparison under the line writer gate and project lock, then immediate ledger transaction. |
+| `inspection_counts._upgrade` → `withdraw_prediction`, `preview_repair._project_record` | Upgrade serialization and `reserve_run` on the attached ledger. No independent project lock in these helpers. |
+| `line_inference._record_line`, `current_answer` and line reviews | Project lock and immediate ledger transaction. Recording also holds the drift gate. |
+| `line_answers._write`, `_still_no_pass`, `keep_refusal`, `_unanswered`, `_findings`, `_recovered` | Project lock and immediate ledger transaction for changes to decisions. |
+| `line_answers.keep_reject`, `line_inference._record_unread` | Immediate ledger transaction without a project lock here. The former can supplement a late line result. The latter records a non-pass. Neither reconstructs an inspection decision. |
+| `field_reviews._keep_agreements`, `_mark_held`, `field_evidence._announce` | Caller’s ledger transaction during a save or recount. Review transactions and background recount take the project lock. |
+| `decision_records.attach_preview` | Only the private migration copy changes. |
+
+The inventory and overlapping save do not prove every interleaving. No product writer was found that can replace the inspection decision between its approval and its own settlement. The approval still checks the final set.
+
+### Eighth-round checks
+
+Backend and generated types e8fc43ba5b, web 944522ca54. Development server (`mvr`) only.
+
+Before the repairs, removing the marks on 7e05f96fe0 gave 33 passes and 10 failures in `test_crosscheck_notices_sixth_2026_12_31.py` (a separate temporary measurement also passed in that invocation). The failed cases follow. All ten passed after the repairs.
+
+- `test_a_project_that_goes_on_inspecting_can_be_deleted[True]` and `test_a_pass_that_stands_is_not_named_as_a_correction[True]`.
+- `test_nothing_waits_for_a_receiver_that_was_switched_off[hook_actor]`, `test_nothing_waits_for_a_receiver_that_was_switched_off[alert_first_failure]` and `test_nothing_waits_for_a_receiver_that_was_switched_off[input_stopped]`.
+- `test_a_restore_that_waits_is_not_called_unreadable[hook_actor]` and `test_a_restore_that_waits_is_not_called_unreadable[input_stopped]`.
+- `test_a_save_during_a_deletion_learns_of_the_deletion`, `test_the_settings_page_can_switch_off_a_receiver_that_is_gone[failed_alerts]` and `test_the_two_refusals_do_not_send_the_person_in_a_circle[tables1]`.
+
+`crosscheckRemoval.test.ts` gave 4 passes and 3 failures before, 7 passes after. The failures were “W42: 삭제한 뒤에도 직접 알릴 판정 번호를 모두 볼 수 있다 (화면)”, “W42: 삭제한 뒤에도 직접 알릴 판정 번호를 모두 볼 수 있다 (도우미)” and “W43: 승인한 프로젝트를 삭제하는 동안 그 사실을 화면에 표시한다”.
+
+| Final backend files | Passed |
+|---|---:|
+| test_crosscheck_notices_2026_12_30.py | 117 |
+| test_crosscheck_notices_sixth_2026_12_31.py | 43 |
+| test_removal_correction_set.py | 20 |
+| test_removal_notices.py | 58 |
+| test_notices_third_2026_12_30.py | 27 |
+| test_assistant_project_removal.py | 16 |
+| test_removal_pairs.py | 8 |
+
+289 passed, 0 failed, 0 expected failures, 0 skipped. The four files naming `settle_removal` or `CorrectionLoss` are already in this list. The pair sweep covered 91 pairs of 14 tables four times. Both routes removed 91/91 with the receiver off, and 91/91 with it on, 81 directly and 10 after switching it off on each route. No 500 or loop. The file also tests a separate list of unreadable decisions on both routes, a changed pending queue and a real concurrent decision during preview.
+
+Web units gave 232 passed, 0 failed, 0 expected failures, 0 skipped. `CorrectionList.test.tsx` 2, `crosscheckRemoval.test.ts` 7, `RunTimeline.test.ts` 162, `adapter.test.ts` 58, `contract.test-d.ts` 3. TypeScript, ESLint, Prettier and checks for both API generators and assistant coverage passed.
+
+Temporary Chromium checks on the team test server used simulated 200-ID replies and a null failure count. The first run had 3 passes and 3 failures. “오늘 화면 arrives 1366” and “오늘 화면 arrives 1920” used a five-ID preview in place of a full reply. “admin arrives 1920” timed out. The second run had 7 passes and 1 failure, “admin arrives 1920”. The probe clicked the wide panel toggle before reading its state. With the journey's toggle check and the proper full reply, 8 passed, 0 failed, 0 expected failures, 0 skipped. I inspected the deletion row, received and lost replies, assistant receipt, webhook settings and disconnect confirmation at 1366×768 and 1920×1080. Long IDs wrap in the dock. The clipboard and downloaded file included number 200. The browser did not send a webhook.
+
+The final checks used only the development server. The temporary timing probe passed once before and once after. The earlier exploratory approval probe started the concurrent requests on the refresh and was discarded. All test clients, browsers and test servers ended. No listener or test process remained when checked. No whole backend suite, long every-exit file, hosted run, real disk failure or production receiver. Run the hosted assistant set on the joined head because the removal answer changed.

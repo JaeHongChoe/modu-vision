@@ -9,7 +9,7 @@ import pytest
 
 from backend.api.v2 import inspection, live_copies, pass_stops, photo_tiles, stored_values as sv, watch, watch_journal, watch_progress
 from backend.tests.test_crosscheck_paths import watching  # noqa: F401  (fixture)
-from backend.tests.test_crosscheck_verdict import allow_exception, stored_evaluation_pass  # noqa: F401  (autouse fixture)
+from backend.tests.test_crosscheck_verdict import allow_exception, decide, stored_evaluation_pass  # noqa: F401  (autouse fixture)
 from backend.tests.test_crosscheck_watchintake_second_2026_12_31 import camera, digest, picture  # noqa: F401  (fixture)
 from backend.tests.test_reason_of_the_photo import _run_file, inspected, server  # noqa: F401  (fixtures)
 from backend.tests.test_team_server import team  # noqa: F401  (fixture)
@@ -20,8 +20,8 @@ FIELDS = ("reason", "processingError", "verdict", "name", "photoDigest", "receiv
 
 
 def sound(field, kind):
-    """What a release could have written, or a word that only a later one knows: the reading of the product takes it."""
-    return kind == "null" and field != "verdict" or kind == "word" and field in ("reason", "processingError", "name") or (
+    """What a release could have written beside a pass: the reading of the product takes it."""
+    return kind == "null" and field not in ("verdict", "photoDigest") or kind == "word" and field == "name" or (
         field, kind) == ("receivedAt", "number")
 
 
@@ -204,7 +204,7 @@ def test_the_copy_round_takes_no_damaged_record_for_a_pass_and_copies_its_neighb
     # The person at the folder is told: which photos are in none of them, and where each one is found (Z62).
     without = {f"photoDigest-{kind}.png" for kind in KINDS if kind != "null"}
     def told():
-        own = api.get(run).raise_for_status().json()["watchProgress"]["uncopied"]
+        own = api.get(run).raise_for_status().json()["watchProgress"].get("uncopied")   # absent while there is none
         return own if own and own["count"] == len(without) else None
     missing = until(told)
     assert {row["name"] for row in missing["recent"]} == without
@@ -214,11 +214,34 @@ def test_the_copy_round_takes_no_damaged_record_for_a_pass_and_copies_its_neighb
     assert watch_row["watchProgress"]["uncopied"] == missing
     api.post(run + "/cancel").raise_for_status()   # a copy into one folder is made of an inspection that ended
     until(lambda: api.get(run).raise_for_status().json()["state"] in ("aborted", "completed"))
+    # R830. The comparison has made each of them a re-check. It keeps the copy back while a person can decide it.
+    held = {f"{field}-{kind}.png" for field, kind in CASES if not sound(field, kind)}
+    status = until(lambda: (now := api.get(run).raise_for_status().json())["needsReviewCount"] == len(held) and now)
+    assert (status["undecidableReviewCount"], status["state"]) == (len(without), "aborted")
+    listed = {row["name"]: row for row in api.get(run + "/photos", params=dict(verdict="REVIEW")).raise_for_status().json()["items"]}
+    assert held == {name for name, row in listed.items() if row["needsReview"]}   # each one is on the page
+    can_be_seen = {name for name in held if api.get(f"{run}/photos/{listed[name]['id']}/view").status_code == 200}
+    assert can_be_seen == held - without   # the first sort of the table, and the second
+    refused = api.post(run + "/copy", json={"folder": "sorted"})
+    assert (refused.status_code, refused.json()["code"]) == (409, "needs_review")
+    waits = sorted(can_be_seen)
+    for name in waits:
+        # A pass cannot rest on such a record: the part is inspected again. A person's reject is a verdict.
+        row = listed[name]
+        good = decide(api, run, status, row["id"], "OK", row["decisionRevision"], visibleMs=900)
+        assert (good.status_code, good.json()["code"]) == (409, sv.UNREADABLE), name
+        if name == waits[-1]:   # one left is enough
+            assert api.post(run + "/copy", json={"folder": "sorted"}).status_code == 409
+        decide(api, run, status, row["id"], "NG", row["decisionRevision"]).raise_for_status()
+    status = until(lambda: (now := api.get(run).raise_for_status().json())["needsReviewCount"] == len(without) and now)
+    assert status["undecidableReviewCount"] == len(without)
     answer = api.post(run + "/copy", json={"folder": "sorted"}).raise_for_status().json()
     told = {row["name"]: row["message"] for row in answer["notCopied"]}
-    # Of the one without a digest in its record the intake says which bytes were judged.
-    assert told == {f"photoDigest-{kind}.png": sv.MESSAGE for kind in KINDS if kind != "null"}
+    assert told == {name: sv.MESSAGE for name in without}
     assert "읽을 수 없음 3장" in answer["snapshot"] and "바뀜" not in answer["snapshot"]
+    assert answer["copied"]["불합격"] == len(waits)
+    rejected = {path.name.split("-", 1)[1] for path in (copies.folder / answer["snapshot"] / "불합격").iterdir()}
+    assert rejected == set(waits)
 
 
 @pytest.mark.parametrize("value", [["rename"], 7, None, "no_such_word", "settled", {}, True])
@@ -226,7 +249,7 @@ def test_a_way_of_intake_that_cannot_be_read_gives_no_sign_that_a_file_was_compl
     recipe = dict(watch=dict(publication=value))
     assert watch.without_signal(recipe)
     assert not watch.without_signal(dict(watch=dict(publication="rename"))) and not watch.without_signal({})
-    assert watch.without_signal(sv.recipe(dict(recipe, watch=value))) is (value not in (None, {}))
+    assert watch.without_signal(sv.recipe(dict(recipe, watch=value))) is True   # only a watch writes the name (Z66)
     # What the record of a pass says is taken when it is an answer. Any other value, or none, asks the watch of its inspection.
     asked = SimpleNamespace(project=dict(project_dir=str(tmp_path)), once=lambda key, ask: ask(), originals=nullcontext,
                             _original=lambda run, pid: (None, recipe, None))

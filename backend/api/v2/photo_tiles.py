@@ -121,6 +121,15 @@ def _settled(root):
     return None
 
 
+def at_rest(root):
+    """``_settled`` without the wait: None while the last write is that young, or without a file."""
+    try:
+        key = _identity(root)
+    except OSError:
+        return None
+    return key if time.time_ns() - max(max(state[3:]) for state in key[1:] if state) >= _STEP_NS else None
+
+
 def remember_predictions(root, db, rows, items):
     """``items``: what the caller was told of ``rows``. Only results that the file has in its present state are remembered.
     ``db`` cannot say that: its transaction can have begun before the last write, and the file can have been exchanged
@@ -131,7 +140,7 @@ def remember_predictions(root, db, rows, items):
     pids = [row["id"] for row in rows if row["result"]]
     try:
         with inspection.connection(root, timeout=1) as own:
-            digests = _recorded_digests(own, root, pids)
+            digests = recorded_digests(own, root, pids)
             results = dict(own.execute("""select id,case when length(result)<=? then result end from photos
                                           where id in (select value from json_each(?))""",
                                        (_MAX_RESULT, json.dumps(pids))).fetchall())
@@ -158,7 +167,7 @@ def _remember(memory, key, found):
         memory.popitem(last=False)
 
 
-# The digest each photo was judged from (``_recorded_digests``), as the files told it in the state it is remembered with.
+# The digest each photo was judged from (``recorded_digests``), as the files told it in the state it is remembered with.
 _digests: OrderedDict[tuple, str | None] = OrderedDict()
 
 # No file is known to be the photo.
@@ -204,7 +213,7 @@ def _in_records(db, root, pids):
     return {int(key.rpartition("-")[2]): value for key, value in rows if value is not None}
 
 
-def _recorded_digests(db, root, pids):
+def recorded_digests(db, root, pids):
     """The SHA-256 of the bytes each photo was judged from. Three places can name it: the result, the digest a watch secured
     the photo with, and the decision record. All that there are must agree. ``NONE_MATCHES``: they do not, or what stands there
     is no digest, or the inspection should have one of its own and has none: then no file is known to be the photo. An error
@@ -250,17 +259,17 @@ def _recorded_digests(db, root, pids):
 
 
 def recorded_digest(root, pid, db=None):
-    """``_recorded_digests`` of one photo. ``db``: the open inspection of a caller that acts on the answer. Without it a
+    """``recorded_digests`` of one photo. ``db``: the open inspection of a caller that acts on the answer. Without it a
     listed photo is told from memory while the file is unchanged, because a read can wait behind a writer."""
     if db is not None:
-        return _recorded_digests(db, root, [pid])[pid]
+        return recorded_digests(db, root, [pid])[pid]
     key = _with_records(root, _identity(root))
     with _guard:
         if (*key, pid) in _digests:
             return _digests[(*key, pid)]
     key = _settled(root)
     with inspection.connection(root) as db:   # opened after the look at the file: it reads that state or a later one
-        found = _recorded_digests(db, root, [pid])
+        found = recorded_digests(db, root, [pid])
     if key is not None and _identity(root) == key:
         with _guard:
             _remember(_digests, _with_records(root, key), found)
@@ -284,7 +293,7 @@ def display_item(root, pid):
             remember_predictions(root, db, [dict(id=pid, result=True)], [item])
     else:
         # As the first reading told it: a value of another kind is not handed on.
-        item = dict(json.loads(raw) if raw == LEGACY else stored_values.photo(json.loads(raw)), id=pid)
+        item = dict(json.loads(raw) if raw == LEGACY else stored_values.photo_text(raw), id=pid)
     if item.get("reason") == "too_large":
         raise ApiV2Error(422, "unreadable", "이미지를 열 수 없습니다.")
     code = item.get("processingError") or stored_issue(root / str(pid))

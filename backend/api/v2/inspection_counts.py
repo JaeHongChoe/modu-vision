@@ -8,7 +8,7 @@ import sqlite3
 
 from . import record_wait
 from . import stored_values
-from .decision_reasons import SOURCE_WAITING
+from .decision_reasons import MESSAGES, SOURCE_WAITING
 
 _upgrades = ThreadPoolExecutor(max_workers=2, thread_name_prefix="inspection-counts")
 
@@ -261,10 +261,11 @@ def _check_old_results(db, root):
         return 0
     held = 0
     if root is not None:
-        sorting = _table(db, "run") and stored_values.run_spec(db)["mode"] == "sorting"
+        spec = stored_values.run_spec(db) if _table(db, "run") else {}
+        sorting = spec.get("mode") == "sorting"
         for pid, decision, raw in db.execute("SELECT id, decision, result FROM photos WHERE result IS NOT NULL"):
             result = stored_values.photo(json.loads(raw))
-            if (result.bad or not sorting and result.get("verdict") is None) and not (
+            if (result.bad or stored_values.unproven(result, spec) or not sorting and result.get("verdict") is None) and not (
                     not sorting and result.get("verdict") == "NG" and decision in (None, "NG")):
                 _hold(db, pid, decision, sorting, storedResultIssue=True)
                 held += 1
@@ -275,7 +276,9 @@ def _check_old_results(db, root):
 
 def _create_status_view(db):
     # A record without a picture that a person closed as handled keeps its place among the re-checks, but nothing waits.
-    db.execute("""CREATE VIEW status_values AS
+    # A reject beside an error word that no version writes stays a reject (Z76, ``stored_values.photo``).
+    known = ",".join(f"'{word}'" for word in MESSAGES)
+    db.execute(f"""CREATE VIEW status_values AS
         SELECT id, processed, json_quote(coalesce(decision, verdict, prediction)) AS bucket,
                (decision IS NULL AND verdict='REVIEW' AND NOT handled) IS 1 AS pending, blocked
           FROM (SELECT id, result IS NOT NULL AS processed, json_extract(result,'$.prediction') AS prediction,
@@ -283,7 +286,8 @@ def _create_status_view(db):
                   CASE WHEN blocked OR errored THEN 'REVIEW' ELSE json_extract(result,'$.verdict') END AS verdict,
                   CASE WHEN blocked OR (errored AND decision!='NG') THEN NULL ELSE decision END AS decision, blocked
              FROM (SELECT p.*, coalesce(json_extract(e.details,'$.needsReview'),0)=1 AS blocked,
-                     (json_extract(result,'$.processingError') IS NOT NULL OR json_extract(result,'$.reason') IN
+                     (json_extract(result,'$.processingError') IS NOT NULL AND NOT (json_extract(result,'$.verdict')='NG'
+                          AND json_extract(result,'$.processingError') NOT IN ({known})) OR json_extract(result,'$.reason') IN
                      ('processing_failed','unreadable','too_large','engine_error','model_evidence_unavailable',
                      'model_not_ready')) AS errored
                      FROM photos p LEFT JOIN evidence e ON p.id=e.pid))""")

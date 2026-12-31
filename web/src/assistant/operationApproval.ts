@@ -5,7 +5,7 @@ import { num } from '../domain/num';
 import { assistant as M } from '../messages';
 import { assistantLocal as L } from '../messages.assistantLocal';
 import { line } from '../messages.line';
-import { serverFolders } from '../messages.inspect';
+import { copyResult, serverFolders } from '../messages.inspect';
 import { inspectionChanges } from './inspectionApproval';
 import type { ApprovalItem, TimelineItem } from './timeline';
 
@@ -85,6 +85,7 @@ function watchStart(target: Target) {
 function retiredRun(item: ApprovalItem, run: Record<string, unknown>) {
   const { total, processed, reviewCount, needsReviewCount, decisions, regionDecisions, state } =
     run;
+  const undecidable = run.undecidableReviewCount ?? 0;
   if (
     !count(total) ||
     !count(processed) ||
@@ -93,6 +94,8 @@ function retiredRun(item: ApprovalItem, run: Record<string, unknown>) {
     reviewCount > processed ||
     !count(needsReviewCount) ||
     needsReviewCount > total ||
+    !count(undecidable) ||
+    undecidable > needsReviewCount ||
     !count(decisions) ||
     !count(regionDecisions) ||
     typeof state !== 'string' ||
@@ -113,8 +116,13 @@ function retiredRun(item: ApprovalItem, run: Record<string, unknown>) {
   switch (item.tool) {
     case 'copy_inspection': {
       const dest = destination(item.target, item.target.folder);
-      if (!dest || needsReviewCount || !['completed', 'aborted'].includes(state)) return null;
-      return [dest, ...lines, M.approval.inspectionCopy];
+      if (!dest || needsReviewCount > undecidable || !['completed', 'aborted'].includes(state)) return null;
+      return [
+        dest,
+        ...lines,
+        ...(undecidable ? [copyResult.leavesOut(undecidable)] : []),
+        M.approval.inspectionCopy,
+      ];
     }
     case 'archive_inspection':
       return run.archived ? null : [...lines, O.archive];

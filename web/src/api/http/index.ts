@@ -840,6 +840,7 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
               | 'secondChecks'
               | 'undecided'
               | 'undeliveredCorrections'
+              | 'unverifiedDecisionIds'
               | 'correctionIds'
               | 'correctionMessage'
             >;
@@ -857,6 +858,7 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
         undecided: r.removed.undecided,
         undeliveredCorrections,
         correctionIds,
+        unverifiedDecisionIds: r.removed.unverifiedDecisionIds,
         correctionMessage,
       };
     },

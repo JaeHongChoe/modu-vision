@@ -3,12 +3,13 @@ from collections import Counter
 from contextlib import closing
 import hashlib
 import json
+import os
 import sqlite3
 
 import pytest
 
 from backend import upgrade_return as undo
-from backend.api.v2 import carried, decision_records, inspection, live_copies, opinions, photo_history, return_opinions, store
+from backend.api.v2 import carried, decision_records, inspection, live_copies, opinions, photo_history, return_opinions, store, stored_values
 from backend.tests import test_one_verdict_at_every_exit as exits
 from backend.tests.test_crosscheck_verdict import stored_evaluation_pass  # noqa: F401
 from backend.tests.test_crosscheck_verdict_second_2026_12_19 import reviewers  # noqa: F401
@@ -107,14 +108,15 @@ def test_agreement_with_the_first_reject_still_holds_after_turning_the_check_off
     assert len(held) == 14 and set(held.values()) == {6}
 
 
-def _put_in_run(case, row):
-    """Use the stored decision and inspection together, changing only the run and the photo name for the fixture."""
+def _put_in_run(case, row, *, digests=False, photo=None):
+    """Use the stored decision and inspection together, changing the run, the photo name and the digest of the photo for the
+    fixture. ``digests``: the settings say, as those of this version, that every result has a digest. ``photo``: another digest."""
     old = row["ledger"]["decisionId"].rpartition("-")[0]
     name = row["inspection"]["photos"][0]["name"]
     row = json.loads(json.dumps(row).replace(old, case.root.name).replace(name, "part.png"))
     case.settings(**state_of(row))
     # The record names its photo by a number. In this fixture it is about the file of the fixture.
-    row["ledger"]["photoHash"] = hashlib.sha256((case.root / "1").read_bytes()).hexdigest()
+    row["ledger"]["photoHash"] = photo or hashlib.sha256((case.root / "1").read_bytes()).hexdigest()
     tables = row["inspection"]
     with inspection.connection(case.root) as db:
         decision_records.begin_run_write(db, case.root)
@@ -122,7 +124,8 @@ def _put_in_run(case, row):
         db.execute(photo_history.HISTORY)
         db.execute(photo_history.ACTIONS)
         spec = json.loads(db.execute("select spec from run").fetchone()[0])
-        spec.pop("recordsPhotoDigests")   # these releases kept no digest in the inspection
+        if not digests:
+            spec.pop("recordsPhotoDigests")   # these releases kept no digest in the inspection
         spec.update(tables["run"])
         db.execute("update run set spec=?", (json.dumps(spec),))
         for table, rows in tables.items():
@@ -165,3 +168,26 @@ def test_return_agrees_with_the_photo_page_and_both_copies(version, index, reaso
     assert now.label == label
     assert exits.live_folder(case) == label
     assert exits.sorted_folder(case) == label
+
+
+@pytest.mark.parametrize("state_of_it", [dict(digests=True), dict(photo="0" * 64)],
+                         ids=["the settings of this version", "a ledger that names other bytes"])
+def test_an_earlier_pass_whose_photo_is_not_proven_leaves_no_exit(state_of_it, reviewers, monkeypatch):  # noqa: F811
+    """The two states this file held by accident before its records named the file: neither is a pass, and no copy is one."""
+    case = exits.Case(reviewers, monkeypatch).automatic()
+    _put_in_run(case, corpus(SETTLEMENT)[113], **state_of_it)
+    assert case.api.get(case.run + "/photos/1/view").status_code == 409
+    if "digests" in state_of_it:
+        shown, = case.api.get(case.run + "/photos").raise_for_status().json()["items"]
+        assert (shown["verdict"], shown["reason"]) == ("REVIEW", stored_values.UNREADABLE)
+        assert exits.live_folder(case) == live_copies.REVIEW
+    target = store.v2_dir(case.project).parent / "out"
+    target.mkdir()
+    descriptor = os.open(target, os.O_RDONLY)
+    try:
+        inspection.sorted_copy(case.root, str(target), descriptor, project_name="검사", unprocessed=0, project=case.project, opened=None)
+    except inspection.ApiV2Error as refused:
+        assert refused.code in ("needs_review", "photo_changed")
+    finally:
+        os.close(descriptor)
+    assert not [path for path in target.rglob("*part.png") if path.parent.name == live_copies.PASS]

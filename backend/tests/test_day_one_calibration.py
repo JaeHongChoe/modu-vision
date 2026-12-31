@@ -6,7 +6,13 @@ pass); the pass side is only ever raised and automatic pass stays with the field
 from __future__ import annotations
 
 import json
+import sqlite3
+import sys
+import threading
+import traceback
+from contextlib import closing
 from datetime import datetime, timedelta, timezone
+from itertools import islice
 
 import pytest
 
@@ -235,15 +241,48 @@ def _seed_confirmed(project, model_id, goods_rejected=30, defects=30, goods=150)
     return len(rows)
 
 
+def _catalogue_labels(directory):
+    """Observe the committed row without opening the catalogue through its repair path."""
+    try:
+        with closing(sqlite3.connect((directory / "catalog.sqlite").as_uri() + "?mode=ro", uri=True, timeout=0)) as db:
+            row = db.execute("SELECT body FROM meta WHERE id=1").fetchone()
+            if row is None:
+                return "no meta row"
+            body = json.loads(row[0])
+            return {key: body.get(key) for key in ("labels", "stateRevision")}
+    except (sqlite3.Error, ValueError) as error:
+        return str(error)
+
+
 def _classifier_project(server, monkeypatch, tmp_path):  # noqa: F811
-    from backend.api.v2 import inspection
+    from backend.api.v2 import inspection, photo_pages, store
     import backend.engine.getitune_runtime as runtime_module
     app, api, pid, project = _held_project(server, monkeypatch, "classification")
-    for name in ("good", "defect"):
-        made = api.post(f"/api/v2/projects/{pid}/labels", json={"name": name})
-        assert made.status_code == 201, made.text
-    chosen = save_good_label(api, f"/api/v2/projects/{pid}", "good")
-    assert chosen.status_code == 200, chosen.text
+    base = f"/api/v2/projects/{pid}"
+    directory = store.v2_dir(project)
+    events = []
+    write = photo_pages.write_metadata
+
+    def record(db, project, state, **kwargs):
+        if store.v2_dir(project) == directory:
+            # Include competing writers in this process, without printing paths or SQL.
+            callers = [frame.f_code.co_name for frame, _ in islice(traceback.walk_stack(sys._getframe(1)), 7)]
+            events.append(dict(writer=threading.get_ident(), via=callers, revision=state.get("stateRevision")))
+        return write(db, project, state, **kwargs)
+
+    with monkeypatch.context() as watch:
+        watch.setattr(photo_pages, "write_metadata", record)
+        for name in ("good", "defect"):
+            made = api.post(f"{base}/labels", json={"name": name})
+            events.append(dict(post=name, status=made.status_code,
+                               answer=made.json().get("labels") if made.status_code == 201 else made.text,
+                               catalogue=_catalogue_labels(directory)))
+            assert made.status_code == 201, str(events)
+        chosen = save_good_label(api, base, "good")
+        if chosen.status_code != 200:
+            events.append(dict(get_etag=chosen.request.headers.get("If-Match"), patch=chosen.status_code,
+                               body=chosen.text, catalogue=_catalogue_labels(directory)))
+            pytest.fail(str(events))
     root = tmp_path / "model"
     root.mkdir()
     fake = FakeClassifier(root, {shade: out for shade, (_, out) in SHADES.items()})

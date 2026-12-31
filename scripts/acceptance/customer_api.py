@@ -1474,7 +1474,28 @@ def excepted(place, allowed):
     return place in allowed or not place.endswith(("+", "-", ".length")) and any(place.startswith((one + ".", one + "[")) for one in allowed)
 
 
+# When figures were read that are not of this moment (``shared_cards.Page.figures``). A project whose files are busy at the
+# moment of a question has it, and at the next question it has none: whether it is there says nothing of the data. Its own
+# rule in ``ADDED`` reads what it holds, in the answer after the update and in the one after a restore.
+READ_AT = {"/api/v2/home": "items", "/api/v2/projects": "items", PROJECT + "/review": None}
+
+
+def without_read_at(group, body):
+    """The answer without these times, for the comparison of two answers of this release."""
+    group = group.partition("?")[0]
+    if group not in READ_AT:
+        return body
+    try:
+        answer = json.loads(body)
+        for row in answer.get(READ_AT[group], []) if READ_AT[group] else [answer]:
+            row.pop("readAt", None)
+    except (ValueError, UnicodeError, AttributeError, TypeError):   # no answer of this route: it is compared as it is
+        return body
+    return json.dumps(answer).encode()
+
+
 def unlike_the_update(group, url, updated, restored):
+    updated, restored = without_read_at(group, updated), without_read_at(group, restored)
     if group in (PROJECT + "/operations-status", PROJECT + "/decision-webhook", SERVER + "/admin-summary", SERVER + "/backups"):
         updated, restored = between(url, updated, restored)
     if group in DAILY:
@@ -3393,9 +3414,11 @@ ADDED = {
                                                            ".trainingHold", ".waitsToStore", ".watchBehind")), quiet),
            ".items[].readAt": either(none, moment),   # figures of a moment ago, while the files of the project are busy
            **within(".items[].passCriterion", {**CRITERION, ".exceptionAvailable": none, ".exceptionNotice": none})},
-    "/api/v2/projects": {".stoppedProjects": quiet, **within(".items[]", PROJECT_VIEW)},
+    "/api/v2/projects": {".stoppedProjects": quiet, ".items[].readAt": moment, **within(".items[]", PROJECT_VIEW)},
     PROJECT: {".defaultReviewThreshold": like("reviewThreshold"), **PROJECT_VIEW},
     PROJECT + "/review/settings": {".partCheckAllowed": exactly(True), ".secondCheckBlind": exactly(True), **within(".validationPolicy", VALIDATION)},
+    # On Today, by project: only there, and only while a project is busy.
+    PROJECT + "/review": {".readAt": lambda value, *_: isinstance(value, dict) and bool(value) and all(map(moment, value.values()))},
     PROJECT + "/decisions": {**within(".items[]", DECISION), **within(".items[]", DECISION_FILE)},
     PROJECT + "/decision-search": {**within(".items[]", DECISION), **within(".items[]", DECISION_FILE)},
     PROJECT + "/decision-summary": {".humanPasses": human_passes, ".quick": zero, ".uncounted": zero, ".uncountedRecords": quiet,

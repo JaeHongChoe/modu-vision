@@ -19,6 +19,9 @@ import {
   upload,
 } from './site-helpers';
 import { chooseTask } from '../e2e/home';
+import { reportTraining, watchTraining } from './training-evidence';
+
+test.afterEach(reportTraining);
 
 /**
  * 진짜 백엔드의 화질 개선: 방법 목록과 설치 상태, 원본과 파생 미리보기, 검사 전처리 설정, 사진 쌍 학습과 복원 전후 수치,
@@ -49,8 +52,9 @@ test('일반 검출 학습에서 따로 둔 시험 사진도 모델 비교와 �
   const { id, items } = await seedDetection('검출 시험 보호', 40, 30);
   expect(new Set(items.map(({ buffer }) => buffer.toString('base64'))).size).toBe(40);
   const base = '/projects/' + id;
+  const read = watchTraining(page, id);
   for (const epochs of [80, 90]) {
-    const job = await api<{ id: string }>(base + '/training', {
+    const job = await read<{ id: string }>(base + '/training', {
       speed: 'fast',
       confirmations: ['pretrained_required'],
       advanced: { ...SHORT_DETECTOR, epochs, splitRatios: [0.6, 0.2, 0.2] },
@@ -58,7 +62,7 @@ test('일반 검출 학습에서 따로 둔 시험 사진도 모델 비교와 �
     const training = await untilWhileMoving(
       '검출 학습',
       () =>
-        api<{
+        read<{
           state: string;
           stage?: string;
           epoch?: number;
@@ -74,7 +78,7 @@ test('일반 검출 학습에서 따로 둔 시험 사진도 모델 비교와 �
   }
   const models = async () =>
     (
-      await api<{
+      await read<{
         items: {
           id: string;
           validationOnly: boolean;
@@ -165,6 +169,7 @@ test('화질 개선에서 후보를 고르거나 취소하면 시험 사진을 �
       buffer: colourImage(400 + i, i >= 32),
     })),
   );
+  const read = watchTraining(page, id);
   const base = '/projects/' + id;
   await api(base, { normalLabel: '양품' }, 'PATCH');
   await page.goto(`/p/${id}/train`);
@@ -179,9 +184,9 @@ test('화질 개선에서 후보를 고르거나 취소하면 시험 사진을 �
     metrics: { test: { total: number } | null; val: { missed: number; total: number } };
     testPhotoUses?: string[];
   };
-  const list = async () => (await api<{ items: Item[] }>(base + '/models')).items;
-  const { latestSearchId } = await api<{ latestSearchId: string }>(base);
-  const search = await api<{
+  const list = async () => (await read<{ items: Item[] }>(base + '/models')).items;
+  const { latestSearchId } = await read<{ latestSearchId: string }>(base);
+  const search = await read<{
     candidates: { jobId: string; state: string; error?: string; validation: { missed: number } }[];
   }>(`${base}/jobs/${latestSearchId}`);
   // 모델 없이 끝난 후보가 있으면 서버가 적은 이유를 시험 결과에 남긴다
@@ -234,7 +239,7 @@ test('화질 개선에서 후보를 고르거나 취소하면 시험 사진을 �
   expect(candidate.metrics.val.total).toBeGreaterThan(0);
   const misclassified = search.candidates.find((c) => c.jobId === candidateId)!.validation.missed;
   // 결과 화면을 새로 열어 시험 사진을 평가하지 않고 기존 검증 사진의 판정 기준을 대조한다.
-  const { preview } = await api<EvaluationCharts>(
+  const { preview } = await read<EvaluationCharts>(
     `${base}/models/${candidateId}/evaluation-charts`,
   );
   const criterion = preview!.sweep.find((step) => step.threshold === preview!.currentThreshold)!;
@@ -251,7 +256,7 @@ test('화질 개선에서 후보를 고르거나 취소하면 시험 사진을 �
   const row = page.getByRole('row').filter({ hasText: number });
   await expect(row).toContainText('시험 사진 사용 · 검사 영향 확인');
   await expect(row).not.toContainText('시험 기록 없음');
-  expect((await api<{ activeModelId: string | null }>(base)).activeModelId).toBeNull();
+  expect((await read<{ activeModelId: string | null }>(base)).activeModelId).toBeNull();
 });
 
 test('검사 프로젝트: 미리보기, 검사 전처리 설정·끄기, 검사 영향 확인이 서버 값과 같다', async ({

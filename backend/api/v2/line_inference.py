@@ -1020,6 +1020,12 @@ def _infer(project_id, model_id, request, file, timeoutSeconds, idempotency_key,
         # A commissioning request is never a production request: no request key is reserved or replayed.
         idempotency_key = None
     with store.project_lock(project):
+        # Removal may have finished while this request waited. Do not try
+        # to create a fresh ledger for a project that no longer exists.
+        try:
+            Path(project["project_dir"]).stat()
+        except FileNotFoundError:
+            raise ApiV2Error(404, "not_found", "프로젝트를 찾을 수 없습니다.") from None
         try:
             state, unread = _settings(project), False
         except SettingsUnreadable:

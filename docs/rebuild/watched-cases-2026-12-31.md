@@ -6,14 +6,23 @@ Starting tree `142e1b1115`. Counts are passes / attempts on **mvr**, serial then
 | --- | --- | --- | --- | --- |
 | 1 · data-readiness:222 | TEST | 6/16 stalled | 16/16 stalled, full 10/10 + 10/10 | 3b3b40f305 |
 | 2 · training-curves:49 | TEST | 6/6 + 5/5 | 4/4 loaded | ae56cccd4c |
-| 3 · F45 | UNKNOWN | 25/25 + 30/30 | — | e11a476195 |
+| 3 · F45 | UNKNOWN | 25/25 + 30/30 | logging 1/1, forced 404 1/1 | e11a476195, ebd2c1727e |
 | 4 · damaged ledger [cut off] | dropped | — | — | 3b81169ca8 |
 | 5 · restart[last_write_failed] | TEST | 25/25 + 36/36 | 36/36 loaded | 653a8c79fe |
 | 6 · check off | TEST | 3/3 early, 0/3 late | 20/20 + 18/18 | 43160f1b1a |
 | 7 · held | TEST | 0/3 forced overlap | 12/12 + 12/12 | c651e4411a |
-| 8 · prelabel | UNKNOWN | 3/3 + 3/3 | — | d7d99e438a |
+| 8 · prelabel | UNKNOWN | 3/3 + 3/3 | logging 1/1 + 1/1 | d7d99e438a, ebd2c1727e |
 | 9 · masked region | TEST | 15/18 old predicate | 6/6 + 6/6 | 7e7139d7b1 |
 | 10 · initial empty argv | TEST | 60/60 + 268/270 | 270/270 loaded | 22c54058e0 |
+| 11 · F59 | TEST | 1/1 + 18/18, forced 0/16 | 1/1 + 18/18, forced 12/12 | 153804bb5f, a33abf04d0 |
+| 12 · F48 | UNKNOWN | 3/3 + 9/9 | — | 72630f95f2 |
+| 13 · project pages | TEST | 1/1 + 4/6 | 1/1 + 6/6 | ead79cbaf2 |
+| 14 · commissioning | TEST | 3/3 + 9/9 | — | 5f49917ca5 |
+| 15 · anomaly proposal | PRODUCT (historical) | 4/4 + 12/12 controlled | — | 66423578c2 |
+| 16 · good label | TEST | 2/2, forced 0/2 | 1/1, forced 2/2 | 9e88d964b1 |
+| 17 · detector consent | UNKNOWN | 1/1 + 1/1 | logging 1/1 | 9a1789188d |
+| 18 · candidate use | UNKNOWN | 1/1 + 1/1 | logging 1/1 | 15cd119369 |
+| 19 · first inspection | UNKNOWN | 1/1 + 1/1 | logging 1/1 | 9e66a58a27 |
 
 ## 1 · 사진을 확인하고 돌아오면 새 장수와 학습 조건이 도착해야 시작할 수 있다
 
@@ -109,7 +118,7 @@ Temporary forced first-empty probes, each failed once with and once without the 
 
 After the edit, both settings gave 270/270 natural and 6/6 forced under the same process arrangement. No other ten runtime_deadline consumers were requested.
 
-## Final checks
+## Final checks for the first list
 
 On mvr at `22c54058e0`, the three deadline files (admission, identity, tree) and the eight standing checks passed 260/260. The latter were `test_label_save_form_2026_12_29`, `test_upgrade_report_words_2026_12_30`, `test_every_test_has_a_lane_2026_12_30`, `test_repository_checks`, `test_opened_server`, `test_service_text_encoding`, `test_release_gate`, `test_site_time_guard`. Web typecheck and lint passed. Vitest, four workers, 428 files, 4,190 passed, 15 expected failures, zero unexpected failures or skips. All lasting edits are test or report changes. No UI, API model, product file or workflow changed.
 
@@ -118,3 +127,143 @@ No whole backend suite or whole hosted run. All development-server checks went t
 Mvr withheld checks on the same code head included all 15 matching Python test files (third and fourth security review and home-load groups), three processes, 44 passed and 10 expected failures. The withheld big-view HTTP file with the clock wrapper passed 7/7, including the site midnight check. No skips or unexpected failures. No detached measurements. The pytest, child, Node, Vite, Playwright, browser and HTTP server processes ended with their runs. Checked the process list and working directories and found no remaining worker process or listener on the two preview ports. Removed all disposable probes and dropped the mvr checkout and its temporary tree.
 
 Focused hosted checks at `9a4f955bd0` (same test code). Mvg pytest run 52968460122 passed 74/74 across the changed line-timing and admission files. Mvg HTTP run 52970861628 passed 1/1 in training-curves. Both completed, zero skips, errors or expected failures. During the hosted queue the complete training-curves file also passed 1/1 on mvr, one worker. The repeated process and port check found nothing left running and the recreated checkout was dropped. No hosted work remains pending.
+
+## Second list · evidence on recurrence
+
+Started on `16b3b920d3`, then included the newer pages from `31804bba6b`. The two original verdicts stay UNKNOWN. The new messages go into failure text, so they survive a run without attachments. Counts below are new mvr checks, separate from the first list.
+
+### 8 · Four unusable fits
+
+At the start of this round `web/e2e-http/prelabel.spec.ts:63–72` kept pairs of budget and threshold or just the failure word. Lines 38–41 and 65–83 now keep each project's ID, the number of seeded photos, the training job ID, the resulting model ID, the validation photo count and the entire returned budgets array, serialized as one entry for each failed fit. A refused fit has no model or calibration. It reports `nothing_learned` and explicit nulls. The completed job ID is the model ID (`site-helpers.ts:499–507`). The four-project limit, data, actions and waits are unchanged. No attempt was added to force four naturally unsuccessful fits. Mvr, four workers with cases 17–19 at initial load 31.61, 1/1. The one-worker file check below also passed.
+
+### 3 · F45
+
+At the starting tree, `backend/tests/test_day_one_calibration.py:243–244` exposed the status and body of a refused POST only. Neither successful answer, catalogue contents, state revision nor writer was printed. `backend/tests/test_api_v2.py:121,127` passed the GET ETag directly to PATCH as If-Match without printing it. `test_day_one_calibration.py:245–246` printed the PATCH status and body on refusal, including its error code.
+
+In the revised `test_day_one_calibration.py`, lines 244–254 read the catalogue, 266–274 identify writers, 275–280 capture and check both POST answers and 281–285 report the ETag and refused PATCH with the accumulated context. The helper now keeps each POST status and returned labels (body on refusal), and reads labels and stateRevision independently from the committed catalogue after each POST. It opens read-only without waiting or repairing and records a read error instead of replacing the failure. A refused PATCH includes the exact ETag sent, HTTP status, body and final catalogue. During those requests the helper records calls to `photo_pages.write_metadata` for that directory by thread, call chain and starting revision. These are attempts, not proof of commit. A direct SQL change or a different process can leave an unexplained revision change without a named caller.
+
+On mvr at initial load 23.96 the original F45 node passed 1/1. A disposable probe removed good in a separate transaction after both successes and before the GET. The failure message showed 201 and good at revision 4, 201 and both labels at 5, the intervening caller, the GET ETag, 404 with `not_found` and the label message, and only defect at 6 (1/1). This demonstrates the log, not the historical cause.
+
+## 11 · F59 · provider switch
+
+**26 listener setups** across the two Python test trees at `16b3b920d3`, counting the point that chooses a released port for a later listener once per setup, including inline setups, independent of parametrization or how many tests import one fixture. Two also choose a UDP port (28 choices). The narrow backend count is seven, including three shared pytest fixtures (`stub`, `site`, `installation`). The broader list exceeds ten. These are the original lines.
+
+| Tree | File and initial line | Listener | Parallel lane (development / hosted) |
+| --- | --- | --- | --- |
+| backend | test_assistant_local_provider.py:39 stub | in process | yes / yes |
+| backend | test_assistant_local_provider.py:569 TLS | in process | yes / yes |
+| backend | test_acceptance_rollback_2026_12_22.py:94 site | external | yes / yes |
+| backend | test_server_care_systemd_2026_12_22.py:51 installation | external | yes / yes |
+| backend | test_backup_restore_review_2026_12_22.py:170 | external | yes / yes |
+| backend | test_installer_first_day.py:457 | external | yes / yes |
+| backend | test_site_zone_installation_2026_12_24.py:489 | external | yes / yes |
+| integrations | linesim.py:216 inference | in process | shared / no |
+| integrations | linesim.py:687 PLC memory | in process | shared / no |
+| integrations | linesim.py:746 gateway | external or in process | shared / no |
+| integrations | linesim.py:843–844 gateway TCP and UDP | external or in process | shared / no |
+| integrations | test_commission.py:92 | in process | shared / no |
+| integrations | test_crosscheck.py:423 | external | shared / no |
+| integrations | test_doctor.py:867, bind at 870 | in process | shared / no |
+| integrations | test_install.py:184 | in process | shared / no |
+| integrations | test_mqtt_output.py:36 broker at 64 | in process | shared / no |
+| integrations | test_opcua_security.py:108 | in process | shared / no |
+| integrations | test_opcua_security.py:156 | in process | shared / no |
+| integrations | test_opcua_security.py:203 | in process | shared / no |
+| integrations | test_protocols.py:63–65 TCP and UDP | in process | shared / no |
+| integrations | test_protocols.py:128 | in process | shared / no |
+| integrations | test_protocols.py:236 | in process | shared / no |
+| integrations | test_rtsp.py:78 | external | shared / no |
+| integrations | test_soak.py:45 | in process | shared / no |
+| integrations | test_soak.py:120 | in process | shared / no |
+| integrations | test_soak.py:183 | in process | shared / no |
+
+Lane exposure, not a claim that two specific tests overlapped. Backend shards can overlap on the development server and each hosted shard has three processes. The Linux and Windows line jobs each run the integration files in one pytest process on separate machines (`.github/workflows/ci.yml:78,179,233`). “Shared” means one pytest by default in `integrations/tests/server-test.sh`, sharing the development server's ports with other workers and any parallel invocations. A helper runs in its caller's lane.
+
+Excluded cases that only test port availability, deliberately request a closed endpoint (including local provider :530), fail before binding (missing password at test_opcua_security.py:215), use a fixed protocol port, or retain the bound socket. `linesim.free_port` normally probes below the ephemeral range. That reduces reuse by outgoing connections, but still releases the socket. Some listeners belong to separate processes that accept a port number only.
+
+`backend/tests/test_assistant_destination.py:108` waits for a reply, switches provider and expects the run to end without making another call. It imports `stub` at :13. The setup error precedes the run, the events and their deadlines. `test_assistant_local_provider.py:30–40` used to bind port zero, close, then call `serve(port)`. A neighbour can take the port in that gap. Now `serve(0)` lets the existing HTTP server bind once (`openai_compatible_stub.py:162`), and the fixture publishes its actual port and closes it after shutdown and thread exit. The fixture is requested by 17 test functions here and 15 in the destination file.
+
+Five more inventory entries use shared setup. The three HTTP starts in `test_soak` now use one helper that lets the serving socket bind port zero and reads its port after startup. The same pattern in `linesim.InferenceStub` (15 construction sites) and `MemoryPlc` (four, including the mode factory) publishes the listener's actual port before creating clients or proxies. Deliberate power cycles keep the original port. The other 20 remain for separate work. A helper returning an integer alone cannot transfer a bound socket to another process or a protocol transport, and the broker tests also require a known address while the broker is down.
+
+Mvr at load 23.96, ordinary node 1/1. In a disposable fixture probe another socket took the released number immediately before the server bind. All 4/4 binds failed with address in use. The historical competing process is unknown. No 71-file replay.
+
+Mvr at initial load 30.07, three processes, six ordinary calls per version per process. Old and new both passed 18/18. Under a competing bind the old stub lost 12/12 times and the new listener held 12/12 times. These are probes of the destination fixture only. The inventory is from code inspection, without replaying the other entries.
+
+## 12 · F48 · reordered Modbus packets
+
+`integrations/tests/test_faults.py::test_reordered_packets_do_not_invent_a_pass[modbus-server]`. Hosted 52438842525 attempt 1, Linux job 162216556238, failed at the first `normal`, sequence 1, **before** the swaps at 2–7. Ready was true. At heartbeat 5 the gateway saw phase 1 unchanged through the 0.5 s watchdog, abandoned the part at 0.506 s, recorded result 3 error 1, withheld a pass and reported error 2 when the unaccepted trigger persisted. Maximum gateway cycle 0.013 s, spool hold 0.001 s, stores 0.002 + 0.002 s. Not a part deadline (3 s) or a half-second stall of the polling loop. The test supplies artificial capture evidence to make its expected pass possible.
+
+`linesim.Ladder._heartbeat` increments and sends every 50 ms plus exchange time on the same loop as status reads and the proxy. Both the heartbeat and the acknowledgment of ready use `send`. A stalled loop, a failed exchange, a blocked socket or a reconnect can leave old words at the server. `LocalModbus.read` reads the register image. `gateway.serve` compares it with the last beat and fails closed. Eight exchange errors in the hosted story are cumulative from startup. They do not establish eight failures during this part.
+
+Mvr serial at initial load 27.59, 3/3 ordinary, zero repeated attempts. A disposable 560 ms pause in the PLC process immediately after the trigger reproduced phase 1, heartbeat stopped, abandoned, result 3/error 1 then error 2 (1/1, 0.495 s, longest cycle 0.021 s). Its ten exchange errors all predated the part. The first gateway control `integrations/tests/test_watch_heartbeat.py::test_gap[gateway]` failed its diagnostic assertion because it delayed a command read before the part was recorded and there was no duration to measure.
+
+Mvr three processes at initial load 32.37, ordinary 9/9, no repeat. PLC pause 3/3, abandoned at 0.472–0.493 s and maximum cycle 0.021 s. No extra exchange errors. Corrected control delayed the gateway at `Part.waits_for("record")` by the same amount. All 3/3 also produced a recheck but the maximum cycle was 0.572–0.575 s with three extra exchange errors each. Only the first matched the short hosted cycle. This rules out an equivalent polling stall. It cannot distinguish PLC scheduling from a missing write in the proxy, TCP or register service. UNKNOWN at that boundary. Keep monotonic times and sequence, beat, phase for each attempted and confirmed write, proxy forwarding, register updates and each failed read/write between idle and lower next time. No new exemption and no watchdog change.
+
+## 13 · Every project page during commits
+
+`backend/tests/test_lock_order_2026_12_29.py::test_every_project_page_during_commits`. This is a lock-order budget. `record_wait.py` has separate reading limits (5 s, 1.5 s per project for cross-project reads and 4.5 s overall for those reads). Its 2 s setting records long ledger writes. There is no uniform 2 s response promise. The old check included client scheduling, response assembly and delivery, even after every database was closed. A slow query, genuine contention, a lock-order violation, 5xx except 501, incomplete route coverage or no concurrent work also matter.
+
+On mvr the original passed once across 132 routes. In a disposable probe, hold a completed 200 at the client for 2.05 s. The original failed the 2 s check at 2.067 s with zero 503s and zero lock violations (1/1). This reproduces a false alarm without establishing where the historical 2.07 s was spent. Use the same per-read SQLite measurement as the adjacent 33-read test (`67035694ef`), summing execute wall time less thread CPU for the caller and GET context. This includes descheduling inside SQLite and is an upper estimate of blocking. Keep printing whole-request times. Keep the 2 s limit, 40 s coverage guard, lock and status checks, and simultaneous commits.
+
+Mvr three processes, start load 30.07. With the original predicate, 4/6 passed. Failures in the disposable copy `backend/tests/test_watch_old_reads.py::test_every_project_page_during_commits[0]` (unjudged, 2.343 s, load 35.32) and `backend/tests/test_watch_old_reads.py::test_every_project_page_during_commits[1]` (review, 2.305 s, load 36.75) had 200, all 132 pages and no 503s. New predicate 6/6, 126 pages with SQLite per test, maximum measured blocking 1.511 s. The client delay passed 3/3 (2.067–2.075 s elapsed). A separate 2.05 s exclusive lock exceeded the unchanged limit 3/3 (2.130 s measured). No trace of the historic request itself.
+
+## 14 · Commissioning with a broker
+
+`integrations/tests/test_commission.py::test_commission_with_broker`. Hosted 51730613584, Windows job 159918517118. Commissioning settings 5 s per part, 2 s heartbeat. The model's nominal pass on part 1 was correctly withheld, 283.5 ms at the PLC and 0.232 s at the gateway (stores 0.061 + 0.082 s). Part 2 had result 3/error 3, 7.274 s, hold 0.002 s, stores 7.274 + 0.000 s. The durable record consumed the time before the requested reject could be established. A separate older Windows failure, 51143672889 job 157945690187, had 94.2 ms on part 1 and failed MQTT comparison. In 51686394516 job 159773922802 the diagnostic repeat [19] took 96.3 ms on part 1 and 2.431 s to store the notification, which arrived late. That is a different store.
+
+The simulated station chooses those limits. The product enforces the configured deadline and heartbeat, with no promise to store in two seconds. A slow disk can consume the whole time. In particular the heartbeat trial stops the beat with trigger 4, leaving only the watchdog interval to record the part and become ready. A separate 1 s freshness rule marks late MQTT notifications (`mqtt_output.LATE_SECONDS`). The test checks recovery, no passes, six trials, clock cycles, received words, MQTT and restoration. It already distinguishes evidence of an overrun on the failed part from unsafe outcomes (`witness`, commits `9f2f06886b`, `0b5d0e2061`). No new retry or relaxation.
+
+Mvr serial, initial load 27.59, 3/3 with no repeated attempts. Three isolated slow writes in a disposable gateway, one commissioning each, 3/3 expected safe failures. With 7.274 s injected at part 2, current code stopped at 4.707 s, error 3. With 2.43 s injected at part 4 it stopped at 1.987 s, error 1 before ready. Both identified the disk. Delaying MQTT storage at part 1 by 2.43 s gave 2.50 s stored, 2.51 s published, an explicit late notification and no permission from `witness` to repeat. No real Windows disk or PLC replay.
+
+Mvr three processes, initial load 32.37, ordinary 9/9 and no repeated attempts. Controlled writes 9/9 expected outcomes, 4.71–4.72 s on part 2, 1.99–2.01 s on part 4 and 2.49–2.50 s in the outbox on part 1. TEST for treating the simulated station's schedule as attainable on every hosted disk. No change to the current test.
+
+## 15 · Untrained anomaly proposal
+
+`scripts/acceptance/customer_api.py:3922–3931` joins **by photo ID**, independent of row order. Only a changed split on a four-photo anomaly project without a model in a closed comparison is printed and exempted. The comparison and two restores use the same earlier snapshot. Host OS is not a selection criterion.
+
+In the published version `888996cf5`, `store.new_photo_id` allocates random UUIDs. `photo_pages.finish_partitions` orders parts by minimum ID, then `anomaly.stratified_splits` shuffles each role with seeded randomness. The seed fixes a permutation, not which content occupied each position. The new server fills missing pixel identities at startup (`backend/main.py:410`, `duplicate_labels.fill_pixel_hashes`), marks anomaly partitions pending and assigns them on the next read (`photo_pages._finish_anomaly`). Since `d67e24acf3`, `splits.assign` orders the four distinct singletons by seed and file digest. Good photos share train and validation. Defects share validation and test. Either pair can exchange places separately. This changes which photos a person sees on each side across the upgrade. No trained model, recorded evaluation or automatic verdict is involved.
+
+Mvr disposable test recreated the four PNGs in `customer_api.seed`, controlled both within-role ID orders, imported through the current API, reconstructed the published assignment with the original `anomaly.partitions`, removed the pixel hashes and checked GET before and after actual filling. All 4/4 combinations agreed with the fresh current answer after filling and again after a second fill. In order, 0, 2 (defects), 2 (good), 4 moves. One current mapping by filename, four published mappings. Repeated in three mvr processes at initial load 30.07, 12/12 combinations (3 × 4) with exactly the same counts. No whole hosted life or cross-OS replay.
+
+`git log -S 'f"{seed}:{key}"' -- backend/api/v2/splits.py` identifies `d67e24acf3`. That is the first head with the new ordering in this draw for **fresh** imports. The life still pins `scripts/acceptance/published_version:1` to `888996cf5`. No change of the destination head alone will make the old side deterministic. Expect a stable comparison (no moves for these four files, same seed and policy) from the first life head where **both** the pinned source and the destination contain the new draw. There is no such pin here. Historical PRODUCT, no edit. A hosted life with both ends updated remains to be observed.
+
+## 16 · 잘못 고른 양품 이름표를 바로잡으면 놓친 불량의 수를 확인하고, 기록은 남는다
+
+`web/e2e-team/good-label.spec.ts:28` trains on 220 synthetic photos. The training job ending and the model becoming latest (`two-people.ts:122–136`) are separate from computing the evaluation. The original preparation treated every response as a finished evaluation and called `mistakes.filter`.
+
+`backend/api/v2/routes.py:3684–3690` explicitly returns either the result or a 202 receipt. The first missing classification evaluation goes through `_record_results → _model_results → _evaluate`. Above 100 assigned photos it can run in a job (`model_manifests.py:351–359`, `evaluation_jobs.py:543`). After five seconds, `answered` can return HTTP 202, kind results, state running, job id and modelId. It has no mistakes field. The test now checks the receipt, waits on **that** job for state done via the shared job helper, and asks for the result once more. It requires HTTP 200 for the right model with an actual array, including an empty one (`routes.py:4023–4037`). A refusal, failed job, or incomplete 200 still fails.
+
+Mvr serial at load 35.13, 2/2 with the old check and logging, three 200 answers. In an isolated test server at initial load 26.88, set only the evaluation response budget to zero to expose the pending branch and run four browser workers. Old copy `watch-old.spec.ts` with the same title failed 2/2 on filter with 202, running, evaluating, no mistakes. Revised case passed 2/2, each with a real 202 and then a 200 with mistakes. The override and diagnostic copy were removed. No replay of the earlier author's server or hosted run.
+
+## 17 · 일반 검출 학습에서 따로 둔 시험 사진도 모델 비교와 보정 확인 전에 사용 여부를 묻는다
+
+`web/e2e-http/enhancement.spec.ts` trains two detectors in sequence (80 and 90 epochs). Each job must end done. `site-helpers.untilWhileMoving` checks state, stage, epoch and step every 500 ms. After 600 s a job must have changed within 120 s, with an absolute ceiling of 2,400 s. The entire case has 1,500 s, including both fits. This can interrupt progress. Once done, it reads two models, eight test photos each, replaces the saved scores with a legacy fixture, then cancels both dialogs and checks no audit, comparison or test use occurred. Most UI expectations have 15 s. A wrong split, missing or unreadable model, wrong use record, unexpected request, dialog, focus or line wrap could also fail.
+
+For these ordinary fits `routes.py:3352–3361` holds the job at finishing until the catalogue is committed. `training_options.project_models:1770–1828` reads that catalogue, checks completion and looks for a trusted model directory. Waiting longer for models after done could hide a defect. No failure text survives from the 14-file run. Do not infer that either fit timed out. On failure the new test helper logs the last answer per job and operation, including the model list as read at that step. It also prints an independent status check after failure. This does not change the timing rules.
+
+Mvr before logging, 1/1 alone (10.0 min, initial load 33.59) and 1/1 beside cases 8, 18 and 19 (17.9 min, initial load 31.61). These are test durations, not engine times. No 14-file replay.
+
+## 18 · 화질 개선에서 후보를 고르거나 취소하면 시험 사진을 쓰지 않고 실행한 뒤에만 기록한다
+
+`web/e2e-http/enhancement.spec.ts` starts automatic training on 64 photos. `resultWhileMoving` waits for the result URL, observing the search, latest job and candidates with the same 600/120/2,400 s rules. Case limit 2,700 s. A long stage without visible progress or a job that fails and never navigates can expire here. The next waits require the decision strip (120 s) and, after consent, audit output (240 s). Most UI checks have 15 s. A finished job is insufficient to pass the test. It needs two completed candidates, only one with test scores, no test use on selection or cancellation, the correct audit metrics and use recorded only on execution. A failed candidate, incomplete search, delayed result, audit failure, score discrepancy, focus or consent bug each leaves a different trace. Keep candidate states, metrics, audit, chart and use responses. No historical assertion to select among them.
+
+Mvr before logging, 1/1 alone (2.2 min, initial load 33.59) and 1/1 beside cases 8, 17 and 19 (12.6 min, initial load 31.61). No 14-file replay.
+
+## 19 · 첫 모델의 결과에서 바로 시작한 폴더 검사는 비운영 검사이고 합격 후보를 모두 재검으로 둔다
+
+`web/e2e-http/first-day.spec.ts` runs `trainFast` on 24 photos. It waits for job completion with the same progress rule and then up to 60 s for latestModelId to equal the new job. The whole test has 1,200 s. Training can exhaust it while still moving. A refused job or a missing model also fails before the folder opens. The test navigates to inspection, empties the shared input folder, writes eight generated files and starts a trial. A competing user of that same server folder can change the rows. The run must leave accepted/running within 300 s and finish completed or needs_review. The test checks trial, eight rows, zero OK and the trial banner after reload. A paused or failed run, actual pass, missing row or wrong banner is distinct from slow training. Keep the run and row answers, job and models. No evidence of the failing step survives.
+
+Mvr before logging, 1/1 alone (23.5 s, initial load 33.59) and 1/1 beside cases 8, 17 and 18 (30.2 s, initial load 31.61). Only one test used the inspection folder. No 14-file replay.
+
+All three log selected response fields from the test and the page before making separate failure-only GETs for the project, latest jobs and model list. Each line says whether it records the test read, the page response or the later observation. A later response cannot establish what an earlier request saw. The shared helper neither retries a case nor changes any wait or success predicate.
+
+## Second list · final checks
+
+Development server only (mvr), code through `9e66a58a27`. No test started above load 40. The following totals include the final serial checks in the table. Probes and earlier repetitions are separate.
+
+- Backend at initial load 27.55, 342 passed, one existing strict expected failure `backend/tests/test_lock_order_2026_12_29.py::test_commit_does_not_wait_for_its_reader[other_name]`, 0 skipped, 0 unexpected failures. Whole files `test_day_one_calibration.py`, `test_assistant_local_provider.py`, `test_lock_order_2026_12_29.py`, the eight standing files listed under the first checks, and F59 alone from `test_assistant_destination.py`.
+- Line at 19.18, all five cases in `test_soak.py`, `test_faults.py::test_reordered_packets_do_not_invent_a_pass` for `modbus-server` and `melsec-3e`, and `test_commission.py::test_commission_with_broker`. 8 passed, 0 skipped, 0 failed, 0 repeats.
+- Web typecheck and lint passed. Team at 34.12 with normal settings, `good-label.spec.ts` 1 passed, 0 skipped or failed. HTTP at 19.89, one worker, `enhancement.spec.ts` 5 passed, `first-day.spec.ts` 12 passed and 1 skipped, `prelabel.spec.ts` 1 passed, 0 failures. Existing skip “이상 영역 학습 환경이 없으면 사진을 올리기 전에 이유를 보이고 만들지 않는다” requires an absent engine. The test with the engine present passed. Cases 17–19 took 7.4 min, 2.3 min and 26.7 s respectively.
+- The first browser setup attempt lacked web dependencies and collected no tests. Installed the locked packages in the development checkout before the runs above. No hosted dispatch, whole backend, full line matrix, full web unit suite or full customer life in this round. No changes to product, screen or workflow files.
+- A disposable Playwright probe at initial load 27.46 passed 1/1. A synthetic failed job response retained its ID, failure code and model ID separately from the test and after-failure model-list reads. The log omitted the synthetic file field and was silent on success.
+- All runs took their turn through mvr. No detached measurements. Removed the probes. The pytest workers, gateway and PLC processes, web toolchain, team servers, receiver, browser, HTTP servers and training jobs exited with their commands. A final check of process working directories and commands found only the checking shell and its own filter, with no listener on the four preview and team ports. Dropped the checkout and temporary tree.

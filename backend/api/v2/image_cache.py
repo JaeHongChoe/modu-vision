@@ -84,6 +84,21 @@ def judged_bytes(root, pid, db=None, *, content=None):
     return data
 
 
+def refusals(root, pids, db):
+    """{photo: what ``judged_bytes`` would raise, or None}. For a list: a file is read again only when it may have changed."""
+    from . import photo_tiles
+    found = {}
+    for pid, recorded in photo_tiles.recorded_digests(db, root, pids).items():
+        path, found[pid] = root / str(pid), None
+        try:
+            if not path.is_file():
+                raise FileNotFoundError(path)
+            _only_judged(recorded, content_id(path))
+        except (ApiV2Error, OSError) as exc:
+            found[pid] = exc
+    return found
+
+
 def shown_bytes(root, pid, content):
     """``judged_bytes`` for a picture that is drawn from ``content``."""
     try:

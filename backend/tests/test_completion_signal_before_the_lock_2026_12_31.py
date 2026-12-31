@@ -1,5 +1,7 @@
 """R812: the lock of the release is the last condition before the line's own. A watch without a completion signal is asked about
 before it, so its photo names what a person can act on, and every exit, list and sum names the same."""
+import json
+
 import pytest
 
 from backend import release_gate
@@ -88,12 +90,14 @@ def test_the_sums_and_filters_ask_the_way_of_intake_per_inspection(watching, mon
         assert rows(api, once)["once.png"][0] == rows(api, watched)["part.png"][0] == "OK"
     first, second = (exits.run_id(run) + "-1" for run in (once, watched))
     with decision_records.connection(store.v2_dir(project)) as db:
-        db.execute("""update mes.decisions set body=json_set(json_remove(body,'$.passBasis.withoutSignal'),
-            '$.passBasis.createdAt',(select json_extract(body,'$.passBasis.createdAt') from mes.decisions where id=?),
-            '$.intake',(select json_extract(body,'$.intake') from mes.decisions where id=?)) where id in (?,?)""",
-                   (first, first, first, second))
-        db.execute("""update mes.decisions set body=json_set(body,'$.passBasis.designationRevision',
-            (select json_extract(body,'$.passBasis.designationRevision') from mes.decisions where id=?)) where id=?""", (first, second))
+        kept = {identifier: json.loads(body) for identifier, body in db.execute(
+            "select id,body from mes.decisions where id in (?,?)", (first, second))}
+        assert kept[first]["intake"]["input"] and isinstance(kept[first]["intake"]["driftSeen"], dict)
+        for body in kept.values():   # one basis
+            body["passBasis"].pop("withoutSignal", None)
+            body["passBasis"].update({name: kept[first]["passBasis"].get(name) for name in ("createdAt", "designationRevision")})
+            body["intake"] = kept[first]["intake"]
+        db.executemany("update mes.decisions set body=? where id=?", [(json.dumps(body), identifier) for identifier, body in kept.items()])
         db.commit()
         while not operation_trends._fill_lookup(db):
             pass
@@ -112,7 +116,7 @@ def test_the_sums_and_filters_ask_the_way_of_intake_per_inspection(watching, mon
         day = trends(api, base)
         return dict(sums=sums, found=found, shown=shown, counts=counts, day=(day["passed"], day["pending"]))
 
-    until(lambda: api.get(watched + "/photos").raise_for_status())
+    until(lambda: api.get(watched).raise_for_status())
     assert said() == dict(sums={first: None, second: watch.NO_SIGNAL}, found={first: PASS, second: REVIEW},
                           shown={first: None, second: watch.NO_SIGNAL}, counts={first: dict(OK=1), second: dict(REVIEW=1)}, day=(1, 1))
     monkeypatch.setattr(release_gate, "AUTOMATIC_PASS", False)

@@ -734,6 +734,7 @@ def watch_copy_label(root, db, pid, limit, *, recipe, project, asker=None, gate=
     item = values(db.execute("select * from photos where id=?", (pid,)).fetchone())
     facts = carry.read(db, pid) or {}
     item = stored_values.apply_photo(checked_result(item, facts), recipe)
+    carried.unreadable_results(db, [item])
     now = copy_verdict.moment(db, project, root.name, recipe, ledger=db, photo_ids=[pid], gate=gate, snapshot=snapshot)
     label, reason = copy_verdict.copy_verdict(live_copy_label(item, facts, recipe, limit), item, facts, now)
     if asker is not None:
@@ -828,9 +829,34 @@ COPY_WHOLE_LIST = "전체 목록은 감시를 멈춘 뒤 이 검사의 결과를
 
 def _why_not_copied(exc):
     from .image_cache import Unproven
+    if isinstance(exc, FileNotFoundError):
+        return COPY_MISSING
     return COPY_UNPROVEN if isinstance(exc, Unproven) else COPY_CHANGED
 
 
+
+
+_unreadable_waits = {}   # inspection folder: the state of its file (``photo_tiles.at_rest``) and the photos found in it
+
+
+def undecidable(db, root, state=None):
+    """The photos that wait for a person (``needsReview``) and that no person can decide: the stored record cannot be read, and
+    the picture cannot be shown either. The page takes a verdict only on a picture that is there. Such a photo stays a
+    re-check, but it keeps no copy of the others back: the copy names it in ``notCopied`` (R830).
+    ``state``: ``photo_tiles.at_rest``, asked before ``db`` was opened. An unchanged file is not read a second time."""
+    from .image_cache import refusals
+    known = _unreadable_waits.get(root)
+    if state is not None and known and known[0] == state:
+        found = known[1]
+    else:
+        waits = db.execute("""select p.* from evidence e join photos p on p.id=e.pid
+                              where json_extract(e.details,'$.needsReview')=1 and json_valid(p.result)""")
+        found = [row["id"] for row in waits if values(row).get("reason") == stored_values.UNREADABLE]
+        if state is not None:
+            if len(_unreadable_waits) >= 1024:
+                _unreadable_waits.clear()
+            _unreadable_waits[root] = state, found
+    return [pid for pid, refusal in refusals(root, found, db).items() if refusal]
 
 
 def _unreadable(db, pid):
@@ -2554,7 +2580,7 @@ def held_model_good(item, spec):
 
 def values(row):
     item = dict(row)
-    result = stored_values.photo(json.loads(item.pop("result")))
+    result = stored_values.photo_text(item.pop("result"))
     item.update(result)
     if stored_values.marks(result):
         return stored_values.apply_photo(item)
@@ -2780,6 +2806,9 @@ def status(root, *, project=None, model_entries=None, model_names=None, check_st
     inspection_counts.ensure(root)
     directory = root.parent.parent
     intake = watch_journal.snapshot(root)   # before the file of the inspection (``watch.waiting_counts``)
+    ended = state in ("completed", "aborted")
+    from . import photo_tiles
+    at_rest = photo_tiles.at_rest(root) if ended else None   # before it is opened
     has_ledger = (detail and project is not None or check_state is not None) and (directory / decision_records.FILE).is_file()
     with (decision_records.beside_inspection(directory) if has_ledger else nullcontext() as ledger_db,
           connection(root) as db):
@@ -2835,6 +2864,9 @@ def status(root, *, project=None, model_entries=None, model_names=None, check_st
         buckets = [entry for entry in buckets if entry["n"] > 0]
         if blocked and project is not None:   # without it the question is whether the photos can be copied
             blocked -= min(blocked, inspection_counts.source_waiting_count(db))
+        undecided = 0
+        if ended and blocked and (undecided := min(blocked, len(undecidable(db, root, at_rest)))):
+            recipe["undecidableReviewCount"] = undecided
         if blocked:   # (its two numbers are there only then: they too would say that an earlier decision waits)
             recipe["invalidatedReviewCount"] = inspection_counts.invalidated_review_count(db)
             recipe["modelInputReviewCount"] = inspection_counts.model_review_count(db)
@@ -2962,7 +2994,7 @@ def status(root, *, project=None, model_entries=None, model_names=None, check_st
         id=root.name,
         needsReviewCount=blocked,
         decisionVersion=decision_version,
-        state="paused" if paused and state == "running" else "needs_review" if blocked and state == "completed" else state,
+        state="paused" if paused and state == "running" else "needs_review" if blocked > undecided and state == "completed" else state,
         total=total,
         processed=sum(r["n"] for r in buckets),
         reviewCount=review_count,
@@ -3167,6 +3199,7 @@ def attach_undo_records(db, request, jid, items):
     user = actor(request)
     state = getattr(request.state, "inspection_check_state", None) or {}
     own, unread = [], photo_history.unreadable(db, [item["id"] for item in items])
+    carried.unreadable_results(db, items)
     if unread and stored_values.run_spec(db).get("mode") != "sorting":
         for item in items:
             if item["id"] in unread:
@@ -4986,7 +5019,7 @@ def _copy_once(request, jid, body, root, receipt_key):
     facts = status(root)
     if not facts["processed"]:
         raise ApiV2Error(409, "no_results_to_copy", "처리한 사진이 없어 복사할 수 없습니다.")
-    if facts["needsReviewCount"]:
+    if facts["needsReviewCount"] > facts.get("undecidableReviewCount", 0):
         raise ApiV2Error(409, "needs_review", "재검토가 필요한 사진을 확인하십시오.")
     zone = display_names.display_zone(request)
     project = routes._project(request)
@@ -5105,6 +5138,7 @@ def _copy_label_now(db, row, spec, label_limit, now):
     facts = dict(inputIssue=row["issue"], modelInputIssue=row["model_issue"], sourceRun=row["source_run"],
                  pixels=row["pixels"])
     item = stored_values.apply_photo(checked_result(values(row), facts), now.recipe)
+    carried.unreadable_results(db, [item])
     return item, *copy_verdict.copy_verdict(_copy_label(item, spec["mode"], label_limit), item, facts, now)
 
 
@@ -5116,7 +5150,8 @@ def _copy_plan(db, plan, label_limit, project=None, run_id=None, ledger=None):
     db.execute("begin")
     version = db.execute("pragma data_version").fetchone()[0]
     spec = stored_values.run_spec(db)
-    if db.execute("select 1 from evidence where json_extract(details,'$.needsReview')=1 limit 1").fetchone():
+    waits, = db.execute("select count(*) from evidence where json_extract(details,'$.needsReview')=1").fetchone()
+    if waits and waits > len(undecidable(db, Path(next(row[2] for row in db.execute("pragma database_list") if row[1] == "main")).parent)):
         raise ApiV2Error(409, "needs_review", "재검토가 필요한 사진을 확인하십시오.")
     now = copy_verdict.moment(db, project, run_id, spec, ledger=ledger)
     for row in db.execute(_COPY_ROWS):

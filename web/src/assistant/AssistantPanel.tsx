@@ -1,3 +1,4 @@
+import { CorrectionList } from '../components/CorrectionList';
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { Link } from 'react-router-dom';
 import { useQueryClient, type UseQueryResult } from '@tanstack/react-query';
@@ -329,6 +330,7 @@ export function AssistantPanel({
                 {run.removal.correctionMessage && (
                   <p role="alert">{run.removal.correctionMessage}</p>
                 )}
+                <CorrectionList removal={run.removal.receipt} receipt />
               </div>
             )}
             {!view && !run.removal && !run.loading && !explainOnly && !providerBlocked && (

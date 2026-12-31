@@ -236,6 +236,9 @@ export const copyResult = {
     `${reason} ${num(names.length)}장: ${names.slice(0, 3).join(', ')}${
       names.length > 3 ? ` 외 ${num(names.length - 3)}장` : ''
     }`,
+  /** 복사하기 전에: 아무도 판정할 수 없어 복사에서 빠질 사진 */
+  leavesOut: (count: number) =>
+    `판정 기록을 읽을 수 없고 사진도 볼 수 없는 ${num(count)}장은 복사하지 않습니다. 복사한 뒤 이름을 표시합니다. 해당 부품을 다시 검사하십시오.`,
   notCopiedAll: (count: number) => `복사하지 않은 사진 ${num(count)}장 전체 보기`,
   notCopiedOne: (name: string, reason: string) => `‘${name}’ ${reason}`,
   where: (snapshot: string) => `만든 하위 폴더: ${snapshot}`,
