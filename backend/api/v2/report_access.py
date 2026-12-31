@@ -67,7 +67,7 @@ def _any_open(db, project, state, reader, kind, target, model, until):
         unread = db.execute(f"select 1 from mes.decisions d where {among} and not coalesce(json_valid(body),0) limit 1", args).fetchone()
         rows = db.execute(f"select id,at,body from mes.decisions d where {among}", args)
     else:
-        unread = ready and waiting_records.unread(db)   # a record that cannot be read may be any photo of the model
+        unread = ready and waiting_records.unread(db, nameless=False)   # a record that cannot be read may be any photo of the model
         if ready:
             # One small row stands for each record that can wait, so the ledger is not read for this.
             db.execute("drop table if exists temp.candidates")

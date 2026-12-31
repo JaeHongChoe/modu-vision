@@ -536,12 +536,27 @@ test('두 사람 확인: 검사 사진을 단축키로 한 장씩 이어서 확�
     const beforeDisagreement = (await send(page, run)).value.reviewCount as number;
     expect(beforeDisagreement).toBe(held.length - 3);
 
-    await test.step('운영 현황은 검사자에게 두 번째 확인을 기다리는 장수를 말하지 않는다', async () => {
+    await test.step('담당자가 아닌 검사자가 운영 현황에서 불합격의 두 번째 확인을 맡으면 그 사진이 열린다 (LG9)', async () => {
       await second.goto(`/p/${id}/operate`);
       const todo = second.getByRole('region', { name: '지금 할 일' });
       await expect(todo).toContainText(`재검 ${beforeDisagreement}장`);
-      await expect(todo).not.toContainText('두 사람 확인');
-      await expect(todo).not.toContainText('두 번째 확인');
+      // 모델 조치가 없어도 서버가 준 확인은 보인다. 불합격은 재검 수에 들지 않는다.
+      await expect(todo).toContainText('불합격 두 번째 확인 3장');
+      await expect(todo).not.toContainText('검사 목록에 확인할 사진이 없습니다.');
+      await expect(todo).not.toContainText('두 번째 확인을 기다리는 사진');
+      await look(second, 'operate-reject-checks');
+      await todo.getByRole('button', { name: '불합격 두 번째 확인 3장 시작' }).click();
+      await expect(second).toHaveURL(new RegExp(`/operate/inspect/${upload.value.id}`));
+      await expect(second.getByRole('heading', { name: '두 사람 확인', level: 1 })).toBeVisible();
+      const mine = (await send(second, project + '/review?kind=second&source=inspection')).value
+        .items as { id: string; photoId: string; claimedBy: string | null }[];
+      const taken = mine.filter((item) => item.claimedBy);
+      expect(taken).toHaveLength(1);
+      await expect(second.locator('.review h2 .mono')).toHaveText(`No. ${taken[0]!.photoId}`);
+      // 사진을 다 그린 뒤에만 답할 수 있다
+      await expect(second.getByRole('button', { name: '판정에 동의' })).toBeEnabled();
+      const back = { item: taken[0]!.id, action: 'release' };
+      expect((await send(second, project + '/review/actions', 'POST', back)).status).toBe(200);
     });
     // 준비 중에는 실패나 빈 목록으로 표시하지 않는다. 안내 뒤에 스스로 다시 읽는다.
     const todayList = (url: URL) =>
@@ -1267,7 +1282,16 @@ test('모델 변경으로 보류한 합격은 오늘과 지금 할 일에 한 �
       run: 'run',
       photoId: '1',
       claimedBy: null,
-      group: { total: 2, mine: 0, rejected: 0 },
+      group: { total: 1, mine: 0, rejected: 0, runCount: 1 },
+    },
+    {
+      kind: 'inspection',
+      id: 'inspection/run-2',
+      run: 'run',
+      photoId: '2',
+      claimedBy: null,
+      earlierPass: true,
+      group: { total: 4, mine: 0, rejected: 0, runCount: 4 },
     },
   ];
   const stop = { projectId: a.id, reason: 'model_not_designated', count: 3, page: 'model' };
@@ -1315,7 +1339,8 @@ test('모델 변경으로 보류한 합격은 오늘과 지금 할 일에 한 �
   await expect(region.getByRole('link')).toHaveAttribute('href', '/p/' + b.id + '/settings/region');
   await expect(page.getByText('합격 99장 보류')).toHaveCount(0);
   await expect(page.locator('.queue-row')).toHaveCount(1);
-  await expect(page.locator('.queue-row .st')).toHaveText(/^2장/);
+  await expect(page.locator('.queue-row .st')).toHaveText(/^5장/);
+  await expect(page.locator('.queue-row .st')).not.toContainText('장이 있는 검사부터');
   await expect(page.getByText('일부 프로젝트의 할 일을 불러오지 못했습니다.')).toHaveCount(0);
   await look(page, 'home-preparing');
   await expect(progress).toHaveCount(0, { timeout: 12_000 });
@@ -1328,7 +1353,7 @@ test('모델 변경으로 보류한 합격은 오늘과 지금 할 일에 한 �
   const todo = page.getByRole('region', { name: '지금 할 일' });
   await expect(todo.locator('.held-note')).toHaveCount(1);
   await expect(todo.locator('.held-note')).toContainText('합격 3장 보류');
-  await expect(todo.locator('.op-big')).toHaveText('재검 2장');
+  await expect(todo.locator('.op-big')).toHaveText('재검 5장');
   await todo.scrollIntoViewIfNeeded();
   await look(page, 'holds-list');
   await todo.locator('.held-note').getByRole('link').click();

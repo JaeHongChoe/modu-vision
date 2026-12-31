@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import shlex
 import sqlite3
+import subprocess
 import sys
 import tempfile
 
@@ -16,7 +17,8 @@ class DataFolderError(ValueError):
     """The configured installation cannot be used. Exit 78 identifies the configuration problem on each service retry."""
 
 
-SETUP = "처음 설치할 때만 deploy/install 또는 deploy/offline/start --init-only로 설치를 완료하십시오."
+SETUP = ("폴더를 다시 놓거나 복원하기 전에 deploy/teamctl stop으로 서비스를 중지하십시오. "
+         "처음 설치할 때만 deploy/install 또는 deploy/offline/start --init-only로 설치를 완료하십시오.")
 
 
 def missing_folder(root):
@@ -70,15 +72,16 @@ def _remember(root, *, starting):
         print(f"설치 폴더가 읽기 전용이어서 데이터 폴더 ‘{root}’의 경로를 저장하지 못했습니다. 서비스 설정을 확인하십시오.", file=sys.stderr)
 
 
-def _registered(root):
+def _registered(root, *, service_only=False):
     """Read the paths written by install-service. The first writable path is data, the rest are inspection roots."""
-    if _remembered(root):
+    if not service_only and _remembered(root):
         return True
     config = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
     settings = {config / "modu-team/env"}
     if extra := os.environ.get("MODU_SERVICE_ENV"):
         settings.add(Path(extra))
-    for name in ("modu-team.service", "modu-team-backup.service"):
+    units = ("modu-team.service", "modu-team-backup.service")
+    for name in units[:1] if service_only else units:
         unit = config / "systemd/user" / name
         for value in _values(unit, "Environment"):
             for token in shlex.split(value):
@@ -174,6 +177,45 @@ def _returning(root):
         return False
 
 
+def require_stopped(root):
+    """Only the service configured for this destination can race a restore on the next retry."""
+    try:
+        if not _registered(root.resolve(), service_only=True):
+            return
+        answer = subprocess.run(["systemctl", "--user", "show", os.environ.get("MV_TEAM_UNIT") or "modu-team.service",
+                                 "-p", "ActiveState", "--value"], capture_output=True, text=True, timeout=15)
+        if answer.returncode == 0 and answer.stdout.strip() in ("inactive", "failed"):
+            return
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        answer = None
+    if answer is None or answer.returncode:
+        raise DataFolderError(f"이 터미널에서는 데이터 폴더 ‘{root}’에 등록된 서비스의 상태를 확인할 수 없습니다. "
+                              "서비스 계정의 로그인 세션이 없을 수 있습니다. 서비스 계정으로 직접 로그인한 뒤 서비스를 중지하고 "
+                              "디스크를 확인하십시오. 이 경로에 새로 복원할 때만 --new-installation을 지정하십시오.")
+    raise DataFolderError(f"deploy/teamctl stop으로 데이터 폴더 ‘{root}’에 등록된 서비스를 중지하고 "
+                          "디스크의 마운트 상태를 확인한 뒤 이 경로에 새로 복원할 때만 --new-installation을 지정하십시오.")
+
+
+def _unfinished(root, starting, restore, resume_return):
+    """The earlier installation may be between two moves. Only a matching sealed return can continue."""
+    marker = (root / ".team-restore-incomplete").exists()
+    if marker and resume_return and _returning(root):
+        return True
+    if marker or starting:
+        try:
+            phase = json.loads((root / ".before-upgrade/return.json").read_bytes())["phase"]
+        except (OSError, ValueError, TypeError, KeyError):
+            phase = None
+        if (starting and phase == "switching") or (marker and phase == "returning" and (starting or _returning(root))):
+            checkout = shlex.quote(str(Path.cwd()))
+            command = f"{checkout}/.team-previous/tools/upgrade --return {checkout} {checkout}/deploy/teamctl"
+            raise ValueError("끝나지 않은 업그레이드 또는 되돌리기가 있습니다. 다음 명령으로 deploy/upgrade --return을 실행하십시오.\n"
+                             f"  MV_DATA={shlex.quote(str(root))} {command}")
+    if marker and not restore:
+        raise DataFolderError(f"데이터 폴더 ‘{root}’의 복원이 끝나지 않았습니다. 같은 백업과 경로로 복원을 다시 실행하십시오.")
+    return marker   # begin_restore validates an interrupted restore's marker before resuming.
+
+
 def require_prepared(root, *, prepare=False, new_installation=False, remember=False, starting=False, restore=False,
                      resume_return=False):
     """The first installation and restore may create a destination. A present store is never a new installation."""
@@ -182,12 +224,8 @@ def require_prepared(root, *, prepare=False, new_installation=False, remember=Fa
     try:
         if root.is_dir() and not os.access(root, os.W_OK | os.X_OK):
             raise DataFolderError(f"데이터 폴더 ‘{root}’에 쓸 수 없어 계정 저장소를 복구할 수 없습니다. 디스크가 읽기 전용인지, 서비스 계정에 쓰기 권한이 있는지 확인하십시오.")
-        if (root / ".team-restore-incomplete").exists():
-            if resume_return and _returning(root):
-                return
-            if restore:  # begin_restore validates the original marker before an interrupted restore can resume.
-                return
-            raise DataFolderError(f"데이터 폴더 ‘{root}’의 복원이 끝나지 않았습니다. 같은 백업과 경로로 복원을 다시 실행하십시오.")
+        if _unfinished(root, starting, restore, resume_return):
+            return
         if os.path.lexists(path):
             _check_accounts(root, path)
             if remember:
@@ -219,6 +257,8 @@ if __name__ == "__main__":
     parser.add_argument("--starting", action="store_true")
     args = parser.parse_args()
     try:
+        if args.restore:
+            require_stopped(args.root)
         require_prepared(args.root, prepare=args.prepare, new_installation=args.new_installation,
                          remember=args.remember, starting=args.starting, restore=args.restore, resume_return=args.resume_return)
     except DataFolderError as error:

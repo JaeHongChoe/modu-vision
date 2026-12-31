@@ -1,4 +1,5 @@
 import type { QueryClient, QueryKey } from '@tanstack/react-query';
+import { storeWrite } from '../api/cacheWrite';
 import type { KeySummary } from '../api/line';
 import { revokedKey } from './deliveryApproval';
 import { trendPeriod } from './trendSummary';
@@ -82,7 +83,7 @@ export function applyKeyReceipts(
     if (id) revoked.add(id);
   }
   if (revoked.size)
-    client.setQueryData<KeySummary[]>(['inferenceKeys', project], (list) =>
+    storeWrite<KeySummary[]>(client, ['inferenceKeys', project], (list) =>
       list?.map((key) => (revoked.has(key.id) ? { ...key, revoked: true } : key)),
     );
 }

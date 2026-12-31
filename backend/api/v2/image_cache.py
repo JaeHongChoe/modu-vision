@@ -13,6 +13,7 @@ from .inspection_writes import prediction_write
 from .errors import ApiV2Error
 
 CHANGED = "사진 파일이 바뀌었습니다. 사진을 다시 여십시오."
+NOT_JUDGED = "저장된 파일이 검사한 사진과 달라 표시할 수 없습니다."
 UNREADABLE = "이미지를 열 수 없습니다."
 _contents = {}
 _guard = threading.Lock()
@@ -49,6 +50,30 @@ def pinned(path, content):
     if content and content != now:
         raise ApiV2Error(409, "photo_changed", CHANGED)
     return now
+
+
+def judged(root, item, content):
+    """``pinned`` for a photo of an inspection, which keeps the digest of the bytes that were judged. A file with other bytes
+    is not that photo, whether the caller asks for a content or not. The bytes themselves: ``read_as`` with the answer."""
+    from . import photo_tiles
+    now = pinned(root / str(item["id"]), content)
+    _only_judged(photo_tiles.recorded_digest(root, item["id"]), now)
+    return now
+
+
+def judged_bytes(root, pid, db=None):
+    """The photo that belongs to a verdict, for everything that hands it on beside that verdict (a copy, a report): the bytes
+    that were judged, or 409. ``db``: the open inspection of the caller."""
+    from . import photo_tiles
+    recorded = photo_tiles.recorded_digest(root, pid, db)
+    data = (root / str(pid)).read_bytes()
+    _only_judged(recorded, hashlib.sha256(data).hexdigest())
+    return data
+
+
+def _only_judged(recorded, now):
+    if recorded is not None and recorded != now:   # None: from before the digest was recorded, shown as before
+        raise ApiV2Error(409, "photo_changed", NOT_JUDGED)
 
 
 def read_as(path, content):

@@ -1,5 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { ApiError } from './types';
+import { REREAD_LIMIT_MS } from '../domain/within';
 import { creationRequests } from './useOnePress';
 
 afterEach(() => {
@@ -23,6 +24,38 @@ it('응답을 네 번 잃어도 다시 누를 때까지 같은 번호를 보관�
   expect(await invoke()).toBe(sent[0]);
   expect(new Set(sent).size).toBe(1);
   expect(await invoke()).not.toBe(sent[0]);
+});
+
+it('다시 보낸 요청이 답 없이 붙잡히면 정한 시간 뒤에 답을 잃은 것으로 보고, 같은 번호로 다시 누를 수 있다', async () => {
+  vi.useFakeTimers();
+  const send = creationRequests();
+  const sent: string[] = [];
+  const submit = (key: string) => {
+    sent.push(key);
+    if (sent.length === 1) return Promise.reject(new ApiError('unreachable', ''));
+    if (sent.length <= 4) return new Promise<string>(() => undefined);
+    return Promise.resolve(key);
+  };
+  const invoke = () => send('검사가', '/start', { name: '붙잡힘' }, submit);
+  let code = '';
+  void invoke().catch((error: ApiError) => (code = error.code));
+  await vi.advanceTimersByTimeAsync(10_000 + 3 * REREAD_LIMIT_MS - 1);
+  expect([sent.length, code]).toEqual([4, '']);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(code).toBe('outcome_unknown');
+  expect(await invoke()).toBe(sent[0]);
+  expect(new Set(sent).size).toBe(1);
+});
+
+it('처음 보낸 요청은 오래 걸려도 끊지 않는다', async () => {
+  vi.useFakeTimers();
+  const submit = vi.fn(
+    (key: string) => new Promise<string>((done) => setTimeout(() => done(key), 60_000)),
+  );
+  const answer = creationRequests()('검사가', '/start', {}, submit);
+  await vi.advanceTimersByTimeAsync(60_000);
+  expect(await answer).toBe(submit.mock.calls[0]![0]);
+  expect(submit).toHaveBeenCalledTimes(1);
 });
 
 it('명시적인 거절은 반복하지 않고 다음 작업에는 새 번호를 쓴다', async () => {

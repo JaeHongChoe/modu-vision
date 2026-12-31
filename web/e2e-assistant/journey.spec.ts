@@ -2438,6 +2438,14 @@ test('도우미는 저장 공간 부족으로 연결 상태나 집계를 읽을 
   }
 });
 
+const noLostCorrections = {
+  secondChecks: 0,
+  undecided: 0,
+  undeliveredCorrections: 0,
+  correctionIds: [],
+  correctionMessage: '',
+};
+
 test('삭제 응답을 잃은 관리자는 본인이 승인한 삭제의 저장된 결과를 대조한다', async ({
   browser,
 }) => {
@@ -2460,7 +2468,7 @@ test('삭제 응답을 잃은 관리자는 본인이 승인한 삭제의 저장�
       const response = await route.fetch();
       expect(await response.json()).toEqual({
         accepted: true,
-        removal: { project: id, complete: true },
+        removal: { project: id, complete: true, ...noLostCorrections },
       });
       await route.abort('connectionreset');
     });
@@ -2474,7 +2482,7 @@ test('삭제 응답을 잃은 관리자는 본인이 승인한 삭제의 저장�
       expect.arrayContaining([
         expect.objectContaining({
           type: 'result',
-          result: { deleted: id, complete: true, recoverable: false },
+          result: { deleted: id, complete: true, recoverable: false, ...noLostCorrections },
         }),
       ]),
     );
@@ -2549,7 +2557,10 @@ test('담당자가 기록 변경 뒤 다시 승인하면 삭제 결과만 받고
       await pressApprove(card);
       await expect
         .poll(() => receipt)
-        .toEqual({ accepted: true, removal: { project: id, complete: true } });
+        .toEqual({
+          accepted: true,
+          removal: { project: id, complete: true, ...noLostCorrections },
+        });
       await expect(card.getByRole('heading')).toHaveText('삭제 결과 확인 중');
       await expect(card).not.toContainText('승인하시겠습니까?');
       await expect(button).toBeDisabled();

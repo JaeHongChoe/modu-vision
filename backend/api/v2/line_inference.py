@@ -92,6 +92,8 @@ class LineAnswer(BaseModel):
 
 class LineDecision(LineAnswer):
     """The record as people read it, with its history. ``verdict`` is the current one, as in every list (``pass_stops``)."""
+    passCopyWarning: str | None = None
+    correctionWarning: str | None = None
     handoutStop: DecisionReason | None = None
     recordedVerdict: str | None = None
     overrideHistory: list[dict]
@@ -1863,7 +1865,12 @@ def _told_a_person(request, project, state, db, item):
         told["reasonDetails"] = [*told["reasonDetails"], dict(code="first_answer_rejected", message=(
             f"사람 의견: 양품 ({who}, {display_names.local_timestamp(last['at'], display_names.display_zone(request))}). 라인에 불합격으로 답한 부품이므로 "
             "판정은 불합격입니다. 부품을 다시 쓰려면 새 요청으로 다시 검사하십시오."))]
-    return decision_records.as_sent(told)
+    answer = decision_records.as_sent(told)
+    if warning := getattr(db, "withdraw_warning", None):
+        answer["passCopyWarning"] = warning
+    if warning := getattr(db, "correction_warning", None):
+        answer["correctionWarning"] = warning
+    return answer
 
 
 class LineSettlement(BaseModel):

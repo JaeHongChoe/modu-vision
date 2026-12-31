@@ -10,6 +10,7 @@ model input: tiles are display copies in the thumbnail cache.
 import io
 import json
 import threading
+import time
 from collections import OrderedDict
 from typing import Annotated
 
@@ -23,6 +24,7 @@ from backend.assistant.route_policy import EXCLUSIONS
 from . import image_cache, inspection, inspection_region, routes, shown, stored_values
 from .access import ROUTES
 from .errors import ApiV2Error, not_found
+from .inspection_evidence import DIGEST, RECORDS
 from .original_input import INPUT_GUIDANCE, stored_issue
 
 router = APIRouter(prefix="/projects/{project_id}")
@@ -84,23 +86,130 @@ _MAX_RESULT = 16 * 1024
 
 
 def _identity(root):
-    db = (root / "run.sqlite").stat()
-    return root, db.st_dev, db.st_ino
+    """The inspection file as it is now. What is remembered of it belongs to this state: after any write into it, by whom and
+    in whatever way (a decision, a backup restored into the open file), it is read again. No file handle is opened here:
+    closing one would end the locks that SQLite holds on the file for this process."""
+    def state(path):
+        try:
+            info = path.stat()
+        except FileNotFoundError:
+            return None
+        return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
+
+    path = root / "run.sqlite"
+    path.stat()
+    return root, state(path), state(root / "run.sqlite-wal")
 
 
-def remember_predictions(root, rows, items):
+# The clock of a file system moves in steps of up to this long: two writes within one step leave the same times.
+_STEP_NS = 20_000_000
+
+
+def _settled(root):
+    """``_identity``, asked when a later write can no longer leave the same one. None where the times cannot tell (a clock
+    that was set back): nothing is remembered then."""
+    for _ in range(3):
+        key = _identity(root)
+        age = time.time_ns() - max(max(state[3:]) for state in key[1:] if state)
+        if age >= _STEP_NS:
+            return key
+        if age < 0:
+            return None
+        time.sleep((_STEP_NS - age) / 1e9)
+    return None
+
+
+def remember_predictions(root, db, rows, items):
+    key = _settled(root)
+    if key is None:
+        return
+    # Read again between two looks at the file: ``rows`` can be older than the first.
+    pids = [row["id"] for row in rows if row["result"]]
+    digests = _recorded_digests(db, pids)
+    results = dict(db.execute("""select id,case when length(result)<=? then result end from photos
+                                 where id in (select value from json_each(?))""", (_MAX_RESULT, json.dumps(pids))).fetchall())
+    if _identity(root) != key:
+        return
+    with _guard:
+        _remember(_digests, key, digests)
+        _remember(_predictions, key, {
+            item["id"]: LEGACY if item.get("reason") == "legacy_model_inputs" else results.get(item["id"])
+            for item in items if item["id"] in results and (
+                results[item["id"]] or item.get("reason") == "legacy_model_inputs")})
+
+
+LEGACY = '{"reason":"legacy_model_inputs"}'
+
+
+def _remember(memory, key, found):
+    for pid, value in found.items():
+        memory[(*key, pid)] = value
+        memory.move_to_end((*key, pid))
+    while len(memory) > _PREDICTIONS:
+        memory.popitem(last=False)
+
+
+# The digest each photo was judged from (``_recorded_digests``), as the file told it in the state it is remembered with.
+_digests: OrderedDict[tuple, str | None] = OrderedDict()
+
+NONE_MATCHES = ""
+
+
+def _recorded_digests(db, pids):
+    """The SHA-256 of the bytes each photo was judged from. None: the inspection recorded none, as releases before this
+    did for uploads and folders, or the photo was never judged. ``NONE_MATCHES``: it should have, and does not say it (or
+    says two), so no file is known to be the photo.
+
+    The fact that tells the two apart is ``RECORDS``, or the column of a watch, which every release with a watch filled."""
+    chosen = json.dumps(list(pids))
+    has = {row[0] for row in db.execute("select name from sqlite_master where type='table'")}
+    watched = "snapshots" in has and "digest" in {row[1] for row in db.execute("pragma table_info(snapshots)")}
+    secured = dict(db.execute("select pid,digest from snapshots where pid in (select value from json_each(?))",
+                              (chosen,)).fetchall()) if watched else {}
+    must = watched or "run" in has and any(
+        row[0] for row in db.execute(f"select json_extract(spec,'$.{RECORDS}') from run where json_valid(spec)"))
+    found = dict.fromkeys(pids)
+    for pid, valid, said, raw in db.execute(
+            f"""select id,json_valid(result),
+                case when json_valid(result) then json_extract(result,'$.{DIGEST}','$.processingError','$.reason') end,
+                case when not json_valid(result) then result end
+                from photos where result is not null and id in (select value from json_each(?))""", (chosen,)).fetchall():
+        if valid:
+            digest, error, reason = json.loads(said)
+        else:   # Python writes numbers that SQLite does not read (NaN)
+            try:
+                result = json.loads(raw)
+                digest, error, reason = (result.get(name) for name in (DIGEST, "processingError", "reason"))
+            except (ValueError, TypeError, AttributeError):
+                digest = error = reason = None
+        told = {value for value in (digest, secured.get(pid)) if value}
+        item = dict(processingError=error, reason=reason)
+        if len(told) == 1:
+            found[pid], = told
+        elif told or must and not inspection.failed(item) or watched and inspection.without_photo(item):
+            found[pid] = NONE_MATCHES
+    for pid, digest in secured.items():   # not judged yet
+        if found[pid] is None and digest:
+            found[pid] = digest
+    return found
+
+
+def recorded_digest(root, pid, db=None):
+    """``_recorded_digests`` of one photo. ``db``: the open inspection of a caller that acts on the answer. Without it a
+    listed photo is told from memory while the file is unchanged, because a read can wait behind a writer."""
+    if db is not None:
+        return _recorded_digests(db, [pid])[pid]
     key = _identity(root)
     with _guard:
-        for row, item in zip(rows, items, strict=True):
-            raw = ('{"reason":"legacy_model_inputs"}' if item.get("reason") == "legacy_model_inputs"
-                   else row["result"])
-            if not raw or len(raw) > _MAX_RESULT:
-                continue
-            entry = (*key, row["id"])
-            _predictions[entry] = raw
-            _predictions.move_to_end(entry)
-        while len(_predictions) > _PREDICTIONS:
-            _predictions.popitem(last=False)
+        if (*key, pid) in _digests:
+            return _digests[(*key, pid)]
+    key = _settled(root)
+    with inspection.connection(root) as db:
+        found = _recorded_digests(db, [pid])
+    if key is not None and _identity(root) == key:
+        with _guard:
+            _remember(_digests, key, found)
+    return found[pid]
 
 
 def _row(request, jid, pid):
@@ -113,10 +222,11 @@ def display_item(root, pid):
     with _guard:
         raw = _predictions.get(key)
     if raw is None:
-        with inspection.connection(root) as db:
+        with inspection.connection(root) as db: 
             item = inspection.photo(db, pid)
             inspection.inspection_counts.ensure(root)
             item = inspection.checked_result(item, inspection.carry.read(db, pid) or {})
+            remember_predictions(root, db, [dict(id=pid, result=True)], [item])
     else:
         item = dict(json.loads(raw), id=pid)
     if item.get("reason") == "too_large":
@@ -213,7 +323,7 @@ def _jpeg(image, quality=90):
 def inspection_photo_view(project_id: str, jid: str, pid: int, request: Request) -> PhotoView:
     root, item = _row(request, jid, pid)
     path = root / str(item["id"])
-    content = image_cache.content_id(path)
+    content = image_cache.judged(root, item, None)
     width, height = _size(path)
     return PhotoView(photoContent=content, width=width, height=height, tileSize=TILE, maxLevel=levels(width, height),
                      baseLongSide=min(BASE, max(width, height)), region=_region(root, item))
@@ -228,7 +338,7 @@ def inspection_photo_view(project_id: str, jid: str, pid: int, request: Request)
 def inspection_photo_base(project_id: str, jid: str, pid: int, request: Request, overlay: bool = False,
                           content: Content = None):
     root, item = _row(request, jid, pid)
-    now = image_cache.pinned(root / str(item["id"]), content)
+    now = image_cache.judged(root, item, content)
     overlay = overlay and inspection.paints(request, root, item)
 
     def render():
@@ -260,7 +370,7 @@ def inspection_photo_tile(
 ):
     root, item = _row(request, jid, pid)
     path = root / str(item["id"])
-    now = image_cache.pinned(path, content)
+    now = image_cache.judged(root, item, content)
     overlay = overlay and inspection.paints(request, root, item)
     width, height = _size(path)
     span = TILE * 2 ** level

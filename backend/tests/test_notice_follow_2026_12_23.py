@@ -5,6 +5,7 @@ One correction follows, in order, also when the sender was stopped in between. A
 from __future__ import annotations
 
 import json
+import time
 from contextlib import contextmanager
 from dataclasses import replace
 from types import SimpleNamespace
@@ -12,6 +13,7 @@ from types import SimpleNamespace
 import pytest
 
 from backend import release_gate
+from backend.engine.runtime_process_control import runtime_state_lock
 from backend.api.v2 import decision_records, designation, drift_watch, inspection, notice_follow, pass_stops, store
 from backend.tests import test_crosscheck_verdict as stand
 from backend.tests.test_carried_decisions import run_id
@@ -42,13 +44,35 @@ def damaged_settings(project):
             path.write_bytes(body)
 
 
+@contextmanager
+def the_only_sender(case):
+    """The server's own loop makes no round meanwhile, and the one that was on has ended. A round that began with the
+    ledger of before would go on in the one a test makes of it, which no upgrade allows: that is another process, and the
+    file of this lock keeps the two apart. ``deliver`` of this thread goes on (the lock is the thread's own)."""
+    until = time.monotonic() + 60
+    while True:
+        lock = runtime_state_lock(case.receiver.directory, filename="alert-delivery.lock")
+        try:
+            lock.__enter__()
+            break
+        except ValueError:   # a round is on
+            assert time.monotonic() < until, "a round of the server's loop does not end"
+            time.sleep(.01)
+    try:
+        yield
+    finally:
+        lock.__exit__(None, None, None)
+
+
 def drain(case):
-    """The sender works until there is nothing left for it to do."""
+    """The sender works until there is nothing left for it to do. (Beside a round of the server's loop ``deliver`` says
+    that there is nothing.)"""
     quiet = 0
-    for _ in range(60):
-        quiet = 0 if decision_records.deliver(case.receiver.directory) else quiet + 1
-        if quiet == 3:
-            return
+    with the_only_sender(case):
+        for _ in range(60):
+            quiet = 0 if decision_records.deliver(case.receiver.directory) else quiet + 1
+            if quiet == 3:
+                return
     pytest.fail("the sender does not come to an end")
 
 
@@ -93,16 +117,18 @@ def line_pass(reviewers, line, monkeypatch):  # noqa: F811
 
 
 def forget(case, sent=PASS):
-    """The ledger as an earlier version left it: it kept no note of what it told, and the receiver has its pass."""
-    with decision_records.connection(case.receiver.directory) as db:
-        db.execute("delete from mes.outbox")
-        for name, in db.execute("select name from mes.sqlite_master where type='trigger' and name like 'notice_%'").fetchall():
-            db.execute(f"drop trigger mes.{name}")
-        for name, in db.execute("select name from mes.sqlite_master where type='table' and name like 'notice_%'").fetchall():
-            db.execute(f"drop table mes.{name}")
-    decision_records.forget(case.receiver.directory)   # an upgrade is another process: it has not opened this ledger yet
-    notice_follow._seen.clear()
-    case.receiver.sent[:] = [dict(decisionId=case.record_id, verdict=sent, noticeRevision=1)]
+    """The ledger as an earlier version left it: it kept no note of what it told, and the receiver has its pass. A test
+    that also changes what this version ships holds ``the_only_sender`` from here until it has read the numbers."""
+    with the_only_sender(case):
+        with decision_records.connection(case.receiver.directory) as db:
+            db.execute("delete from mes.outbox")
+            for name, in db.execute("select name from mes.sqlite_master where type='trigger' and name like 'notice_%'").fetchall():
+                db.execute(f"drop trigger mes.{name}")
+            for name, in db.execute("select name from mes.sqlite_master where type='table' and name like 'notice_%'").fetchall():
+                db.execute(f"drop table mes.{name}")
+        decision_records.forget(case.receiver.directory)   # an upgrade is another process: it has not opened this ledger yet
+        notice_follow._seen.clear()
+        case.receiver.sent[:] = [dict(decisionId=case.record_id, verdict=sent, noticeRevision=1)]
 
 
 def many(case, count):
@@ -221,6 +247,7 @@ TABLE = {
         ("the same picture rejected", OWN, rejected_elsewhere, True),
         ("the same picture rejected, a person's pass", PERSON, rejected_elsewhere, True)],
     "release": [("no pass of the model alone any more", OWN, closed("AUTOMATIC_PASS"), False)],
+    "completion_signal": [],   # how the photo came in is in its record from the first moment: it never was a pass
     "line_offered": [("no answer to a line any more", line_pass, closed("LINE"), False)],
 }
 ROWS = [pytest.param(*row[1:], id=f"{name}: {row[0]}") for name, rows in TABLE.items() for row in rows]
@@ -747,6 +774,22 @@ def test_what_an_upgrade_changes_is_told_with_one_number(compared, stopped, revi
     assert len(listed) == 8 and {row["verdict"] for row in listed} == {REVIEW}
     shown, = case.api.get(case.base + "/operations-status").raise_for_status().json()["passesChanged"]
     assert (shown["kind"], shown["ended"], len(shown["items"])) == ("upgrade", 8, 8)
+
+
+def test_a_number_counts_each_record_that_it_covers_once(reviewers, line, monkeypatch):  # noqa: F811
+    """The records that the one notice stands for are the ones in its two numbers: none beside them, and none in both."""
+    case = photo(Case.repeated)(reviewers, line, monkeypatch)
+    many(case, 4)
+    forget(case)
+    compared_again(case)
+    drain(case)
+    number, = numbers(case)
+    with decision_records.connection(case.receiver.directory) as db:
+        covered = db.execute("""select i.id,i.verdict from mes.notice_change_items i join mes.notice_told t using(id)
+                                where i.change=? and t.counted=i.change""", (number["change"],)).fetchall()
+    said = [verdict for _, verdict in covered]
+    assert len({identifier for identifier, _ in covered}) == len(covered) == number["ended"] + number["standing"] > 1
+    assert (said.count(REVIEW), said.count(PASS)) == (number["ended"], number["standing"])
 
 
 def test_after_the_number_each_record_is_told_again(reviewers, line, monkeypatch):  # noqa: F811

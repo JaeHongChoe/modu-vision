@@ -42,6 +42,11 @@ def awaited(root):
     return root in (_listing.get() or ())
 
 
+def waits():
+    """Does this list go on without the files of a model that are being read behind it?"""
+    return any(answer is True and not isinstance(root, tuple) for root, answer in (_listing.get() or {}).items())
+
+
 def unchanged_since_note(root):
     """Distinguish an older, untouched file from one whose digest could not be read."""
     return (_listing.get() or {}).get((root, "before-note")) is True

@@ -6,7 +6,7 @@ import {
   registrationHelps,
   type DenseInput,
 } from './denseReading';
-import { inspectionBlock, pretrainedForbids, serverTrialOnly } from './nextStep';
+import { decisionLimits, inspectionBlock, pretrainedForbids, serverTrialOnly } from './nextStep';
 import { weak as W } from '../messages.weak';
 
 const recall = (photo: [number, number] | null, object: [number, number]) => ({
@@ -76,6 +76,33 @@ describe('검출·영역 분할의 10초 읽기 (서버 계약)', () => {
       expect(inspectionBlock(read([16, 43], null, scratch))).toBe(null);
       expect(serverTrialOnly(read([16, 43], null, scratch))).toBe(true);
     }
+  });
+  it('서버에서 사전 학습이 꺼져 있으면 모델이 무엇을 놓쳤든 다음 할 일과 첫 카드의 까닭은 그것이다 (R792)', () => {
+    const off = { pretrainedWeights: { used: false, reason: 'server_disabled' } };
+    const facts: DenseInput[] = [
+      // 호스트 실행의 사실: 불량을 놓쳤고 박스 수가 한도를 넘어 평가를 마치지 못했다
+      { ...off, incomplete: true, validationRecall: recall([0, 8], [0, 8]) },
+      { ...off, validationRecall: recall([0, 8], [0, 8]), insufficientLocalization: true },
+      {
+        ...off,
+        validationRecall: recall([2, 8], [2, 8]),
+        inspectionRefusal: { reason: 'few_photos' },
+      },
+      { ...off, validationRecall: recall([8, 8], [5, 8]) },
+      { ...off, validationRecall: recall([8, 8], [8, 8]) },
+    ];
+    for (const one of facts) {
+      const d = denseReading(one)!;
+      expect(d.next).toBe('pretrainedServer');
+      expect(W.next[d.next!]).toContain('서버 실행 설정에서 사전 학습을 켠 뒤');
+      expect(decisionLimits(d)).toMatchObject({ boxLimit: false, pretrained: true });
+      // 순서가 바뀌어도 평가를 마치지 못했거나 위치가 약한 모델은 여전히 검사 금지다
+      expect(inspectionBlock(d)).toBe(facts.indexOf(one) < 3 ? 'recall' : null);
+    }
+    // 사전 학습 파일로 학습한 모델의 한도 초과는 전과 같다
+    const used = denseReading({ incomplete: true, pretrainedWeights: { used: true } })!;
+    expect(used.next).toBe('boxLimit');
+    expect(decisionLimits(used)).toMatchObject({ boxLimit: true, pretrained: false });
   });
   it('회전 박스 전용 실험 모델은 위치 적중률과 관계없이 운영할 수 없으며 사전 학습을 켜라고 하지 않는다', () => {
     const config = {

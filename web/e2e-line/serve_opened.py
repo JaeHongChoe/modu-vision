@@ -62,7 +62,10 @@ def serve():
             sys.argv = ["serve.py", "--data", str(root / "team"), "--dist", team["dist"], "--port", port,
                         "--origin", "https://localhost:" + port, "--cert", team["cert"], "--key", team["key"],
                         *([] if team.get("provider") else ["--no-provider"])]
-            runpy.run_path(str(REPO / "web/e2e-assistant/serve.py"), run_name="__main__")
+            if os.environ.get("MV_NOTICE_DIR"):   # the same server with a notice receiver on this computer
+                runpy.run_module("web.e2e-team.notice_receiver", run_name="__main__")
+            else:
+                runpy.run_path(str(REPO / "web/e2e-assistant/serve.py"), run_name="__main__")
         else:
             sys.argv = ["receiver_backend", "--project-dir", str(root / "projects"), "--device", "cpu", "--port", "0"]
             runpy.run_module("web.e2e-http.receiver_backend", run_name="__main__")

@@ -1,4 +1,5 @@
-import { useMutation, type MutationKey, type UseMutationOptions } from '@tanstack/react-query';
+import { type MutationKey, type UseMutationOptions } from '@tanstack/react-query';
+import { useMutation } from './cacheWrite';
 import { useState } from 'react';
 
 // 새 값을 읽어야 다시 시도할 수 있어도, 거절 사유는 그 전에 표시한다.

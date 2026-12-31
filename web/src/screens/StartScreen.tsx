@@ -1,9 +1,10 @@
+import { countWaiting } from '../domain/waitingCount';
 import { record } from '../messages.record';
 import { useRemovalSummary } from '../api/lifecycleHooks';
 import { useRelease } from '../api/release';
 import { FEW_PHOTOS } from '../domain/resultOutcome';
 import {
-  correctionWarning,
+  removalStatement,
   projectRemovalWork,
   readingHolds,
   removalWarning,
@@ -51,7 +52,7 @@ import { Button } from '../components/Button';
 import { FormError } from '../components/FormError';
 import { Card } from '../components/Card';
 import { MenuButton } from '../components/MenuButton';
-import { ConfirmDialog } from '../components/Dialogs';
+import { ConfirmDialog, Drawer } from '../components/Dialogs';
 import { useToast } from '../components/Toast';
 import { PageHeading } from '../components/PageHeading';
 import { usePageTitle } from '../usePageTitle';
@@ -120,7 +121,12 @@ export function StartScreen() {
     readFailed &&
     reviewQueue.failed &&
     !reviewQueue.loaded &&
+    !reviewQueue.preparingProjects?.length &&
     reviewQueue.missing.every((item) => !item.noPhoto && !item.checking);
+  // 확인 목록이 이전 기록을 정리하는 중이라고 답한 프로젝트는 그 문장 하나로 말한다 (LG11). 세지 못했다는 사실(queue.uncounted)은
+  // 다음 할 일과 보류를 고를 때 그대로 쓴다.
+  const preparing = new Set(reviewQueue.preparingProjects?.map((p) => p.id));
+  const uncounted = queue.uncounted.filter((p) => !preparing.has(p.projectId));
   const hasProjects = (projects.data?.length ?? 0) > 0;
   const account = useAccount();
   const teamSettings = Boolean(useCapabilities().teamSettings);
@@ -151,6 +157,8 @@ export function StartScreen() {
     (p) => !named.has(p.id),
   );
   const [drafting, setDrafting] = useState(false);
+  // 마지막 프로젝트를 삭제하면 이어하기 목록도 사라진다. 정정 안내는 그 밖에 둔다.
+  const [receipt, setReceipt] = useState<{ title: string; message: string }>();
 
   return (
     <section className="screen home" aria-labelledby="h1">
@@ -199,7 +207,7 @@ export function StartScreen() {
       <LeftOutNote leftOut={reviewQueue.leftOut} />
       <WatchBehindToday />
       <FieldNoticeLine notices={queue.notices} projects={projects.data ?? []} />
-      {queue.uncounted.map(({ projectId, name }) => (
+      {uncounted.map(({ projectId, name }) => (
         <p className="held-note" key={projectId} role="status">
           <Pill tone="warn">{H.passUnknown}</Pill>
           <strong className="note-line">{name}</strong>
@@ -243,24 +251,25 @@ export function StartScreen() {
         </div>
       )}
       <UnsavedAnswers projects={projects.data ?? []} />
-      {access
-        ? !combined && (
-            <TodayQueue
-              queue={reviewQueue}
-              inspectionTotals={queue.summarized && !teamSettings ? queue.entries : []}
-              {...(queue.summarized
-                ? { held: queue.held, uncounted: queue.uncounted }
-                : summaryUnknown
-                  ? { held: null }
-                  : {})}
-            />
-          )
-        : queue.entries.length > 0 && (
-            <ReviewBlock
-              entries={queue.entries}
-              {...(queue.summarized ? { held: queue.held } : {})}
-            />
-          )}
+      {access ? (
+        <TodayQueue
+          covered={combined}
+          queue={reviewQueue}
+          inspectionTotals={queue.summarized && !teamSettings ? queue.entries : []}
+          {...(queue.summarized
+            ? { held: queue.held, uncounted: queue.uncounted }
+            : summaryUnknown
+              ? { held: null }
+              : {})}
+        />
+      ) : (
+        queue.entries.length > 0 && (
+          <ReviewBlock
+            entries={queue.entries}
+            {...(queue.summarized ? { held: queue.held } : {})}
+          />
+        )
+      )}
       <ExpertAnswers answers={answers} />
       <TrainingAlerts projects={projects.data ?? []} />
       {projects.isPending && !firstPage && (
@@ -275,12 +284,24 @@ export function StartScreen() {
           </p>
         </section>
       )}
+      <Drawer
+        open={!!receipt}
+        title={receipt?.title ?? ''}
+        closeLabel={common.close}
+        onOpenChange={(open) => {
+          if (!open) setReceipt(undefined);
+        }}
+      >
+        <p role="alert">{receipt?.message}</p>
+      </Drawer>
       {hasProjects && (
         <ResumeBlock
+          showReceipt={setReceipt}
           projects={projects.data ?? []}
           pending={pending}
           summaryFailed={summaryUnknown}
           uncounted={queue.uncounted}
+          preparing={preparing}
           next={queue.next}
           held={queue.held}
           passAuthority={queue.passAuthority}
@@ -589,18 +610,19 @@ function ReviewBlock({ entries, held }: { entries: ReviewEntry[]; held?: PassHol
       </div>
       <ul className="review-queue">
         {entries.map((e, index) => {
+          const { total, runCount, trialCount } = countWaiting([e], e.runId);
           const when = formatDateTime(e.runCreatedAt);
           const runLabel = e.runName ?? (when ? H.review.runAt(when) : H.review.runUnknown);
           return (
             <li key={e.project.id} className="card review-item">
-              <span className="review-count">{H.review.count(e.total)}</span>
+              <span className="review-count">{H.review.count(total)}</span>
               <span className="meta">
                 <span className="nm">{e.project.name}</span>
                 <span className="st">
                   {TASKS[e.project.task].title} · {runLabel}
-                  {!!e.trialCount && ` · ${O.trial.count(e.trialCount)}`}
-                  {e.runCount !== null && e.runCount < e.total
-                    ? ` · ${H.review.openingRun(formatShortId(e.runId), e.runCount)}`
+                  {!!trialCount && ` · ${O.trial.count(trialCount)}`}
+                  {runCount !== null && runCount < total
+                    ? ` · ${H.review.openingRun(formatShortId(e.runId), runCount)}`
                     : e.runs !== null && e.runs > 1
                       ? ` · ${H.review.otherRuns(e.runs - 1)}`
                       : ''}
@@ -608,7 +630,7 @@ function ReviewBlock({ entries, held }: { entries: ReviewEntry[]; held?: PassHol
               </span>
               <Button
                 variant={index === 0 ? 'primary' : 'default'}
-                aria-label={H.review.openAria(e.project.name, e.total)}
+                aria-label={H.review.openAria(e.project.name, total)}
                 onClick={() =>
                   navigate(`/p/${e.project.id}/operate/inspect/${e.runId}`, {
                     state: reviewEntryState,
@@ -652,10 +674,12 @@ function PassFlag({
 type Next = HomeState['next'];
 
 function ResumeBlock({
+  showReceipt,
   projects: everything,
   pending,
   summaryFailed,
   uncounted,
+  preparing,
   next,
   held,
   passAuthority,
@@ -665,11 +689,14 @@ function ResumeBlock({
   above,
   passShown,
 }: {
+  showReceipt: (receipt: { title: string; message: string }) => void;
   projects: ProjectSummary[];
   pending: boolean;
   summaryFailed: boolean;
   /** 요약은 왔지만 이번에 세지 못한 프로젝트 */
   uncounted: HomeState['uncounted'];
+  /** 이전 기록을 정리하는 중이라고 위에서 이미 말한 프로젝트 */
+  preparing: ReadonlySet<string>;
   next: Next;
   /** 프로젝트 요약의 자동 합격 보류 여부 (근거가 있는 프로젝트만) */
   held: PassHolds;
@@ -751,6 +778,7 @@ function ResumeBlock({
     summaryFailed || uncounted.some((u) => u.projectId === p.id);
   const unconfirmed = (p: ProjectSummary) =>
     unread(p) &&
+    (summaryFailed || !preparing.has(p.id)) &&
     (p.activeModelId || p.resumeAt === 'result') &&
     p.task !== 'reading' &&
     p.task !== 'enhancement';
@@ -1046,24 +1074,38 @@ function ResumeBlock({
         onConfirm={() => {
           const target = deleting;
           if (!target || !preview.data) return;
+          const seen = preview.data;
           remove.mutate(
-            { id: target.id, seen: preview.data },
+            { id: target.id, seen },
             {
               onSuccess: (r) => {
                 const index = shown.findIndex((p) => p.id === target.id);
                 const next = shown[index + 1] ?? shown[index - 1];
                 setFocus({ id: next?.id ?? '', removed: target.id });
-                toast(
-                  [
-                    M.deleted(r.name, r.photos, r.models),
-                    correctionWarning(r.undeliveredCorrections, true),
-                  ]
-                    .filter(Boolean)
-                    .join(' '),
-                );
+                const title = M.deleted(r.name, r.photos, r.models);
+                const message = removalStatement(r);
+                if (
+                  r.correctionMessage ||
+                  r.undeliveredCorrections !== 0 ||
+                  r.secondChecks !== 0 ||
+                  r.undecided !== 0
+                )
+                  showReceipt({ title, message });
+                else toast(title + ' ' + message);
               },
               onError: (err) => {
-                toast(err instanceof ApiError ? err.message : M.deleteFailed);
+                if (
+                  !(err instanceof ApiError) ||
+                  err.code === 'unreachable' ||
+                  /^http-5/.test(err.code)
+                ) {
+                  showReceipt({
+                    title: `‘${seen.name}’ 프로젝트의 삭제 결과를 확인하지 못했습니다.`,
+                    message: removalStatement(seen, 'lost'),
+                  });
+                  return;
+                }
+                toast(err.message || M.deleteFailed);
                 const row = everything.find((p) => p.id === target.id);
                 if (row && err instanceof ApiError && err.code === 'project_removal_changed')
                   reviewRemoval(row);

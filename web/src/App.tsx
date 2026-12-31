@@ -24,6 +24,8 @@ import { PageHead } from './components/PageHeading';
 import { DataScreen } from './screens/data/DataScreen';
 import { ResultScreen } from './screens/result/ResultScreen';
 import { OperationScreen } from './screens/operation/OperationScreen';
+import { ProjectWarnings } from './screens/ProjectWarnings';
+import { missingRun } from './screens/inspection/keepRead';
 import { StartScreen } from './screens/StartScreen';
 import { TrainScreen } from './screens/TrainScreen';
 import { AdvancedScreen } from './screens/train/AdvancedScreen';
@@ -265,6 +267,9 @@ function Shell() {
       </header>
       <div className={`shell${assistantOn && dock.open ? ' dock-open' : ''}`}>
         <main id="main">
+          {project && project.id === projectId && !missingRun(reading.error) && (
+            <ProjectWarnings key={projectId} projectId={projectId} page={pathname} />
+          )}
           <FirstGuide />
           {retainedProject(reading) && reading.error && (
             <RetryNotice message={reading.error.message} onRetry={() => void reading.refetch()} />

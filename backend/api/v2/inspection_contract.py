@@ -149,6 +149,9 @@ class InspectionPhoto(BaseModel):
     # The file of this pass lies in this folder of the per-verdict copies and not in the pass folder. The server does not
     # move it back; a person who confirms the pass again does (``live_copies.ELSEWHERE``). Absent: nothing to do.
     copyFolder: str | None = None
+    # The decision is stored, but a copy could not be withdrawn before the commit.
+    passCopyWarning: str | None = None
+    correctionWarning: str | None = None
     # Nobody can read an action in the history of this photo: only a reject is stored on it, and that one stays. A pass, an
     # undo, a settlement, an answer to a region and an agreement with a pass are refused (``record_unmatched``).
     rejectOnly: bool = False
@@ -319,6 +322,8 @@ class InspectionStatus(BaseModel):
     # Files without a current completion marker are not yet in the inspection queue.
     waitingForMarker: int | None = None
     watchTimings: WatchTimings | None = None
+    passCopyWarning: str | None = None
+    correctionWarning: str | None = None
     duplicateFrames: DuplicateFrames | None = None
     # Counted in total, processed and REVIEW too, but never inspected.
     replacedPhotos: ReplacedPhotos | None = None
@@ -357,6 +362,12 @@ class InspectionFolders(BaseModel):
                                           "one takes copies.")
 
 
+class NotCopied(BaseModel):
+    id: int
+    name: str
+    message: str
+
+
 class InspectionCopy(Receipt):
     folder: str
     # 판정별 복사 폴더 안에 만든 하위 폴더 (프로젝트·검사 시각·검사 이름·복사 시각)
@@ -367,6 +378,8 @@ class InspectionCopy(Receipt):
     regionHeld: int = 0
     # 복원한 뒤 사람이 다시 판정하지 않아 합격이나 종류 대신 재검 폴더에 넣은 사진 수 (restored_passes)
     restoredHeld: int = 0
+    # 저장된 파일이 판정한 사진과 달라 복사하지 않은 사진
+    notCopied: list[NotCopied] = []
 
 
 class InspectionList(BaseModel):

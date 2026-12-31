@@ -30,3 +30,26 @@ def test_first_trace_per_type_and_last_frame(tmp_path, monkeypatch):
                             stack=["first.py 12 request", "book.py 9 save"])
     assert saved[b]["count"] == 2 and saved[b]["first"] < saved[b]["last"]
     assert saved[b]["stack"] == ["other.py 12 request", "book.py 9 save"]
+
+
+def test_bad_trace_and_log_do_not_stop_the_next_line(tmp_path):
+    from collections import Counter
+    from threading import Lock
+    from types import SimpleNamespace
+
+    plant = day_run.Plant.__new__(day_run.Plant)
+    plant.lock = Lock()
+    plant.errors, plant.levels, plant.trace_sites = Counter(), Counter(), Counter()
+    plant.traces = day_run.Tracebacks(tmp_path)
+    logged = []
+
+    def write(line):
+        logged.append(line)
+        if len(logged) == 1:
+            raise ValueError("log")
+
+    plant.log = SimpleNamespace(info=write)
+    plant.traces.kinds["unknown Error"] = {}
+    plant.logs([b"Traceback (most recent call last):", b"Error: bad bookkeeping", b"INFO next"])
+    assert plant.errors["trace write"] == plant.errors["service log"] == 1
+    assert logged[-1] == "INFO next" and plant.levels["INFO"] == 1

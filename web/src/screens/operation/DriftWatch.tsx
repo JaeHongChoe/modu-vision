@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { storeWrite, useMutation } from '../../api/cacheWrite';
 import { useApi, type Project } from '../../api';
 import { useRelease } from '../../api/release';
 import type { DriftWatch, WatchSettings } from '../../api/generated';
@@ -58,6 +59,7 @@ export function DriftWatchCard({ project }: { project: Project }) {
     days.data?.activeModelId,
   ]);
   if (!field) return null;
+  const body = !query.isError && !!w && same && (!!days.data || days.isError || !needsDays(w));
   const daily = days.data && summarizeWindow(days.data.days, days.data.thresholds);
   const out = [...(daily?.rates ?? []), ...(daily?.inputs ?? [])]
     .filter((m) => m.state === 'out')
@@ -91,7 +93,7 @@ export function DriftWatchCard({ project }: { project: Project }) {
         <p className="small muted" role="status">
           {M.loading}
         </p>
-      ) : !same || (!days.data && !days.isError && needsDays(w)) ? (
+      ) : !body ? (
         <p className="small muted" role="status">
           {same ? M.loading : M.changed}
         </p>
@@ -261,7 +263,7 @@ function NextStep({
   const qc = useQueryClient();
   const build = useMutation({
     mutationFn: () => field.buildReference(project.id),
-    onSuccess: (data) => qc.setQueryData(['driftWatch', project.id], data),
+    onSuccess: (data) => storeWrite(qc, ['driftWatch', project.id], data),
   });
   const [released, setReleased] = useState(false);
   const result = useRef<HTMLParagraphElement>(null);
@@ -338,7 +340,7 @@ function EarlierPasses({ project, w }: { project: Project; w: DriftWatch }) {
   const send = useMutation({
     mutationFn: () => field.recheckPasses(project.id, hold.holdId),
     onSuccess: (data) => {
-      qc.setQueryData(['driftWatch', project.id], data);
+      storeWrite(qc, ['driftWatch', project.id], data);
       void qc.invalidateQueries({ queryKey: ['operations-status', project.id] });
       setOpen(false);
     },
@@ -458,7 +460,7 @@ function Release({
   const release = useMutation({
     mutationFn: () => field.releaseHold(project.id, note.trim(), w.hold!.holdId),
     onSuccess: (data) => {
-      qc.setQueryData(['driftWatch', project.id], data);
+      storeWrite(qc, ['driftWatch', project.id], data);
       void qc.invalidateQueries({ queryKey: ['operations-status', project.id] });
       setOpen(false);
       setNote('');

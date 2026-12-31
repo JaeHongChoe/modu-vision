@@ -1,4 +1,5 @@
-import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useQueryClient } from '@tanstack/react-query';
+import { useMutation } from '../../api/cacheWrite';
 import { Link } from 'react-router-dom';
 import { useApi, useRelease, type Project } from '../../api';
 import type { LedgerLoss } from '../../api/generated';

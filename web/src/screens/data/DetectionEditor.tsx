@@ -9,6 +9,7 @@ import { labelEdit as L, type EarlyCause, type FoldedCause } from '../../message
 import { useOneConfirmPerAct, useReducedPhoto } from '../../components/useReducedPhoto';
 import { useLeftUnconfirmed } from './useLeftUnconfirmed';
 import { useQueryClient } from '@tanstack/react-query';
+import { storeWrite } from '../../api/cacheWrite';
 import { keys, type Dataset } from '../../api';
 import { AssistEditor } from './AssistEditor';
 import { useAssistLeave } from './useAssistLeave';
@@ -32,7 +33,7 @@ import {
 import { useNavigate } from 'react-router-dom';
 import {
   useEditorDataset,
-  useReloadEditedPhoto,
+  useReloadInTime,
   useProject,
   type Box,
   type DetectionDataset,
@@ -127,7 +128,6 @@ export function DetectionEditor({
 }: EditorProps) {
   const navigate = useNavigate();
   const toast = usePageToast();
-  const reload = useReloadEditedPhoto(projectId);
   const cache = useQueryClient();
   const { photos, classes, annotations } = dataset;
   const projectQuery = useProject(projectId);
@@ -140,6 +140,7 @@ export function DetectionEditor({
     stripDirection: projectQuery.isSuccess && !directionEnabled,
     say: toast,
   });
+  const reload = useReloadInTime(projectId, edits.readLate);
 
   const opened = useLocation().state as { photoId?: string; assignment?: unknown } | null;
   const requested = opened?.photoId;
@@ -450,7 +451,7 @@ export function DetectionEditor({
         w: (100 * d.w) / size.width,
         h: (100 * d.h) / size.height,
       }));
-      cache.setQueryData<Dataset>(keys.dataset(projectId), (d) =>
+      storeWrite<Dataset>(cache, keys.dataset(projectId), (d) =>
         d?.kind === 'detection'
           ? {
               ...d,
@@ -1142,7 +1143,7 @@ export function DetectionEditor({
               };
               edits.recordAccepted(photo.id, { boxes, reviewed: reviewed(photo.id) }, revision);
               if (reviewed(photo.id)) toast(L.reopenedByAssist(positionOf(dataset, cur)));
-              cache.setQueryData<Dataset>(keys.dataset(projectId), (d) =>
+              storeWrite<Dataset>(cache, keys.dataset(projectId), (d) =>
                 d?.kind === 'detection'
                   ? {
                       ...d,
@@ -1428,6 +1429,8 @@ export function DetectionEditor({
                       </Button>
                     )}
                   </div>
+                  {/* 저장하지 못한 이유와 단추는 박스가 많아도 보이는 자리에 둔다 */}
+                  {saveLine}
                   {addedBox && (
                     <p className="small" role="status">
                       {L.addedOpen}
@@ -1498,7 +1501,6 @@ export function DetectionEditor({
                       <i style={{ width: `${(doneN / Math.max(1, total)) * 100}%` }} />
                     </div>
                   </div>
-                  {saveLine}
                   {droppedLine}
                   {!outdated && <p className="small muted">{E.help}</p>}
                   <RotatedControls

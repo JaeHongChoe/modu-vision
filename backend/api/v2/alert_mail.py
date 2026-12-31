@@ -24,7 +24,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from backend import mail_transport
 from backend.assistant.catalogue import policy
-from . import alert_retries, mail_recipients, model_binding, routes, store, unread_notices
+from . import at_rest, alert_retries, mail_recipients, model_binding, routes, store, unread_notices
 from .alert_retries import AlertKind as MailAlertType
 from .display_names import local_timestamp
 from .errors import ApiV2Error, not_found
@@ -426,17 +426,29 @@ def _deliver_one(directory, origin):
                        (time.time() + min(3600, 2 ** min(attempts + 1, 12)), oid))
 
 
-def _dispatch_file(file, origin):
+def _nothing_waits(directory):
+    """Is there no mail that time alone makes due?"""
+    with _ledger().connection(directory) as db:
+        return not db.execute("select 1 from mes.mail_route").fetchone() or not (
+            db.execute("select 1 from mes.mail_outbox limit 1").fetchone()
+            or db.execute("select 1 from mes.mail_failed limit 1").fetchone())
+
+
+def _dispatch_file(file, origin, resting=None):
     from . import unstarted
 
-    step = "Alert mail ledger unavailable"
+    step, directory = "Alert mail ledger unavailable", file.parent
+    resting = resting or at_rest.Resting()
     try:
-        if file.is_symlink() or file.parent.parent.is_symlink() or _ledger().opening(file.parent):
+        at, marks = at_rest.now(), (at_rest.records(directory), at_rest.by_heart(directory))
+        if resting.holds(directory, marks) or at_rest.linked(directory) or _ledger().opening(directory):
             return
-        if deliver(file.parent, origin):
-            unstarted.works(file.parent, step)
+        if deliver(directory, origin):
+            unstarted.works(directory, step)
+            if at_rest.settled(marks, at):
+                resting.keep(directory, marks, at, float("inf") if _nothing_waits(directory) and not unstarted.failing(directory) else None)
     except Exception as exc:
-        unstarted.say(file.parent, step, exc)
+        unstarted.say(directory, step, exc)
 
 
 def dispatch(app):
@@ -445,13 +457,14 @@ def dispatch(app):
     stop = app.state.inspection_shutdown
 
     def loop():
+        resting = at_rest.Resting()
         while not stop.wait(1):
             origin = getattr(app.state, "public_origin", None)
-            for file in Path(app.state.project_dir).glob("*/v2/" + _ledger().FILE):
+            for directory in at_rest.ledgers(app.state.project_dir):
                 if stop.is_set():
                     return
                 # One damaged project never ends every project's mail.
-                _dispatch_file(file, origin)
+                _dispatch_file(directory / _ledger().FILE, origin, resting)
 
     thread = threading.Thread(target=loop, name="AlertMail", daemon=True)
     thread.start()

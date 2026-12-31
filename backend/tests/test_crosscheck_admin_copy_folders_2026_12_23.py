@@ -87,7 +87,6 @@ def test_stop_after_export_plan(sorted_pass, monkeypatch):
 
 
 @pytest.mark.usefixtures("opened_release")
-@finding("AC3 withdrawal is visible after the decision committed")
 def test_reader_at_withdrawal(sorted_pass, monkeypatch):
     api, project, run, _, _, _, path = sorted_pass
     move, seen = copies._move, []

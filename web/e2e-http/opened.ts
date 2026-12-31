@@ -20,7 +20,7 @@ export const OPENED_HTTP = [
   'operation-samples.spec.ts',
   'pass-progress.spec.ts',
 ];
-export const OPENED_TEAM = ['line-resume.spec.ts', 'line-review.spec.ts'];
+export const OPENED_TEAM = ['line-resume.spec.ts', 'line-review.spec.ts', 'withdrawn-line.spec.ts'];
 
 /** 연 서버의 값은 이 머리글을 붙인 환경 변수로 넘긴다 (global-setup.ts와 scripts/team-e2e.sh가 적고 shared-test.ts가 읽는다). */
 export const OPENED_ENV = 'MV_OPENED__';

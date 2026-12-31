@@ -39,6 +39,7 @@ class UpgradeModelCheck(BaseModel):
     notPassed: int = Field(description="Photos of the set whose verdict at the time of the record was a reject or a re-check.")
     judged: int
     unchanged: int
+    heldCandidates: int | None = None  # reports written before the count do not say
     newPass: int
     lostPass: int
     changed: int

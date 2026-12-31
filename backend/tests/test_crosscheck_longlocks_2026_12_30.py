@@ -25,7 +25,7 @@ from backend.api.v2 import (
 )
 from backend.tests.test_carried_decisions import run_id
 from backend.tests.test_copy_folders_follow_2026_12_23 import (  # noqa: F401
-    PASS, REJECT, REVIEW, finish_retry, floor, shade, stored_evaluation_pass, team,
+    PASS, REJECT, REVIEW, blocked, finish_retry, floor, shade, stored_evaluation_pass, team,
 )
 from backend.tests.test_crosscheck_upgrade_merge_2026_12_28 import _comparison_project, _fake_answers
 from backend.tests.test_crosscheck_paths import allow_exception
@@ -100,6 +100,11 @@ def test_nothing_that_leaves_calls_the_waiting_photo_a_pass(floor, monkeypatch, 
         return floor.api.get(floor.base + "/decision-summary", params=bounds).raise_for_status().json()["passed"]
 
     assert passed() == 1
+    # A locked ledger alone now delays only the receipt. Block both destinations
+    # of a reject so the short round cannot restore the folders before these reads.
+    obstacles = [blocked(floor, kind, REVIEW)]
+    if now == REJECT:
+        obstacles.append(blocked(floor, kind, REJECT))
     with ledger_held_for(monkeypatch, floor, part):
         floor.say(part, word, **({"override": True} if word else {}))   # a person corrects the model's pass
         live_copies.settle(floor.project, wait=None, join=True)
@@ -135,14 +140,14 @@ def test_nothing_that_leaves_calls_the_waiting_photo_a_pass(floor, monkeypatch, 
     assert sorted(floor.files(part.run)) == sorted([(part.pid, PASS), (part.pid, now)])
     issues = floor.api.get(floor.base + "/operations-status").raise_for_status().json()["passCopyIssues"]
     assert issues["inPassFolder"] == 1 and issues["waiting"] == 1
+    for obstacle in obstacles:
+        obstacle.unlink()
     live_copies._retry_at.pop(str(store.v2_dir(floor.project)), None)
     finish_retry(floor.project)
     assert floor.files(part.run) == [(part.pid, now)] * 2
 
 
 @pytest.mark.parametrize("kind", KINDS)
-@pytest.mark.xfail(strict=True, raises=AssertionError,
-                   reason="LL1: after the lock ended the file of a withdrawn pass stays in the pass folder for up to a minute")
 def test_the_file_leaves_with_the_first_round_after_the_lock(floor, monkeypatch, kind):  # noqa: F811
     part = passed_in_folder(floor, kind)
     key = str(store.v2_dir(floor.project))
@@ -157,9 +162,7 @@ def test_the_file_leaves_with_the_first_round_after_the_lock(floor, monkeypatch,
     assert floor.files(part.run) == [(part.pid, REVIEW)]
 
 
-@pytest.mark.parametrize("alone", [
-    pytest.param(True, marks=pytest.mark.xfail(strict=True, raises=AssertionError, reason=(
-        "LL2: one withdrawn file waits for its inspection's lock, two leave without it"))), False])
+@pytest.mark.parametrize("alone", [True, False])
 def test_a_locked_inspection_does_not_keep_a_withdrawn_file(floor, monkeypatch, alone):  # noqa: F811
     """The ledger says 재검 already. The move itself needs nothing from the inspection's file."""
     part = passed_in_folder(floor, "watch")
@@ -302,7 +305,7 @@ def test_one_try_of_the_correction_under_the_lock_sends_nothing(floor, monkeypat
     with ledger_held_for(monkeypatch, floor, part):
         floor.say(part, None)
         live_copies.settle(floor.project, wait=None, join=True)
-    assert floor.files(part.run) == [(part.pid, PASS)] and due()
+    assert floor.files(part.run) == [(part.pid, REVIEW)] and due()
     with closing(sqlite3.connect(path)) as writer:
         writer.execute("begin exclusive")
         began, refused = time.monotonic(), None
@@ -489,8 +492,6 @@ def test_two_people_decide_one_photo_at_once(floor):  # noqa: F811
     assert winner in (name, said[0]["actor"]) or name == said[0]["actor"]
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError,
-                   reason="LL3: the first of a group commits with what is left of its own 30 s, and refuses the others with it")
 def test_a_late_leader_does_not_refuse_a_fresh_peer(floor, monkeypatch):  # noqa: F811
     part = floor.copied("sorted")
     root = inspection.home(floor.project) / part.id
@@ -530,7 +531,6 @@ def test_a_claim_that_could_not_be_ended_keeps_its_owner_and_ends_by_itself(floo
 
 # ---------------------------------------------------------------- F: the pace
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="LL4: a pace row without its decision is counted as a damaged record")
 def test_a_pace_row_without_its_decision_says_nothing(tmp_path):
     with decision_records.connection(tmp_path) as db:
         db.execute("insert into mes.review_pace values('gone',null)")
@@ -565,8 +565,6 @@ def test_only_what_both_versions_offer_is_a_held_candidate(tmp_path, monkeypatch
     assert comparison.finish(data, before["next"], facts) == comparison.BLOCKED
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError,
-                   reason="LL5: the administrator's page has no word of the held candidates, only fewer lost passes")
 def test_the_page_of_the_administrator_names_the_held_candidates(tmp_path, monkeypatch):
     data, photos = _comparison_project(tmp_path, count=2)
     replies = {photo["name"]: _answer() for photo in photos}
@@ -614,9 +612,7 @@ def test_only_an_administrator_reads_the_timings_and_the_log_names_nobody(floor,
     print("bytes of one line:", len(line))
 
 
-@pytest.mark.parametrize("measured", [
-    pytest.param(True, marks=pytest.mark.xfail(strict=True, raises=AssertionError, reason=(
-        "LL7: two waits of one watch end the same clock, and the second end stops the live watch"))), False])
+@pytest.mark.parametrize("measured", [True, False])
 def test_two_waits_of_one_watch_do_not_stop_it(factory, monkeypatch, measured):  # noqa: F811
     """The worker met a busy file and is tried again after a pause. A page that is opened meanwhile starts it at once, and it
     meets the catalogue during an upgrade: two pauses at a time. ``False``: the same without the clocks."""
@@ -658,8 +654,6 @@ def test_two_waits_of_one_watch_do_not_stop_it(factory, monkeypatch, measured): 
     assert now["processed"] == before + 1 and not now.get("watchError")
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason=(
-    "LL8: the times of a watch that ended and goes on start at nothing, and the field says since the start of the service"))
 def test_the_times_go_on_when_a_watch_goes_on(tmp_path):
     watches = watch_timing.Watches(threading.Event())
     try:
@@ -729,8 +723,6 @@ def test_the_operation_page_says_that_the_correction_waits(floor, monkeypatch, l
     assert receiver.verdicts(run) == [REVIEW]
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason=(
-    "LL9: nothing tells the person who withdrew a pass that the receiver still holds it"))
 def test_the_person_sees_that_the_correction_is_not_delivered(floor, monkeypatch):  # noqa: F811
     """What the person can look at is compared before and after the delivery of the correction."""
     receiver = Receiver(monkeypatch, floor.project)

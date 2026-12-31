@@ -1,6 +1,7 @@
 import { useOnePress } from './useOnePress';
 import { useMutationWithError, useSaveMutation } from './saveMutation';
-import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query';
+import { storeWrite, useMutation, voidAfterWrite } from './cacheWrite';
 import { ledgerFileName } from '../domain/ledgerFile';
 import { useApi } from './context';
 import { useFileDownload } from './fileDownload';
@@ -51,8 +52,8 @@ export function useStartWatch(projectId: string, expected: InspectionChoice) {
       ),
     onError: (error) => inspectionStartError(qc, projectId, error),
     onSuccess: (run) => {
-      qc.setQueryData(keys.inspection(projectId, run.id), run);
-      void qc.invalidateQueries({ queryKey: keys.inspections(projectId) });
+      storeWrite(qc, keys.inspection(projectId, run.id), run);
+      void voidAfterWrite(qc, keys.inspections(projectId), run.id);
     },
   });
   return { ...mutation, checking: press.checking };
@@ -66,8 +67,8 @@ export function useControlWatch(projectId: string) {
       site.controlWatch(projectId, v.runId, v.action, v.expectedStop),
     onError: (_, v) => qc.invalidateQueries({ queryKey: keys.inspection(projectId, v.runId) }),
     onSuccess: (run) => {
-      qc.setQueryData(keys.inspection(projectId, run.id), run);
-      void qc.invalidateQueries({ queryKey: keys.inspections(projectId) });
+      storeWrite(qc, keys.inspection(projectId, run.id), run);
+      void voidAfterWrite(qc, keys.inspections(projectId), run.id);
     },
   });
 }
@@ -122,7 +123,7 @@ export function useRevokeInferenceKey(projectId: string) {
       site.revokeInferenceKey(projectId, id, revision),
     onSuccess: (_, { id }) => {
       // 회수가 확정되면 새 목록을 기다리는 동안에도 종전의 사용 가능 상태를 표시하지 않는다.
-      qc.setQueryData<KeySummary[]>(['inferenceKeys', projectId], (list) =>
+      storeWrite<KeySummary[]>(qc, ['inferenceKeys', projectId], (list) =>
         list?.map((key) => (key.id === id ? { ...key, revoked: true } : key)),
       );
     },

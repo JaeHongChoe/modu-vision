@@ -86,7 +86,10 @@ def test_a_number_that_had_left_the_queue_before_the_backup_does_not_come_back()
 def test_a_decision_may_go_out_under_a_later_number_or_with_the_notice_of_the_update():
     gone = changed(LATER, lambda q: q["waiting"].pop(0))
     assert journey.notices_follow(BACKUP, gone, RECEIVED)
-    assert not journey.notices_follow(BACKUP, changed(gone, lambda q: q["waiting"].append([6, "decision", 0, "p3"])), RECEIVED)
+    later = changed(gone, lambda q: q["waiting"].append([6, "decision", 0, "p3"]))
+    assert "a waiting notice is lost" in journey.notices_follow(BACKUP, later, RECEIVED)   # nothing says that it replaced number 3
+    replaced = changed(later, lambda q: q["attempts"].insert(0, tried(3, 70, 3, None, "superseded")))
+    assert not journey.notices_follow(BACKUP, replaced, RECEIVED)
     # The one notice of an update excuses the decisions it counts, and says how many these are.
     told = dict(delivery="6", type="passes_changed", change="closed", ended=1, standing=0)
     counted = gone | dict(covered=[["closed", "p3"]], summaries=[])

@@ -105,17 +105,24 @@ class RejectHolds(BaseModel):
     pictures: int
 
 
+class ProjectHolds(RejectHolds):
+    secondChecks: int | None = None
+    undecided: int | None = None
+
+
 class RemovalSummary(BaseModel):
     name: str
     excluded: int
     photos: int
     models: int
-    holds: RejectHolds | None
+    holds: ProjectHolds | None
     # What still waits in the project, and whether a model is in operation. None: the records cannot be read.
     undecided: int | None = None
     secondChecks: int | None = None
     operating: bool | None = None
     undeliveredCorrections: int | None = None
+    correctionIds: list[str] = []
+    correctionMessage: str = ""
 
 
 class ArtifactEvent(BaseModel):
@@ -314,10 +321,12 @@ def pending_model_cleanup(project, jobs):
 
 
 def project_bytes(project, seen, *, include_shared):
-    root = store.v2_dir(project)
-    state = store.read_state(project)
-    models = (mid for mid, job in state["jobs"].items() if job["kind"] == "training")
-    caches = model_cache_files(project, models) if include_shared else ()
+    """Measured on the files themselves. Only the caches that projects share are found by the settings (``include_shared``): the
+    page of the whole server asks no project for them, so it waits for nobody who holds the lock of one (OM10)."""
+    root, caches = store.v2_dir(project), ()
+    if include_shared:
+        state = store.read_state(project)
+        caches = model_cache_files(project, (mid for mid, job in state["jobs"].items() if job["kind"] == "training"))
     return dict(
         photos=sum(file_bytes(path, seen) for path in (store.photos_dir(project),store.unlabeled_dir(project),root / "originals")),
         models=sum(file_bytes(path, seen) for path in (Path(project["models_dir"]), root / "manifests", root / "upright", root / "family-inputs",
@@ -521,16 +530,12 @@ def verify_cleanup(entry, deleted_at):
 
 @router.get(PROJECT + "/removal-holds", openapi_extra=policy("direct", role="admin"))
 def removal_holds(project_id: str, request: Request, run: str | None = None, includeProject: bool = False) -> RejectHolds | RemovalSummary | None:
-    from .project_removal import ending_holds, open_work, summary
-    project = routes._project(request)
+    from .project_removal import ending_holds, summary
+    project = routes._project(request, removing=includeProject and run is None)
     with store.project_lock(project):
         if includeProject and run is None:
-            from .decision_records import undelivered_on_removal
             state = store.read_state(project)
-            work = open_work(project) or (None, None)
-            return dict(summary(project, state), secondChecks=work[0], undecided=work[1],
-                        operating=bool(state.get("activeModelId")),
-                        undeliveredCorrections=undelivered_on_removal(project, state))
+            return dict(summary(project, state), operating=bool(state.get("activeModelId")))
         return ending_holds(project, store.metadata(project)[0], run)
 
 

@@ -1,12 +1,15 @@
 """A lost description belongs to one model. No other project or choice depends on it."""
+from datetime import datetime, timezone
 import json
+import os
+import threading
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
 from backend.tests.model_fixture import write_model
-from backend.api.v2 import inspection, line_inference, listed_files, routes, store
+from backend.api.v2 import home_summary, inspection, line_inference, listed_files, routes, store
 from backend.api.v2.errors import ApiV2Error
 from backend.tests.test_earlier_good_name_by_a_photo_2026_12_26 import CRACK, MODEL, OLD, site  # noqa: F401
 from backend.tests.stored_result_models import HARMED, WHOLE, two  # noqa: F401
@@ -228,6 +231,116 @@ def test_checked_link_and_held_bytes(tmp_path):
         model_description.bound(broken)
 
 
+def test_home_waits_for_the_files_of_a_recorded_evaluation(two, monkeypatch):  # noqa: F811
+    from backend.engine import model_files
+
+    # A new file cannot populate the ordinary digest cache yet.
+    monkeypatch.setattr(model_files, "_settled", lambda stamp: False)
+    client, _, project = two("classification")
+
+    def home():
+        rows = client.get("/api/v2/home").raise_for_status().json()["items"]
+        return next(row for row in rows if row["projectId"] == project["id"])
+
+    first = home()
+    # What the evaluation allows is not known. The pass is held whatever it says, and that is told.
+    assert first["automaticPassHeld"] is True and first["passCriterion"] is None, first
+    listed_files._reader.submit(int).result(timeout=30)
+    known = home()
+    assert known["automaticPassHeld"] is True and known["passCriterion"]["certification"]["met"] is True
+
+
+@pytest.fixture
+def keeping(monkeypatch):
+    """The first page keeps its answers: the files were left alone for long, and the change watch speaks."""
+    from backend.api.v2 import at_rest, drift_watch, shared_cards
+
+    monkeypatch.setattr(at_rest, "settled", lambda *_: True)
+    monkeypatch.setattr(drift_watch, "speaks", lambda directory: True)
+    shared_cards.forget()
+    yield
+    shared_cards.forget()
+
+
+def test_home_keeps_no_answer_that_lacks_the_model_files(two, monkeypatch, keeping):  # noqa: F811
+    """The files are older than the evaluation, and the look for the certification fails once. No reading is under way then, and
+    no file changes afterwards. The next page has to look again."""
+    from backend.engine import model_files
+
+    monkeypatch.setattr(model_files, "_settled", lambda stamp: False)
+    client, _, project = two("classification")
+    old = datetime(2026, 12, 1, tzinfo=timezone.utc).timestamp()
+    for file in (Path(project["models_dir"]) / WHOLE).rglob("*"):
+        os.utime(file, (old, old))
+    look, blind = listed_files.digests, [True]
+    monkeypatch.setattr(listed_files, "digests", lambda root, at=None, noted=None: None if blind and at is None else look(root, at, noted))
+
+    def home():
+        rows = client.get("/api/v2/home").raise_for_status().json()["items"]
+        return next(row for row in rows if row["projectId"] == project["id"])
+
+    first = home()
+    assert first["automaticPassHeld"] is True and first["passCriterion"] is None, first
+    blind.clear()
+    home()   # starts the reading
+    listed_files._reader.submit(int).result(timeout=30)
+    assert home()["passCriterion"]["certification"]["met"] is True
+
+
+def test_home_tells_a_recorded_stop_while_the_files_are_checked(two, monkeypatch, keeping):  # noqa: F811
+    """The digests are held back: the allowance is not known, and every stop on record is told at once (R781). Such an answer
+    is not kept for the next page: the end of the reading changes no file."""
+    from backend.api.v2 import calibration, decision_records, field_evidence
+    from backend.engine import model_files
+
+    monkeypatch.setattr(model_files, "_settled", lambda stamp: False)
+    client, _, project = two("classification")
+    model = store.read_state(project)["activeModelId"]
+    with decision_records.connection(store.v2_dir(project)) as db:
+        calibration.schema(db)
+        db.execute("insert into mes.reject_safety values(?,?)", (model, json.dumps(dict(
+            since=0., suspended=True, suspendedAt="2026-12-13T00:00:00+00:00"))))
+    policy = inspection.run_policy
+
+    def stopped(*args):   # the policy as it is, with a stop of the automatic pass on record as well
+        return dict(policy(*args), fieldReason="overdue_audit", fieldConfig=dict(key="none", target=.05))
+    monkeypatch.setattr(inspection, "run_policy", stopped)
+    monkeypatch.setattr(field_evidence, "stop_notice", lambda db, model, target, reason: dict(type=reason, modelId=model))
+    go = threading.Event()
+    listed_files._reader.submit(go.wait, 60)
+    try:
+        def home():
+            rows = client.get("/api/v2/home").raise_for_status().json()["items"]
+            return next(row for row in rows if row["projectId"] == project["id"])
+
+        for row in (home(), home()):
+            assert row["automaticPassHeld"] is True and not row["automaticPassUnknown"], row
+            assert row["passCriterion"] is None, row   # what the files decide
+            assert row["passAuthority"] is None and row["passReason"] is None, row
+            assert row["automaticRejectHeld"] is True, row
+            assert row["latestFieldNotice"]["type"] == "overdue_audit", row
+    finally:
+        go.set()
+    listed_files._reader.submit(int).result(timeout=30)
+    known = home()
+    assert known["automaticPassHeld"] is True and known["passCriterion"] and known["automaticRejectHeld"] is True
+    assert known["latestFieldNotice"]["type"] == "overdue_audit"
+
+
+@pytest.mark.parametrize("facts,state,held", [
+    (dict(automaticPassSuspended=False, fieldConfig={}), {}, False),
+    (dict(automaticPassSuspended=True, fieldConfig=dict(key="k")), {}, False),   # only the criterion holds: it reads the files
+    (dict(automaticPassSuspended=True, fieldConfig=dict(key="k"), fieldReason="stored_evaluation_required"), {}, False),
+    (dict(automaticPassSuspended=True, enhancement=dict(method="clahe")), {}, False),
+    (dict(automaticPassSuspended=True, fieldConfig=dict(key="k"), fieldReason="miss_bound_exceeded"), {}, True),
+    (dict(automaticPassSuspended=True, fieldConfig=dict(key="k"), regionHeld=True), {}, True),
+    (dict(automaticPassSuspended=True), dict(normalLabelRequired=True), True),
+    (dict(automaticPassSuspended=True), {}, True),   # a model without any evidence of its own
+])
+def test_which_holds_need_no_model_file(facts, state, held):
+    assert home_summary._held_without_evaluation(facts, state) is held
+
+
 @pytest.mark.parametrize("kind", ["classification", "detection", "segmentation", "anomaly"])
 def test_neighbour_and_replacement(two, kind, monkeypatch):  # noqa: F811
     _, other, neighbour = two("classification", name="다른 프로젝트")
@@ -243,12 +356,13 @@ def test_neighbour_and_replacement(two, kind, monkeypatch):  # noqa: F811
             replies.append(rows[neighbour["id"]])
         return replies
 
-    # The first list lets the files of a model be read behind it, and a read can bring the next one: until two lists agree.
-    for _ in range(20):
+    before = pages()
+    if before[2]["passCriterion"] is None:   # its files are being read
+        listed_files._reader.submit(int).result(timeout=30)
         before = pages()
-        listed_files._reader.submit(lambda: None).result(timeout=30)
-        if pages() == before:
-            break
+    assert not before[2]["automaticPassUnknown"]
+    assert before[2]["passCriterion"]["certification"]["met"] is True
+    assert pages() == before
     path.unlink()
     try:
         assert pages() == before

@@ -306,6 +306,11 @@ export type AssistantProjectUsage = {
 export type AssistantRemoval = {
   project: string;
   complete: boolean;
+  secondChecks: number | null;
+  undecided: number | null;
+  undeliveredCorrections: number | null;
+  correctionIds: Array<string>;
+  correctionMessage: string;
 };
 
 export type AssistantRun = {
@@ -1488,6 +1493,8 @@ export type DriftReport = {
 };
 
 export type DriftWatch = {
+  passCopyWarning?: string | null;
+  correctionWarning?: string | null;
   state: "normal" | "caution" | "held" | "collecting" | "no_reference" | "no_model" | "incomplete";
   issues?: Array<"calculation" | "notice" | "missing" | "unscored">;
   unscored?: number;
@@ -2411,6 +2418,7 @@ export type InspectionCopy = {
   };
   regionHeld?: number;
   restoredHeld?: number;
+  notCopied?: Array<NotCopied>;
 };
 
 export type InspectionDevice = {
@@ -2518,6 +2526,8 @@ export type InspectionPhoto = {
   differenceOwn?: boolean;
   secondReviewer?: string | null;
   copyFolder?: string | null;
+  passCopyWarning?: string | null;
+  correctionWarning?: string | null;
   rejectOnly?: boolean;
   rejectedBefore?: boolean;
   ownEarlierVerdict?: "OK" | "NG" | null;
@@ -2640,6 +2650,8 @@ export type InspectionStatus = {
   watchProgress?: WatchProgress | null;
   waitingForMarker?: number | null;
   watchTimings?: WatchTimings | null;
+  passCopyWarning?: string | null;
+  correctionWarning?: string | null;
   duplicateFrames?: DuplicateFrames | null;
   replacedPhotos?: ReplacedPhotos | null;
   waitsForFile?: InspectionWaits | null;
@@ -3319,6 +3331,8 @@ export type LineConfirmed = {
   sourceDecisionChanged?: SourceDecisionChanged | null;
   regionDecisions?: Array<{ [key: string]: unknown }>;
   changedAfterFirstReply?: ChangedAfterFirstReply | null;
+  passCopyWarning?: string | null;
+  correctionWarning?: string | null;
   handoutStop?: DecisionReason | null;
   recordedVerdict?: string | null;
   overrideHistory: Array<{ [key: string]: unknown }>;
@@ -3355,6 +3369,8 @@ export type LineDecision = {
   sourceDecisionChanged?: SourceDecisionChanged | null;
   regionDecisions?: Array<{ [key: string]: unknown }>;
   changedAfterFirstReply?: ChangedAfterFirstReply | null;
+  passCopyWarning?: string | null;
+  correctionWarning?: string | null;
   handoutStop?: DecisionReason | null;
   recordedVerdict?: string | null;
   overrideHistory: Array<{ [key: string]: unknown }>;
@@ -3817,6 +3833,7 @@ export type ModelResultsResponse = {
   deletedAt?: string | null;
   cleanupPending?: boolean;
   validationPolicy?: { [key: string]: unknown } | null;
+  settingsForecast?: SettingsForecast | null;
   photos?: Array<ResultPhoto> | null;
   explanationPhotos?: Array<ExplanationPhoto> | null;
   mistakes?: Array<{ [key: string]: unknown }> | null;
@@ -3912,6 +3929,12 @@ export type NewDefectReference = {
   photoId: string;
   kind: "good" | "defect" | "borderline";
   caption?: string;
+};
+
+export type NotCopied = {
+  id: number;
+  name: string;
+  message: string;
 };
 
 export type NotDelivered = {
@@ -4094,6 +4117,8 @@ export type OperationsStatus = {
   fieldEvidenceRecount?: FieldEvidenceRecount | null;
   returnedInheritedDecisions?: ReturnedInheritedDecisions | null;
   passCopyIssues?: PassCopyIssues | null;
+  passCopyWarning?: string | null;
+  correctionWarning?: string | null;
   upgradedPassCopies?: UpgradedPassCopies | null;
   pendingInheritedReturns?: number | null;
   withdrawnLinePasses?: WithdrawnLinePasses | null;
@@ -4976,11 +5001,19 @@ export type ProjectDeleted = {
   deleted: string;
   name: string;
   removed: {
-    [key: string]: number;
+    [key: string]: number | Array<string> | string | null;
   };
   recoverable: boolean;
   complete: boolean;
   kept: Array<string>;
+};
+
+export type ProjectHolds = {
+  unidentified: number;
+  fileNames: number;
+  pictures: number;
+  secondChecks?: number | null;
+  undecided?: number | null;
 };
 
 export type ProjectJob = {
@@ -5400,11 +5433,13 @@ export type RemovalSummary = {
   excluded: number;
   photos: number;
   models: number;
-  holds: RejectHolds | null;
+  holds: ProjectHolds | null;
   undecided?: number | null;
   secondChecks?: number | null;
   operating?: boolean | null;
   undeliveredCorrections?: number | null;
+  correctionIds?: Array<string>;
+  correctionMessage?: string;
 };
 
 export type ReplacedPhoto = {
@@ -5741,6 +5776,9 @@ export type ReviewPacePage = {
 };
 
 export type ReviewQueueView = {
+  modelWarnings?: {
+    [key: string]: "model_files_unconfirmed";
+  };
   modelStops?: Array<ModelStop>;
   items: Array<ReviewItem>;
   counts: {
@@ -5750,7 +5788,7 @@ export type ReviewQueueView = {
     [key: string]: Array<ReviewItem>;
   };
   unavailable?: {
-    [key: string]: "review_origin_missing" | "upgrade_check_running" | "unavailable";
+    [key: string]: "review_origin_missing" | "upgrade_check_running" | "records_preparing" | "unavailable";
   };
   leftOut?: {
     [key: string]: LeftOut;
@@ -5834,6 +5872,8 @@ export type RoutingForecast = {
   fastest?: Array<"add_defects_and_retrain" | "retrain_without_misses" | "confirm_defects" | "finish_pass_candidates">;
   progress?: PassProgress | null;
   notShown?: "automatic_pass_not_offered" | null;
+  settingsRevision?: string | null;
+  evaluationId?: string | null;
 };
 
 export type RunningWork = {
@@ -5952,6 +5992,17 @@ export type Settings_Output = {
   secondCheckPercent: number;
   secondCheckBlind?: boolean | null;
   partCheckAllowed?: boolean | null;
+};
+
+export type SettingsForecast = {
+  settingsRevision: string;
+  ordinaryThreshold: number;
+  counts: {
+    [key: string]: number;
+  };
+  testCounts?: {
+    [key: string]: number;
+  } | null;
 };
 
 export type Settlement = {
@@ -6257,6 +6308,7 @@ export type StartCheck = {
   running: boolean;
   done?: number | null;
   total?: number | null;
+  recount?: string | null;
 };
 
 export type StatedDefect = {
@@ -6846,6 +6898,7 @@ export type UpgradeModelCheck = {
   notPassed: number;
   judged: number;
   unchanged: number;
+  heldCandidates?: number | null;
   newPass: number;
   lostPass: number;
   changed: number;
@@ -7172,8 +7225,12 @@ export type WatchProgress = {
   receivedPerMinute?: number | null;
   finishedPerMinute?: number | null;
   lost: number;
+  lostUnknown?: number | null;
+  keptCopies?: number | null;
   behindLimitSeconds: number;
   behind: boolean;
+  lateSince?: string | null;
+  lateSeconds?: number | null;
 };
 
 export type WatchRecheck = {
@@ -7537,6 +7594,8 @@ export interface Operations {
       expectedModels?: number | null;
       expectedHolds?: string | null;
       expectedExcluded?: number | null;
+      expectedUndeliveredCorrections?: string | null;
+      expectedCorrectionIds?: string | null;
     };
     responses: {
       "200": ProjectDeleted;

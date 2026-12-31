@@ -64,6 +64,7 @@ import { RunsTable } from '../inspection/RunsTable';
 import { SecondCheckNotice } from '../inspection/SecondCheckNotice';
 import { ReviewMode, ReviewImage } from '../inspection/ReviewMode';
 import { CheckRejects, CopyAway } from '../inspection/ReviewNext';
+import { WithdrawalMark, WithdrawalOfRun } from '../inspection/WithdrawalWarnings';
 import { reviewNext as RN } from '../../messages.reviewnext';
 import { stageNav } from '../../messages.workscreen';
 import { shortcutKey } from '../../domain/reviewKeys';
@@ -835,6 +836,7 @@ function ReadOnlyInspectionPhoto({
           />
         </div>
         {run.trial && <p className="small">{operation.trial.note}</p>}
+        <WithdrawalOfRun projectId={project.id} run={run.id} />
         <div className="review-grid" ref={fit}>
           <div className="review-image" aria-busy={state === 'loading'}>
             {state === 'error' ? (
@@ -871,6 +873,7 @@ function ReadOnlyInspectionPhoto({
             <p className="mono name">{row.name}</p>
             <div className="row review-verdict">
               <VerdictBadge tone={v.tone}>{v.text}</VerdictBadge>
+              <WithdrawalMark projectId={project.id} run={run.id} photo={row.id} />
             </div>
             {!row.needsReview && (
               <p>
@@ -1116,6 +1119,7 @@ function Rows({ project, run, read }: { project: Project; run: InspectionRun; re
           </div>
         )}
       </div>
+      <WithdrawalOfRun projectId={project.id} run={run.id} />
       <div className="row">
         <RunStatus run={run} reception={reception.of(run.id)} />
         <span className="small muted num">{inspection.runProgress(run.processed, run.total)}</span>
@@ -1247,6 +1251,7 @@ function Rows({ project, run, read }: { project: Project; run: InspectionRun; re
                         <VerdictBadge tone={v.tone}>{v.text}</VerdictBadge>
                       </td>
                       <td>
+                        <WithdrawalMark projectId={project.id} run={run.id} photo={row.id} />{' '}
                         {!row.needsReview &&
                           decisionStatus(
                             row,

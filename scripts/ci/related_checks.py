@@ -18,6 +18,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 LEGACY_WORKFLOW = '.github/workflows/legacy-ci.yml'
 FAST_WORKFLOW = 'ci-fast.yml'
+FAST_STEP = 'Related backend tests and source guards'   # skipped when the selection is too long for that lane
 CPU_STEP = 'CPU contract and recovery regressions'
 DIAGNOSTIC_STEP = 'Isolated flow outcome diagnostic controls'
 STARTUP_STEP = 'Owned startup identity controls'
@@ -61,6 +62,7 @@ GUARD_ONLY = {
     'backend/tests/test_one_verdict_at_every_exit.py': 'test_every_way_out_has_a_row',
 }
 
+HISTORY_PAGE, HISTORY_PAGES = 50, 10   # what the gate reads of the full regressions on one commit
 PAGE_GROUPS = ('e2e', 'e2e-team', 'e2e-http', 'e2e-assistant')
 
 
@@ -228,13 +230,18 @@ def passed_fast_heads(repo: str, branch: str) -> list[str] | None:
     """Head commits of this branch's fast runs that passed, newest first (None when the API cannot be read).
 
     A cancelled, failed or still running fast run is not listed, so the changes it would have checked stay in the
-    next run's range. The merge gate is a separate workflow, so it never holds a passing fast run back."""
+    next run's range. Neither is one that did not start its tests because they were too many. The merge gate is a separate
+    workflow, so it never holds a passing fast run back."""
+    def ask(path, query):
+        raw = subprocess.run(['gh', 'api', f'repos/{repo}/actions/{path}', '-q', query],
+                             check=True, capture_output=True, text=True, encoding='utf-8').stdout
+        return json.loads(raw or '[]')
     try:
-        raw = subprocess.run(['gh', 'api', f'repos/{repo}/actions/workflows/{FAST_WORKFLOW}/runs?branch={branch}&status=success&per_page=50',
-                              '-q', '[.workflow_runs[].head_sha]'], check=True, capture_output=True, text=True, encoding='utf-8').stdout
+        return [sha for run, sha in ask(f'workflows/{FAST_WORKFLOW}/runs?branch={branch}&status=success&per_page=10',
+                                        '[.workflow_runs[]|[.id,.head_sha]]')
+                if set(ask(f'runs/{run}/jobs?per_page=100', f'[.jobs[].steps[]|select(.name=="{FAST_STEP}").conclusion]')) == {'success'}]
     except (OSError, subprocess.CalledProcessError):
         return None
-    return json.loads(raw or '[]')
 
 
 def last_green_fast_head(repo: str, branch: str, head: str, root: Path = ROOT, passed=passed_fast_heads) -> str | None:
@@ -256,25 +263,46 @@ def changed_files(base: str, head: str, root: Path = ROOT) -> list[str]:
     return [path for path in paths.split('\0') if path]
 
 
+class HistoryTooLong(Exception):
+    """The newest start on this commit is not known."""
+
+
 def gate_decision(runs: list[dict], sha: str) -> tuple[bool, str]:
-    """Pass only for a completed, successful full regression run on exactly `sha`."""
+    """The full regression on exactly `sha` that was started last decides, in whatever state it is. Only its success passes.
+
+    An older success does not count beside a newer run that still runs, failed or was cancelled. A run that was started
+    again counts from that start. GitHub lists the newest run first, which decides between two of the same second."""
     exact = [run for run in runs if run.get('head_sha') == sha]
-    if any(run.get('status') == 'completed' and run.get('conclusion') == 'success' for run in exact):
-        return True, f'Full regression passed on {sha}.'
-    running = [run for run in exact if run.get('status') != 'completed']
-    if running:
-        return False, f'Full regression is still running on {sha}: {running[0].get("html_url", "")}'
-    failed = [run for run in exact if run.get('status') == 'completed']
-    if failed:
-        return False, f'Full regression did not pass on {sha} ({failed[0].get("conclusion")}): {failed[0].get("html_url", "")}'
-    return False, (f'Full regression has not run on {sha}. Before merging, run it on this exact head: '
-                   f'gh workflow run ci.yml --ref <this branch>; then re-run this check.')
+    if not exact:
+        return False, (f'Refused: the full regression has not run on {sha}. Before merging, run it on this exact head: '
+                       f'gh workflow run ci.yml --ref <this branch>; then re-run this check.')
+    last = max(exact, key=lambda run: run.get('run_started_at') or run.get('created_at') or '')
+    since = (f'started {last["run_started_at"]}' if last.get('run_started_at') else
+             f'created {last["created_at"]}' if last.get('created_at') else 'at an unknown time')
+    named = (f'run {last.get("id", "without a number")}, attempt {last.get("run_attempt", 1)}, {since}, is the newest full regression on {sha}')
+    page = last.get('html_url', '')
+    if last.get('status') != 'completed':
+        return False, f'Waiting: {named}, and it is not finished ({last.get("status")}). Re-run this check when it is. {page}'
+    if last.get('conclusion') == 'success':
+        return True, f'Passed: {named}, and it succeeded. {page}'
+    if last.get('conclusion') == 'cancelled':
+        return False, f'Refused: {named}, and it was cancelled, which proves nothing. An older success does not count. Start a new full run. {page}'
+    return False, f'Refused: {named}, and it ended with {last.get("conclusion")}. {page}'
 
 
 def full_regression_runs(repo: str, sha: str) -> list[dict]:
-    raw = subprocess.run(['gh', 'api', f'repos/{repo}/actions/workflows/ci.yml/runs?head_sha={sha}&per_page=50',
-                          '-q', '.workflow_runs'], check=True, capture_output=True, text=True, encoding='utf-8').stdout
-    return json.loads(raw or '[]')
+    """Every run on this commit. A run that was started again keeps its place, so the newest start can be on the last page."""
+    runs = []
+    for page in range(1, HISTORY_PAGES + 1):
+        more = f'&page={page}' if page > 1 else ''
+        raw = subprocess.run(['gh', 'api', f'repos/{repo}/actions/workflows/ci.yml/runs?head_sha={sha}&per_page={HISTORY_PAGE}{more}',
+                              '-q', '.workflow_runs'], check=True, capture_output=True, text=True, encoding='utf-8').stdout
+        rows = json.loads(raw or '[]')
+        runs += rows
+        if len(rows) < HISTORY_PAGE:
+            return runs
+    raise HistoryTooLong(f'Refused: {sha} has {len(runs)} full regressions or more, and this check reads no further '
+                         f'(HISTORY_PAGES in scripts/ci/related_checks.py). The one that started last can be behind them. Make a new commit.')
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -296,7 +324,10 @@ def main(argv: list[str] | None = None) -> int:
     gate.add_argument('--sha', required=True)
     args = parser.parse_args(argv)
     if args.command == 'full-regression':
-        passed, message = gate_decision(full_regression_runs(args.repo, args.sha), args.sha)
+        try:
+            passed, message = gate_decision(full_regression_runs(args.repo, args.sha), args.sha)
+        except HistoryTooLong as wrong:
+            passed, message = False, str(wrong)
         print(message)
         return 0 if passed else 1
     base = args.base

@@ -425,7 +425,7 @@ export const overview = {
   checkSpace: '저장 공간 확인 (새 탭)',
   statusLoading: '검사 입력 상태와 운영 알림을 확인하는 중입니다.',
   statusFailed:
-    '운영 상태를 불러오지 못했습니다. 자동 합격 기준, 검사 입력 상태와 운영 알림을 확인하지 못했습니다.',
+    '운영 상태를 불러오지 못했습니다. 자동 합격 기준, 합격 취소의 경고, 검사 입력 상태와 운영 알림을 확인하지 못했습니다.',
   reloadStatus: '운영 상태 다시 불러오기',
   runsFailed: '검사 목록을 읽지 못해 확인 대기 장수와 실시간 검사 상태를 확인할 수 없습니다.',
   restoration: {
@@ -1132,7 +1132,7 @@ export const overview = {
       `${since ? `${since}부터 ` : ''}프로젝트 설정을 읽을 수 없어 합격 폴더의 사본을 재검 폴더로 옮겼습니다. 관리자는 사용 설명서의 ‘관리자 안내 → 백업과 다른 경로·서버로 복구’를 참고하여 백업에서 프로젝트 설정을 복원하십시오. 서버가 1분마다 다시 확인하며, 설정을 다시 읽으면 합격인 사진의 사본은 합격 폴더로 돌아갑니다.`,
     /** 합격이 끝난 사진의 사본 가운데 아직 합격 폴더에 있는 것. 다른 알림보다 먼저 보인다. */
     inPassFolder: (count: number) =>
-      `합격이 아니게 된 사진의 사본 ${num(count)}개가 아직 합격 폴더에 있습니다. 서버가 먼저 합격 폴더 밖으로 옮기고 있습니다. 이 안내가 없어질 때까지 합격 폴더의 파일을 다음 공정에 쓰지 마십시오.`,
+      `합격이 아니게 된 사진의 사본 ${num(count)}개가 아직 합격 폴더에 있습니다.`,
     missing: (count: number) =>
       `합격 판정을 거둔 사진 ${num(count)}장의 사본이 판정별 복사 폴더의 합격 폴더에 없습니다. 다음 공정에서 이미 가져갔을 수 있으니 해당 부품을 확인하십시오. 서버가 합격 폴더 밖으로 옮긴 파일일 수도 있으니 재검 폴더와 불합격 폴더에 이름에 ‘합격에서_옮김’이 들어 있는 파일이 있는지도 확인하십시오.`,
     waiting: (count: number) =>
@@ -1367,12 +1367,21 @@ export const overview = {
     },
     copyQuestion: (name: string, count: number) =>
       `출력 폴더 ‘${name}’의 사본 정리가 확인을 기다립니다. 지울 사본 ${num(count)}장. 관리자가 관리 → 저장 공간에서 답해야 합니다.`,
-    copiesWaiting: (name: string, cause: 'full' | 'unavailable', count: number) =>
-      `출력 폴더 ‘${name}’에 검사 사본을 쓰지 못했습니다. ${
+    copiesWaiting: (
+      name: string,
+      cause: 'full' | 'unavailable',
+      count: number,
+      stopReason?: string | null,
+    ) => {
+      const prefix = `출력 폴더 ‘${name}’에 검사 사본을 쓰지 못했습니다.`;
+      const waiting = `기다리는 사본 ${num(count)}장.`;
+      if (cause === 'unavailable' && stopReason?.startsWith(prefix)) return waiting;
+      const remedy =
         cause === 'full'
           ? '출력 폴더가 있는 디스크의 여유 공간이 부족합니다.'
-          : '출력 폴더를 열거나 쓸 수 없습니다.'
-      } 기다리는 사본 ${num(count)}장.`,
+          : '출력 폴더를 열거나 쓸 수 없습니다. 폴더 경로와 공유 연결, 서비스 계정의 쓰기 권한을 확인하십시오.';
+      return `${prefix} ${remedy} ${waiting}`;
+    },
     resumeLine: '라인 입력 재개',
     resumeFailed: '검사 입력을 재개하지 못했습니다.',
     resumeUnknown: '입력 재개 결과를 확인하지 못했습니다.',

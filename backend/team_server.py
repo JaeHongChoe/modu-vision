@@ -867,7 +867,7 @@ def main():
                     bootstrap_administrator(store, 'admin' if args.admin is None else args.admin)
                 else:
                     print('이미 계정이 있어 첫 관리자를 다시 만들지 않았습니다. 기존 비밀번호를 사용하십시오.')
-                require_prepared(data, remember=True, starting=True)
+                require_prepared(data, remember=True)
                 return
             from backend import line_records
             line_records.refuse(data)

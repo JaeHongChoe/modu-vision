@@ -495,7 +495,8 @@ FILL_REVISION = 12
 #   7: a line pass is none while ``release_gate.line()`` is closed; 8: ``_open_photo``, what the review list shows of a re-check).
 # Revision 2 came with the partial index ``reviewed_photo_page`` too. SQLite keeps that one itself: it needs no fill.
 # 9: both spellings of stored verdicts, and distinct model settings within one intake.
-LOOKUP_REVISION = 9
+# 10: ``UNREAD`` names JSON that is no record as well.
+LOOKUP_REVISION = 10
 # A line decision waits while a chunk holds the ledger, and the line gets its answer within a second.
 FILL_CHUNK = 2000
 FILL_STEP = 100
@@ -545,7 +546,7 @@ def _help_lookup(project):
 
 def begin_complete(db, project, deadline=None):
     """Begin a snapshot fit to list or count. Drop it before waiting so the writer can finish."""
-    from . import held_now
+    from . import held_now, shared_cards
 
     if deadline is None:
         deadline = time.monotonic() + FILL_SECONDS
@@ -557,6 +558,8 @@ def begin_complete(db, project, deadline=None):
                     "select 1 from mes.trend_lookup where dirty=1 limit 1 offset ?", (held_now.UNINDEXED,)).fetchone()):
             return
         db.rollback()
+        if record_wait.gone():
+            raise shared_cards.Gone
         left = deadline - time.monotonic()
         if left <= 0:
             raise ApiV2Error(503, "records_preparing", held_now.PREPARING)
@@ -579,7 +582,7 @@ def _ledger_stamp(file):
 
 def _fill_step(folder, stop, finished):
     """One turn. Hold the deletion lock only for this step, never for the pause or another project."""
-    from . import carried, drift_days, pass_stops, unstarted
+    from . import carried, drift_days, pass_stops, unstarted, waiting_order
 
     directory = folder / "v2"
     file = directory / decision_records.FILE
@@ -617,6 +620,9 @@ def _fill_step(folder, stop, finished):
                 # check. A concurrent repair either shows here or changes it.
                 after = _ledger_stamp(file)
                 if after[:2] != identity[:2] or not lookup_ready(db) or _dirty_lookup(db):
+                    return False
+                # The first page after a start does not wait for the order of a large ledger to be read.
+                if not waiting_order.prepared(db, file, time.monotonic() + FILL_HOLD):
                     return False
                 finished[folder] = after
                 # An index already complete at startup took no write lock and needs no pause.

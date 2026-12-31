@@ -6,6 +6,7 @@ import pytest
 
 from backend.api.v2 import training_options
 from backend.tests.test_evaluation_proves_its_photos_2026_12_25 import trainings  # noqa: F401
+from backend.tests import test_no_page_compares_photos_2026_12_25 as pages
 
 
 @pytest.fixture(scope="module", autouse=True)
@@ -18,12 +19,17 @@ def empty_caches(tmp_path_factory):
         yield empty
 
 
-def test_the_worker_reaches_the_stand_in_without_installed_weights(empty_caches, trainings):  # noqa: F811
+def test_the_worker_reaches_the_stand_in_without_installed_weights(empty_caches, trainings, monkeypatch):  # noqa: F811
     classifiers = ("efficientnet_b0", "efficientnet_b3")
     assert not any(map(training_options.available, classifiers))
     # trainings waits for the specific exit code of the stand-in, after the separate worker's check.
     project, job = trainings("classification", "no region")
     recipe = json.loads((Path(project["models_dir"]) / job / "getitune-input.json").read_bytes())
     assert recipe["advanced"]["model"] == "efficientnet_b0" and recipe["pretrained"]
+    # The page tests make a second training with a masked region. Exercise that consumer too.
+    with pages.on_the_pages(trainings, monkeypatch, "classification") as there:
+        masked = json.loads((there.root / "getitune-input.json").read_bytes())
+        assert masked["advanced"]["model"] == "efficientnet_b0" and masked["pretrained"]
+        assert there.project["id"] != project["id"]
     assert all(map(training_options.available, classifiers))
     assert not list(empty_caches.iterdir())

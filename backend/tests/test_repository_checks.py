@@ -55,7 +55,7 @@ def test_a_file_whose_cases_need_an_engine_runs_in_a_job_that_has_it():
     for path in suite.discover('backend'):
         text = suite.skips(ROOT / path)
         for lane, marker in suite.MARKERS.items():
-            if marker in text and suite.ELSEWHERE.get(Path(path).name) != lane:
+            if marker in text:
                 asked.add(lane)
                 if path not in chosen[lane]:
                     nowhere.append((lane, path))
@@ -91,7 +91,7 @@ def test_every_backend_file_reaches_the_matrix_and_engine_filters_are_live():
     assert set(paths) == {p.relative_to(ROOT).as_posix() for p in (ROOT / 'backend/tests').glob('test_*.py')} | {
         path for path in paths if path.count('/') > 2}
     assert 'backend/tests/test_automatic_training.py' in suite.discover('engine')
-    assert 'backend/tests/test_getitune_cuda.py' not in suite.discover('engine')
+    assert 'backend/tests/test_getitune_cuda.py' in suite.discover('engine')   # one of its cases needs no GPU
     assert {'backend/tests/test_anomalib_catalogue.py', 'backend/tests/test_sample_project.py',
             'backend/tests/test_api_v2_patchcore.py'} <= set(suite.discover('anomaly'))
     assert 'backend/tests/test_smartlabel_cold_start.py' in suite.discover('smartlabel')
@@ -150,12 +150,15 @@ def test_product_workflows_are_read_only_and_never_publish_test_data():
     for flow in (full, fast):
         assert flow['permissions'] == {'contents': 'read'}
         assert flow['env']['HF_HUB_OFFLINE'] == '1'
-        assert 'secrets.' not in str(flow) and 'upload-artifact' not in str(flow)
+        assert 'secrets.' not in str(flow)
+        # The result files of the tests, and nothing else, leave the machine (test_joined_outcomes_2026_12_30).
+        uploads = [step for job in flow['jobs'].values() for step in job['steps'] if 'upload-artifact' in step.get('uses', '')]
+        assert all(step['with']['path'] == '${{ runner.temp }}/outcomes/*.xml' for step in uploads) and (flow is full or not uploads)
         for job in flow['jobs'].values():
             assert job['steps'][0]['with']['persist-credentials'] is False
     sizes = {'backend': 8, 'web-browser': 4, 'team-browser': 3, 'http-browser': 8, 'engine': 3}
     assert set(full['jobs']) == set(sizes) | {'web', 'root-static', 'integrations', 'line-pc-windows',
-                                             'assistant-browser', 'anomaly', 'smartlabel'}
+                                             'assistant-browser', 'anomaly', 'smartlabel', 'outcomes'}
     for name, count in sizes.items():
         job = full['jobs'][name]
         key, parts = next(iter(job['strategy']['matrix'].items()))

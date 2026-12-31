@@ -590,6 +590,24 @@ def _repeated_frame(looks, db, root, recipe, *args):
     looks.pace.done()
 
 
+COPY_FAILURES = {
+    errno.EROFS: "출력 폴더가 읽기 전용입니다. 쓰기 제한을 적용한 서비스가 시작된 뒤 폴더를 만들거나 연결했다면 서비스를 다시 시작해야 쓸 수 있습니다.",
+    errno.EACCES: "출력 폴더에 쓸 권한이 없습니다. 서비스 계정의 폴더 접근 권한과 쓰기 권한을 확인하십시오.",
+    errno.ENOTDIR: "출력 폴더 경로에 폴더가 아닌 파일이 있습니다. 등록한 경로와 해당 파일의 위치를 확인하십시오.",
+    errno.ESTALE: "공유 폴더와의 연결이 끊겼습니다. 공유 서버와 출력 폴더의 연결 상태를 확인하십시오.",
+    errno.ENOENT: "출력 폴더를 찾을 수 없습니다. 등록한 경로와 폴더의 연결 상태를 확인하십시오.",
+}
+COPY_UNAVAILABLE = "출력 폴더를 열거나 쓸 수 없습니다. 폴더 경로와 공유 연결, 서비스 계정의 쓰기 권한을 확인하십시오."
+
+
+def copy_failure(name, cause):
+    if cause == errno.EPERM:
+        cause = errno.EACCES
+    elif cause in (errno.ENOTCONN, errno.ENETDOWN, errno.EHOSTUNREACH):
+        cause = errno.ESTALE
+    return f"출력 폴더 ‘{name}’에 검사 사본을 쓰지 못했습니다. {COPY_FAILURES.get(cause, COPY_UNAVAILABLE)}"
+
+
 def write_watch_copies(request, project, root, db, recipe):
     """Copy what is judged into the output folder of the watch. A full volume is waited for (False). A folder that cannot
     be opened or written stops the watch, as any other fault of it. Both are written down until the copies are there."""
@@ -623,7 +641,8 @@ def write_watch_copies(request, project, root, db, recipe):
                 return None
     except (ApiV2Error, OSError) as exc:
         refused = isinstance(exc, ApiV2Error)
-        full = exc.code == "disk_nearly_full" if refused else exc.errno in (errno.ENOSPC, errno.EDQUOT)
+        cause = getattr(exc.__cause__ if refused else exc, "errno", None)
+        full = (refused and exc.code == "disk_nearly_full") or cause in (errno.ENOSPC, errno.EDQUOT)
         if full or path is None or not refused or exc.code in ("copy_folder_no_answer", "folder_changed"):
             with writes.store(root.name, db):
                 _copies_wait(request, db, name, path, "full" if full else "unavailable")
@@ -631,8 +650,12 @@ def write_watch_copies(request, project, root, db, recipe):
             logging.warning("%s", exc.message if refused else exc)
             return False
         if refused:
-            raise
-        raise ApiV2Error(503, "output_unavailable", f"출력 폴더 ‘{name}’에 사본을 쓸 수 없습니다. 폴더의 연결과 권한을 확인하십시오.") from exc
+            if exc.code not in ("folder_missing", "not_a_folder", "folder_permission", "folder_unavailable"):
+                raise
+            cause = cause or {"folder_permission": errno.EACCES, "not_a_folder": errno.ENOTDIR,
+                              "folder_missing": errno.ENOENT}.get(exc.code)
+            raise ApiV2Error(exc.status, exc.code, copy_failure(name, cause)) from exc
+        raise ApiV2Error(503, "output_unavailable", copy_failure(name, cause)) from exc
     if db.execute("select 1 from sqlite_master where name='copy_wait'").fetchone() and db.execute(
             "select 1 from copy_wait").fetchone():
         with writes.store(root.name, db):
@@ -723,15 +746,19 @@ def watch_copy_label(root, db, pid, limit, *, recipe, project, asker=None, gate=
 def copy_watch_results(root, db, output_fd, *, opened, records=None, recipe=None, project=None, registration=None):
     """Sort each judged photo of a watch once. Which folder is ``watch_copy_label``; how a copy gets there and what is
     on record about it belongs to ``live_copies`` (``finish_earlier_attempt``, ``StagedCopy``, ``record_copy``).
-    ``opened``: the registered folder of ``output_fd``. It raises ``FolderNotConfirmed`` when its mark is gone meanwhile."""
+    ``opened``: the registered folder of ``output_fd``. It raises ``FolderNotConfirmed`` when its mark is gone meanwhile.
+    A photo whose judged bytes nobody has any more gets no copy, and is done; the others are copied, and then it is told."""
+    from .image_cache import judged_bytes
     from .lifecycle import check_space
 
+    live_copies.line_outputs_allowed(required=True)
     recipe = recipe or {}
     limit = os.fpathconf(output_fd, "PC_NAME_MAX")
     live_copies.run_columns(db)
     # Only copies that follow a verdict are listed; those sorted by class stay where they were put.
     folder = recipe["watch"]["copyTo"] if project is not None and recipe.get("mode") != "sorting" else None
 
+    changed = []
     for pid, photo in db.execute("""select photos.id,photos.name from photos join snapshots on photos.id=snapshots.pid
                                     where result is not null and copied=0""").fetchall():
         def handed_out(staged, pid=pid, gate=None):
@@ -749,10 +776,16 @@ def copy_watch_results(root, db, output_fd, *, opened, records=None, recipe=None
         if not src.is_file():
             live_copies.record_copy(project, db, root, pid, "", None)
             continue
-        check_space(output_fd, required=src.stat().st_size)
+        try:
+            data = judged_bytes(root, pid, db)
+        except ApiV2Error:
+            changed.append(photo)
+            live_copies.record_copy(project, db, root, pid, "", None)
+            continue
+        check_space(output_fd, required=len(data))
         with copy_records.Publication(records, output_fd) as publication:
             with live_copies.StagedCopy(project, db, root, pid, output_fd, folder=folder, opened=opened) as staged:
-                staged.written = copy_file(src, output_fd, staged.stage)
+                staged.written = copy_file(data, output_fd, staged.stage)
                 staged.publication = publication
                 label = handed_out(staged)
                 with child_directory(output_fd, label) as dest:
@@ -772,6 +805,17 @@ def copy_watch_results(root, db, output_fd, *, opened, records=None, recipe=None
                     # A standalone sorter has no move ledger. Keep the place it committed.
                     actual = _copy_folder(output_fd, staged.label, staged.name, staged.written)
                     publication.copies = [(f"{actual}/{staged.name}", staged.written)]
+    if changed:
+        raise ApiV2Error(409, "photo_changed", _not_copied(changed))
+
+
+COPY_CHANGED = "판정한 뒤 파일이 바뀌어 복사하지 않았습니다."
+
+
+def _not_copied(names):
+    more = f" 외 {len(names) - 3:,}장" if len(names) > 3 else ""
+    return (f"다음 사진은 {COPY_CHANGED} {', '.join(f'‘{name}’' for name in names[:3])}{more}. "
+            "서버에 보관한 검사 사진을 바꾼 작업이 있었는지 확인하십시오.")
 
 
 def _copy_folder(output_fd, label, name, written):
@@ -1025,9 +1069,10 @@ def record_stopped(project, root, recipe, writes, *, without_copy=False):
                 data = details = None
                 try:
                     data = watch.secured_bytes(root, row["id"], row["digest"])
+                    carry.record_digest(result, data)
                     details = carry.evidence(data, spec, result, None)
-                except watch.CopyChanged:
-                    result.update(reason=watch.CHANGED, processingError=watch.CHANGED)
+                except (watch.CopyChanged, watch.Unconfirmed) as exc:
+                    result.update(reason=exc.code, processingError=exc.code, **({"keptFile": exc.kept} if exc.kept else {}))
                 except (ValueError, OSError, Image.DecompressionBombError) as exc:
                     logging.warning("A photo waiting at the stop could not be opened: %s", type(exc).__name__)
                     result.update(reason="unreadable", processingError="unreadable")
@@ -1038,7 +1083,10 @@ def record_stopped(project, root, recipe, writes, *, without_copy=False):
                         carry.write(db, row["id"], details)
                     db.execute("update photos set result=? where id=?", (json.dumps(result), row["id"]))
                     if result.get("processingError") == watch.CHANGED:
-                        watch.give_up(db, row["id"], row["name"], row["receivedAt"])
+                        watch.give_up(db, row["id"], row["name"], row["receivedAt"], time.time())
+                    if row["receivedAt"] is not None:   # its wait ends with the stop
+                        ended_at = watch.clock(root).now()
+                        watch_progress.finished(db, row["receivedAt"] - watch.clock(root).owed["run"], ended_at)
                     carried.first_record(project, db, root, spec, row["id"], data)
                     db.commit()
             except Exception as exc:
@@ -1066,7 +1114,7 @@ def record_stopped(project, root, recipe, writes, *, without_copy=False):
                                f"{missing} without a decision record"
                                + (f"; photos whose record raised: {left[:20]}" if left else "")) from cause
         with writes.store(root.name):
-            watch.clean_spool(root, db, intake)
+            watch.clean_spool(root, db, intake, ended=True)
 
 
 def hold_pass(result, project, recipe, state, field_config, files):
@@ -1099,13 +1147,15 @@ def hold_pass(result, project, recipe, state, field_config, files):
             # What opens the passes of this model could not be read (``run_policy``): nobody would draw a sample of them,
             # and a miss that is found later would not reach them. Held as on the line.
             result.update(verdict="REVIEW", reason=pass_hold(None), heldModelGood=True)
+        elif watch.without_signal(recipe):
+            result.update(verdict="REVIEW", reason=watch.NO_SIGNAL, heldModelGood=True)
 
 
 def hold_for_drift(result, inherited_pass=False, region_hidden=False, reason=None):
     """No pass while a part of the photo is hidden from the model (named first), or while the drift watch closes the input
     for ``reason``. A pass candidate that something else holds keeps that reason unless a hold stood since it arrived."""
     from . import drift_watch, field_evidence
-    waits = result.get("reason") in ("pass_candidate_held", inspection_region.CHANGED_REASON) and (
+    waits = result.get("reason") in ("pass_candidate_held", inspection_region.CHANGED_REASON, watch.NO_SIGNAL) and (
         region_hidden or reason == field_evidence.DRIFT_HOLD or drift_watch.held_by_watch(result.get("passCriterion")))
     if not failed(result) and (inherited_pass or result.get("verdict") == "OK" or waits
                                or result.get("reason") in field_evidence.DRIFT_REASONS):
@@ -1413,13 +1463,11 @@ def work(request, project, root):
                 if stopping.is_set() or ledger().get(jid).state == "stopping":
                     break
                 if times:
-                    # The last id is an index lookup. Never scan or hold a cursor over prediction.
-                    later = db.execute("select max(id) from photos").fetchone()[0]
-                    times.begin("photos", behind=later > row["id"])
+                    times.photo(db, row["id"])
                 data, candidate = None, False
                 model_root = Path(project["models_dir"]) / recipe["modelId"]
                 try:
-                    data = watch.secured_bytes(root, row["id"], row["digest"])
+                    data = watch.secured_bytes(root, row["id"], row["digest"], watched=bool(recipe.get("watch")))
                     if stamp is None or carry.runtime_stamp(model_root) != stamp:
                         # The model files changed since the last photo. Read them again:
                         # the same model goes on, another one judges nothing (model_binding).
@@ -1475,6 +1523,7 @@ def work(request, project, root):
                         verdict="REVIEW",
                         reason=getattr(exc, "code", "processing_failed"),
                         processingError=getattr(exc, "code", "processing_failed"),
+                        **({"keptFile": exc.kept} if getattr(exc, "kept", None) else {}),
                     )
                 judged_by, unproven = identity, False
                 if stamp is None or carry.runtime_stamp(model_root) != stamp:
@@ -1535,6 +1584,8 @@ def work(request, project, root):
                     result["receivedAt"] = received_at
                     # The files that judged this photo, for every later question about its pass (pass_stops.basis).
                     result["modelFingerprint"] = files.digest if files else None
+                    if data is not None:
+                        carry.record_digest(result, data)
                     # What this photo's arrival read of the holds; kept with the result for its copy.
                     result["driftSeen"] = (json.loads(row["driftSeen"] or "null") if recipe.get("watch")
                                            else recipe.get("driftSeen"))
@@ -1652,7 +1703,10 @@ def work(request, project, root):
                         (json.dumps(result), row["id"]),
                     )
                     if result.get("processingError") == watch.CHANGED:
-                        watch.give_up(db, row["id"], row["name"], received_at)
+                        watch.give_up(db, row["id"], row["name"], received_at, watch.clock(root).now())
+                    if recipe.get("watch"):
+                        ended_at = watch.clock(root).now()   # before ``owed``, which this can change
+                        watch_progress.finished(db, received_at - watch.clock(root).owed["run"], ended_at)
                     drift_watch.note(db, root.parent.parent, f"{root.name}-{row['id']}", stream=stream,
                                      aside=drift_held and not drift_watch.held(current_state, recipe["modelId"]))
                     carried.first_record(project, db, root, recipe, row["id"], data)
@@ -1930,6 +1984,7 @@ def stage_run(request, project, model_id, sources, folder=None, options=None, bu
         if options:
             designation.require_designated(project, model_id, "watch")
         spec = freeze_policy(project, model_id, folder, defer=True)
+        spec[carry.RECORDS] = True
         spec["receivedAt"] = received
         spec["driftSeen"] = arrived or drift_watch.arrival(store.metadata(project)[0])
         spec["designationRevision"] = watch_designation(store.metadata(project)[0])[1]
@@ -2691,9 +2746,11 @@ def status(root, *, project=None, model_entries=None, model_names=None, check_st
     with (decision_records.beside_inspection(directory) if has_ledger else nullcontext() as ledger_db,
           connection(root) as db):
         quick = None
+        warnings = {}
         if detail and project and ledger_db is not None:
             from . import review_pace
             quick = review_pace.quick(ledger_db, check_state or {}, run=root.name)
+            live_copies.withdrawal_warnings(ledger_db, root.name, summary=warnings)
         db.execute("begin")
         recipe = stored_values.run_spec(db)
         recipe["policyRevision"] = policy_revision(root.name, recipe, db)
@@ -2833,6 +2890,7 @@ def status(root, *, project=None, model_entries=None, model_names=None, check_st
             if not tell_waiting:
                 quick -= {f"{root.name}-{pid}" for pid in waiting}
             recipe["quickDecisionCount"] = len(quick)
+            recipe.update(warnings)
         if waiting and tell_waiting:
             # The part of reviewCount that nobody has to decide first. A person who decides photos is not told: the
             # number would say how many of them had been passed.
@@ -3478,7 +3536,7 @@ def inspection_results(
         visible = rows[:limit]
         reviews = getattr(request.state, "inspection_review_results", None)
         items = [photo_view(db, root, project_id, values(row), spec, reviews=reviews) for row in visible]
-        photo_tiles.remember_predictions(root, visible, items)
+        photo_tiles.remember_predictions(root, db, visible, items)
         attach_settlements(db, project, request, jid, items)
         attach_region_answers(db, request, items)
         attach_second_checks(db, request, jid, items)
@@ -3492,6 +3550,7 @@ def inspection_results(
         for item in items:
             if item["id"] in lying:
                 item["copyFolder"] = lying[item["id"]]
+        live_copies.withdrawal_warnings(book, jid, items=items)
         explanation_access.withhold(db, request, jid, items)
         hide_samples(db, project, request, jid, items)
         return items
@@ -3789,7 +3848,7 @@ def photo_view(db, root, project_id, item, spec=None, *, reviews=None):
         # Computed only when someone opens it, never during the inspection itself.
         item["explanationUrl"] = url.removesuffix("/image") + "/explanation"
     item = {k: v for k, v in item.items() if k not in {"denseScoreMap", "scoreMap", "heatmapOverlay", "classificationCAM",
-                                                       "modelFingerprint", "modelWouldPass"}
+                                                       "modelFingerprint", "modelWouldPass", carry.DIGEST}
             and not (k == "overlayUrl" and str(v).startswith("data:"))}
     if "candidates" in item:
         item["heatmapUrl"] = url + "?size=2048&overlay=true"
@@ -3843,9 +3902,9 @@ def inspection_image(
                 raise ApiV2Error(422, "region_preview_unavailable", "검사 당시 가린 곳을 확인할 수 없습니다.")
     if item.get("reason") == "too_large":
         raise ApiV2Error(422, "unreadable", "이미지를 열 수 없습니다.")
-    from .image_cache import cached, pinned, read_as
+    from .image_cache import cached, judged, read_as
     path = root / str(item["id"])
-    now = pinned(path, content)
+    now = judged(root, item, content)
     # ``paint=false`` leaves the outlines alone: for a page that was not told the size of the photo and cannot draw them.
     variant = inspection_region.digest_of(region) if region else "lines" if overlay and not paint else int(overlay)
     key = f"inspection-v3/{project_id}/{jid}/{pid}-{now}-{size}-{variant}.jpg"
@@ -3971,6 +4030,11 @@ def refuse_hasty_pass(visible_ms, passing):
 _review_guard = threading.Lock()
 _waiting_reviews = {}
 REVIEW_WAIT_SECONDS = 30   # the inspection connection limit includes the wait to take a turn
+_REJOIN = object()   # no callback ran, so the caller may join again with its original deadline
+
+
+def _review_busy():
+    return ApiV2Error(503, "decision_store_busy", "판정 기록이 사용 중이라 저장하지 못했습니다. 잠시 뒤 다시 시도하십시오.")
 
 
 def _commit_review(project, root, reviewer, apply):
@@ -3980,13 +4044,22 @@ def _commit_review(project, root, reviewer, apply):
     and decision ledger. Checks and writes run in submission order. A business-rule
     rejection rolls back that photo alone; a failed commit fails every caller.
     """
+    until = time.monotonic() + REVIEW_WAIT_SECONDS
+    while time.monotonic() < until:
+        answer = _review_turn(project, root, reviewer, apply, until)
+        if answer is not _REJOIN:
+            return answer
+    raise _review_busy()
+
+
+def _review_turn(project, root, reviewer, apply, until):
     lock = store.project_lock(project)
     key = (root, reviewer)
     result = Future()
+    result.deadline = until
     # Whoever gets the lock first writes for the others. Each write keeps its own caller's context, with the
     # check of the approval it was given for (decision_records.check_before_save).
     own = contextvars.copy_context()
-    until = time.monotonic() + REVIEW_WAIT_SECONDS
     entry = (result, lambda db: own.run(apply, db))
     with _review_guard:
         _waiting_reviews.setdefault(key, []).append(entry)
@@ -4003,8 +4076,7 @@ def _commit_review(project, root, reviewer, apply):
                     queue.remove(entry)
                     if not queue:
                         del _waiting_reviews[key]
-                    raise ApiV2Error(503, "decision_store_busy",
-                                     "판정 기록이 사용 중이라 저장하지 못했습니다. 잠시 뒤 다시 시도하십시오.")
+                    raise _review_busy()
             # Another request took this entry. Only its commit can say whether it was stored.
             return result.result()
     try:
@@ -4012,16 +4084,30 @@ def _commit_review(project, root, reviewer, apply):
             return result.result()
         with _review_guard:
             waiting = _waiting_reviews.pop(key)
+        reserved = False
         try:
             answers = []
+            # Nobody spends another caller's budget. On a failed reservation the other requests
+            # can take their own turns. After the first write the whole commit must stand or fail.
+            until = min(getattr(pending, "deadline", until) for pending, _ in waiting)
             ensure_run_available(project, root.name)
             # Join the group before reading the schema. A separate SQLite reader
             # per photo can wait behind the previous sync and miss its turn.
             inspection_counts.ensure(root)
-            with connection(root, timeout=max(.001, until - time.monotonic())) as db:
+            remaining = until - time.monotonic()
+            if remaining <= 0:
+                for pending, _ in waiting:
+                    pending.set_result(_REJOIN)
+                return _REJOIN
+            with connection(root, timeout=max(.001, remaining)) as db:
                 decision_records.begin_run_write(db, root)
+                reserved = True
                 carried.require_compared(project)
-                for _, write in waiting:
+                for pending, write in waiting:
+                    if time.monotonic() >= getattr(pending, "deadline", float("inf")):
+                        answers.append(_review_busy())
+                        continue
+                    db.correction_warning = db.withdraw_warning = None  # only this person receives the result of their own withdrawal
                     db.execute("savepoint review_photo")
                     try:
                         answers.append(write(db))
@@ -4030,9 +4116,12 @@ def _commit_review(project, root, reviewer, apply):
                         answers.append(exc)
                     db.execute("release review_photo")
         except BaseException as exc:
-            if isinstance(exc, sqlite3.OperationalError) and ("locked" in str(exc) or "busy" in str(exc)):
-                busy = ApiV2Error(503, "decision_store_busy",
-                                  "판정 기록이 사용 중이라 저장하지 못했습니다. 잠시 뒤 다시 시도하십시오.")
+            if isinstance(exc, sqlite3.OperationalError) and record_wait.busy(exc):
+                if not reserved:
+                    for pending, _ in waiting:
+                        pending.set_result(_REJOIN)
+                    return _REJOIN
+                busy = _review_busy()
                 busy.__cause__ = exc
                 exc = busy
             for pending, _ in waiting:
@@ -4185,6 +4274,10 @@ def shown_photo(db, project, request, root, project_id, pid):
     current_verdicts(db, project, root.name, [result], ledger=db, reader=actor(request), request=request)
     held_now.name_words(db, project, root.name, [result], getattr(request.state, "blind_reader", None), ledger=db)
     hide_samples(db, project, request, root.name, [result])
+    if warning := getattr(db, "withdraw_warning", None) or getattr(request.state, "withdraw_warning", None):
+        result["passCopyWarning"] = warning
+    if warning := getattr(db, "correction_warning", None) or getattr(request.state, "correction_warning", None):
+        result["correctionWarning"] = warning
     return result
 
 
@@ -4393,6 +4486,10 @@ def _answered_region(db, request, project, root, project_id, jid, pid):
     current_verdicts(db, project, jid, [result], ledger=db, reader=actor(request), request=request)
     held_now.name_words(db, project, jid, [result], getattr(request.state, "blind_reader", None), ledger=db)
     hide_samples(db, project, request, jid, [result])
+    if warning := getattr(db, "withdraw_warning", None) or getattr(request.state, "withdraw_warning", None):
+        result["passCopyWarning"] = warning
+    if warning := getattr(db, "correction_warning", None) or getattr(request.state, "correction_warning", None):
+        result["correctionWarning"] = warning
     return result
 
 
@@ -4885,12 +4982,12 @@ def child_directory(parent_fd, name):
 
 
 def copy_file(source, dest_fd, name):
-    """Returns what was written (copy_records.Written), as the file on disk says once it is closed."""
+    """``source``: the bytes, or the file that holds them. Returns what was written (copy_records.Written), as the file on disk says once it is closed."""
     from .lifecycle import DISK_MESSAGE, check_space
 
     content, at = hashlib.sha256(), time.time()
-    with source.open("rb") as stream:
-        check_space(dest_fd, required=os.fstat(stream.fileno()).st_size)
+    with io.BytesIO(source) if isinstance(source, bytes) else source.open("rb") as stream:
+        check_space(dest_fd, required=len(source) if isinstance(source, bytes) else os.fstat(stream.fileno()).st_size)
         try:
             handle = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600, dir_fd=dest_fd)
             made = os.dup(handle)   # held until the end, so that no other file can get its number
@@ -5013,6 +5110,7 @@ def sorted_copy(root, folder, parent_fd, *, project_name, unprocessed, opened, r
     ``registration``: the one ``parent_fd`` was opened for. ``opened``: that registered folder, whose mark is read once more
     before anything is visible (``live_copies.may_appear``)."""
     from . import drift_gate
+    live_copies.line_outputs_allowed(required=True)
     inspection_counts.ensure(root)
     region_held = 0   # copies that the inspection region alone keeps out of the pass folder
     restored_held = 0   # ... and those that wait for a person after a restore
@@ -5020,11 +5118,13 @@ def sorted_copy(root, folder, parent_fd, *, project_name, unprocessed, opened, r
     copied = {}
     written, folders = [], {}
     missing = 0
+    changed = []   # their file is no longer the photo that was judged
     passes = []
     files = []   # (photo, file name, photo name, folder), stored before the copy becomes visible
     inside = {}  # verdict folder -> the folder itself (``live_copies.identity``)
     late, snapshot = False, None
     try:
+        from .image_cache import judged_bytes
         from .lifecycle import check_space
 
         check_space(parent_fd)
@@ -5036,27 +5136,34 @@ def sorted_copy(root, folder, parent_fd, *, project_name, unprocessed, opened, r
             prefix = display_names.TRIAL_PREFIX if spec.get("trial") else ""
             for line in plan:
                 pid, name, label, reason = json.loads(line)
-                if label == LABEL["OK"]:
-                    passes.append(pid)
                 src = root / str(pid)
                 if src.is_symlink() or not src.is_file():
                     # A watch may have a review record even when no bytes could be saved.
                     missing += 1
                     continue
+                try:
+                    data = judged_bytes(root, pid, db)
+                except ApiV2Error:
+                    changed.append(dict(id=pid, name=name, message=COPY_CHANGED))
+                    continue
+                if label == LABEL["OK"]:
+                    passes.append(pid)
                 with child_directory(stage_fd, label) as dest:
                     file_name = copy_photo_name(dest, f"{prefix}{pid}-", name)
-                    written.append((label, file_name, copy_file(src, dest, file_name)))
+                    written.append((label, file_name, copy_file(data, dest, file_name)))
                     folders[f"/{label}"] = os.fstat(dest).st_ino
                     inside[label] = live_copies.identity(dest)
                 files.append((pid, file_name, name, label))
                 copied[label] = copied.get(label, 0) + 1
                 region_held += reason in inspection_region.STOPS
                 restored_held += reason == restored_passes.HELD
+            if not copied and changed:
+                raise ApiV2Error(409, "photo_changed", _not_copied([row["name"] for row in changed]))
             if not copied:
                 raise ApiV2Error(409, "copy_originals_missing",
                                  "검사에 저장된 원본 사진이 없어 복사하지 못했습니다. 입력 폴더와 검사 기록을 확인하십시오.")
             # Keep the scope in the published name even when the project or input folder needs shortening.
-            scope = display_names.export_scope(unprocessed, missing)
+            scope = display_names.export_scope(unprocessed, missing, len(changed))
             limit = os.fpathconf(parent_fd, "PC_NAME_MAX")
             minimum = 64 + len(os.fsencode(prefix + scope))
             if 0 <= limit < minimum:
@@ -5097,7 +5204,7 @@ def sorted_copy(root, folder, parent_fd, *, project_name, unprocessed, opened, r
                                              **place)
                     if receipt_key:
                         answer = dict(folder=folder, snapshot=snapshot, copied=copied,
-                                      regionHeld=region_held, restoredHeld=restored_held)
+                                      regionHeld=region_held, restoredHeld=restored_held, notCopied=changed)
                         saved = json.dumps(dict(inputDigest=receipt_key[1], result=answer))
                         db.execute("UPDATE run SET spec=json_set(spec, ?, json(?))",
                                    ("$.copies." + receipt_key[0], saved))
@@ -5135,4 +5242,5 @@ def sorted_copy(root, folder, parent_fd, *, project_name, unprocessed, opened, r
         raise
     if listed:
         live_copies.settle(project)
-    return dict(folder=folder, snapshot=snapshot, copied=copied, regionHeld=region_held, restoredHeld=restored_held)
+    return dict(folder=folder, snapshot=snapshot, copied=copied, regionHeld=region_held, restoredHeld=restored_held,
+                notCopied=changed)

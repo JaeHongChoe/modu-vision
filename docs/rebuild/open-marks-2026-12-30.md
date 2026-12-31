@@ -391,3 +391,294 @@ backend/tests/test_answer_of_the_model_2026_12_25.py::test_a_held_score_can_char
 | 다시 열기 | 46.46 · 38.88 · 44.07 | 0.006초 | 0개 · 1,000,000개 | 0개 |
 
 프로세스의 저장소 준비 표시를 비운 뒤 두 번째로 열었습니다. 임시 폴더에 할당된 디스크 블록을 0.2초마다 확인한 최대 크기는 2,549,088,256바이트입니다. 측정 직후 판정 기록과 집계를 포함한 임시 폴더를 지웠고 여유 공간은 323.517 GiB였습니다. 실제 현장의 사진과 모델, 사용자 데이터는 사용하지 않았습니다.
+
+### 대조 도중 판정 기록을 쓰고 있을 때
+
+`2eb76271c8`의 개발 서버 `mvr` 실행에서 616개 통과, 1개 예상 실패, 7개 실패, 건너뜀 없음이었습니다. 잘린 판정의 보고와 승인 사례는 이때부터 통과했습니다. 앞서 적은 `backend/tests/test_upgrade_report_words_2026_12_30.py::test_the_release_comes_first_without_changing_which_photos_wait`의 대기열 키 오류와 아래 여섯 실패가 남았습니다. `4b224aca9f`에서 `mv_free_apps`를 끄고 `test_upgrade_record_busy`를 다시 실행해 같은 여섯 사례가 실패하고 3개가 통과했습니다.
+
+```text
+backend/tests/test_upgrade_record_busy.py::test_upgrade_waits_for_record_file[slow_request-preview]
+backend/tests/test_upgrade_record_busy.py::test_upgrade_waits_for_record_file[persistent-preview]
+backend/tests/test_upgrade_record_busy.py::test_upgrade_waits_for_record_file[persistent-predict]
+backend/tests/test_upgrade_record_busy.py::test_upgrade_waits_for_record_file[slow_request-predict]
+backend/tests/test_upgrade_record_busy.py::test_upgrade_waits_for_record_file[short-preview]
+backend/tests/test_upgrade_record_busy.py::test_upgrade_waits_for_record_file[short-predict]
+```
+
+판정 대조가 끝나기 전에 집계 결과를 읽으면서, 미리 보기와 판정 요청이 잠긴 저장소를 다시 확인할 기회를 잃었습니다. `a355bd89e0`에서 판정 대조를 먼저 마친 뒤 보고서를 만들기 직전에 집계 결과를 읽도록 했습니다. 기록 본문을 담을 열조차 없는 저장소에는 빈 표를 만들지 않습니다. 보고 단계에도 잠겨 있으면 종료 코드 5로 다시 시도하라고 안내합니다. 이때 추가한 문장은 “서버가 바빠 판정 기록을 확인하지 못했습니다. 잠시 후 업그레이드를 다시 시도하십시오.”입니다.
+
+- 위 15개 파일은 `test_held_score_recount`, `test_upgrade_comparison`, `test_upgrade_changes_2026_12_23`, `test_journey_notices_2026_12_30`, `test_life_sentences_2026_12_30`, `test_upgrade_report_words_2026_12_30`, `test_release_lock_upgrade`, `test_upgrade_record_busy`, `test_upgrade_first_start_2026_12_23`, `test_start_count_2026_12_29`, `test_complete_counts_2026_12_29`, `test_evaluation_identity_2026_12_29`, `test_crosscheck_drift_round3_2026_12_22`, `test_second_check_recount_2026_12_29`, `test_count_of_both_sides_2026_12_25`입니다.
+- 개발 서버 `mvr`에서 `8031536f3c`의 집계·잠금·대조·업그레이드 변경 목록·고객 여정 안내·문구·배포 잠금·서버 시작·서비스 설정·정적 검사 4개를 다시 확인했습니다. 공개 실행에서 제외된 검사까지 포함해 560개 통과, 2개 예상 실패, 건너뜀과 실패 없음입니다. `test_held_score_recount` 6개, `test_upgrade_record_busy` 9개 모두 통과했습니다. 이 실행에서는 공개 실행 제외 검사에 쓰던 파일 패턴이 14개로 풀려 13개와 함께 총 27개가 됐습니다. 한 번에 약 15개로 제한하라는 지시를 초과했습니다. 동시에 4개 프로세스만 실행했고 다른 서버 실행과 겹치지 않았습니다. 조정자에게 알렸습니다.
+- `mvg pytest` 52753660367에서 `e01c24f85c`의 학습 시작 관련 133개 파일은 4,285개 통과, 121개 건너뜀, 10개 예상 실패, 2개 실패였습니다. `backend/tests/test_model_files_unreadable_2026_12_27.py::test_neighbour_and_replacement[anomaly]`의 목록 비교와 `backend/tests/test_scale_requests_2026_12_29.py::test_line_pass_rules_match_lookup_revision`의 조회 버전 9가 실패했습니다. 후자의 기준은 합친 `43da7930f0`에 있습니다. 분류 가중치가 없다는 이유로 실패한 사례는 없었습니다.
+
+### 빈 가중치 폴더와 복원 경로의 최종 확인
+
+`8031536f3c`에서 `test_stand_in_training_weights`가 두 준비 경로를 모두 거칩니다. 평가의 마스크 없는 분류 학습과 페이지의 마스크가 있는 다른 프로젝트 학습을 같은 빈 캐시에서 시작했습니다. 두 작업 모두 실제 작업 프로세스가 제품의 파일 확인을 거쳐 대역 엔진의 종료 코드 3까지 도달했습니다. 가중치가 없는 호스트의 기본 폴더는 비워 둡니다. 엔진과 제품의 파일 요구 조건은 바꾸지 않았습니다.
+
+- `mvr`에서 가중치 폴더를 비운 7개 파일은 302개 통과, 1개 실패, 예상 실패와 건너뜀 없음입니다. 공통 준비 확인 1개, `test_evaluation_proves_its_photos_2026_12_25` 190개, `test_no_page_compares_photos_2026_12_25` 26개, `test_rollback_set_aside_2026_12_22` 23개, `test_acceptance_service_unit` 4개, `test_scale_requests_2026_12_29` 11개가 모두 통과했습니다. `test_model_files_unreadable_2026_12_27`은 47개 통과, 1개 실패입니다.
+- 실패한 `backend/tests/test_model_files_unreadable_2026_12_27.py::test_neighbour_and_replacement[detection]`은 파일을 지운 뒤 254행의 `pages() == before`에서 이웃 프로젝트의 홈 목록 값(인덱스 2)이 달랐습니다. 같은 검증이 앞서 호스팅 52753660367에서는 `[anomaly]`에서 실패했습니다. 조정자가 다른 브랜치에서도 여러 종류로 재현돼 담당자가 따로 확인 중이라고 알려 왔습니다. 이 사례와 대기열의 `modelStops`는 이 작업에서 바꾸지 않았습니다.
+- `test_restore_into_an_empty_mounted_folder`는 원문 그대로 실행했습니다. 일반 폴더가 이미 있으면 “이미 있습니다”로 거절합니다. 마운트한 것으로 설정한 폴더에 파일을 두면 “이미 자료가 있습니다”와 종료 코드 1을 받고 기존 내용이 보존됩니다. 파일을 치우고 같은 폴더에 복원하면 0으로 끝나고 새 경로가 기록됩니다. 계정 저장소가 생기고 복원 중 표시가 사라지며, 복원 기록에 검증 완료와 스냅숏 시각이 모두 남았습니다. 이 시험은 마운트 판별만 대역으로 두었습니다.
+- `46225b3817`의 개발 서버 `mvr`에서 `integrations/tests/test_server_reasons.py`와 `test_replay.py` 11개가 통과했습니다. 실패, 건너뜀, 예상 실패는 없습니다.
+
+### 마지막 재확인과 정리
+
+- `4b224aca9f`의 호스팅 단일 프로세스 재실행(`mvg pytest` 52765885302)은 `test_model_files_unreadable_2026_12_27`과 `test_scale_requests_2026_12_29` 두 파일 59개 모두 통과했습니다. 조정자가 이웃 프로젝트 비교의 담당자를 확인해 개발 서버에서 이 사례만 따로 다시 실행하지 않았습니다.
+- `46225b3817`의 개발 서버 `mvr`에서 웹 타입 검사, 린트, 형식 검사와 빌드가 통과했습니다. 단위 시험은 406개 파일에서 3,801개 통과, 9개 예상 실패, 실패와 건너뜀 없음입니다. 빌드에 큰 묶음 안내가 남았습니다.
+- 마지막 제품 변경은 `a355bd89e0`, 두 번째 사용처까지 확인하는 마지막 시험 변경은 `8031536f3c`입니다. 이후에는 보고서만 수정했습니다. `8031536f3c`에서 개발 서버의 두 실행은 합계 862개 통과, 1개 실패, 2개 예상 실패, 건너뜀 없음입니다. 두 실행에서 서비스 설정 시험 4개가 중복됩니다. 이번 작업에서 전체 백엔드 시험은 실행하지 않았습니다. 집계와 업그레이드, 사유 코드에 직간접으로 의존하는 공개 시험 153개 파일의 별도 호스팅 목록은 조정자에게 전달했습니다. 이 목록 전체를 한 번 더 실행한 결과는 없습니다. 대기열 키 오류는 조정자가 합친 버전에서 확인합니다.
+- 계정·설치와 복원 검사는 실제 서비스 등록이나 디스크 분리 없이 실행했습니다. 개발 서버에서 GPU 설치와 실장비 시험은 하지 않았습니다. 응답 모델이 바뀌지 않아 이번 후속 수정에서는 타입을 다시 생성하지 않았습니다. 업그레이드 알림은 터미널과 저장된 보고서에만 추가했고 새로 바꾼 화면은 없습니다.
+- 직접 실행한 시험과 그 하위 학습·웹 서버, 브라우저, 측정 프로세스, 호스팅 실행을 기다리는 명령은 모두 종료했습니다. 개발 서버에서 작업 및 임시 폴더를 사용하는 프로세스를 확인했을 때 목록 확인용 셸만 남았고, 화면 확인에 썼던 세 포트에는 수신 중인 프로그램이 없었습니다. `mvr --drop`으로 서버 작업 폴더와 임시 폴더를 지웠습니다.
+
+## 두 번째 판독 후 수정 (2026-12-31)
+
+조정 브랜치 `b766914bb6`에 판독 브랜치 `6ac7279c12`를 병합한 `f51ce9ef74`에서 시작했습니다. 복원과 되돌리기는 `3cd36cd9e3`, 중지한 서비스에서의 복원 시험은 `02d6cd3073`, 재집계와 장치 안내는 `db6676a6ce`입니다.
+
+| 항목 | 변경한 곳과 결과 |
+| --- | --- |
+| OM11 | `deploy/prepared.py`의 `require_stopped`가 복원 대상에 등록된 서비스의 `ActiveState`를 확인합니다. 중지 또는 실패가 확인되지 않으면 쓰기 전에 78로 끝내고 `deploy/teamctl stop`을 안내합니다. 폴더가 사라졌거나 비어 있을 때의 시작 안내에도 이 명령을 넣었습니다. `deploy/restore`는 성공 후 백업 시점으로 돌아간 라인 키, 계정 중지, 역할과 비밀번호를 재검토하도록 안내하고 서비스를 시작하지 않습니다. |
+| OM12 | `backend/upgrade_comparison.py`의 `recount_notices`에서만 제외 사유와 놓친 불량의 집계 여부를 씁니다. 터미널과 보고서 파일, 서버의 `UpgradeReport.notices`가 같은 문장을 반환하는지 확인했습니다. |
+| OM13 | `carried.ensure`에서 `field_evidence.together`로 진행 상황을 알리는 함수를 넘깁니다. 한 기준을 다시 집계할 때 기록 1,024건마다, 큰 집계의 부품을 합칠 때 1,024개마다, 각 기준을 마칠 때 수가 바뀝니다. 시작 중에도 새 집계와 제외 수는 같은 저장점 안에서 확정합니다. 운영 모델이 없어 대조 요청을 거치지 않으면 집계를 시작할 때 프로젝트별로 한 줄을 출력합니다. 중단된 집계를 이어서 실행하지는 않습니다. |
+| OM14 · R759 | `upgrade_comparison.compare`가 `inspection_device.read`의 서비스 장치와 이전·새 버전의 대조 장치를 비교합니다. 장치 확인에 답이 없을 때 CPU를 사용하는 동작은 그대로입니다. 장치가 다르면 두 이름을 적고, 같으면 이 안내를 싣지 않습니다. |
+| OM15 | 판정 저장소가 없으면 기존 `ledger_mark.nothing_judged`로 저장소를 만든 기록, 검사 사진의 결과와 판정, 라인 키의 사용 기록을 봅니다. 검사한 적이 없으면 안내를 생략하고 저장소가 사라진 흔적이나 손실 기록이 있으면 제외 수를 알 수 없다고 안내합니다. |
+| OM16 | `upgrade_comparison.finish`가 보고서를 저장한 뒤 기존 `field_repairs`에 집계 기준별 보고 완료 표시를 남깁니다. 다음 업데이트에서 같은 제외 수를 다시 알리지 않습니다. 보고서 저장이 실패하면 다음 시도에서 알립니다. 기존 집계 결과는 보존하며 표, 저장소, 설정 키를 추가하지 않았습니다. |
+| OM17 | `deploy/prepared.py`의 `_unfinished`가 복원과 업그레이드 되돌리기를 구별합니다. `backup`, `install`, `install-service`, `run`이 같은 함수에서 안내를 받습니다. 되돌리기 도중이면 `deploy/upgrade --return`과 설치 폴더에 보관한 도구로 실행할 명령을 알립니다. 일치하는 봉인을 확인한 되돌리기만 이어서 실행할 수 있습니다. |
+
+### 복사 중인 폴더와 보고서 제목
+
+- OM11의 수동 복사 중 시작은 여전히 가능합니다. `.team-backend/.installed-data`와 `.team-data-root.json`에는 경로만 있습니다. `team_contents.ROOT`는 허용 목록입니다. `team_server init` 직후에는 정상 설치에도 `accounts`만 있고 `projects`가 없을 수 있습니다. 판독자의 `test_a_retry_in_the_middle_of_a_copy_starts_on_half_of_it`도 이 상태를 관찰하며 그대로 통과합니다. 누락된 폴더 이름을 말하려면 설치별 생성 목록을 별도로 보존하고 첫 시작, 이전 설치의 갱신, 복원과 이동에서 그 목록을 관리해야 합니다. 한 함수와 호출부라는 범위를 넘으므로 추가하지 않았습니다. 복사하기 전에 서비스를 중지해야 합니다.
+- OM14에서 터미널 제목은 “업그레이드 전후 판정 대조 · {버전} · 장치 확인 필요”입니다. 본문에는 “확인 필요 · 서비스의 판정 장치 {서비스 장치}에서 대조하지 못해 {대조 장치}에서 대조했습니다.”가 나옵니다. 서버의 결과 구분은 `passed`, `blocked`, `overridden`뿐이며 확인 사항이 있는 통과를 따로 나타낼 값은 없습니다. 결과는 차단 사유가 없으면 `passed`입니다. 현재 관리자 화면의 `UpgradeComparisonCard`는 “새로 합격한 사진 없음”을 표시하고 `notices`를 보여 주지 않습니다. 화면은 변경하지 않았습니다.
+- OM12의 문장은 “{프로젝트} · 점수 보정이 적용되지 않아 보류한 판정을 다시 집계해 확인한 양품 {수}개와 검출한 불량 {수}개를 현장 근거에서 제외했습니다. 놓친 불량은 계속 집계합니다.”입니다. OM13의 진행 안내는 “{프로젝트} · 판정 기록을 다시 집계하고 있습니다.”입니다.
+
+### 개발 서버 시험
+
+- `mvr`에서 예상 실패 처리를 끈 채 OM11·OM17 관련 15개가 모두 통과한 뒤 두 항목의 표시를 지웠습니다. `test_upgrade_changes_2026_12_23` 101개가 통과했습니다. 나머지 수정 후 두 번째 판독 파일과 `test_held_score_recount`를 예상 실패 처리 없이 실행해 36개 통과, OM10 두 개 제외를 확인하고 OM12·OM13·OM15·OM16의 표시와 OM14에서 서비스 장치가 `cuda:0`인 경우의 표시를 지웠습니다. 판독자의 조건과 단언은 바꾸지 않았습니다. OM10의 두 사례와 예상 실패 표시, 목록 및 저장 공간 화면의 코드는 다른 담당자에게 맡겼습니다.
+- `db6676a6ce`의 15개 파일은 475개 통과, 3개 실패, 2개 예상 실패, 건너뜀 없음이었습니다. `backend/tests/test_upgrade_first_start_2026_12_23.py`는 15개 통과, 1개 실패였습니다. 실패한 `backend/tests/test_upgrade_first_start_2026_12_23.py::test_no_file_leaves_an_output_folder_before_the_new_release_starts`는 조정자가 다른 담당자에게 맡긴 건입니다. 해당 파일을 재실행하거나 고치지 않았습니다.
+- 나머지 두 실패는 `backend/tests/test_team_data_start.py::test_maintenance_never_replaces_a_registered_disk[missing-restore save.tar.gz]`와 `backend/tests/test_team_data_start.py::test_maintenance_never_replaces_a_registered_disk[empty-restore save.tar.gz]`입니다. `-p no:mv_free_apps`로 복원 관련 네 사례를 다시 확인해 같은 두 개가 실패했고 두 개는 통과했습니다. 서비스 상태에 답이 없을 때 중지 안내에 등록된 경로와 디스크, 새 복원 옵션 설명이 빠졌습니다. `ce4da5978b`에서 한 문장에 모두 넣고 같은 단언으로 통과했습니다.
+- `ce4da5978b`의 15개 파일은 **521개 통과, 2개 예상 실패, 실패와 건너뜀 없음**입니다. `test_crosscheck_openmarks_2026_12_30` 105개, `test_crosscheck_openmarks_second_2026_12_31` 28개가 통과했고 두 번째 파일의 OM10만 두 건 예상 실패했습니다. 그 외에는 `test_held_score_recount`, `test_team_data_start`(68개), `test_acceptance_service_unit`, `test_acceptance_service_sandbox`, `test_upgrade_comparison`, `test_upgrade_record_busy`, `test_start_count_2026_12_29`, `test_every_test_has_a_lane_2026_12_30`, `test_repository_checks`, `test_opened_server`, `test_service_text_encoding`, `test_release_gate`, `test_site_time_guard`를 실행했습니다. 이전 실행과 중복되므로 합산하지 않았습니다.
+- 같은 `ce4da5978b`에서 공개 실행에서 빠지는 검사들은 별도 실행으로 41개 통과, 2개 예상 실패, 실패와 건너뜀 없음이었습니다.
+
+### 추가 확인 R778과 공백이 든 설치 경로
+
+`backend/tests/test_backup_holds_what_it_lists_2026_12_25.py::test_a_file_that_never_rests_fails_the_backup_by_name[changes each time]`과 `backend/tests/test_backup_holds_what_it_lists_2026_12_25.py::test_a_file_that_never_rests_fails_the_backup_by_name[is gone]`은 프로젝트만 만든 까닭에 백업하는 도중 파일이 바뀌기 전에 준비 확인에서 78로 끝났습니다. 조정자가 알려 준 호스팅 결과입니다. `b4f7491980`에서 두 경우의 준비에만 `prepared_installation.prepare`를 넣었습니다. 설치와 같은 `AccountStore.bootstrap`으로 첫 계정을 만듭니다. 파일을 복사하면서 계속 바꾸거나 없애면 종료 코드 1과 파일 이름, 실패 이력, 남은 파일까지 원래 단언이 모두 확인합니다. 반대 경우는 `backend/tests/test_team_data_start.py::test_no_command_writes_to_a_missing_or_empty_disk[backup-empty]`가 계정 없는 폴더에서 한국어 안내와 경로, 78, 남은 압축 파일이 없음을 두 번 확인합니다.
+
+- `b4f7491980`의 `mvr` 15개 파일은 752개 통과, 1개 실패, 예상 실패와 건너뜀 없음입니다. `test_backup_holds_what_it_lists_2026_12_25`는 48개, `test_team_data_start`는 68개 모두 통과했습니다. 그 밖에 `test_rollback_set_aside_2026_12_22`, `test_server_care_2026_12_22`, `test_team_restore_receipts`, `test_team_relocation`, `test_container_backup`, `test_upgrade_settings_2026_12_22`, `test_field_tally_2026_12_24`, `test_field_evidence`, `test_release_lock_upgrade`, `test_journey_notices_2026_12_30`, `test_life_sentences_2026_12_30`, `test_crosscheck_upgrade_merge_2026_12_28`, `test_held_score_recount`를 실행했습니다.
+- 제 변경 때문에 `backend/tests/test_rollback_set_aside_2026_12_22.py::test_a_return_that_is_cut_goes_on_with_the_same_command[while the data moves]`가 실패했습니다. 설치 경로에 공백이 있을 때 실행 파일 전체를 따옴표로 감싸면서 `upgrade`와 `--return` 사이에 닫는 따옴표가 들어갔습니다. `6d46295edf`는 경로에서 설치 폴더만 인용하므로 명령 이름과 인자가 원래 안내대로 이어집니다.
+- `b4f7491980`에서 이 한 건을 `-p no:mv_free_apps`로 다시 실행해 같은 실패를 확인했습니다.
+
+### 추가 확인 R778의 계정 준비
+
+`e4c99039a1`에서 두 파일의 준비만 고쳤습니다. `test_data_names_2026_12_29`의 예약 백업과 잠금 확인에는 세션 표만 있었습니다. 이제 이 경우에만 `prepare`를 호출합니다. `test_compare_readings`의 `earlier`도 같은 함수로 첫 계정을 만든 뒤 백업합니다. 조정자가 호스팅 실행에서 확인한 다음 13건은 준비 확인에서 멈춰 잠금과 예약 백업 기록, 복원 뒤의 대조를 확인하지 못했습니다.
+
+```text
+backend/tests/test_data_names_2026_12_29.py::test_a_script_does_not_open_a_foreign_lock[backup-link]
+backend/tests/test_data_names_2026_12_29.py::test_a_script_does_not_open_a_foreign_lock[backup-folder]
+backend/tests/test_data_names_2026_12_29.py::test_a_script_does_not_open_a_foreign_lock[backup-pipe]
+backend/tests/test_data_names_2026_12_29.py::test_a_script_does_not_open_a_foreign_lock[resume-after-backup-link]
+backend/tests/test_data_names_2026_12_29.py::test_a_script_does_not_open_a_foreign_lock[resume-after-backup-folder]
+backend/tests/test_data_names_2026_12_29.py::test_a_script_does_not_open_a_foreign_lock[resume-after-backup-pipe]
+backend/tests/test_data_names_2026_12_29.py::test_a_script_does_not_open_a_foreign_lock[upgrade-link]
+backend/tests/test_data_names_2026_12_29.py::test_a_script_does_not_open_a_foreign_lock[upgrade-folder]
+backend/tests/test_data_names_2026_12_29.py::test_a_script_does_not_open_a_foreign_lock[upgrade-pipe]
+backend/tests/test_data_names_2026_12_29.py::test_no_tool_leaves_the_data_folder_or_waits_for_ever[scheduled backup-last-scheduled-failure-link]
+backend/tests/test_compare_readings.py::test_a_backup_of_an_earlier_release_is_compared_once_its_records_are_checked
+backend/tests/test_compare_readings.py::test_a_check_that_does_not_end_is_said_and_no_photo_is_called_unavailable
+backend/tests/test_compare_readings.py::test_a_project_that_cannot_be_opened_ends_the_comparison
+```
+
+별도의 임시 pytest 관찰기로 개발 서버의 각 잠금 사례에서 검사한 내용입니다. `inotify`의 `IN_OPEN`이 별도 파일을 여는 동작을 잡는지 먼저 확인했습니다. 그 뒤 바로 가기가 가리키는 파일, 폴더를 가리킬 때는 그 폴더와 파일, 파이프일 때는 파이프 자체를 감시했습니다. 공통 함수 `refuse_foreign`을 따로 호출하고 각 스크립트가 끝날 때까지 확인했습니다. 공통 함수가 거절할 때마다 바로 가기 또는 일반 파일이 아닌 항목이라고 밝히고 문제가 된 경로를 알려 주었습니다.
+
+| 명령 | 대상 | 공통 함수 종료 코드 | 명령 종료 코드 | 대상 열기 |
+| --- | --- | --- | --- | --- |
+| `backup` | 파일 바로 가기, 폴더 바로 가기, 파이프 | 각각 1 | 각각 1 | 0건 |
+| `upgrade` | 같은 세 경우 | 각각 1 | 각각 1 | 0건 |
+| `resume-after-backup` | 같은 세 경우 | 각각 1 | 각각 0 | 0건 |
+
+세 번째 명령은 다른 두 명령과 달리 잠금 거절 안내를 숨기고 중단된 예약 백업이 멈춘 서비스를 다시 시작합니다. 이 세 사례가 원래 요구한 결과가 종료 코드 0과 서비스 활성 상태입니다. 아홉 명령 모두가 1로 끝났다고 할 수는 없습니다. 계정 확인 중에도 대상을 연 경우는 없었습니다. 관찰기는 임시 폴더와 함께 지웠습니다.
+
+- `e4c99039a1`의 `mvr` 15개 파일은 **547개 통과, OM10 두 개 예상 실패, 실패와 건너뜀 없음**입니다. `test_data_names_2026_12_29` 183개, `test_compare_readings` 7개, `test_rollback_set_aside_2026_12_22` 23개가 모두 통과했습니다. 공백이 든 경로에서 출력된 명령으로 실제 되돌리기를 마쳤습니다. 그 밖에 `test_crosscheck_openmarks_second_2026_12_31`, `test_backup_holds_what_it_lists_2026_12_25`, `test_team_data_start`, `test_upgrade_settings_2026_12_22`, `test_acceptance_rollback_2026_12_22`, `test_held_score_recount`, `test_acceptance_service_unit`, `test_acceptance_service_sandbox`, `test_opened_server`, `test_release_gate`, `test_site_time_guard`, `test_service_text_encoding`을 확인했습니다.
+- 같은 `e4c99039a1`에서 첫 판독 파일과 공개 실행에서 빠지는 검사는 `mvr` 146개 통과, 2개 예상 실패, 실패와 건너뜀 없음입니다. 이 두 실행은 파일이 겹치지 않습니다. **최종 시험 커밋 `e4c99039a1`에서 합계 693개 통과, 4개 예상 실패, 실패 0개, 건너뜀 0개**입니다. 앞선 커밋에서만 실행한 파일은 이 합계에 넣지 않았습니다.
+- 개발 서버에서 한 번에 한 실행, 최대 네 프로세스로 진행했습니다. 전체 백엔드와 관련 파일 89개 전부, 웹·브라우저, 실장비와 GPU, 실제 서비스 등록과 디스크 분리, 백만 건 재측정은 하지 않았습니다. 서비스 유닛과 인수 시험 스크립트가 바뀌지 않아 호스팅 설치 시험을 새로 실행하지 않았습니다. 응답 모델 변경이 없어 타입을 다시 생성하지 않았습니다. 조정자가 별도 담당자에게 맡긴 화면 대기와 함수 이름, 대기열 문구 검사는 수정하지 않았습니다.
+- 모든 시험 명령과 하위 프로세스가 끝난 뒤 작업 폴더와 임시 폴더를 쓰는 프로세스를 확인했습니다. 확인용 셸만 남았고 그 셸도 종료했습니다. `mvr --drop`으로 서버 작업 폴더와 임시 폴더를 지웠습니다.
+
+## 세 번째 판독 뒤 수정 · 2026-12-31
+
+`bb150661a4`에서 시작했습니다. 시작과 복원 안내는 `a3b2a2ae7e`, 재집계는 `eeb9e8e84a`, 전환 승인과 화면 안내 및 판독 사례는 `263d3ab54d`에 담았습니다.
+
+| 항목 | 바꾼 내용 |
+| --- | --- |
+| OM18 | `deploy/prepared.py`의 `require_stopped`에서 상태 조회에 실패하면 서비스 계정의 로그인 세션이 없을 수 있다고 알리고 그 계정으로 직접 로그인하도록 안내합니다. 조회가 안 된 터미널에서 중지 명령을 반복하라고 하지 않습니다. 쓰기 전 종료 코드는 78입니다. |
+| OM19 | `deploy/restore`와 `docs/deploy.md`에 외부 접속과 라인 입력을 끊고 기존 `deploy/run --host 127.0.0.1`로 서버 안에서만 접속하는 순서를 적었습니다. 프록시가 전달하지 않는 포트와 인증서 이름을 씁니다. 관리 화면에서 키와 역할을 회수하고 계정과 비밀번호를 정리한 뒤 임시 서버를 종료하고 이름 설정을 되돌려 상시 서비스를 시작합니다. 복원 명령은 서비스를 시작하지 않습니다. |
+| OM20 | `field_evidence`는 기준별로 같은 조회 조건에서 기록 총수와 진행 수를 구합니다. `field_tally`가 세는 부품 묶음과 구별해 `carried`가 503 응답 및 `start-check`의 선택 항목 `recount`에 단계와 단위를 보냅니다. 머리글과 대조 도구도 이 문장을 씁니다. 두 타입 생성기를 실행했습니다. |
+| OM21 | `deploy/install-service`가 없는 검사 폴더를 하나씩 알려 줍니다. `inspection`, `operations_status`, 관리 요약과 운영 화면에서도 쓰기 제한이 적용된 서비스를 시작한 뒤 만든 폴더나 연결한 폴더는 다시 시작해야 쓸 수 있다고 안내합니다. |
+| OM22 | `upgrade_comparison`은 차단 항목, 프로젝트별로 읽지 못한 기록의 번호(번호가 없으면 수), 프로젝트와 모델별 대조 사진 수를 승인 한 건과 비교합니다. 악화되면 보고서에 차이를 적고 종료 코드 4로 다시 승인을 기다립니다. 사진 대조를 시작할 수 있는지 미리 확인하는 단계는 읽을 수 있는 사진을 그대로 넘깁니다. 최종 대조는 읽지 못한 기록만 있어도 멈추고, 그 수와 판정 변경 여부를 알 수 없다는 점을 밝힙니다. 이전 보고서도 승인할 수 있으며 터미널과 관리자 카드 모두 최신 보고서가 있다고 알립니다. |
+
+기존 승인 파일의 `covers`에서 여섯 요소인 차단 항목과 구별되는 두 요소의 항목 하나에 대조한 장수를 보관합니다. 원본 보고서의 보관 기한이 끝나도 비교할 수 있습니다. 새 저장소나 테이블, 설정 키는 없습니다. 이 항목이 없는 구버전 승인은 읽지 못한 기록이나 대조하지 못한 사진이 없는 실행에만 적용합니다. 대조 없이 전환하는 데 명시적으로 동의하는 `capture_failed`, `comparison_failed`는 종전대로 처리합니다.
+
+안내서 6절은 첫 파일을 복사하기 전에 서비스와 예약 백업을 중지하고 마지막 파일까지 원본과 대조한 뒤 다시 시작하도록 고쳤습니다. 수동 복사가 끝났는지 서비스가 판별하지는 못합니다. 복사 도중 내린 판정이 덮어써지는 판독 사례는 그대로 두었습니다.
+
+### 판독 사례와 역검증
+
+`backend/tests/test_crosscheck_openmarks_third_2026_12_31.py`의 다음 여섯 사례에서 예상 실패 표시만 뺐습니다. `mvr`에서 원래 제품에 `--runxfail`을 적용한 실행과, 고친 뒤 제품 파일만 `bb150661a4`로 되돌린 실행은 각각 1개 통과, 6개 실패, 35개 선택 제외, 예상 실패와 건너뜀 0개였습니다. 통과한 것은 이미 있는 검사 폴더입니다. 수정한 제품에서 표시를 떼기 전 `--runxfail`로 추가 사례까지 19개 통과, 103개 선택 제외, 실패·예상 실패·건너뜀 0개를 확인했습니다.
+
+| 사례 | 수정 전과 되돌린 뒤 같은 지점에서 실패한 이유 |
+| --- | --- |
+| `test_a_state_that_cannot_be_read_is_told_as_such` | 상태를 확인하지 못했다는 문장이 없었습니다. |
+| `test_what_is_asked_after_a_restore_can_be_done` | 접속을 제한하고 회수할 수 있는 절차를 찾지 못했습니다. |
+| `test_the_progress_counts_what_its_sentence_says` | 기록 8건의 총수에 1이 섞였습니다. |
+| `test_the_installer_names_an_inspection_folder_that_is_left_out[False]` | 누락된 검사 폴더를 알린 줄이 없었습니다. |
+| `test_an_approval_does_not_cover_records_it_did_not_name` | 읽지 못한 기록이 늘었는데 4 대신 0으로 끝났습니다. |
+| `test_an_approval_of_eight_compared_photos_does_not_cover_none` | 대조한 사진이 8장에서 0장으로 줄었는데 4 대신 0으로 끝났습니다. |
+
+조정자의 OM22 결정에 따라 별도의 관찰 사례 `test_records_nobody_could_read_block_no_run_by_themselves`는 `test_unread_records_alone_block_until_approved`로 바꿨습니다. 기존 `assert status == 0 and report["result"] == "passed"`를 `assert status == comparison.BLOCKED and report["result"] == "blocked"`로 고쳤습니다. 3건이라는 검사는 그대로 두고, 경고 문장과 승인 뒤 같은 조건으로 다시 실행하면 통과하는지까지 확인했습니다.
+
+### 개발 서버에서 확인한 결과
+
+모두 `mvr`에서 한 번에 한 실행, 한 실행에 최대 네 프로세스로 확인했습니다. 설치 경로 경고와 서비스 제한 확인 문구를 구별한 커밋은 `04995b3b5f`, 저장소에 고정된 도구로 서식을 맞춘 최종 시험 커밋은 `f9c631c23b`입니다. 아래 백엔드 집계에는 같은 사례를 두 번 넣지 않았습니다.
+
+| 최종 시험 커밋의 백엔드 실행 | 통과 | 실패 | 예상 실패 | 건너뜀 |
+| --- | ---: | ---: | ---: | ---: |
+| 요청 파일과 직접 수정한 파일 및 가드 15개 | 561 | 0 | 1 | 0 |
+| 업그레이드와 집계 관련 파일 15개 | 705 | 1 | 0 | 0 |
+| 재집계와 시작 확인을 부르는 파일 11개 | 274 | 1 | 2 | 0 |
+| 공개 실행에서 빠지는 검사 묶음 | 41 | 0 | 2 | 0 |
+| 합계 | 1,581 | 2 | 5 | 0 |
+
+- 첫 묶음은 세 판독 파일(차례로 105개, 30개, 42개 전부 통과), `test_upgrade_comparison`, `test_held_score_recount`, `test_crosscheck_allowed_folders_2026_12_20`, `test_acceptance_service_sandbox`, `test_every_test_has_a_lane_2026_12_30`, `test_repository_checks`, `test_upgrade_report_words_2026_12_30`, `test_team_data_start`, `test_opened_server`, `test_service_text_encoding`, `test_release_gate`, `test_site_time_guard`입니다. 예상 실패는 기존 `test_windows_path_parser_contract`입니다.
+- 둘째 묶음은 `test_upgrade_changes_2026_12_23`, `test_upgrade_first_start_2026_12_23`, `test_field_evidence`, `test_field_tally_2026_12_24`, `test_release_lock_upgrade`, `test_upgrade_return_2026_12_22`, `test_crosscheck_upgrade_merge_2026_12_28`, `test_crosscheck_followup_2026_12_19`, `test_crosscheck_writes_operation_2026_12_29`, `test_data_names_2026_12_29`, `test_upgrade_held_candidate`, `test_upgrade_record_busy`, `test_start_count_2026_12_29`, `test_compare_readings`, `test_acceptance_service_unit`입니다. `test_upgrade_changes_2026_12_23`은 승인 저장 형식을 바꾸기 위한 검사로 먼저 별도 실행한 때에도 101개가 모두 통과했습니다.
+- 셋째 묶음은 `test_complete_counts_2026_12_29`, `test_crosscheck_drift_round2_2026_12_22`, `test_crosscheck_drift_round3_2026_12_22`, `test_crosscheck_join_3c_2026_12_24`, `test_crosscheck_longlocks_2026_12_30`, `test_drift_hold_paths`, `test_held_files_2026_12_27`, `test_legacy_decision_projection`, `test_line_join_2026_12_23`, `test_line_prerequisites_2026_12_22`, `test_scale_requests_2026_12_29`입니다.
+
+실패한 두 사례는 `-p no:mv_free_apps`로 다시 실행해도, 제품 파일을 `bb150661a4`로 돌려놓아도 각각 같은 지점에서 실패했습니다. 두 번의 별도 실행은 각각 실패 2개, 통과·예상 실패·건너뜀 0개였습니다. 두 사례 모두 이번 수정에 포함하지 않았습니다.
+
+- `backend/tests/test_upgrade_first_start_2026_12_23.py::test_no_file_leaves_an_output_folder_before_the_new_release_starts`에서 새 버전 시작 전에 남아 있어야 할 출력 파일이 없었습니다.
+- `backend/tests/test_complete_counts_2026_12_29.py::test_delivery_loops_leave_the_opening_ledger_to_its_start`에서 두 번째 프로젝트의 `copy`와 `follow` 호출이 빠졌습니다. 시험의 `OneRound`는 대기 간격마다 한 번만 진행을 허용합니다. 먼저 시작하는 `live_copies.short_round`와 `carried.follow_up`의 후속 처리 스레드가 같은 간격을 씁니다.
+
+중간 실행 `263d3ab54d`의 첫 묶음은 통과 560개, 실패 1개, 예상 실패 1개, 건너뜀 0개였습니다. `backend/tests/test_acceptance_service_sandbox.py::test_the_installer_confirms_a_restriction_that_holds`에서 폴더 누락 안내의 ‘쓰기 제한’이 제한 적용 실패에 대한 경고와 구별되지 않았습니다. 플러그인을 끈 반복도 이 한 건이 실패했습니다. 문구를 고친 뒤 원래 단언 그대로 15개가 모두 통과했습니다.
+
+### 화면과 실행 범위
+
+- 개발 서버의 새 작업 폴더에 웹 의존성이 없어 첫 형식 검사·린트·단위 시험과 팀 브라우저 시험은 시작하지 못했습니다. `npm ci`로 고정 버전을 설치한 뒤 `04995b3b5f`에서 형식 검사가 통과했고 린트가 서식 두 곳을 지적했습니다. 고정 버전으로 서식을 다시 맞추고 `f9c631c23b`에서 `npm run typecheck`와 `npm run lint`가 통과했습니다. 두 커밋에서 각각 `npm test -- --maxWorkers=4`는 414개 파일, 통과 3,915개, 예상 실패 14개, 실패·건너뜀 0개였습니다.
+- 같은 두 커밋에서 각각 팀 서버의 `upgrade-notices.spec.ts`, `crosscheck-warnpages.spec.ts`와 화면 확인용 임시 사례를 실행했습니다. Playwright가 통과로 집계한 19개에는 기존 예상 실패 W3~W6 네 개가 들어 있습니다. 실제 통과 15개, 예상 실패 4개, 실패·건너뜀 0개입니다. `f9c631c23b`에서 HTTP 서버의 `upgrade-check.spec.ts`도 통과 1개, 실패·예상 실패·건너뜀 0개였습니다.
+- 팀 시험 서버에 로그인하고 대조 보고서, 사본 대기 상태, 긴 확인 중의 503 응답을 시험 자료로 지정했습니다. 1366×768과 1920×1080의 화면을 원래 크기로 보았습니다. 관리의 업그레이드 준비에서 이전 보고서를 열자 더 최근의 보고서가 있다는 안내와 읽지 못한 세 건의 번호가 승인 입력란 위에 나왔습니다. 관리 요약에는 출력 폴더를 연결한 뒤 언제 다시 시작할지와 기다리는 사본 7장이 표시됐습니다. 사진과 이름표 화면에서는 집계 기준 1/2와 부품 묶음 7개 중 2개라는 진행 안내가 막대와 함께 나왔습니다. 글자와 단추가 겹치거나 잘리지 않았습니다. 503 응답 동안 머리글 아래의 기존 ‘불러오지 못했습니다’ 안내도 함께 남습니다. 확인이 끝나면 자동으로 다시 읽는 동작은 HTTP 시험으로 확인했습니다. 화면과 임시 시험 파일은 저장소에 넣지 않았습니다.
+- 전체 백엔드, 모든 브라우저 시나리오, 호스팅 시험, GPU 학습, 실제 설치 환경의 디스크 분리와 서비스 등록, 복원 후 실제 인증서를 이용한 접속과 권한 회수는 실행하지 않았습니다. 등록 시험은 임시 환경을 사용하며 서비스 격리 검사는 기존 시험의 일회성 실행을 사용했습니다. 저장소의 다른 시험 중 위 목록 밖의 파일은 실행하지 않았습니다.
+- 시험과 하위 프로그램이 끝난 뒤 개발 서버의 작업 폴더와 임시 폴더에서 실행 중인 프로세스와 사용한 네 포트를 확인했습니다. 조회 셸만 남았고 그 셸도 종료했습니다. `mvr --drop`으로 작업 폴더와 임시 폴더를 지웠습니다.
+
+## Repairs after the fourth reading
+
+합친 기준은 `69eb2d0785`입니다. 개발 서버에서 네 번째 판독 파일을 `--runxfail`로 실행하니 아래 14개가 실패했습니다. 수정한 뒤 같은 방식으로 43개 모두 통과한 것을 확인하고 `61f7a5b692`에서 `@om` 여덟 줄만 지웠습니다. 판독자의 자료와 단언은 그대로입니다.
+
+### 바뀐 점과 근거
+
+아래 사례는 모두 `backend/tests/test_crosscheck_openmarks_fourth_2026_12_31.py`에 있습니다.
+
+| 항목 | 커밋과 바뀐 곳 | 수정 전에 실패하고 수정 후 통과한 사례 |
+| --- | --- | --- |
+| OM24 | `3006f8e388`의 `upgrade_comparison._differences`, `_legacy_notice`와 `docs/deploy.md`. 장수 없는 승인은 빠진 것이 없을 때만 받아들입니다. 거절할 때 새 보고서 번호를 넣어 서버 터미널 명령을 적습니다. | `test_a_person_who_approves_on_the_page_of_the_running_release_can_go_on` |
+| OM25 | `3006f8e388`의 `_read_approval`, `_limits`, `approval_for`, `approval`, `finish`. 파일마다 형식을 검사합니다. 읽지 못한 승인은 건너뛰고 계속 대조하며, 통과하거나 전환을 막거나 다른 승인을 적용해도 파일 이름을 알립니다. | `test_a_damaged_approval_does_not_stop_a_clean_run[empty]`, `test_a_damaged_approval_does_not_stop_a_clean_run[cut off]`, `test_a_damaged_approval_does_not_stop_a_clean_run[a list]`, `test_a_damaged_approval_does_not_stop_a_clean_run[no fields]`, `test_a_damaged_approval_does_not_stop_a_clean_run[a count of another form]` |
+| OM26 | `3006f8e388`의 `approve`, `_limits`, `_differences`와 `2ac32c9511`의 `upgradeComparison.approveBody`. 프로젝트와 모델마다 대조한 장수의 하한과 대조하지 못한 장수의 상한을 같은 승인에서 확인합니다. 10장 중 8장을 승인하면 100장 중 98장은 계속하고 100장 중 8장, 12장 중 9장, 9장 중 7장은 다시 막습니다. | `test_an_approval_does_not_cover_more_photos_without_a_comparison` |
+| OM27 | `3006f8e388`의 `_each`, `select`, `_differences`. 번호 없는 기록은 출처별 순번으로 세어 같은 원장을 두 번 읽어도 한 번만 셉니다. 보고서에는 건마다 ‘번호 없음’을 적고 승인과 비교할 때도 건수를 보존합니다. | `test_records_without_a_number_are_counted` |
+| OM28 | `3006f8e388`의 `compare`, `_model_name`, `approve`, `_differences`. 판정에 쓰는 프로젝트와 모델의 표시 이름을 남겨 다음에 프로젝트가 사라져도 어느 모델에서 몇 장이 줄었는지 알립니다. 별도 차단 항목이 없어도 줄어든 장수로 막는 결정 1을 유지했습니다. | `test_a_refusal_names_the_project_as_people_do` |
+| OM29 | `bf0ef0c78e`의 `carried.ensure`, `field_evidence.together`, `_RecountProgress.begin`, `recount_withdrawals`, `finish`. 중간 진행 수치가 없는 작은 집계 기준 사이에서도 중지 요청을 확인합니다. | `test_a_stop_between_two_small_rules_ends_the_recount` |
+| OM30 | `ce3621d648`의 `inspection_folders.open_directory`, `inspection.write_watch_copies`, `operations_status._storage_notices`와 관리·운영 문구, `c2fbc6e1dd`의 `inputAlerts`와 `copiesWaiting`. 읽기 전용일 때만 조건부로 서비스 재시작을 안내합니다. 권한, 경로에 놓인 파일, 끊긴 공유는 각각 확인할 곳을 적습니다. 중지 사유가 있으면 같은 안내를 반복하지 않습니다. | `test_a_restart_is_not_named_where_it_cannot_help[EACCES]`, `test_a_restart_is_not_named_where_it_cannot_help[ENOTDIR]`, `test_a_restart_is_not_named_where_it_cannot_help[ESTALE]` |
+| OM32 | `baaf91fb25`의 `deploy/backup`, `deploy/teamctl`, `deploy/resume-after-backup`과 배포 안내 6절. 서비스 상태를 확인하기 전부터 재시작이 끝날 때까지 설치본의 `deploy` 디렉터리에 잠금을 겁니다. 수동 중지가 성공하면 강제 종료된 백업이 남긴 재시작 표시를 지웁니다. 복구 도구는 잠금을 얻은 뒤 표시를 다시 읽습니다. | `test_the_guide_waits_for_a_backup_that_runs_already` |
+
+- 승인 파일의 기존 `covers` 안에 있는 `judged` 항목에서 앞 두 요소를 유지하고, 세 번째에 같은 순서로 미대조 장수와 두 이름을 넣었습니다. 새 저장소·표·설정 키를 만들지 않았습니다. 대조한 장수만 남긴 중간 버전은 그 하한을 지키고 미대조 장수는 0장까지만 허용합니다. 장수 자체가 없는 이전 승인은 읽지 못한 기록도 허용하지 않습니다. 예전 보고서에 이름이 없고 현재 자료에서도 찾지 못하면 ‘이전 프로젝트’, ‘운영 모델’로 표시합니다.
+- `test_upgrade_comparison`은 승인 뒤 원본 보고서 또는 프로젝트가 사라진 경우, 번호 없는 기록의 증감, 잘못된 장수 여섯 형식과 온전한 별도 승인도 대조합니다. `test_storage_waits_2026_12_24`는 폴더 등록 도구가 감싼 오류 네 가지에서 중지 사유가 통보에 남는지 확인합니다.
+- `test_install_guards`의 `test_manual_stop_waits_for_the_scheduled_backup_to_restart_the_service`는 백업이 서비스를 중지한 동안 수동 중지 두 번이 거절되고 백업이 서비스를 다시 시작한 뒤 수동 중지가 성공하는지 봅니다. `test_manual_stop_cancels_the_pending_restart_of_a_killed_backup`은 백업을 강제로 끝내고 직접 중지한 뒤 복구 도구가 서비스를 다시 켜지 않는지 봅니다. 서비스 관리자는 대역을 썼습니다.
+
+### 화면과 터미널의 문장
+
+대괄호로 줄이지 않고 실제 형식을 적었습니다. 중괄호 안은 실행할 때 파일 이름, 전환할 버전의 앞 12자리와 새 보고서 번호로 바뀝니다.
+
+1. 승인 파일을 읽지 못했을 때
+
+   `승인 파일 ‘{path.name}’을 읽을 수 없어 이 승인을 적용하지 않았습니다. 파일과 백업을 확인하십시오.`
+
+2. 이전 버전의 관리 화면에서 승인했지만 대조한 장수가 없을 때
+
+   `이전 버전의 관리 화면에서 승인한 기록에는 대조한 사진 수가 없어 이번 전환에 적용할 수 없습니다. 설치 폴더에서 MV_DATA를 데이터 폴더로 지정하고 새 보고서를 확인한 뒤 서버 터미널에서 다음 명령으로 승인하십시오. MV_DATA="$MV_DATA" bash <(git -C "$PWD" show {following[:12]}:deploy/upgrade) --approve-comparison "$PWD" {identifier}`
+
+3. 백업이 서비스를 중지해 둔 동안 수동으로 중지했을 때
+
+   `백업이 진행 중입니다. 백업이 끝나면 서비스가 다시 시작됩니다. systemctl --user status modu-team-backup.service로 백업이 끝났는지 확인한 뒤 deploy/teamctl stop을 다시 실행하십시오.`
+
+배포 안내 6절의 순서는 다음과 같습니다.
+
+> 데이터 폴더를 복사하거나 다시 놓을 때는 먼저 `systemctl --user stop modu-team-backup.timer`로 예약을 멈추십시오. 이미 시작한 백업은 끝날 때 서비스를 다시 시작합니다. `systemctl --user status modu-team-backup.service`에서 백업이 끝나 비활성 상태인지 확인한 뒤 `deploy/teamctl stop`으로 서비스를 중지하십시오. 중지 명령이 성공한 뒤에만 첫 파일을 복사하십시오. 마지막 파일까지 원본과 대조한 다음 `deploy/teamctl start`로 서비스를 시작하고 `systemctl --user start modu-team-backup.timer`로 예약을 다시 켜십시오.
+
+### 다른 작업과 겹치는 곳
+
+직전 제출 `e119c69f0c`에서 합친 기준 `69eb2d0785`까지의 변경과, 그 뒤 제출 전 공동 브랜치 `a0a14abe4e`까지의 변경을 이번 작업과 대조했습니다. 추가로 병합하지 않았습니다.
+
+- `deploy/backup`은 이번 작업에서만 바뀌었습니다. 서비스 중지와 백업 뒤 재시작을 잠금 안에서 처리합니다.
+- `deploy/resume-after-backup`은 이번 작업에서만 바뀌었습니다. 수동으로 중지한 뒤에는 복구 도구가 다시 켜지 않습니다.
+- `deploy/teamctl`은 이번 작업에서만 바뀌었습니다. 잠금이 걸려 있으면 수동 중지를 거절합니다.
+- `web/src/messages.adminSetup.ts`의 `upgradeComparison`에서 이 작업은 `approveBody`를, 경고 화면 작업은 다시 읽기와 보고서 교체, 승인 전송에 관한 문구를 바꿨습니다. 같은 속성은 바꾸지 않았습니다.
+- `test_crosscheck_openmarks_fourth_2026_12_31.py`는 판독자가 추가했습니다. 위 표에 적은 여덟 함수에서 이번 작업은 예상 실패 표시만 뺐습니다. 그 밖에 양쪽이 함께 바꾼 함수나 스크립트는 없습니다.
+
+### 개발 서버에서 실행한 검사
+
+모두 `mvr`로 실행했고 한 번에 최대 네 프로세스를 사용했습니다. 중간 실행은 마지막 실행과 합산하지 않았습니다.
+
+| 커밋과 범위 | 통과 | 실패 | 예상 실패 | 건너뜀 |
+| --- | ---: | ---: | ---: | ---: |
+| `69eb2d0785` 네 번째 판독 파일, 예상 실패 표시 끔 | 29 | 14 | 0 | 0 |
+| `baaf91fb25` 설치 검사, 데이터 폴더 연결과 이름, 업그레이드 변경 목록 | 336 | 0 | 0 | 0 |
+| `2ac32c9511` 네 번째 판독 파일, 업그레이드 대조, 사본 대기, 보류 점수 재집계, 예상 실패 표시 끔 | 149 | 0 | 0 | 0 |
+| `c2fbc6e1dd` 첫 묶음 | 540 | 0 | 0 | 0 |
+| 같은 커밋 둘째 묶음 | 662 | 0 | 1 | 0 |
+| 같은 커밋 셋째 묶음 | 1,438 | 4 | 2 | 0 |
+| 같은 커밋 공개 실행에서 제외한 파일 14개 | 41 | 0 | 2 | 0 |
+| 같은 커밋 웹 단위 시험 417개 파일 | 4,022 | 0 | 12 | 0 |
+| 같은 커밋 팀 브라우저 | 26 | 0 | 6 | 0 |
+
+- 첫 묶음은 `test_crosscheck_openmarks_2026_12_30`, `test_crosscheck_openmarks_second_2026_12_31`, `test_crosscheck_openmarks_third_2026_12_31`, `test_crosscheck_openmarks_fourth_2026_12_31`, `test_upgrade_comparison`, `test_held_score_recount`, `test_storage_waits_2026_12_24`, `test_install_guards`, `test_every_test_has_a_lane_2026_12_30`, `test_repository_checks`, `test_opened_server`, `test_service_text_encoding`, `test_release_gate`, `test_site_time_guard`, `test_upgrade_report_words_2026_12_30`입니다. 네 판독 파일은 차례로 105개, 30개, 42개, 43개가 모두 통과했습니다.
+- 둘째 묶음은 `test_upgrade_changes_2026_12_23`, `test_data_folder_links`, `test_data_names_2026_12_29`, `test_team_data_start`, `test_acceptance_service_unit`, `test_acceptance_service_sandbox`, `test_crosscheck_allowed_folders_2026_12_20`, `test_start_count_2026_12_29`, `test_upgrade_record_busy`, `test_crosscheck_upgrade_merge_2026_12_28`, `test_release_lock_upgrade`, `test_server_setup`, `test_pass_copy_publications_2026_12_22`, `test_field_evidence`, `test_upgrade_held_candidate`입니다. 기존 예상 실패는 `test_crosscheck_allowed_folders_2026_12_20.py::test_windows_path_parser_contract`입니다.
+- 셋째 묶음은 `test_crosscheck_drift_round2_2026_12_22`, `test_crosscheck_drift_round3_2026_12_22`, `test_crosscheck_join_3c_2026_12_24`, `test_crosscheck_writes_operation_2026_12_29`, `test_day_input_reads`, `test_held_files_2026_12_27`, `test_legacy_decision_projection`, `test_line_join_2026_12_23`, `test_line_prerequisites_2026_12_22`, `test_scale_requests_2026_12_29`, `test_backup_restore_review_2026_12_22`, `test_copy_folders_follow_2026_12_23`, `test_copy_folder_mark_2026_12_24`, `test_copy_moves_2026_12_24`, `test_acceptance_guards_2026_12_30`입니다. 기존 예상 실패는 R11과 T12입니다.
+- 웹은 고정된 의존성을 설치하고 `npm run typecheck`, `npm run lint`, `npm test -- --maxWorkers=4`를 실행했습니다. 린트는 통과했습니다. OM23인 `web/src/screens/admin/UpgradeComparisonCard.tsx(543,47)`의 TS2739 한 건으로 형식 검사가 실패했습니다. 단위 시험도 개별 사례 실패 없이 같은 소스 오류 한 건으로 종료 코드 1을 냈습니다. 이 파일은 경고 화면 담당자가 고치므로 건드리지 않았습니다.
+- 팀 서버에 로그인해 `upgrade-notices.spec.ts`, `crosscheck-warnpages.spec.ts`, `held-watch.spec.ts`와 화면 확인용 임시 사례를 실행했습니다. Playwright가 통과로 표시한 32개 중 기존 W7~W12 여섯 개가 예상 실패입니다. 대조 결과와 사본 대기 상태를 시험 자료로 지정하고 1366×768, 1920×1080에서 관리 요약, 운영 현황, 업그레이드 준비의 안내와 승인 양식을 원래 크기로 확인했습니다. 운영 현황에는 공유 연결 확인과 대기 사본 7장이 한 번씩 나왔습니다. 관리 요약에는 폴더 경로, 공유 연결과 쓰기 권한을 확인하라는 문장이 나왔습니다. 긴 명령은 줄을 바꾸어 끝까지 보였고, 승인 사유·비밀번호 입력란과 단추가 겹치지 않았습니다. 캡처와 임시 사례는 커밋하지 않았습니다.
+- 전체 백엔드, 위에 적지 않은 브라우저 시나리오, 호스팅 시험, 실제 서비스 등록, 실제 디스크 분리와 GPU 학습은 실행하지 않았습니다. 요청·응답 모델은 바꾸지 않아 형식 생성기를 실행하지 않았습니다.
+
+### 이번 작업과 별도로 남은 실패
+
+시험한 마지막 코드 `c2fbc6e1dd`의 백엔드 네 묶음을 합하면 통과 2,681개, 실패 4개, 예상 실패 5개, 건너뜀 0개입니다. 위 중간 실행과 아래 두 번의 반복은 이 합계에 넣지 않았습니다.
+
+- `backend/tests/test_copy_moves_2026_12_24.py::test_the_line_of_a_file_that_was_saved_during_the_move[a person rejects-watch]`
+- `backend/tests/test_copy_moves_2026_12_24.py::test_the_line_of_a_file_that_was_saved_during_the_move[a label changes-watch]`
+- `backend/tests/test_copy_moves_2026_12_24.py::test_the_line_of_a_file_that_was_saved_during_the_move[a label changes-sorted]`
+- `backend/tests/test_copy_moves_2026_12_24.py::test_the_line_of_a_file_that_was_saved_during_the_move[a person rejects-sorted]`
+
+네 경우 모두 폴더를 열 때 같은 이름으로 다른 파일을 저장했습니다. 650행은 합격 폴더에서 이동을 기다리는 상태(`waiting`)를 기대했으나 실제 상태는 이동한 불합격 또는 재검 폴더에서의 교체(`replaced`)였습니다. 개발 서버에서 이 네 경우만 `-p no:mv_free_apps`로 실행했을 때와 이번에 바꾼 백엔드 제품 파일 여섯 개를 모두 합친 기준 `69eb2d0785`로 돌려 실행했을 때 각각 같은 단언에서 실패했습니다. 두 번 모두 통과 0개, 실패 4개, 예상 실패 0개, 건너뜀 0개입니다. `home-under-load-2026-12-30.md`에도 같은 네 건이 보고되어 있습니다. 사본 이동 동작과 해당 시험은 고치지 않았습니다.
+
+마지막으로 개발 서버의 작업 폴더와 임시 폴더에서 실행 중인 프로세스와 팀 시험 포트 두 개를 확인했습니다. 조회 셸만 남았고 그 셸도 종료했습니다. 두 포트는 비어 있었습니다. `mvr --drop`으로 작업 폴더와 임시 폴더를 지웠습니다.
+
+## 다섯 번째 판독 뒤의 수정
+
+`dfebbeea0d`를 합친 뒤 OM33~OM35를 고쳤습니다. `e658cec917`에서 판독자의 다섯 번째 파일을 `--runxfail`로 실행해 29개가 모두 통과한 뒤 `d5b257ccca`에서 `@om` 세 줄만 지웠습니다. 판독자의 다른 파일과 단언은 그대로입니다.
+
+- **OM33 · `e3900ba708`.** `upgrade_comparison.judged`와 `registered`가 번호를 바이트로 읽습니다. `_each`가 그 값으로 중복을 제거한 뒤 `_record_number`가 보고서와 승인에 쓸 문자열로 바꿉니다. 읽을 수 없는 번호는 `바이트[ff 31]`과 `바이트[fe 31]`처럼 구별합니다. 이 표기로 시작하는 실제 번호, ‘번호 없음’과 같은 번호, 대체 문자가 든 번호도 원래 바이트를 적습니다. 건수가 같아도 번호가 바뀌면 다시 막습니다.
+- **OM34 · `c41ea30bdd`.** `_model_name`에서 목록을 읽거나 표시 이름을 짓지 못하면 `compare`가 ‘표시 이름을 읽을 수 없는 운영 모델’로 대조하고 ‘운영 모델의 표시 이름을 읽을 수 없습니다. 모델 목록을 확인하십시오.’라고 알립니다. 실제 모델의 응답 확인은 그대로입니다. 모델이 없어 답과 자동 합격 기준을 얻지 못한 사례는 `not_compared`와 `pass_unknown`으로 막히고 답에는 `model_missing`이 남았습니다.
+- **OM35 · `e658cec917`.** `deploy/teamctl stop`과 배포 안내 6절에 같은 안내를 적었습니다. 예약 백업은 `systemctl --user status modu-team-backup.service`로, `deploy/backup --stop-service`로 직접 시작한 백업은 실행한 터미널에서 종료 여부를 확인하고 백업이 끝난 뒤 중지를 다시 요청합니다.
+
+**번호와 이름을 다시 쓰는 곳.** 같은 바이트 손실은 더 찾지 못했습니다.
+
+| 확인한 곳 | 비교와 표시 |
+| --- | --- |
+| 사진 선택과 고정 검사 | `_take`는 원본 파일의 해시으로 중복을 가립니다. `pinned_size`와 `pinned`가 경로에 쓰는 행 번호는 정수이고, 파일 이름을 판정의 식별자로 쓰지 않습니다. |
+| 승인 파일 | `covers`의 차단 항목은 종류, 프로젝트·모델 번호, 사진의 요약값, 전후 판정으로 구별합니다. `shown`은 판정 문구를 만들며 분류명은 그대로 붙입니다. 장수는 프로젝트·모델 번호로 대조합니다. 표시 이름은 안내에만 씁니다. 읽지 못한 기록은 별개인 `unread`에 남겨 `_differences`가 번호별 건수를 비교합니다. |
+| 터미널 | `records_text`는 전체 건수를 세고 번호 세 개까지 예로 보여 줍니다. `summary`나 터미널 승인이 예시로 원본을 대체하지 않습니다. |
+| 관리 화면 | `upgrade_comparisons._report`는 전체 길이를 먼저 구하고 번호를 200개까지 보냅니다. 카드의 요약은 세 개까지 표시합니다. `approve_upgrade_comparison`은 보고서 번호로 서버의 전체 기록을 다시 읽어 승인합니다. |
+
+**개발 서버 확인.** 모든 검사는 `mvr`에서 한 번에 최대 네 프로세스로 실행했습니다. `d5b257ccca`에서 하나씩만 되돌린 결과는 다음과 같습니다. 기준 파일은 `backend/tests/test_crosscheck_openmarks_fifth_2026_12_31.py`이고 각 실행의 통과·예상 실패·건너뜀은 모두 0개입니다.
+
+- OM33만 되돌리면 `test_two_records_with_a_damaged_number_are_two` 1개가 실패합니다. 두 번호를 1건으로 보고 종료 코드 4 대신 0을 냈습니다.
+- OM34만 되돌리면 `test_a_display_name_that_cannot_be_read_ends_no_comparison[{]`, `test_a_display_name_that_cannot_be_read_ends_no_comparison[[1]]`, `test_a_display_name_that_cannot_be_read_ends_no_comparison[{"created_at":"yesterday"}]` 3개가 실패합니다. 차례로 종료 코드 1, `AttributeError`, `TypeError`였습니다.
+- OM35만 되돌리면 `test_a_stop_beside_a_backup_run_by_hand_names_that_backup` 1개가 실패합니다. 수동 백업 명령이 거절 안내에 없습니다.
+
+추가 시험 `cdca6a02b`를 포함한 첫 15개 파일 실행은 통과 569개, 실패 1개, 예상 실패·건너뜀 0개였습니다. `backend/tests/test_upgrade_comparison.py::test_an_unread_number_must_match_the_bytes_even_at_the_same_count`에서 번호 6개 중 특정 번호가 처음 세 예에 들어간다고 잘못 가정했습니다. `-p no:mv_free_apps`로 이 사례만 실행해도 실패 1개, 나머지 0개였습니다. `52612be356`에서는 두 번호의 표시를 2건 보고서로 확인하고 6건 보고서는 전체 건수와 관리 화면·승인 파일의 여섯 번호를 확인합니다.
+
+**최종 코드 `52612be356`.** 개발 서버 백엔드 합계는 통과 2,076개, 실패 0개, 예상 실패 2개, 건너뜀 0개입니다. 위 중간 실행은 합산하지 않았습니다.
+
+- 570개 모두 통과했습니다. 첫째부터 다섯째 판독 파일이 각각 105·30·42·43·29개이고 나머지는 `test_upgrade_comparison`, `test_install_guards`, `test_storage_waits_2026_12_24`, `test_held_score_recount`, `test_every_test_has_a_lane_2026_12_30`, `test_repository_checks`, `test_opened_server`, `test_service_text_encoding`, `test_release_gate`, `test_site_time_guard`입니다.
+- 관련 1,431개 모두 통과했습니다. `test_acceptance_guards_2026_12_30`, `test_compare_readings`, `test_crosscheck_deletion_recheck_2026_12_24`, `test_crosscheck_life_2026_12_30`, `test_crosscheck_longlocks_2026_12_30`, `test_crosscheck_upgrade_merge_2026_12_28`, `test_crosscheck_writes_operation_2026_12_29`, `test_data_names_2026_12_29`, `test_model_fingerprint_2026_12_22`, `test_release_lock_upgrade`, `test_team_data_start`, `test_upgrade_first_start_2026_12_23`, `test_upgrade_held_candidate`, `test_upgrade_record_busy`, `test_upgrade_report_words_2026_12_30`입니다.
+- `test_upgrade_return_2026_12_22`는 34개 모두 통과했고 공개 실행에서 제외한 14개 파일은 통과 41개, 예상 실패 2개입니다.
+- 팀 브라우저의 `upgrade-notices.spec.ts`, `crosscheck-warnpages-third.spec.ts`와 임시 화면 확인 사례는 통과 21개, 예상 실패 1개(W14), 실패·건너뜀 0개입니다. 팀 시험 서버에서 대조 응답만 시험 자료로 바꾸어 1366×768과 1920×1080에서 확인했습니다. 표시 이름에 대한 안내와 읽지 못한 두 번호가 잘리지 않았고 승인란에도 두 번호가 구별됐습니다.
+- 웹 파일과 응답 모델은 바꾸지 않았습니다. 웹 형식 검사·린트·단위 시험, 전체 백엔드, 호스팅 작업, 실제 서비스 등록과 GPU 학습은 실행하지 않았습니다. 서비스 관리자는 대역을 썼습니다. 서버 작업 폴더와 임시 폴더에는 조회 셸만 남았고 그 셸도 종료했습니다. 두 시험 포트가 비었음을 확인하고 `mvr --drop`으로 정리했습니다.

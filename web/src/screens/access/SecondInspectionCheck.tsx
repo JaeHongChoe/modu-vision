@@ -1,3 +1,4 @@
+import { countWaiting } from '../../domain/waitingCount';
 import {
   PREPARATION_WAIT,
   PreparingRecords,
@@ -6,7 +7,8 @@ import {
 } from './recordPreparation';
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { storeWrite, useMutation } from '../../api/cacheWrite';
 import { useApi } from '../../api';
 import { settleDecision } from '../../api/hooks';
 import { usePrefetchReviewPhoto } from '../../api/photoViewHooks';
@@ -129,7 +131,7 @@ export const isInspectionCheck = (item: QueueItem | undefined): item is QueueIte
 
 /** 실제·비운영 검사를 함께 세고, 이전 서버의 묶지 않은 응답도 지원합니다. */
 export const checkCount = (items: readonly QueueItem[]) =>
-  items.reduce((sum, item) => sum + (isInspectionCheck(item) ? (item.group?.total ?? 1) : 0), 0);
+  countWaiting(items.filter(isInspectionCheck)).total;
 
 /** 같은 프로젝트에서 이어서 볼 다음 두 사람 확인: 이미 맡은 것부터, 그다음 아무도 맡지 않은 것 */
 export function nextCheck(items: readonly QueueItem[], done: string): QueueItem | undefined {
@@ -214,11 +216,14 @@ export function SecondInspectionCheck({
     queryFn: () => loadChecks(),
     enabled: Boolean(access),
     staleTime: 30_000,
+    // 답하고 이어서 연 사진이면 방금 답한 뒤에 읽은 목록이다 (advance). 다른 화면에서 왔으면 새로 읽고 나서 남은 수를 말한다.
+    refetchOnMount: passed.given ? true : 'always',
     refetchInterval: 30_000,
   });
+  const counts = passed.given !== undefined || queue.isFetchedAfterMount;
   const preparing = preparingRecords(queue.failureReason);
   const left =
-    queue.data && !queue.isError && !preparing ? checkCount(queue.data.items) : undefined;
+    counts && queue.data && !queue.isError && !preparing ? checkCount(queue.data.items) : undefined;
   const release = useMutation({
     mutationFn: () => access!.act(projectId, { item: item.id, action: 'release' }),
     onSuccess: () => navigate('/'),
@@ -272,8 +277,7 @@ export function SecondInspectionCheck({
             await access!.act(projectId, { item: next.id, action: 'claim' });
         }
       }
-      await cache.cancelQueries({ queryKey: key, exact: true });
-      cache.setQueryData(key, list);
+      storeWrite(cache, key, list, { reread: false });
       return { next, choice };
     },
     onSuccess: ({ next, choice }) => {

@@ -4,6 +4,7 @@ import { assistantLocal as L } from '../messages.assistantLocal';
 import type { ApprovalItem, Timeline, TimelineItem } from './timeline';
 
 const R = L.removal;
+const unknownQueue = '통보·메일 전송 대기 건수와 실패 건수를 확인할 수 없습니다.';
 
 const count = (value: unknown): value is number =>
   typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
@@ -35,11 +36,21 @@ export function removalPreview(item: ApprovalItem): string[] | null {
     failed,
     secondChecks,
     undecided,
+    correctionMessage,
+    undeliveredCorrections,
   } = removal as Record<string, unknown>;
   if (!count(photos) || !count(excluded) || !count(models) || !count(snapshots)) return null;
   if (!count(originals)) return null;
-  if (!count(inspections) || !count(decisions) || !count(pending) || !count(failed)) return null;
-  if (!count(secondChecks) || !count(undecided)) return null;
+  if (!count(inspections)) return null;
+  const unknownLedger =
+    (decisions === null || count(decisions)) &&
+    pending === null &&
+    failed === null &&
+    typeof correctionMessage === 'string' &&
+    (!!correctionMessage || (count(decisions) && undeliveredCorrections === 0));
+  if (!unknownLedger && (!count(decisions) || !count(pending) || !count(failed))) return null;
+  const unknownWork = secondChecks === null && undecided === null;
+  if (!unknownWork && (!count(secondChecks) || !count(undecided))) return null;
   const made = formatEventTime(item.target.projectCreatedAt);
   return [
     // 이름이 같은 프로젝트는 만든 시각으로 구별한다.
@@ -48,9 +59,15 @@ export function removalPreview(item: ApprovalItem): string[] | null {
     R.photos(photos, excluded),
     R.models(models, snapshots),
     ...(originals ? [R.originals(originals)] : []),
-    R.records(inspections, decisions),
-    R.openWork(secondChecks, undecided),
-    R.alerts(pending, failed),
+    count(decisions) ? R.records(inspections, decisions) : R.unknownLedger(inspections),
+    count(secondChecks) && count(undecided) ? R.openWork(secondChecks, undecided) : R.unknownWork,
+    ...(undeliveredCorrections === 0 ? ['미전송 정정 통보 0건'] : []),
+    ...(typeof correctionMessage === 'string' && correctionMessage ? [correctionMessage] : []),
+    ...(count(pending) && count(failed)
+      ? [R.alerts(pending, failed)]
+      : count(decisions) && correctionMessage !== unknownQueue
+        ? [unknownQueue]
+        : []),
     R.effect,
     R.backup,
     M.approval.irreversible,

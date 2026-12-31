@@ -1,6 +1,7 @@
 """SQLite wait limits of a GET. Writers and workers have no reading budget."""
+import asyncio
 from collections import Counter
-from contextlib import closing, contextmanager
+from contextlib import asynccontextmanager, closing, contextmanager, suppress
 from contextvars import ContextVar
 from itertools import count
 import logging
@@ -8,15 +9,19 @@ import os
 import re
 import sqlite3
 import sys
-from threading import Lock
-from time import monotonic
+from threading import Event, Lock
+from time import monotonic, sleep
+from weakref import WeakKeyDictionary
 
 from starlette.concurrency import run_in_threadpool
 from starlette.requests import Request
+from starlette.responses import JSONResponse
 
 READ_SECONDS = 5
 PROJECT_SECONDS = 1.5
 PAGE_SECONDS = 4.5
+ROOM = 6   # requests for home, and as many for the list of projects, that hold a thread of the service at the same time
+_rooms = WeakKeyDictionary()   # event loop -> {path: its semaphore}
 _pragmas = count()
 HELD_SECONDS = 2   # a transaction that writes to the ledger for longer is named in the log (``Ledger``)
 _WRITES = re.compile(r"""\s*(begin\s+(immediate|exclusive)|((insert|replace)\s+(or\s+\w+\s+)?into|update(\s+or\s+\w+)?|delete\s+from
@@ -43,6 +48,9 @@ def first(db, sql, *args):
     if limit <= 5:
         return db.execute(sql, *args)
     end = monotonic() + limit / 1000
+    # Repeated reservations at a fixed 5 ms can take every opening from a writer
+    # using SQLite's ordinary backoff. Leave widening gaps only between writers.
+    pause = .005 if sql.strip().lower() == "begin immediate" else 0
     # SQLite applies this pragma on prepare. Reusing Python's cached statement would leave
     # the old handler installed on the next read through the same connection.
     attempt = next(_pragmas)
@@ -54,8 +62,16 @@ def first(db, sql, *args):
             except sqlite3.OperationalError as exc:
                 code = getattr(exc, "sqlite_errorcode", 0)
                 # Recovery can end while we wait. A stale snapshot needs a new transaction.
-                if code & 255 != sqlite3.SQLITE_BUSY or code == sqlite3.SQLITE_BUSY_SNAPSHOT or monotonic() >= end:
+                if code & 255 != sqlite3.SQLITE_BUSY or code == sqlite3.SQLITE_BUSY_SNAPSHOT:
                     raise
+                left = end - monotonic()
+                if left <= 0:
+                    raise
+                if pause:
+                    sleep(min(pause, left))
+                    if monotonic() >= end:
+                        raise
+                    pause = min(.1, pause * 2)
     finally:
         db.execute(f"pragma busy_timeout={limit} /*{attempt}*/")
 
@@ -66,7 +82,8 @@ def reading(scope):
     across = path in ("/api/v2/home", "/api/v2/projects") or (
         path.endswith("/review") and Request(scope).query_params.get("includeOtherProjects", "").lower()
         in ("true", "1", "on", "yes", "y", "t"))
-    page = _Reading()
+    page = _Reading(across)
+    page.room = path if path in ("/api/v2/home", "/api/v2/projects") else None
     token = _current.set((monotonic() + PAGE_SECONDS if across else None, {}, page))
     try:
         yield page
@@ -76,6 +93,24 @@ def reading(scope):
 
 def background():
     _current.set(None)
+
+
+def began():
+    """When the page that is answered now was asked for (monotonic)."""
+    budget = _current.get()
+    return budget[2].began if budget else monotonic()
+
+
+def gone():
+    """Did the client of the page that is answered now leave, and everybody who waits for the same answer?"""
+    budget = _current.get()
+    return bool(budget and budget[2].gone.is_set() and all(page.gone.is_set() for page in budget[2].shared))
+
+
+def current():
+    """The page that is answered now, None outside of one."""
+    budget = _current.get()
+    return budget[2] if budget else None
 
 
 def remember(directory, exc):
@@ -127,6 +162,9 @@ def before_inspections(directory):
 
 def later(path):
     """A GET could only give the cautious answer. Remember the first busy file, not the answers."""
+    from .shared_cards import not_kept
+
+    not_kept()
     budget = _current.get()
     if budget and budget[2].file is None:
         budget[2].file = path
@@ -146,9 +184,12 @@ def fill_until(deadline):
 class _Reading:
     file = None
     fill_by = None
+    room = None
 
-    def __init__(self):
-        self.until = monotonic() + READ_SECONDS
+    def __init__(self, across=False):
+        self.began, self.across, self.gone = monotonic(), across, Event()
+        self.shared = []   # the pages that take the answer of this one (``shared_cards.one_answer``)
+        self.until = self.began + READ_SECONDS
 
     def _remaining(self):
         return seconds(self.file.parent.parent.parent, max(0, self.until - monotonic()))
@@ -162,7 +203,66 @@ class _Reading:
         except (sqlite3.Error, OSError):
             self.until = 0   # one final reading, with the normal conservative answer if still unavailable
 
+    @asynccontextmanager
+    async def _listening(self, receive):
+        """What the client sends, for the application, and meanwhile whether it left. Only a computation over many projects is
+        worth asking: nobody else reads the connection while the application computes."""
+        if not self.across:
+            yield receive
+            return
+        messages, self.left = asyncio.Queue(), asyncio.Event()
+
+        async def listen():
+            while True:
+                message = await receive()
+                messages.put_nowait(message)
+                if message["type"] == "http.disconnect":
+                    self.gone.set()
+                    self.left.set()
+                    return
+
+        async def next_message():
+            if self.gone.is_set() and messages.empty():
+                return {"type": "http.disconnect"}
+            return await messages.get()
+
+        listener = asyncio.create_task(listen())
+        try:
+            yield next_message
+        finally:
+            listener.cancel()
+            with suppress(asyncio.CancelledError, Exception):
+                await listener
+
     async def answer(self, app, scope, receive, send):
+        async with self._listening(receive) as asked:
+            if not self.room:
+                return await self._answer(app, scope, asked, send)
+            rooms = _rooms.setdefault(asyncio.get_running_loop(), {})
+            room = rooms.setdefault(self.room, asyncio.Semaphore(ROOM))
+            if not await self._enter(room):
+                from .shared_cards import Gone
+                return await JSONResponse({"code": Gone().code}, 503)(scope, asked, send)   # to a closed connection
+            try:
+                await self._answer(app, scope, asked, send)
+            finally:
+                room.release()
+
+    async def _enter(self, room):
+        """Wait for a place without a thread of the service, so that however many pages count, everything else is answered.
+        False: the client left meanwhile. The time spent here is part of the time that the page has."""
+        turn, left = asyncio.create_task(room.acquire()), asyncio.create_task(self.left.wait())
+        entered = False
+        try:
+            await asyncio.wait((turn, left), return_when=asyncio.FIRST_COMPLETED)
+            entered = turn.done() and not self.gone.is_set()
+            return entered
+        finally:
+            left.cancel()
+            if not entered and not turn.cancel() and not turn.cancelled() and turn.exception() is None:
+                room.release()   # the place came at the very moment at which nobody needed it any more
+
+    async def _answer(self, app, scope, receive, send):
         # Decide before sending even the headers. Never splice two readings of a page or restart a stream.
         async def deliver(message):
             nonlocal retry
@@ -177,7 +277,7 @@ class _Reading:
         while True:
             retry = False
             await app(scope, receive, deliver)
-            if not retry:
+            if not retry or self.gone.is_set():
                 return
             await run_in_threadpool(self._wait)
             self.file = None

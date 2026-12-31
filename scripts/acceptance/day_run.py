@@ -87,7 +87,7 @@ class Tracebacks:
         self.path = root / "exceptions.json"
         self.kinds = {}
         self.frames = None
-        self.path.write_text("{}", encoding="utf-8")
+        # Defer creation until after the plant has a counter for a failed write.
 
     def line(self, text):
         if text.strip() == "Traceback (most recent call last):":
@@ -126,6 +126,10 @@ class Plant:
         self.hourly = []
         self.trace_sites = Counter()
         self.traces = Tracebacks(root)
+        try:
+            self.traces.path.write_text("{}", encoding="utf-8")
+        except OSError:
+            self.errors["trace write"] += 1
         self.stale = Counter()
         self.lock = threading.Lock()
         self.inputs = [dict(), dict()]
@@ -305,30 +309,40 @@ class Plant:
             key = self.call("issue", base + "/inference-keys", "POST", json=dict(name="입력"))["key"]
             self.line = ObservedClient(self.origin + base + "/models/operating/infer", key, str(self.root / "cert.pem"), timeout=20, retries=0)
 
+    def _info(self, *args):
+        try:
+            self.log.info(*args)
+        except Exception:
+            self.errors["service log"] += 1
+
     def measure(self, kind, start, status):
-        self.log.info("HTTP %s %s", kind, status)
-        with self.lock:
-            self.samples[kind].append((round((clock() - start)*1000, 2), status))
-            if status >= 500 or not status:
-                self.errors[f"{kind} HTTP {status}"] += 1
+        self._info("HTTP %s %s", kind, status)
+        try:
+            with self.lock:
+                self.samples[kind].append((round((clock() - start)*1000, 2), status))
+                if status >= 500 or not status:
+                    self.errors[f"{kind} HTTP {status}"] += 1
+        except Exception:
+            self.errors["measurement"] += 1
 
     def logs(self, source):
+        # stop() joins the previous reader. Never attach its unfinished stack to a new service.
+        self.traces.frames = None
         for line in source:
             text = line.decode(errors="replace")
-            level = re.search(r'\b(INFO|WARNING|ERROR|DEBUG|CRITICAL)\b', text)
+            self._info(text.rstrip("\r\n"))
             try:
+                level = re.search(r'\b(INFO|WARNING|ERROR|DEBUG|CRITICAL)\b', text)
                 kind = self.traces.line(text)
-            except OSError:
-                # Keep draining the service even if the evidence directory filled up.
+                with self.lock:
+                    self.levels[level[0] if level else "other"] += 1
+                    if "Traceback (most recent call last)" in text:
+                        self.errors["traceback"] += 1
+                    if kind:
+                        self.trace_sites[kind] += 1
+            except Exception:
+                # A broken collector must not stop the pipe and block the service.
                 self.errors["trace write"] += 1
-                kind = None
-            with self.lock:
-                self.levels[level[0] if level else "other"] += 1
-                if "Traceback (most recent call last)" in text:
-                    self.errors["traceback"] += 1
-                if kind:
-                    self.trace_sites[kind] += 1
-            self.log.info(text.rstrip("\r\n"))
 
     def feed(self, i, n):
         # Reuse an older name after a full minute. A duplicate has its own name and receipt.
@@ -840,9 +854,12 @@ def main():
         plant.log = logging.getLogger("service")
         plant.log.setLevel(logging.INFO)
         plant.log.propagate = False
-        log = logging.FileHandler(root / "service.log", encoding="utf-8")
-        log.setFormatter(logging.Formatter("%(asctime)s %(message)s"))
-        plant.log.addHandler(log)
+        try:
+            log = logging.FileHandler(root / "service.log", encoding="utf-8")
+            log.setFormatter(logging.Formatter("%(asctime)s %(message)s"))
+            plant.log.addHandler(log)
+        except OSError:
+            plant.errors["service log"] += 1
         plant.minutes, plant.maintenance, plant.levels = [], [], Counter()
         try:
             plant.setup()

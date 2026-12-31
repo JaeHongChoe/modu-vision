@@ -1,6 +1,7 @@
 import { PreparingRecords, preparingRecords } from '../access/recordPreparation';
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation } from '../../api/cacheWrite';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { photoToCheck, useApi, usePhotoAsk, useRelease, type Project } from '../../api';
 import { isRevisionConflict } from '../../api/errors';
@@ -40,6 +41,7 @@ import { acted, confirmButtonHandlers, useConfirmGate, usePendingPass } from './
 import { useSeenPass } from './useSeenPass';
 import { lineOutcome, settlementOpen, type Outcome } from './lineOutcome';
 import { useReviewSight } from './ReviewSight';
+import { WithdrawalOfLine } from './WithdrawalWarnings';
 
 type Verdict = LineAnswer['verdict'];
 type Change = { item: QueueItem; body: LineAnswer };
@@ -147,10 +149,15 @@ function OfferedLineReview({ project, decisionId }: { project: Project; decision
   const settle = useMutationWithError({
     mutationFn: (v: LineSettlement) => api!.settleLine!(id, decisionId, v),
     onSuccess: (result, { verdict }) => {
-      if (!current || !result.reasons.includes('settlement_open')) return void leave();
+      const open = result.reasons.includes('settlement_open');
+      // 정리한 부품이 아직 양품으로 나갈 수 있으면 떠나지 않는다: 이 화면을 다시 열어도 경고는 다시 오지 않는다.
+      const warned = result.passCopyWarning || result.correctionWarning;
+      if (!current || !(open || warned)) return void leave();
       setSaved({
         item: current,
-        ...settlementOpen,
+        ...(open
+          ? settlementOpen
+          : { ...lineOutcome(result, verdict), outcome: settlementOpen.outcome }),
         body: { verdict, revision: result.overrideHistory.length },
       });
     },
@@ -342,6 +349,7 @@ function OfferedLineReview({ project, decisionId }: { project: Project; decision
     <section className="screen inspection">
       <div className="review">
         {header}
+        <WithdrawalOfLine projectId={id} />
         {pendingList && valid && (
           <LinePending
             id={id}

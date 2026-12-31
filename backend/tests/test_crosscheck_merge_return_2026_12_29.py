@@ -76,7 +76,7 @@ def sorting(reviewers, monkeypatch, tmp_path_factory):  # noqa: F811
 
     stand_in(monkeypatch, judged)
     started = made.api.post(made.base + "/models/model/inspections/watch",
-                            json=dict(folder="cam", quietSeconds=.1, copyTo="sorted"))
+                            json=dict(folder="cam", quietSeconds=.1, publication="rename", copyTo="sorted"))
     assert started.status_code == 202, started.text
     made.run = f"{made.base}/inspections/{started.json()['id']}"
     made.copies = lambda name: sorted(path.parent.name for path in made.out.glob(f"*/*{name}") if path.parent.name[0] != ".")

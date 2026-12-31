@@ -1,3 +1,4 @@
+import { countWaiting } from '../../domain/waitingCount';
 import { PreparingRecords, preparingRecords, waitForRecords } from './recordPreparation';
 import { usePersonName } from '../TeamSession';
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
@@ -9,7 +10,8 @@ import {
   type RemovedMarksSeen,
 } from './ExpertSlot';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
-import { useMutation, useQuery, useQueryClient, type QueryKey } from '@tanstack/react-query';
+import { useQuery, useQueryClient, type QueryKey } from '@tanstack/react-query';
+import { useMutation } from '../../api/cacheWrite';
 import { keys } from '../../api/hooks';
 import { common } from '../../messages';
 import { useApi, useCapabilities, useProject } from '../../api';
@@ -388,7 +390,7 @@ export function ReviewAssignment({
   };
   const rejection = item.kind === 'photo' ? claim.data?.rejection : null;
   // 오늘은 언제나 남은 요청의 첫 건을 연다. 장수는 서버가 센 이 묶음의 남은 수다.
-  const remaining = shared ? (claim.data?.group?.total ?? 0) : 0;
+  const remaining = shared && claim.data ? countWaiting([claim.data]).total : 0;
   return place(
     <Card className="claim-bar" aria-labelledby="claim-title">
       <div className="meta">

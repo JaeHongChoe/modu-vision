@@ -36,6 +36,8 @@
  *   자동 판정       ← 기계 판정. 제품이 낸 판정(합격, 불합격, 재검). 사람이 확정하기 전의 값이다
  *   현재 판정       ← 사람의 확정까지 반영한 지금의 판정. 합격·불합격 장수에는 두 기준 중 무엇인지 적는다
  *   모델 판단       ← 제품이 보류하기 전 모델만의 의견(합격 후보 등). 자동 판정과 바꾸어 쓰지 않는다
+ *   합격 취소 미완료 ← 취소 미확인, 출하 금지 (합격을 취소했지만 사본이 합격 폴더에 남았거나 수신처의 확인이 없는 상태.
+ *                  행의 표시와 경고의 제목. 할 일은 서버의 문장이 말한다)
  *   미처리          ← 판정 결과가 없는 사진. 확인 대기에 넣지 않는다
  *   따로 확인한 불량 ← 독립 불량, 독립 검증 (학습과 따로 둔 검증의 불량)
  *   오늘           ← 처음 화면, 시작 화면 (첫 화면의 이름)
@@ -67,6 +69,7 @@ import { regionReasons } from './messages.region';
 import { rotatedPassNotOffered, routingErrors, routingReasons } from './messages.routing';
 import { scorePercentText } from './domain/thresholdText';
 import { confidencePercent, num } from './domain/num';
+import { reviewWords } from './domain/reviewCount';
 
 /**
  * 놓친 불량의 두 수. 모든 화면(모델 목록, 지정 창, 결과 화면, 후보 목록, 보고서)이 이 이름만 쓴다.
@@ -95,6 +98,49 @@ const amongModels = (compared: number | null) =>
 
 /** 사진·파일 수의 천 단위 구분 (2,016장) */
 const kn = (n: number) => n.toLocaleString('ko-KR');
+
+/** 합격 취소의 두 경고 (domain/withdrawal.ts). 경고의 문장은 서버가 보내고, 여기에는 화면의 짧은 말만 둔다. */
+export const withdrawal = {
+  /** 행의 표시이자 경고의 제목 */
+  mark: '합격 취소 미완료',
+  /** 서버가 알 수 없다고 한 때: 경고가 없어도 이상이 없다고 읽지 않게 한다 */
+  unknown: '합격 취소가 모두 완료되었는지 확인할 수 없습니다.',
+  /** 프로젝트 전체의 첫 답을 기다리는 동안. 경고가 없다고도 끝났다고도 하지 않는다. */
+  waiting: '합격 취소가 완료되었는지 확인하고 있습니다.',
+  /** 프로젝트의 틀에 있는 경고의 제목. 개수는 서버가 말한 때만 적고, null은 그 뒤에 새 경고가 생긴 때이다. */
+  project: (copies: number | null) =>
+    [
+      '합격 취소 미완료',
+      '프로젝트 전체',
+      copies === null
+        ? '사본 수 확인 중'
+        : copies > 0 && `사본 ${copies.toLocaleString('ko-KR')}개`,
+    ]
+      .filter(Boolean)
+      .join(' · '),
+  toStatus: '운영 현황 보기',
+  /** 연 검사에 딸린 한 줄. 번호는 이 창에서 방금 취소한 사진이다. */
+  ofRun: (photos: string[]) =>
+    '이 검사에 합격 취소가 완료되지 않은 사진이 있습니다.' +
+    (photos.length ? ` 방금 취소한 사진: ${photos.join(', ')}` : ''),
+  /** 쓰기의 답만 있고 서버의 다음 답이 아직 없는 때. 사본이 어디에 남았는지는 말하지 않는다. */
+  justNow: (what: '사진' | '라인 사진', photos: string[], copy: boolean, notice: boolean) =>
+    [
+      photos.length > 0 && `방금 취소한 ${what}: ${photos.join(', ')}.`,
+      copy && '사본이 합격 폴더에 남아 있는지 확인하고 있습니다.',
+      notice && '수신처에 취소가 전달되었는지 확인하고 있습니다.',
+    ]
+      .filter(Boolean)
+      .join(' '),
+  /** 접힌 목록의 제목 옆. 수는 센 때의 것이므로 시각과 함께만 적는다. */
+  among: (photos: number) => `합격 취소 미완료 ${photos.toLocaleString('ko-KR')}장`,
+  amongAt: (time: string) => `${time} 기준`,
+  amongCounting: '합격 취소 미완료 · 확인 중',
+  /** 대기 사진 중에 있는지는 모르고 검사에 있는 것만 아는 때 */
+  amongRun: '이 검사에 합격 취소 미완료 사진 있음',
+  amongFailed: '합격 취소 미완료 사진 수를 확인하지 못했습니다.',
+  readFailed: '합격 취소의 경고를 확인하지 못했습니다.',
+} as const;
 
 const photoFormats = 'PNG, JPEG, BMP, TIFF, WebP';
 export const photoPreparation = {
@@ -532,7 +578,6 @@ export const upload = {
     '선택한 폴더를 읽을 수 없습니다. 폴더의 읽기 권한을 확인한 뒤 다시 선택하십시오.',
   regionLabel: '사진 업로드',
   running: '사진 업로드 중',
-  cancelling: '업로드 취소 중…',
   count: (done: number, total: number | string) => `${num(done)} / ${num(total)}장`,
   cancel: '업로드 취소',
   progressLabel: '업로드 진행',
@@ -546,6 +591,9 @@ export const upload = {
     n > 0
       ? `취소 전에 올라간 사진 ${num(n)}장은 프로젝트에 남아 있습니다.`
       : '추가된 사진은 없습니다.',
+  cancelChecking: '취소 전에 저장된 사진이 있는지 확인하고 있습니다.',
+  cancelUnknown:
+    '취소 전에 저장된 사진이 있는지 확인하지 못했습니다. 이어서 저장된 사진이 있을 수 있으니 사진 목록에서 확인하십시오.',
   /** 일부만 보낸 경우의 결과 한 줄 (바로 아래에 다시 보내기) */
   partialSummary: (added: number, failed: number) =>
     `${num(added)}장 추가 완료 · ${num(failed)}장 전송 실패`,
@@ -569,7 +617,8 @@ export const upload = {
   savedUnder: (dest: string, n: number) =>
     `${dest} 이미 저장한 ${num(n)}장은 그대로 남습니다. 이름표를 바꾸려면 사진을 옮기십시오.`,
   checkEarlier: '앞서 보낸 사진의 접수 내역을 확인하고 있습니다.',
-  stillUnknown: '저장 여부를 확인하지 못한 사진이 있습니다. 새로 보내면 중복될 수 있습니다.',
+  stillUnknown:
+    '앞서 보낸 사진 가운데 저장 여부를 확인하지 못한 사진이 있습니다. 새로 보내면 중복될 수 있습니다.',
   previousDrop: (dest: string) => `${dest} 이어서 보내기`,
   newDrop: (dest: string, n: number) => `앞선 전송을 그만두고 ${dest} ${num(n)}장 보내기`,
   allStored: '모두 저장되어 다시 보낼 사진이 없습니다.',
@@ -610,6 +659,19 @@ export const board = {
   moving: (done: number, total: number) => `이동 중… ${num(done)} / ${num(total)}장`,
   movingAria: '사진 이동 진행',
   refreshed: '응답이 끊겨 사진 목록을 다시 읽었습니다. 변경 내용을 확인하십시오.',
+  /** 답도 목록도 받지 못한 작업. 되었다고도 실패했다고도 말하지 않는다. */
+  outcomeUnknown: {
+    move: '사진의 이름표가 바뀌었는지 확인하지 못했습니다. 사진 목록을 다시 읽어 확인하십시오.',
+    remove: '사진이 삭제되었는지 확인하지 못했습니다. 사진 목록을 다시 읽어 확인하십시오.',
+    exclude: '사진이 제외되었는지 확인하지 못했습니다. 사진 목록을 다시 읽어 확인하십시오.',
+    restore: '제외한 사진이 되돌아왔는지 확인하지 못했습니다. 사진 목록을 다시 읽어 확인하십시오.',
+    purge: '사진이 영구 삭제되었는지 확인하지 못했습니다. 사진 목록을 다시 읽어 확인하십시오.',
+  },
+  /** 서버가 받아들였고 그 뒤의 목록만 읽지 못했다 */
+  listUnread: '변경은 저장되었으나 사진 목록을 새로 읽지 못했습니다. 사진 목록을 다시 읽으십시오.',
+  readList: '사진 목록 다시 읽기',
+  readingList: '사진 목록을 읽는 중…',
+  listRead: '사진 목록을 다시 읽었습니다. 변경 내용을 확인하십시오.',
   moveFailed: '사진을 이동하지 못했습니다.',
   dedupeDone: (n: number) => `중복 사진 ${num(n)}장을 삭제했습니다.`,
   dedupeFailed: '중복 사진을 삭제하지 못했습니다.',
@@ -2543,7 +2605,10 @@ export const segmentation = {
   conflict:
     '다른 곳에서 이 사진의 마스크를 먼저 수정했습니다. 최신 마스크를 다시 불러왔습니다. 저장하지 못한 획은 ‘획 복원’으로 되살릴 수 있습니다.',
   reloadFailed: '최신 마스크를 불러오지 못했습니다. 저장 여부를 확인하려면 다시 불러오십시오.',
-  unknown: '마스크 저장 여부를 확인하지 못했습니다. 연결이 돌아오면 저장을 다시 누르십시오.',
+  unknown: '마스크 저장 여부를 확인하지 못했습니다. ‘다시 저장’을 누르십시오.',
+  /** 되돌리기·다시 실행의 저장 */
+  unknownStep: '마스크 저장 여부를 확인하지 못했습니다. ‘다시 불러오기’를 눌러 확인하십시오.',
+  retrySave: '다시 저장',
   reloaded: '최신 마스크를 다시 불러왔습니다. 칠한 영역을 확인하십시오.',
   retryLoad: '다시 불러오기',
   maskLoading: '마스크를 불러오는 중…',
@@ -3106,6 +3171,8 @@ export const inspection = {
       '보관한 사진을 검사에 쓰지 못해 이 사진을 검사하지 못했습니다. 보관한 파일은 삭제하지 않았습니다.',
     secured_copy_changed:
       '사본을 확보한 뒤 파일 내용이 바뀌거나 파일이 없어져 이 사진을 검사하지 못했습니다.',
+    no_completion_signal:
+      '사진이 들어오는 방식이 ‘기본’이어서 저장이 끝난 파일인지 확인할 수 없습니다. 합격 후보는 사람이 확인합니다.',
     model_files_changed: modelFilesNotice,
     model_files_unconfirmed:
       '운영 모델의 파일이 이 사진을 판정한 파일과 같은지 확인되지 않아 사람이 판정을 확인합니다.',
@@ -3859,7 +3926,6 @@ export const training = {
   colOvercalls: '과검출',
   /** 모델 목록의 상태. 한 모델에 하나만 보인다. 나머지 이름은 서버의 판단(modelUse.name)을 쓴다. */
   state: {
-    replace: '운영 중 · 교체 필요',
     unreadable: '파일 읽기 불가',
     refused: '운영 모델 지정 불가',
     unchecked: '학습 확인 필요',
@@ -3898,7 +3964,6 @@ export const training = {
   metricNotRecomputed: (n: number) =>
     `저장된 기록(사진 ${num(n)}장을 대조하지 못해 다시 계산하지 못함)`,
   metricFalse: (n: number) => `과검출 ${num(n)}장`,
-  metricReview: (n: number) => `재검 ${num(n)}장`,
   metricFailed: (n: number) => `판정 실패 ${num(n)}장`,
   metricNote:
     '같은 사진·이름표·분할로 학습한 모델에는 같은 기호(A, B…)가 붙습니다. ‘재평가’는 표시된 시각의 사진과 이름표로 낸 시험 결과입니다. 나머지 수치는 학습 당시 사진과 이름표를 기준으로 합니다. 검증 수치는 모델을 고르는 데 쓰였습니다. 재검은 모델이 확신하지 못한 사진입니다.',
@@ -4062,13 +4127,14 @@ export const training = {
   candidateValidation: (
     missed: number | null,
     rejects: number | null,
-    review: number,
+    /** domain/reviewCount의 구절 */
+    review: string,
     wrong: number | null,
     classification: boolean,
   ) =>
     missed === null
-      ? `검증: 오분류 ${wrong == null ? '미측정' : `${num(wrong)}장`} · 재검 ${num(review)}장`
-      : `검증: ${classification ? '불량을 양품으로 오분류' : '놓친 불량'} ${num(missed)}장 · 과검출 ${rejects == null ? '미측정' : `${num(rejects)}장`} · 재검 ${num(review)}장`,
+      ? `검증: 오분류 ${wrong == null ? '미측정' : `${num(wrong)}장`} · ${review}`
+      : `검증: ${classification ? '불량을 양품으로 오분류' : '놓친 불량'} ${num(missed)}장 · 과검출 ${rejects == null ? '미측정' : `${num(rejects)}장`} · ${review}`,
   candidateBasis: (total?: number | null, classification = false) =>
     classification
       ? `${total != null ? `검증 사진 ${num(total)}장 기준입니다. ` : ''}후보를 고를 때는 불량을 양품으로 오분류한 사진을 모두 셉니다. 확신도가 낮아 재검으로 보낸 사진도 포함합니다. 과검출은 불합격으로 보낸 양품입니다.`
@@ -4160,7 +4226,7 @@ export const training = {
   bannerTest: '학습 당시 시험 사진 기준 (모델을 고르는 데 쓰지 않은 숫자)',
   colMissed: '놓친 불량 (불량을 합격 후보로)',
   colFalse: '과검출 (양품을 불합격)',
-  colReview: '재검',
+  colReview: reviewWords.own,
   colWrong: '오분류',
   colMs: '한 장 처리',
   colSize: '크기',
@@ -4184,10 +4250,7 @@ export const training = {
   msNone: '이 비교의 처리 시간 기록 없음',
   otherTiming: '목록의 측정 기록 보기',
   comparisonTimed: '이 비교에서 측정',
-  colPersonReview: '사람이 확인할 사진',
-  reviewParts: (unsure: number, held: number) =>
-    `재검 ${num(unsure)} + 보류한 합격 후보 ${num(held)}`,
-  reviewShareNote: (pct: number | string) => `전체의 ${pct}${typeof pct === 'number' ? '%' : ''}`,
+  colPersonReview: reviewWords.all,
   countOf: (n: number) => `${num(n)}장`,
   compareOwn: (total: number) =>
     `각 수치는 모든 모델이 판정한 같은 ${num(total)}장 가운데 해당하는 사진 수입니다.`,
