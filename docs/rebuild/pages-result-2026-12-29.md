@@ -384,3 +384,30 @@ V41과 V42는 대조 도구의 일이라 손대지 않았고 검토자의 표시
 `web/src/crosscheckPageread.test.tsx`에서 V33~V40, V43, V44의 표시 열 개만 `it.fails`에서 `it`으로 바꿨습니다. 이름이 짧아진 만큼 prettier가 여섯 곳의 줄바꿈을 다시 맞췄고, 시험의 이름과 단언, 준비는 같습니다. V41과 V42의 표시는 그대로입니다.
 
 ### 돌린 것
+
+제품 코드의 마지막 커밋은 `0d89ba9e4`입니다. 그 뒤의 커밋은 시험의 이름과 이 문서만 바꿨습니다. "서버"는 개발 서버, "호스팅"은 GitHub Actions입니다. 예상 실패는 통과에 넣지 않았습니다.
+
+| 무엇 | 어디, 커밋 | 결과 |
+|---|---|---|
+| 화면 단위 시험 전체 | 서버, `0d89ba9e4` | 4235 통과, 예상 실패 6, 실패 0 |
+| 형 검사, ESLint, prettier, API 형 생성기 둘의 `--check` | 서버, `0d89ba9e4` | 모두 깨끗 |
+| 모의 브라우저 전체 (`crosscheck-review-guard`, `approval-early`, `forecast-bound` 포함) | 서버, `0d89ba9e4` | 1117 통과, 제외 54, 실패 0 |
+| 검토자의 파일 (`PAGE_READ_PORT`, `PAGE_READ_HTTP`) | 서버, `0d89ba9e4` | 80 통과, 예상 실패 2 (V41, V42) |
+| 팀 브라우저 전체 (R811 포함) | 호스팅 52954292649, `0d89ba9e4` | 265 통과, 제외 4, 실패 0 |
+| 바꾼 모듈을 말하는 백엔드 파일 174개 | 호스팅 52941716265, `54aa0fd58` | 8235 통과, 예상 실패 59, 제외 55, 실패 13 |
+| 그 가운데 고친 파일 셋과 사례 하나 | 서버, `44d3fdc66` | 76 통과 |
+| 실제 서버 브라우저 (예상량, 보고서, 영역, 운영) | 서버, `44d3fdc66` | 65 통과, 실패 2 |
+| `apply`, `operation-reentry`, `patch` | 서버, `3371a88e4` | 8 통과 |
+| 도우미 브라우저 | 호스팅 52965788673, `3371a88e4` | 62 통과, 실패 0 |
+| `e2e-team/good-label.spec.ts` | 호스팅, `3371a88e4` | @@GL@@ |
+
+- 백엔드의 실패 13개 가운데 6개는 시험이 옛 이름을 기다린 것이라 새 이름으로 고쳤습니다(위의 76). 7개는 고치기 전의 커밋 `bb1515c0f5`에서도 똑같이 실패하고 이 일이 바꾼 파일과 관계가 없습니다: `test_release_lock_exits.py::test_the_lock_is_the_last_condition_and_is_about_the_models_own_pass_only`, `test_crosscheck_explain_round3_2026_12_22.py::test_photo_cache_after_restore`(셋), `test_stored_values_2026_12_26.py::test_damaged_photos_and_records_between_readable_neighbours`, `test_line_timing.py::test_every_reason_of_the_product_is_placed`, `test_upgrade_changes_2026_12_23.py::test_every_table_and_store_of_the_product_is_placed`.
+- 실제 서버 브라우저의 실패 둘은 옛 문장을 기다린 `apply.spec.ts:112`(고침)와 학습을 기다리다 시간이 찬 `operation-reentry.spec.ts:23`입니다. 둘 다 다음 줄에서 통과했습니다. 그 사이에 작업자 둘로 돌린 한 번은 학습 도구에서 일곱이 실패했습니다. 이 묶음의 설정은 작업자 하나이고, 하나로 돌리면 모두 통과합니다. 고친 `evaluation-charts.spec.ts`는 작업자 둘인 그 실행에서 통과했습니다.
+- `crosscheckLate.test.tsx`의 `사진과 만들기 모두 다음 프로젝트에서는 새 화면을 연다`는 서버가 바쁘면 5초를 넘깁니다. 같은 때에 번갈아 돌린 두 번에서 `bb1515c0f5`와 이 가지가 똑같이 한 번 실패하고 한 번 통과했습니다.
+- 옛 이름을 새 이름으로 바꾼 시험: `test_api_v2.py`, `test_api_v2_report_cover.py`, `test_report_of_an_evaluation_anew_2026_12_29.py`, `test_papers_first_page_2026_12_24.py`, `test_result_facts_2026_12_30.py`, `test_every_page_answers_as_the_doors_2026_12_26.py`, `e2e/help-report`, `e2e/routing`, `e2e-http/apply`, `e2e-http/evaluation-charts`, `e2e-team/good-label`.
+
+### 하지 않은 것
+
+- 백엔드 시험 전체와 실제 서버 브라우저 전체는 돌리지 않았습니다. 백엔드 174개 파일은 `54aa0fd58`에서 돌렸고, 그 뒤 백엔드의 제품 코드는 바뀌지 않았습니다.
+- 설명서의 그림 `docs/manual/images/report-cover.png`에는 아직 `평가 재검률`이 보입니다. 다시 찍지 않았습니다.
+- 두 사람 확인이 비운영 검사의 불합격을 표본으로 뽑지 않는다는 것을 설명서에 적지 않았습니다(R811).
