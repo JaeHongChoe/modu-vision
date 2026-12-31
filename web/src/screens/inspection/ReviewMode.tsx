@@ -32,6 +32,7 @@ import {
   useState,
 } from 'react';
 import {
+  ApiError,
   ROW_PAGE,
   useInspection,
   useInspectionPhotoView,
@@ -154,6 +155,12 @@ function useKindsPlace(list: string | null, photo: number | undefined) {
   };
   return { group, scrolled };
 }
+
+/** 서버가 이 사진을 내주지 않는 까닭: 보관한 파일이 없거나 판정한 사진이 아니다. 다른 실패는 다시 시도할 수 있다. */
+const refusedPhoto = (error: unknown) =>
+  error instanceof ApiError && ['unreadable', 'photo_changed'].includes(error.code)
+    ? error.message
+    : null;
 
 /**
  * 한 장씩 확인. 번호는 서버가 매긴 사진 번호라 바뀌지 않고, 순서는 재검 → 불합격 → 확정한 재검 → 합격이다.
@@ -1251,7 +1258,9 @@ export function ReviewMode({
               <p role="alert" className="small">
                 {withoutPhoto
                   ? RF.handled.title
-                  : `${M.photoLoadFailed} ${processFailed ? M.checkSource : M.photoDecisionBlocked + ' ' + M.missingOriginal}`}
+                  : processFailed
+                    ? `${M.photoLoadFailed} ${M.checkSource}`
+                    : `${refusedPhoto(photoView.error) ?? M.photoLoadFailed} ${M.photoDecisionBlocked} ${M.missingOriginal}`}
               </p>
               {!withoutPhoto && (
                 <Button

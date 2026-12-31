@@ -13,7 +13,7 @@ from types import SimpleNamespace
 import pytest
 
 from backend.api.v2 import (
-    carried, decision_records, image_cache, inspection, live_copies, pass_stops, photo_tiles, record_recovery, stored_values, watch, watch_journal,
+    carried, decision_records, image_cache, inspection, inspection_evidence, live_copies, pass_stops, photo_tiles, record_recovery, stored_values, watch, watch_journal,
 )
 from backend.api.v2.errors import ApiV2Error
 from backend.engine import project_archive
@@ -194,6 +194,65 @@ def test_only_what_nobody_can_decide_is_left_out_of_a_copy(watching):  # noqa: F
     answer = api.post(run + "/copy", json={"folder": "sorted"}).raise_for_status().json()
     assert {row["name"] for row in answer["notCopied"]} == {"gone.png", "digest.png"}
     assert (answer["copied"]["불합격"], sum(answer["copied"].values())) == (1, 2)
+
+
+def test_a_re_check_whose_photo_is_not_there_holds_no_copy(watching, monkeypatch):  # noqa: F811
+    """R830, widened. The records are sound. Nobody can look at the first photo, and the second is refused to whoever opens it.
+    The third can be decided, and only that one holds the copy."""
+    api, run, root, _ = finished_upload(watching, ["gone.png", "changed.png", "decide.png", "good.png"])
+    with inspection.connection(root) as db:
+        for pid in (1, 2, 3):
+            details = inspection_evidence.read(db, pid) or dict(fingerprint=None, pixels=None, regions=[], sourceRun=None)
+            inspection_evidence.write(db, pid, dict(details, needsReview=True, blockOnUndo=True))
+        db.commit()
+
+    def status():
+        now = api.get(run).raise_for_status().json()
+        return now["needsReviewCount"], now.get("undecidableReviewCount")
+
+    assert status() == (3, None)
+    (root / "1").unlink()
+    (root / "2").write_bytes((root / "2").read_bytes() + b"later")
+    assert status() == (3, 1)   # a file is not read for a count
+    told = api.get(run + "/photos/1/view")
+    assert (told.status_code, told.json()["message"]) == (422, image_cache.GONE)
+    now = time.time_ns
+    monkeypatch.setattr(image_cache, "time", SimpleNamespace(time_ns=lambda: now() + 10 ** 10))   # the file is not that young any more
+    assert api.get(run + "/photos/2/view").status_code == 409
+    assert status() == (3, 2)
+    refused = api.post(run + "/copy", json={"folder": "sorted"})
+    assert (refused.status_code, refused.json()["code"]) == (409, "needs_review")
+    photo = next(row for row in api.get(run + "/photos").raise_for_status().json()["items"] if row["id"] == 3)
+    decide(api, run, api.get(run).json(), 3, "NG", photo["decisionRevision"]).raise_for_status()
+    image_cache._contents.clear()   # nobody opened the second one since the service started: the copy reads it
+    assert status() == (2, 1)
+    answer = api.post(run + "/copy", json={"folder": "sorted"}).raise_for_status().json()
+    assert {row["name"]: row["message"] for row in answer["notCopied"]} == {
+        "gone.png": inspection.COPY_MISSING, "changed.png": inspection.COPY_CHANGED}
+    assert (answer["copied"]["불합격"], sum(answer["copied"].values())) == (1, 2)
+    assert status()[0] == 2   # both stay re-checks
+
+
+def test_a_damaged_result_of_a_sorting_inspection_holds_no_copy(watching):  # noqa: F811
+    """R830, widened. A sorting inspection has no reject, and a class on a result that cannot be read is refused: nobody can end
+    this re-check although the picture is there."""
+    api, run, root, _ = finished_upload(watching, ["damaged.png", "good.png"])
+    with inspection.connection(root) as db:
+        db.execute("update run set spec=json_set(spec,'$.mode','sorting')")
+        db.execute("update photos set result=json_remove(result,'$.verdict')")
+        db.execute("update photos set result=json_set(result,'$.reason',json('[7]')) where id=1")
+        db.execute("drop index unreadable_result_ids")   # as at the first look of this version at an earlier file
+        db.commit()
+    now = api.get(run).raise_for_status().json()
+    assert (now["needsReviewCount"], now["undecidableReviewCount"]) == (1, 1)
+    assert api.get(run + "/photos/1/view").status_code == 200
+    photo = next(row for row in api.get(run + "/photos").raise_for_status().json()["items"] if row["id"] == 1)
+    for word in now["classes"]:
+        refused = decide(api, run, now, 1, word, photo["decisionRevision"], visibleMs=900)
+        assert (refused.status_code, refused.json()["code"]) == (409, stored_values.UNREADABLE), word
+    answer = api.post(run + "/copy", json={"folder": "sorted"}).raise_for_status().json()
+    assert {row["name"]: row["message"] for row in answer["notCopied"]} == {"damaged.png": stored_values.MESSAGE}
+    assert sum(answer["copied"].values()) == 1
 
 
 @pytest.mark.parametrize("mode", ["upload", "watch"])

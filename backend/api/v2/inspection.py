@@ -837,28 +837,43 @@ def _why_not_copied(exc):
 
 
 
-_unreadable_waits = {}   # inspection folder: the state of its file (``photo_tiles.at_rest``) and the photos found in it
+_waits = {}   # inspection folder: the state of its file (``photo_tiles.at_rest``) and what ``_waiting`` found in it
 
 
-def undecidable(db, root, state=None):
-    """The photos that wait for a person (``needsReview``) and that no person can decide: the stored record cannot be read, and
-    the picture cannot be shown either. The page takes a verdict only on a picture that is there. Such a photo stays a
-    re-check, but it keeps no copy of the others back: the copy names it in ``notCopied`` (R830).
-    ``state``: ``photo_tiles.at_rest``, asked before ``db`` was opened. An unchanged file is not read a second time."""
-    from .image_cache import refusals
-    known = _unreadable_waits.get(root)
+def _waiting(db, root, state=None):
+    """The photos that wait for a person (``needsReview``) in three lists: those nobody can decide whatever the page shows,
+    those whose stored result cannot be read, and the others. ``state``: an unchanged file is not read a second time."""
+    known = _waits.get(root)
     if state is not None and known and known[0] == state:
-        found = known[1]
-    else:
-        waits = db.execute("""select p.* from evidence e join photos p on p.id=e.pid
-                              where json_extract(e.details,'$.needsReview')=1 and json_valid(p.result)""")
-        spec = stored_values.run_spec(db)
-        found = [row["id"] for row in waits if stored_values.apply_photo(values(row), spec).get("reason") == stored_values.UNREADABLE]
-        if state is not None:
-            if len(_unreadable_waits) >= 1024:
-                _unreadable_waits.clear()
-            _unreadable_waits[root] = state, found
-    return [pid for pid, refusal in refusals(root, found, db).items() if refusal]
+        return known[1]
+    closed, unread, sound = found = [], [], []
+    spec = stored_values.run_spec(db)
+    for row in db.execute("""select p.* from evidence e join photos p on p.id=e.pid
+                             where json_extract(e.details,'$.needsReview')=1 and json_valid(p.result)"""):
+        item = stored_values.apply_photo(values(row), spec)
+        if item.get("reason") != stored_values.UNREADABLE:
+            sound.append(row["id"])
+        elif spec.get("mode") == "sorting" and not failed(item):
+            closed.append(row["id"])   # it takes no class, and there is no reject in a sorting inspection
+        else:
+            unread.append(row["id"])
+    if state is not None:
+        if len(_waits) >= 1024:
+            _waits.clear()
+        _waits[root] = state, found
+    return found
+
+
+def undecidable(db, root, state=None, *, read=True):
+    """{photo that waits for a person and that no person can decide: what ``judged_bytes`` refuses it with, or None where the
+    picture is there and its result takes no answer}. The page takes a verdict only on a picture that it can show. Such a photo
+    stays a re-check, but it keeps no copy of the others back: the copy names it in ``notCopied`` (R830).
+    ``state``: ``photo_tiles.at_rest``, asked before ``db`` was opened. ``read``: also open the files of sound results. The
+    status does not: it knows a file that is gone, and one that somebody opened and was refused."""
+    from .image_cache import refusals
+    closed, unread, sound = _waiting(db, root, state)
+    refused = {**refusals(root, unread, db), **refusals(root, sound, db, read=read)}
+    return {**dict.fromkeys(closed), **{pid: refusal for pid, refusal in refused.items() if refusal}}
 
 
 def _unreadable(db, pid):
@@ -2871,9 +2886,12 @@ def status(root, *, project=None, model_entries=None, model_names=None, check_st
         buckets = [entry for entry in buckets if entry["n"] > 0]
         if blocked and project is not None:   # without it the question is whether the photos can be copied
             blocked -= min(blocked, inspection_counts.source_waiting_count(db))
-        undecided = 0
-        if ended and blocked and (undecided := min(blocked, len(undecidable(db, root, at_rest)))):
-            recipe["undecidableReviewCount"] = undecided
+        if ended and blocked:
+            left = undecidable(db, root, at_rest, read=False)
+            if left and project is not None:   # counted apart above
+                left = left.keys() - inspection_counts.source_waiting(db)
+            if left:
+                recipe["undecidableReviewCount"] = min(blocked, len(left))
         if blocked:   # (its two numbers are there only then: they too would say that an earlier decision waits)
             recipe["invalidatedReviewCount"] = inspection_counts.invalidated_review_count(db)
             recipe["modelInputReviewCount"] = inspection_counts.model_review_count(db)
@@ -4443,7 +4461,7 @@ def change_decision(request, project_id, jid, pid, decision, revision, expected_
         # A repeat whose original changed is taken back first; a decision on what it showed is stale.
         carried.require_not_queued(db, jid, pid)
         unreadable_result = row.get("reason") == stored_values.UNREADABLE or stored_values.unread(row, spec)
-        if unreadable_result and decision != "NG":
+        if unreadable_result and (decision != "NG" or spec.get("mode") == "sorting" and not closure_reason):
             raise ApiV2Error(409, stored_values.UNREADABLE, stored_values.MESSAGE)
         row = checked_result(row, details or {})
         if unseen:
@@ -5020,13 +5038,18 @@ def copy_inspection(project_id: str, jid: str, request: Request, body: Folder):
         return _copy_once(request, jid, body, root, None)
 
 
+def _left_out(root):
+    with connection(root) as db:
+        return len(undecidable(db, root))
+
+
 def _copy_once(request, jid, body, root, receipt_key):
     if ledger().get(jid).state not in ("completed", "aborted", "interrupted"):
         raise ApiV2Error(409, "run_active", "검사가 끝난 뒤 복사하십시오.")
     facts = status(root)
     if not facts["processed"]:
         raise ApiV2Error(409, "no_results_to_copy", "처리한 사진이 없어 복사할 수 없습니다.")
-    if facts["needsReviewCount"] > facts.get("undecidableReviewCount", 0):
+    if facts["needsReviewCount"] > facts.get("undecidableReviewCount", 0) and facts["needsReviewCount"] > _left_out(root):
         raise ApiV2Error(409, "needs_review", "재검토가 필요한 사진을 확인하십시오.")
     zone = display_names.display_zone(request)
     project = routes._project(request)
@@ -5158,11 +5181,15 @@ def _copy_plan(db, plan, label_limit, project=None, run_id=None, ledger=None):
     version = db.execute("pragma data_version").fetchone()[0]
     spec = stored_values.run_spec(db)
     waits, = db.execute("select count(*) from evidence where json_extract(details,'$.needsReview')=1").fetchone()
-    if waits and waits > len(undecidable(db, Path(next(row[2] for row in db.execute("pragma database_list") if row[1] == "main")).parent)):
+    root = Path(next(row[2] for row in db.execute("pragma database_list") if row[1] == "main")).parent
+    left = undecidable(db, root) if waits else {}
+    if waits > len(left):
         raise ApiV2Error(409, "needs_review", "재검토가 필요한 사진을 확인하십시오.")
     now = copy_verdict.moment(db, project, run_id, spec, ledger=ledger)
     for row in db.execute(_COPY_ROWS):
         item, label, reason = _copy_label_now(db, row, spec, label_limit, now)
+        if left.get(item["id"], label) is None:
+            label = None   # nobody can answer it, although its picture is there
         plan.write(json.dumps([item["id"], item["name"], label, reason], ensure_ascii=False) + "\n")
     db.commit()
     plan.seek(0)
@@ -5231,6 +5258,10 @@ def sorted_copy(root, folder, parent_fd, *, project_name, unprocessed, opened, r
                     unread = _unreadable(db, pid)
                     unreadable += unread
                     changed.append(dict(id=pid, name=name, message=stored_values.MESSAGE if unread else _why_not_copied(exc)))
+                    continue
+                if label is None:
+                    unreadable += 1
+                    changed.append(dict(id=pid, name=name, message=stored_values.MESSAGE))
                     continue
                 if label == LABEL["OK"]:
                     passes.append(pid)

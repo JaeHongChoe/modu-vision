@@ -168,12 +168,16 @@ def invalidated_review_count(db):
                          AND json_extract(details,'$.needsReview')=1""").fetchone()[0]
 
 
+def source_waiting(db):
+    return {pid for pid, in db.execute("""SELECT pid FROM evidence INDEXED BY blocked_photo_ids
+                         WHERE json_extract(details,'$.needsReview')=1
+                         AND json_extract(details,'$.returnedFor')=?""", (SOURCE_WAITING,))}
+
+
 def source_waiting_count(db):
     """The re-checks that wait because the decision of an earlier inspection does. Every total counts them with the photos that
     nobody decided (R308): a number of their own would say to the possible second person that somebody was first."""
-    return db.execute("""SELECT count(*) FROM evidence INDEXED BY blocked_photo_ids
-                         WHERE json_extract(details,'$.needsReview')=1
-                         AND json_extract(details,'$.returnedFor')=?""", (SOURCE_WAITING,)).fetchone()[0]
+    return len(source_waiting(db))
 
 
 def _hold(db, pid, decision, sorting, **reason):

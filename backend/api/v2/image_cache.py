@@ -16,6 +16,7 @@ CHANGED = "사진 파일이 바뀌었습니다. 사진을 다시 여십시오."
 NOT_JUDGED = "저장된 파일이 검사한 사진과 달라 표시할 수 없습니다."
 UNPROVEN = "저장된 파일이 검사한 사진인지 확인할 수 없어 표시하지 않습니다."
 UNREADABLE = "이미지를 열 수 없습니다."
+GONE = "서버에 보관한 사진 파일이 없습니다."
 _contents = {}
 _guard = threading.Lock()
 
@@ -35,6 +36,8 @@ def content_id(path):
             return found[1]
         with path.open("rb") as stream:
             digest = hashlib.file_digest(stream, "sha256").hexdigest()
+    except FileNotFoundError:
+        raise ApiV2Error(422, "unreadable", GONE) from None
     except OSError:
         raise ApiV2Error(422, "unreadable", UNREADABLE) from None
     if settled:
@@ -43,6 +46,17 @@ def content_id(path):
                 _contents.clear()
             _contents[str(path)] = stamp, digest
     return digest
+
+
+def _seen(path):
+    """``content_id`` of a file that was read before and did not change since. None: only reading it would tell."""
+    try:
+        info = path.stat()
+    except OSError:
+        return None
+    with _guard:
+        found = _contents.get(str(path))
+    return found[1] if found and found[0] == (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns) else None
 
 
 def pinned(path, content):
@@ -84,8 +98,9 @@ def judged_bytes(root, pid, db=None, *, content=None):
     return data
 
 
-def refusals(root, pids, db):
-    """{photo: what ``judged_bytes`` would raise, or None}. For a list: a file is read again only when it may have changed."""
+def refusals(root, pids, db, *, read=True):
+    """{photo: what ``judged_bytes`` would raise, or None}. For a list: a file is read again only when it may have changed.
+    ``read=False``: no file is read. One with other bytes is found once somebody has opened the photo and was refused."""
     from . import photo_tiles
     found = {}
     for pid, recorded in photo_tiles.recorded_digests(db, root, pids).items():
@@ -93,7 +108,9 @@ def refusals(root, pids, db):
         try:
             if not path.is_file():
                 raise FileNotFoundError(path)
-            _only_judged(recorded, content_id(path))
+            now = content_id(path) if read else _seen(path)
+            if now or recorded == photo_tiles.NONE_MATCHES:
+                _only_judged(recorded, now)
         except (ApiV2Error, OSError) as exc:
             found[pid] = exc
     return found

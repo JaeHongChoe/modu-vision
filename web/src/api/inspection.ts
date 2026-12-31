@@ -145,7 +145,7 @@ export interface InspectionRun {
   pace?: InspectionPace | null;
   /** 판정 근거가 달라졌거나 더는 유효하지 않아 사람이 다시 봐야 하는 사진 수 */
   needsReviewCount?: number;
-  /** 재검토 대상 중 기록도 읽을 수 없고 사진도 볼 수 없어 아무도 판정할 수 없는 사진 수. 결과 복사를 막지 않는다 */
+  /** 재검토 대상 중 사진을 볼 수 없거나 기록이 답을 받지 않아 아무도 판정할 수 없는 사진 수. 결과 복사를 막지 않는다 */
   undecidableReviewCount?: number | null;
   /** 재검토 대상 중 이전 버전이 원본을 온전히 읽지 못해 판정을 쓸 수 없는 사진 수 */
   invalidatedReviewCount?: number;
