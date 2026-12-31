@@ -47,6 +47,10 @@ function desk() {
     /** 아직 거두지 않은 요청의 차례 */
     alive: () => sent.flatMap((one, at) => (one.signal.aborted ? [] : [at])),
     state: () => client.getQueryState<OperationsStatus>(statusKey('p'))!,
+    signOut: () => {
+      stop();
+      client.removeQueries();
+    },
     said: () => shownAt(withdrawalBook(api).snapshot(), 'p').sentences,
     last: () => statusReads(api, 'p').last,
   };
@@ -122,6 +126,15 @@ describe('운영 현황을 읽는 차례', () => {
     await d.answer(2, quiet);
     expect(d.state().status).toBe('success');
     expect(d.said()).toEqual([]);
+  });
+
+  it('로그인이 끝나 조회가 지워진 뒤에 온 앞의 답은 다시 적지 않는다', async () => {
+    const d = desk();
+    void d.again();
+    await d.settle();
+    d.signOut();
+    await d.answer(0, warned);
+    expect(d.state()).toBeUndefined();
   });
 
   it('거둔 요청은 화면에 오류로 남지 않는다', async () => {

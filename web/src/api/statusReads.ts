@@ -57,10 +57,11 @@ async function read(api: Api, client: QueryClient, projectId: string): Promise<O
     if (mine.stop.signal.aborted) throw new ApiError('aborted', common.cancelled);
     for (const older of reads.open) if (older.turn < mine.turn) older.stop.abort();
     reads.open = reads.open.filter((one) => one.turn >= mine.turn);
-    // 조회 도구는 마지막 요청의 답만 받는다. 앞의 요청의 답은 여기서 적는다. 그사이 나중 요청이 실패했으면 그 실패를 남긴다.
+    // 조회 도구는 마지막 요청의 답만 받는다. 앞의 요청의 답은 여기서 적는다. 그사이 나중 요청이 실패했으면 그 실패를
+    // 남기고, 로그인이 끝나 조회가 지워졌으면 다시 만들지 않는다.
     const key = statusKey(projectId);
-    if (mine.turn !== reads.last && client.getQueryState(key)?.status !== 'error')
-      client.setQueryData(key, answer);
+    const now = client.getQueryState(key);
+    if (mine.turn !== reads.last && now && now.status !== 'error') client.setQueryData(key, answer);
     return answer;
   } finally {
     reads.open = reads.open.filter((one) => one !== mine);
