@@ -1,4 +1,4 @@
-import { useQuery } from '@tanstack/react-query';
+import { useQuery } from '../../api/cacheWrite';
 import { Link } from 'react-router-dom';
 import { type Project, useApi, type DeletedModelSummary } from '../../api';
 import { Button } from '../../components/Button';

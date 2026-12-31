@@ -179,7 +179,8 @@ async function measureColours(browser: Browser) {
 async function measurePrelabel(browser: Browser) {
   const p = await browser.newPage({ viewport: { width: 1280, height: 900 } });
   await trainedLocation(p);
-  await p.getByRole('button', { name: '검증 사진으로 사전 박스 기준 계산', exact: true }).click();
+  await p.locator('.prelabel-panel > summary').click();
+  await p.getByRole('button', { name: '초안 정확도 맞추기', exact: true }).click();
   const start = p.getByRole('button', { name: /^사전 박스 만들기/ }).first();
   await start.waitFor({ timeout: 30_000 });
   await settle(300);
@@ -320,9 +321,8 @@ async function captures(browser: Browser) {
       const p = await browser.newPage({ viewport: { width, height: 900 }, colorScheme: scheme });
       try {
         await trainedLocation(p);
-        await p
-          .getByRole('button', { name: '검증 사진으로 사전 박스 기준 계산', exact: true })
-          .click();
+        await p.locator('.prelabel-panel > summary').click();
+        await p.getByRole('button', { name: '초안 정확도 맞추기', exact: true }).click();
         const start = p.getByRole('button', { name: /^사전 박스 만들기/ }).first();
         await start.waitFor({ timeout: 30_000 });
         await settle(300);

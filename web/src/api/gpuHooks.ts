@@ -1,4 +1,6 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useSaveMutation } from './saveMutation';
+import { useQueryClient } from '@tanstack/react-query';
+import { storeWrite, useQuery } from './cacheWrite';
 import { useApi } from './context';
 import { useSiteApi } from './siteHooks';
 import type { GPUInventory, GPUSettings, QueueReservation } from './gpu';
@@ -30,7 +32,7 @@ export function useServerQueue() {
 export function useReleaseReservation() {
   const site = useSiteApi();
   const cache = useQueryClient();
-  return useMutation({
+  return useSaveMutation({
     retry: false,
     mutationFn: ({ item, reason }: { item: QueueReservation; reason: string }) =>
       site.releaseReservation(item, reason),
@@ -46,15 +48,14 @@ export function useReleaseReservation() {
 export function useSetGpuSettings() {
   const site = useSiteApi();
   const qc = useQueryClient();
-  return useMutation({
+  return useSaveMutation({
     mutationFn: ({ settings, previous }: { settings: GPUSettings; previous: GPUSettings }) =>
       site.setGpuSettings(settings, previous),
-    onSuccess: async (settings) => {
-      await qc.cancelQueries({ queryKey: gpuKey });
-      qc.setQueryData<GPUInventory>(gpuKey, (old) =>
+    onSuccess: (settings) => {
+      storeWrite<GPUInventory>(qc, gpuKey, (old) =>
         old ? { ...old, settings: { ...old.settings, ...settings } } : old,
       );
-      await qc.invalidateQueries({ queryKey: gpuKey });
+      void qc.invalidateQueries({ queryKey: gpuKey });
     },
   });
 }
@@ -77,7 +78,7 @@ function useFolderMutation<T, R>(
 ) {
   const site = useSiteApi();
   const qc = useQueryClient();
-  return useMutation({
+  return useSaveMutation({
     mutationFn: (input: T) => run(site, input),
     onSuccess: async () => {
       await Promise.all([
@@ -99,6 +100,27 @@ type FolderTarget = { id: string; revision?: string | null };
 export const useRenameServerFolder = () =>
   useFolderMutation((site, v: FolderTarget & { name: string; outputName?: string | null }) =>
     site.renameServerFolder(v.id, v.name, v.outputName, v.revision),
+  );
+export const useConfirmServerFolder = () =>
+  useFolderMutation((site, { id, revision, directory }: FolderTarget & { directory?: string }) =>
+    site.confirmServerFolder(id, revision, directory),
+  );
+/** 허용 경로가 바뀌면 등록 폴더의 상태(허용 경로 밖)도 바뀌므로 같은 목록을 다시 읽는다. */
+export const useAddAllowedFolder = () =>
+  useFolderMutation(
+    (site, body: { path: string; password: string; orderRevision: string; pendingId?: string }) =>
+      site.addAllowedFolder(body),
+  );
+export const useRemoveAllowedFolder = () =>
+  useFolderMutation((site, id: string) => site.removeAllowedFolder(id));
+export const useReleaseServerFolder = () =>
+  useFolderMutation(
+    (site, v: FolderTarget & { password: string; statement: string; copies: string }) =>
+      site.releaseServerFolder(
+        v.id,
+        { password: v.password, statement: v.statement, copies: v.copies },
+        v.revision,
+      ),
   );
 export const useRemoveServerFolder = () =>
   useFolderMutation((site, { id, revision }: FolderTarget) =>

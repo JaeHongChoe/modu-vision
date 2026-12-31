@@ -131,6 +131,7 @@ def test_restore_does_not_replay_a_separate_journal_over_a_checked_decision_file
     assert not target.exists()
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_receipt_identifies_the_archive_actually_used_and_the_latest_first_decision(decisions, tmp_path):
     from datetime import datetime, timezone
 
@@ -162,6 +163,7 @@ def test_receipt_identifies_the_archive_actually_used_and_the_latest_first_decis
     assert datetime.fromisoformat(receipt.latestDecisionAt) < datetime.fromisoformat(receipt.snapshotAt)
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_an_unreadable_first_time_cannot_create_a_false_latest_decision(decisions, tmp_path):
     root, name = decisions
     with closing(sqlite3.connect(root / name)) as db, db:

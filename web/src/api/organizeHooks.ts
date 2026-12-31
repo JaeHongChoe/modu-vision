@@ -1,15 +1,9 @@
-import {
-  keepPreviousData,
-  useInfiniteQuery,
-  useMutation,
-  useMutationState,
-  useQueries,
-  useQuery,
-  useQueryClient,
-} from '@tanstack/react-query';
+import { useSaveMutation, type SaveRequest } from './saveMutation';
+import { keepPreviousData, useMutationState, useQueryClient } from '@tanstack/react-query';
+import { useInfiniteQuery, useMutation, useQueries, useQuery } from './cacheWrite';
 import { BIN_FIRST_PAGE } from '../domain/selection';
 import { useApi } from './context';
-import { keys } from './hooks';
+import { inTime, keys, readAlready, usePhotoWrite } from './hooks';
 import type {
   DataSnapshotBody,
   OrganizeApi,
@@ -158,14 +152,20 @@ function useSelectionError(projectId: string) {
   };
 }
 
-export function usePhotoSummary(projectId: string, selection: PhotoSelection, enabled: boolean) {
+export function usePhotoSummary(
+  projectId: string,
+  selection: PhotoSelection,
+  enabled: boolean,
+  proposed?: Record<string, string | null>,
+) {
   const organize = useApi().organize;
   const onError = useSelectionError(projectId);
   return useQuery({
-    queryKey: organizeKeys.summary(projectId, JSON.stringify(selection)),
+    queryKey: organizeKeys.summary(projectId, JSON.stringify([selection, proposed])),
+    refetchOnWindowFocus: false,
     queryFn: async () => {
       try {
-        return await need(organize).summary(projectId, selection);
+        return await need(organize).summary(projectId, selection, proposed);
       } catch (error) {
         onError(error);
         throw error;
@@ -176,10 +176,10 @@ export function usePhotoSummary(projectId: string, selection: PhotoSelection, en
   });
 }
 
-/** 태그·촬영 정보·스냅샷을 바꾸면 정리 질의를 모두 다시 읽는다 (사진·이름표 질의는 바뀌지 않는다). */
+/** 태그·촬영 정보·저장한 시점을 바꾸면 정리 질의를 모두 다시 읽는다 (사진·이름표 질의는 바뀌지 않는다). */
 function useRefresh(projectId: string) {
   const qc = useQueryClient();
-  return () => qc.invalidateQueries({ queryKey: organizeKeys.all(projectId) });
+  return () => inTime(qc.invalidateQueries({ queryKey: organizeKeys.all(projectId) }));
 }
 
 type PhotoTask = 'info' | 'assign' | 'undoAssign' | 'exclude' | 'restore' | 'purge';
@@ -192,8 +192,11 @@ export function usePendingPhotoWork(projectId: string) {
     filters: { mutationKey: ['photo-work', projectId], status: 'pending' },
     select: ({ options, state }) => {
       const task = options.mutationKey![2] as PhotoTask;
-      const input = state.variables as string[] | { count: number };
-      return { task, count: Array.isArray(input) ? input.length : input.count };
+      const { input } = state.variables as SaveRequest<
+        { ids: string[] } | { count: number },
+        unknown
+      >;
+      return { task, count: 'ids' in input ? input.ids.length : input.count };
     },
   });
   return tasks[0];
@@ -203,7 +206,7 @@ export function useApplyPhotoInfo(projectId: string) {
   const organize = useApi().organize;
   const refresh = useRefresh(projectId);
   const onError = useSelectionError(projectId);
-  return useMutation({
+  return useSaveMutation({
     onError,
     mutationKey: photoWorkKey(projectId, 'info'),
     mutationFn: (v: { change: PhotoInfoChange; count: number }) =>
@@ -216,8 +219,8 @@ export function useImportInfoCsv(projectId: string) {
   const organize = useApi().organize;
   const refresh = useRefresh(projectId);
   return useMutation({
-    mutationFn: (v: { file: File; apply: boolean }) =>
-      need(organize).importInfoCsv(projectId, v.file, v.apply),
+    mutationFn: (v: { file: File; apply: boolean; previewToken?: string }) =>
+      need(organize).importInfoCsv(projectId, v.file, v.apply, v.previewToken),
     onSuccess: (result) => {
       if (result.applied) void refresh();
     },
@@ -283,11 +286,15 @@ export function useAssignPhotos(projectId: string) {
   const organize = useApi().organize;
   const refresh = useRefresh(projectId);
   const onError = useSelectionError(projectId);
-  return useMutation({
+  return useSaveMutation({
     onError,
     mutationKey: photoWorkKey(projectId, 'assign'),
-    mutationFn: (v: { selection: PhotoSelection; person: string | null; count: number }) =>
-      need(organize).assign(projectId, v.selection, v.person, true),
+    mutationFn: (v: {
+      selection: PhotoSelection;
+      person: string | null;
+      count: number;
+      expectedAssigned: number;
+    }) => need(organize).assign(projectId, v.selection, v.person, true, v.expectedAssigned),
     onSuccess: refresh,
   });
 }
@@ -295,7 +302,7 @@ export function useAssignPhotos(projectId: string) {
 export function useUndoAssignment(projectId: string) {
   const organize = useApi().organize;
   const refresh = useRefresh(projectId);
-  return useMutation({
+  return useSaveMutation({
     mutationKey: photoWorkKey(projectId, 'undoAssign'),
     mutationFn: (v: { undoRevision: string; count: number }) =>
       need(organize).undoAssignment(projectId, v.undoRevision),
@@ -307,32 +314,47 @@ export function useUndoAssignment(projectId: string) {
 function useRefreshPhotos(projectId: string) {
   const qc = useQueryClient();
   return () =>
-    Promise.all([
-      qc.invalidateQueries({ queryKey: keys.dataset(projectId) }),
-      qc.invalidateQueries({ queryKey: keys.project(projectId) }),
-      qc.invalidateQueries({ queryKey: organizeKeys.all(projectId) }),
-    ]);
+    inTime(
+      Promise.all([
+        qc.invalidateQueries({ queryKey: keys.dataset(projectId) }),
+        qc.invalidateQueries({ queryKey: keys.project(projectId) }),
+        qc.invalidateQueries({ queryKey: organizeKeys.all(projectId) }),
+        qc.invalidateQueries({ queryKey: keys.photoMatches(projectId) }),
+      ]),
+    );
 }
 
 export function useExcludePhotos(projectId: string) {
+  const write = usePhotoWrite(projectId, 'exclude');
   const organize = useApi().organize;
   const refresh = useRefreshPhotos(projectId);
   const onError = useSelectionError(projectId);
-  return useMutation({
-    onError,
+  return useSaveMutation({
+    onError: (err) => {
+      if (readAlready(err)) return;
+      onError(err);
+      return refresh();
+    },
     mutationKey: photoWorkKey(projectId, 'exclude'),
     mutationFn: (v: { selection: PhotoSelection; count: number }) =>
-      need(organize).exclude(projectId, v.selection),
+      write(() => need(organize).exclude(projectId, v.selection)),
     onSuccess: () => refresh(),
   });
 }
 
+/** 제외한 사진을 되돌린다. 결과는 사진 목록에 보이고, 제외한 사진 창이 열려 있으면 그 목록에도 보인다. */
 export function useRestorePhotos(projectId: string) {
+  const write = usePhotoWrite(projectId, 'restore', [
+    keys.dataset(projectId),
+    organizeKeys.excluded(projectId),
+  ]);
   const organize = useApi().organize;
   const refresh = useRefreshPhotos(projectId);
-  return useMutation({
+  return useSaveMutation({
     mutationKey: photoWorkKey(projectId, 'restore'),
-    mutationFn: (ids: string[]) => need(organize).restore(projectId, ids),
+    mutationFn: ({ ids, revisions }: { ids: string[]; revisions: Record<string, number> }) =>
+      write(() => need(organize).restore(projectId, ids, revisions)),
+    onError: (err) => (readAlready(err) ? undefined : refresh()),
     onSuccess: () => refresh(),
   });
 }
@@ -349,11 +371,14 @@ export function useExcludedPhotos(projectId: string, enabled: boolean) {
 }
 
 export function usePurgeExcluded(projectId: string) {
+  const write = usePhotoWrite(projectId, 'purge', [organizeKeys.excluded(projectId)]);
   const organize = useApi().organize;
   const refresh = useRefresh(projectId);
-  return useMutation({
+  return useSaveMutation({
     mutationKey: photoWorkKey(projectId, 'purge'),
-    mutationFn: (ids: string[]) => need(organize).purgeExcluded(projectId, ids),
+    mutationFn: ({ ids, revisions }: { ids: string[]; revisions: Record<string, number> }) =>
+      write(() => need(organize).purgeExcluded(projectId, ids, revisions)),
+    onError: (err) => (readAlready(err) ? undefined : refresh()),
     onSuccess: refresh,
   });
 }

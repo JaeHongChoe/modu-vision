@@ -10,6 +10,7 @@ import json
 import os
 from pathlib import Path
 import sys
+import time
 from types import SimpleNamespace
 import uuid
 
@@ -143,6 +144,12 @@ def initial_empty_reader(monkeypatch, case, empty_count, *, mode='restore'):
             actual = case.original_cmdline(original)
             if case.owner is None or pid != case.owner.process.pid:
                 return actual
+            # The parent can resume before the child's exec has published argv.
+            # Count only our declared empty samples against a real command.
+            if not state.calls:
+                while not actual and case.owner.process.poll() is None:
+                    time.sleep(.001)
+                    actual = case.original_cmdline(original)
             state.calls += 1
             value = [] if state.calls <= empty_count else actual
             if mode == 'child_then_exact' and not state.observed_child:
