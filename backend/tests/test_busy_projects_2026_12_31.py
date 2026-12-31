@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import sqlite3
 import threading
+import time
 
 import pytest
 
@@ -133,6 +134,18 @@ def test_a_project_that_nobody_has_read_is_not_given_figures(server, watched, ro
     with Writer(project):
         figures, at, told = asked(api, route, pid)
         assert told and at is None and not figures
+        # A reader still tries, and the next page has nothing to wait for. The project cannot be read: it is not being prepared.
+        assert shared_cards._reading
+        began = time.monotonic()
+        if route == "home":
+            answer = api.get("/api/v2/home?limit=500").raise_for_status().json()
+            assert pid in [row["projectId"] for row in answer["stoppedProjects"]]
+            assert pid not in [row["projectId"] for row in answer["uncounted"]]
+        else:
+            assert asked(api, route, pid)[2]
+        assert time.monotonic() - began < 1
+    until(lambda: not shared_cards._reading)
+    assert not shared_cards._unread and asked(api, route, pid)[0]
 
 
 @pytest.mark.parametrize("route", ("home", "today"))

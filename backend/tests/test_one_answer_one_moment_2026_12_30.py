@@ -141,7 +141,7 @@ def test_short_commit_at_the_end_of_a_real_refill(reviewers, monkeypatch, opened
     from concurrent.futures import ThreadPoolExecutor
     from contextlib import closing
 
-    from backend.api.v2 import operation_trends as trends, record_wait, unstarted
+    from backend.api.v2 import operation_trends as trends, record_wait, shared_cards, unstarted
 
     case = exits.Case(reviewers, monkeypatch)
     stand._STORED_EVALUATION_PASSES["on"] = True
@@ -155,6 +155,7 @@ def test_short_commit_at_the_end_of_a_real_refill(reviewers, monkeypatch, opened
         db.execute("delete from mes.trend_waiting")
     # More than one chunk remains, so the request cannot complete it by itself.
     monkeypatch.setattr(trends, "FILL_CHUNK", 1)
+    shared_cards.forget()   # no figures of a moment ago: this is about a page that has to read them
     with ThreadPoolExecutor(1) as pool, closing(sqlite3.connect(case.root / "run.sqlite")) as writer:
         began = time.monotonic()
         page = pool.submit(first_page, case)
@@ -172,6 +173,7 @@ def test_short_commit_at_the_end_of_a_real_refill(reviewers, monkeypatch, opened
         assert not during
 
         # A longer write can outlast the allowance. The card must not vanish.
+        shared_cards.forget()
         writer.execute("begin exclusive")
         busy = _get(case, "/api/v2/home")
         assert not any(item["projectId"] == case.project["id"] for item in busy["items"])

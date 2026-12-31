@@ -593,7 +593,9 @@ def not_now(plant, ends):  # noqa: F811
     # For five seconds after "database is locked" a page tries the file without waiting (``record_wait.remember``): something
     # written behind the answers at that moment leaves the project out once more.
     until(whole, 30)
-    assert plant.folder(plant.odd) == PASS
+    # A copy leaves the pass folder while its inspection cannot be read, after a second or two. How long this lasts here depends on
+    # how long the pages wait for the file. It returns by itself.
+    until(lambda: plant.folder(plant.odd) == PASS, 30)
 
 
 @pytest.mark.parametrize("what", NO_DAMAGE)

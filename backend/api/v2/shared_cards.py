@@ -82,6 +82,7 @@ _read_at = {}             # kind and project -> when (monotonic) the newest of t
 _busy = {}                # kind and project -> until when (monotonic) its files count as busy
 _wanted = OrderedDict()   # the same as ``_running`` -> what a reader reads next (``_read_on``)
 _readers = set()          # what they are reading now
+_unread = {}              # kind and project of these -> (why a page could not read it, did a page wait for the reader in vain)
 _reading = 0              # how many of them there are
 _answers = {}             # (application, route and part of the list, person) -> _Answer
 _number = 0
@@ -301,7 +302,7 @@ def _one_answer(request, question, wait, compute, walks):
 
 def forget():
     with _guard:
-        for known in (_kept, _latest, _read_at, _busy, _wanted):
+        for known in (_kept, _latest, _read_at, _busy, _wanted, _unread):
             known.clear()
         _personal.clear()
         _meant.clear()
@@ -332,6 +333,8 @@ def _read_on():
             failed = exc
         with _guard:
             _readers.discard(key)
+            if not any(other[0] == key[0] for other in (*_wanted, *_readers)):
+                _unread.pop(key[0], None)
             if failed and not _for_now(failed):
                 _forget_latest(key[0])
             _guard.notify_all()
@@ -415,9 +418,12 @@ class Page:
         from . import store
 
         what, directory, now = self._what(project), store.v2_dir(project), time.monotonic
-        if (_busy.get(what, 0) > now() or self._being_read(what)) and (found := self._of_late(project, what)):
-            self._want(project, read, what)
-            return self._told(project, found)
+        if _busy.get(what, 0) > now() or self._being_read(what):
+            if found := self._of_late(project, what):
+                self._want(project, read, what)
+                return self._told(project, found)
+            if (why := _unread.get(what)) and why[1]:
+                raise why[0]   # a page waited for the reader in vain: until it is through, this is what there is to say
 
         def computed():
             if self._of_late(project, what):   # no page waits long for figures of now when there are some of a moment ago
@@ -434,6 +440,8 @@ class Page:
             if record_wait.busy(exc) or found and not isinstance(exc, NotInTime):
                 with _guard:
                     _busy[what] = now() + LATEST_SECONDS / 2
+                    if not found:
+                        _unread.setdefault(what, (exc, False))
                 self._want(project, read, what)
                 if not found:
                     # Nobody read it for a while. The reader gets through where this page did not.
@@ -442,6 +450,12 @@ class Page:
                             _guard.wait(LOOK)
                             check(self)
             if not (found := self._of_late(project, what)):
+                with _guard:
+                    why = _unread.get(what)
+                    if why:
+                        _unread[what] = why[0], True
+                if why and isinstance(exc, NotInTime):
+                    raise why[0]   # the time went by beside a reader who does not get through: it is not being prepared
                 raise
             return self._told(project, found)
 
