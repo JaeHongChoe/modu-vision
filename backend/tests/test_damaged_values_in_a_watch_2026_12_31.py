@@ -179,7 +179,16 @@ def test_the_copy_round_takes_no_damaged_record_for_a_pass_and_copies_its_neighb
         init(self, status, *a, **k)
         if status == 503:
             seen.append("".join(traceback.format_stack(limit=9)) + traceback.format_exc())
-    monkeypatch.setattr(errors.ApiV2Error, "__init__", noted)
+    from backend.api.v2 import carried
+    ensure = carried.ensure
+
+    def told(*a, **k):
+        try:
+            return ensure(*a, **k)
+        except Exception:
+            seen.append("ENSURE " + traceback.format_exc())
+            raise
+    monkeypatch.setattr(carried, "ensure", told)
     api, base, project, start, drop, copies = watching
     assert allow_exception(api, base).status_code == 200
     copy, left = inspection.copy_watch_results, {f"{field}-{kind}.png": (field, KINDS[kind]) for field, kind in CASES}
