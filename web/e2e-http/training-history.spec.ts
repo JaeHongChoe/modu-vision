@@ -1,21 +1,17 @@
-import { execFileSync } from 'node:child_process';
-import { join, resolve } from 'node:path';
 import { expect, test } from '@playwright/test';
+import { confirmScratchStart, fixture } from './site-helpers';
 
-function seed() {
-  const raw = execFileSync(
-    (process.env.MV_E2E_PYTHON ?? process.env.VISION_AI_PYTHON)!,
-    ['-m', 'web.e2e-http.training_history_fixture', join(process.env.MV_E2E_TMP!, 'projects')],
-    { cwd: resolve('..'), encoding: 'utf8' },
-  );
+async function seed() {
+  const raw = await fixture('training_history_fixture');
   return (JSON.parse(raw) as { project: string }).project;
 }
 
 test('실패한 후보를 성능 비교에 넣지 않고, 세 번째 쪽의 이전 학습과 곡선까지 연다', async ({
   page,
 }) => {
-  const id = seed();
+  const id = await seed();
   await page.goto(`/p/${id}/train/advanced/search`);
+  await confirmScratchStart(page);
   const results = page.locator('.search-progress');
   await expect(results).toContainText('후보 2개 중 1개 학습 완료');
   await expect(results).toContainText('결과로 남은 후보');
@@ -31,6 +27,16 @@ test('실패한 후보를 성능 비교에 넣지 않고, 세 번째 쪽의 이�
   const first = await rows.first().locator('td').first().innerText();
   const sameTime = await rows.nth(1).locator('td').first().innerText();
   await expect(rows.nth(2).locator('td').first()).toHaveText(sameTime);
+  // 가장 최근 학습에 곡선이 없으면 칸이 접혀 있다
+  // 고른 학습의 곡선은 이 칸 안에 같은 모양으로 들어 있다. 칸은 학습을 고르는 자리로 찾는다.
+  const curves = page.locator('.curves-panel').filter({ has: page.locator('#curve-run') });
+  await curves.waitFor();
+  const closed = page.locator('details.curves-panel > summary');
+  if (await closed.count()) {
+    // 접힌 동안 사람에게 보이는 학습 곡선은 접기 한 줄뿐이다
+    await expect(curves.getByTestId('training-curves')).toBeHidden();
+    await closed.click();
+  }
   const earlyChoices = page.getByRole('combobox', { name: '볼 학습' }).locator('option');
   await expect(earlyChoices).toHaveCount(20);
   const numbers = [];
@@ -77,7 +83,6 @@ test('실패한 후보를 성능 비교에 넣지 않고, 세 번째 쪽의 이�
   await table.getByRole('button', { name: '실패한 후보 접기' }).click();
   await expect(failures).toHaveCount(0);
   await expect(rows).toHaveCount(12);
-  const curves = page.locator('.curves-panel');
   const pick = curves.getByRole('combobox', { name: '볼 학습' });
   const back = curves.getByRole('button', { name: '더 이전 학습' });
   await expect(pick.locator('option')).toHaveCount(20);
