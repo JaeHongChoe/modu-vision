@@ -335,6 +335,6 @@ def test_reports_omit_misleading_legacy_thumbnails(tmp_path):
     from backend.api.v2.report_tables import thumb
 
     for index, data in enumerate((photo("TIFF", True), photo("TIFF", False), png())):
-        path = tmp_path / str(index)
+        path = tmp_path / f"photo-{index}"   # a bare number names a photo of an inspection, which has a record beside it
         path.write_bytes(data)
         assert bool(thumb(path, tmp_path)) == (index == 2)

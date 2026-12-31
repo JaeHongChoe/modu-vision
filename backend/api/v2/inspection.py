@@ -25,6 +25,7 @@ import time
 import uuid
 from typing import Annotated, Literal
 
+from backend import release_gate
 from backend.member_allowances import charge
 from . import record_wait, one_press
 from .paging import Limit, Offset
@@ -851,7 +852,8 @@ def undecidable(db, root, state=None):
     else:
         waits = db.execute("""select p.* from evidence e join photos p on p.id=e.pid
                               where json_extract(e.details,'$.needsReview')=1 and json_valid(p.result)""")
-        found = [row["id"] for row in waits if values(row).get("reason") == stored_values.UNREADABLE]
+        spec = stored_values.run_spec(db)
+        found = [row["id"] for row in waits if stored_values.apply_photo(values(row), spec).get("reason") == stored_values.UNREADABLE]
         if state is not None:
             if len(_unreadable_waits) >= 1024:
                 _unreadable_waits.clear()
@@ -860,7 +862,8 @@ def undecidable(db, root, state=None):
 
 
 def _unreadable(db, pid):
-    return values(db.execute("select * from photos where id=?", (pid,)).fetchone()).get("reason") == stored_values.UNREADABLE
+    item = stored_values.apply_photo(values(db.execute("select * from photos where id=?", (pid,)).fetchone()), stored_values.run_spec(db))
+    return item.get("reason") == stored_values.UNREADABLE
 
 
 def _not_copied(rows):
@@ -1185,6 +1188,9 @@ def hold_pass(result, project, recipe, state, field_config, files):
     Every inspected photo and the single photo (``judge_single``) are asked here, so that they give one answer."""
     from . import field_evidence
     if not passes_without_the_lock(result):
+        if (result.get("heldModelGood") and result.get("reason") == "pass_candidate_held" and not result.get("fieldAssignment")
+                and not result.get("passCriterion") and not release_gate.automatic_pass() and watch.without_signal(recipe)):
+            result["reason"] = watch.NO_SIGNAL   # nothing but the lock is known to hold it, and the lock is asked last (Z63)
         return
     model_id = recipe["modelId"]
     reentry = designation.reentry_at(state, model_id)
@@ -2607,7 +2613,7 @@ def checked_result(item, details):
     model_issue = details.get("modelInputIssue")
     if not issue and not model_issue:
         return item
-    keep = {"id", "name", "decision", "reviewer", "reviewedAt"}
+    keep = {"id", "name", "decision", "reviewer", "reviewedAt", "photoDigest"}
     current = {k: v for k, v in item.items() if k in keep}
     if (issue and current.get("decision") != "NG") or details.get("needsReview"):
         current.update(decision=None, reviewer=None, reviewedAt=None)

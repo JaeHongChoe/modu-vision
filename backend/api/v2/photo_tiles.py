@@ -288,6 +288,8 @@ def display_item(root, pid):
     if raw is None:
         with inspection.connection(root) as db:
             item = inspection.photo(db, pid)
+            if item.get("reason") == stored_values.UNREADABLE:
+                return item   # the page says so; whatever else is wrong in this file is not asked for one picture (Z75)
             inspection.inspection_counts.ensure(root)
             item = inspection.checked_result(item, inspection.carry.read(db, pid) or {})
             remember_predictions(root, db, [dict(id=pid, result=True)], [item])

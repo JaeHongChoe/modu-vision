@@ -13,7 +13,7 @@ from types import SimpleNamespace
 import pytest
 
 from backend.api.v2 import (
-    carried, decision_records, history_entries, image_cache, inspection, live_copies, pass_stops, photo_tiles, stored_values, watch, watch_journal,
+    carried, decision_records, image_cache, inspection, live_copies, pass_stops, photo_tiles, record_recovery, stored_values, watch, watch_journal,
 )
 from backend.api.v2.errors import ApiV2Error
 from backend.engine import project_archive
@@ -51,7 +51,7 @@ def test_a_copy_tells_each_photo_its_own_reason_and_nothing_that_is_not_true(wat
         db.commit()
     answer = api.post(run + "/copy", json={"folder": "sorted"}).raise_for_status().json()
     assert {row["name"]: row["message"] for row in answer["notCopied"]} == {
-        "gone.png": inspection.COPY_MISSING, "changed.png": inspection.COPY_CHANGED, "unknown.png": inspection.COPY_UNPROVEN}
+        "gone.png": inspection.COPY_MISSING, "changed.png": inspection.COPY_CHANGED, "unknown.png": stored_values.MESSAGE}   # Z68: a result of this version has its digest
     assert sum(answer["copied"].values()) == 1
 
 
@@ -135,7 +135,7 @@ def test_every_photo_of_a_published_version_is_shown_after_the_upgrade(watching,
         db.commit()
         old = writers(revision, directory)
         old.attach(db, directory)
-        history_entries.register(db)   # the tables of this version, if they are there by now, ask for its functions
+        record_recovery.as_text(db, directory)   # the tables of this version, if they are there by now, ask for its functions
         db.execute("delete from mes.decisions")
         if left == "its record":
             for pid in (1, 2):
@@ -239,6 +239,21 @@ def test_a_comparison_that_became_due_again_is_not_told_as_a_failed_one(watching
         time.sleep(.05)
 
 
+def test_an_intake_that_is_made_is_read_only_when_it_was_counted(camera, monkeypatch):  # noqa: F811
+    """What waits is repaired before it is counted (Z74). Until the count is stored nobody reads the new file: it says 0 photos seen."""
+    camera.j.close()
+    (camera.root / watch_journal.FILE).unlink()
+    agree, before = watch_journal._agree, []
+
+    def agreed(root, *rest):
+        before.append(watch_journal.snapshot(root))
+        return agree(root, *rest)
+
+    monkeypatch.setattr(watch_journal, "_agree", agreed)
+    camera.j = watch_journal.open_for(camera.root, camera.db)
+    assert before == [None] and watch_journal.snapshot(camera.root)["seen"] == 0
+
+
 def test_only_judged_photos_without_a_copy_are_named_and_never_a_lost_one(camera):  # noqa: F811
     """Z62. A photo that was lost before it was judged has an empty folder name on record as well; it is told as lost."""
     db = camera.db
@@ -253,7 +268,8 @@ def test_only_judged_photos_without_a_copy_are_named_and_never_a_lost_one(camera
         if name == "lost":
             watch.give_up(db, pid, name, 1., 2.)
     db.commit()
-    assert camera.progress()["uncopied"] == dict(count=2, recent=[dict(id=3, name="broken"), dict(id=2, name="missing")])
+    assert camera.progress()["uncopied"] == dict(count=2, recent=[
+        dict(id=3, name="broken", message=stored_values.MESSAGE), dict(id=2, name="missing", message=inspection.COPY_MISSING)])
 
 
 @pytest.mark.parametrize("kept", ["digest", "no digest", ["a", "list"]])
@@ -289,7 +305,7 @@ def test_a_pass_of_an_earlier_version_is_asked_for_the_watch_of_its_inspection(r
         root.mkdir(parents=True)
         (root / "run.sqlite").touch()   # it is there; what it says comes from ``_original`` below
     stops = SimpleNamespace(project=project, once=lambda key, ask: ask(), originals=nullcontext, _original=lambda run, pid: (None, recipe, None))
-    given = SimpleNamespace(judged={}, photo=("run", 1), intake=intake)
+    given = SimpleNamespace(judged={}, photo=("run", 1), intake=intake, watched=False)
     assert pass_stops._signal(stops, given) == (watch.NO_SIGNAL if held else None)
 
 

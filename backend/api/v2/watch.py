@@ -119,28 +119,34 @@ _NO_SIGNATURE = """case when signature is null or signature='' then 0 when not j
     else json_array_length(signature)<5 or """ + " or ".join(f"json_type(signature,'$[{n}]')!='integer'" for n in range(5)) + " end"
 
 
-def _readable(run, journal, now):
+def _readable(db, part, now):
     """At a start: a value in the rows of this watch that is none of its kind is taken out, so that it ends no look and no
     round. Its photo stays in the count and is asked for again: without its signature a file is compared by its bytes, without
     its first sighting it waits since now, and a copy that no row names any more is kept for a person (``clean_spool``)."""
-    for db, statement in (
-            (journal, f"update arrivals set signature='' where {_NO_SIGNATURE}"),
-            (journal, f"update arrivals set due=?1 where due is null or {_NO_TIME.format('due')}"),
-            *((journal, f"update arrivals set {name}=null where {_NO_TIME.format(name)}") for name in ("seen", "unread")),
-            (journal, "update arrivals set attempts=0 where typeof(attempts)!='integer' or attempts<0"),
-            (journal, "update arrivals set done=0 where done is null or done not in (0,1,2)"),
-            *((journal, f"update watch_superseded set {name}=null where {_NO_TIME.format(name)}") for name in ("seen", "unread")),
-            (journal, f"update watch_superseded set at=?1 where at is null or {_NO_TIME.format('at')}"),
-            (run, f"""update snapshots set receivedAt=null where {_NO_TIME.format('receivedAt')}
+    for of, statement in (
+            ("intake", f"update arrivals set signature='' where {_NO_SIGNATURE}"),
+            ("intake", f"update arrivals set due=?1 where due is null or {_NO_TIME.format('due')}"),
+            *(("intake", f"update arrivals set {name}=null where {_NO_TIME.format(name)}") for name in ("seen", "unread")),
+            ("intake", "update arrivals set attempts=0 where typeof(attempts)!='integer' or attempts<0"),
+            ("intake", "update arrivals set done=0 where done is null or done not in (0,1,2)"),
+            *(("intake", f"update watch_superseded set {name}=null where {_NO_TIME.format(name)}") for name in ("seen", "unread")),
+            ("intake", f"update watch_superseded set at=?1 where at is null or {_NO_TIME.format('at')}"),
+            ("run", f"""update snapshots set receivedAt=null where {_NO_TIME.format('receivedAt')}
                       and pid in (select id from photos where result is null)"""),
-            *((run, f"update input_activity set {name}=null where {_NO_TIME.format(name)}") for name in ("last_photo", "resumed"))):
-        db.execute(statement, (now,) if "?1" in statement else ())
-        db.commit()
+            *(("run", f"update input_activity set {name}=null where {_NO_TIME.format(name)}") for name in ("last_photo", "resumed"))):
+        if of == part:
+            db.execute(statement, (now,) if "?1" in statement else ())
 
 
-def recover(root, run, journal):
+def recover(root, run):
     ensure_activity(run)
-    _readable(run, journal, clock(root).now())
+    _readable(run, "run", clock(root).now())
+    run.commit()
+
+
+def recover_intake(root, journal):
+    """Stored by ``watch_journal._agree``: until then nobody reads an intake that was only just made."""
+    _readable(journal, "intake", clock(root).now())
 
 
 def _still_readable(journal, now):
@@ -571,15 +577,16 @@ def _keep(root, db, name, data, digest, source, where):
 
 
 def _kept(raw):
-    """``arrivals.keeping``: (name of the copy, digest of its bytes, is it a link), or None where it names no copy. A copy that is
+    """``arrivals.keeping``: (name of the copy, digest of its bytes or None, is it a link), or None where it names no copy. A copy that is
     named is taken up whatever the last item is: its bytes are compared with the digest all the same (Z72)."""
     try:
         name, digest, linked = json.loads(raw)
     except (ValueError, TypeError):
         return None
-    if not (isinstance(name, str) and re.fullmatch("[0-9a-f]{32}", name) and stored_values.sha256(digest)):
+    if not isinstance(name, str) or not re.fullmatch("[0-9a-f]{32}", name) or digest is not None and not stored_values.sha256(digest):
         return None
-    return name, digest, linked if type(linked) in (int, bool) and linked in (0, 1) else 0
+    # A link has no digest yet: its file is known by its signature, so that one is asked when nobody knows whether it is a link.
+    return name, digest, linked if type(linked) in (int, bool) and linked in (0, 1) else int(digest is None)
 
 
 def _take_up(root, db, options, byte_limit, before_commit, count):

@@ -156,8 +156,9 @@ def test_opening_maps_changes_no_stored_fact_and_starts_no_work(server, monkeypa
         root = inspection.home(project) / run.split("/")[-1]
         if state != "accepted":
             with inspection.connection(root) as db:
-                db.execute("UPDATE photos SET result=? WHERE id=1",
-                           (json.dumps(dict(prediction="NG", confidence=.9, verdict="REVIEW")),))
+                judged = dict(prediction="NG", confidence=.9, verdict="REVIEW")
+                inspection.carry.record_digest(judged, (root / "1").read_bytes())   # as the worker does
+                db.execute("UPDATE photos SET result=? WHERE id=1", (json.dumps(judged),))
                 # The worker writes the evidence with the result, including which model files judged the photo.
                 db.execute("create table if not exists evidence(pid integer primary key, details text not null)")
                 spec = json.loads(db.execute("SELECT spec FROM run").fetchone()[0])

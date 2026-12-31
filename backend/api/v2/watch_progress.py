@@ -185,10 +185,11 @@ def uncopied(db, root):
     from . import inspection
     from .image_cache import refusals
     rows = db.execute(f"select p.id,p.name,p.result {found} order by p.id desc limit {NAMED}", (watch.STOPPED_WITHOUT_COPY,)).fetchall()
-    refused, spec = refusals(root, [pid for pid, _, _ in rows], db), stored_values.run_spec(db)
+    refused = refusals(root, [pid for pid, _, _ in rows], db)
+    spec = stored_values.run_spec(db) if db.execute("select 1 from sqlite_master where name='run'").fetchone() else {}
 
     def why(pid, result):
-        if stored_values.marks(result) or stored_values.unproven(result, spec):
+        if stored_values.unread(result, spec):
             return stored_values.MESSAGE
         return refused[pid] and inspection._why_not_copied(refused[pid])
     return dict(count=count, recent=[dict(id=pid, name=name, message=why(pid, stored_values.photo_text(raw))) for pid, name, raw in rows])

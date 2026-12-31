@@ -3,6 +3,7 @@ from contextlib import closing, nullcontext
 import json
 import shutil
 import sqlite3
+import time
 from types import SimpleNamespace
 
 import pytest
@@ -215,8 +216,12 @@ def test_the_copy_round_takes_no_damaged_record_for_a_pass_and_copies_its_neighb
     api.post(run + "/cancel").raise_for_status()   # a copy into one folder is made of an inspection that ended
     until(lambda: api.get(run).raise_for_status().json()["state"] in ("aborted", "completed"))
     # R830. The comparison has made each of them a re-check. It keeps the copy back while a person can decide it.
+    limit = time.monotonic() + 30
     held = {f"{field}-{kind}.png" for field, kind in CASES if not sound(field, kind)}
-    status = until(lambda: (now := api.get(run).raise_for_status().json())["needsReviewCount"] == len(held) and now)
+    waits = lambda: {row["name"] for row in api.get(run + "/photos").raise_for_status().json()["items"] if row["needsReview"]}  # noqa: E731
+    until(lambda: api.get(run).raise_for_status().json()["needsReviewCount"] == len(held) or time.monotonic() > limit)
+    status = api.get(run).raise_for_status().json()
+    assert waits() == held and status["needsReviewCount"] == len(held)
     assert (status["undecidableReviewCount"], status["state"]) == (len(without), "aborted")
     listed = {row["name"]: row for row in api.get(run + "/photos", params=dict(verdict="REVIEW")).raise_for_status().json()["items"]}
     assert held == {name for name, row in listed.items() if row["needsReview"]}   # each one is on the page
@@ -254,5 +259,5 @@ def test_a_way_of_intake_that_cannot_be_read_gives_no_sign_that_a_file_was_compl
     asked = SimpleNamespace(project=dict(project_dir=str(tmp_path)), once=lambda key, ask: ask(), originals=nullcontext,
                             _original=lambda run, pid: (None, recipe, None))
     for judged in (None, {}, dict(withoutSignal=value)):
-        assert pass_stops._signal(asked, SimpleNamespace(judged=judged, photo=("run", 1), intake=None)) == watch.NO_SIGNAL
+        assert pass_stops._signal(asked, SimpleNamespace(judged=judged, photo=("run", 1), intake=None, watched=False)) == watch.NO_SIGNAL
     assert pass_stops._signal(None, SimpleNamespace(judged=dict(withoutSignal=False))) is None

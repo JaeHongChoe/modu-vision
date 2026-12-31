@@ -12,7 +12,7 @@ BACKEND = Path(__file__).resolve().parents[1]
 READS = {
     "api/v2/image_cache.py": {
         "judged": "compares the digest and hands no bytes out",
-        "judged_bytes": "THE ONE HAND"},
+        "refusals": "says what the one hand would say, and hands no bytes out", "judged_bytes": "THE ONE HAND"},
     "api/v2/explanations.py": {
         "_judged": "looks at kind and size, then asks the one hand",
         "_inspection_source": "asks whether the file is a photo that opens (stored_issue)"},

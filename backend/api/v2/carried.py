@@ -3086,7 +3086,7 @@ def _unread_model_passes(db, name):
     return {pid for pid, result in db.execute(f"""select p.id,p.result from main.photos p join mes.decisions d on d.id=?||'-'||p.id
             where p.decision is null and json_valid(p.result)
             and case when json_valid(d.body) then json_extract(d.body,'$.verdict') end in ({words})""", (name, *stored_values.PASS))
-            if stored_values.marks(found := stored_values.photo(json.loads(result))) or stored_values.unproven(found, spec)}
+            if stored_values.unread(stored_values.photo(json.loads(result)), spec)}
 
 
 RECORD_KEYS = ("verdict", "humanVerdict", "decisionSourceRun", "regionHistory")

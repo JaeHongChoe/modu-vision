@@ -37,13 +37,14 @@ def _ready(db):
 def open_for(root, run, ended=None):
     """The intake of this inspection. One that an earlier version began gets what stands in ``run.sqlite`` so far."""
     from . import watch
+    watch.recover(root, run)
     db = connect(root, ended)
     try:
         use_wal(db)   # while thousands of photos are secured one by one, the pages still read how far behind the watch is
         if not _ready(db):
             _create(db, run, watch)
         watch._ensure_publications(db)
-        watch.recover(root, run, db)   # first: what is counted below is what waits after it (Z74)
+        watch.recover_intake(root, db)   # first: what is counted below is what waits after it (Z74)
         _agree(root, db, run, watch)
         watch.no_later_than_now(root, run, db)
         return db

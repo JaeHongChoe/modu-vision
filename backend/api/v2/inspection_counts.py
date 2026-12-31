@@ -265,7 +265,7 @@ def _check_old_results(db, root):
         sorting = spec.get("mode") == "sorting"
         for pid, decision, raw in db.execute("SELECT id, decision, result FROM photos WHERE result IS NOT NULL"):
             result = stored_values.photo(json.loads(raw))
-            if (result.bad or stored_values.unproven(result, spec) or not sorting and result.get("verdict") is None) and not (
+            if stored_values.unread(result, spec) and not (
                     not sorting and result.get("verdict") == "NG" and decision in (None, "NG")):
                 _hold(db, pid, decision, sorting, storedResultIssue=True)
                 held += 1
