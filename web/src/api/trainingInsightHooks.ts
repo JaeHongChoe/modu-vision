@@ -1,4 +1,5 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { storeWrite, useMutation } from './cacheWrite';
 import { useApi } from './context';
 import { keys } from './hooks';
 import type { ModelTimingStatus, TrainingCurves } from './trainingInsight';
@@ -82,7 +83,7 @@ export function useMeasureModelTiming(projectId: string) {
     mutationFn: (modelId: string): Promise<ModelTimingStatus> =>
       (insight as NonNullable<typeof insight>).measureModelTiming(projectId, modelId),
     onSuccess: (status) => {
-      qc.setQueryData(keys.modelTiming(projectId, status.modelId), status);
+      storeWrite(qc, keys.modelTiming(projectId, status.modelId), status);
       void qc.invalidateQueries({ queryKey: keys.models(projectId) });
       void qc.invalidateQueries({ queryKey: insightKeys.measured(projectId) });
     },

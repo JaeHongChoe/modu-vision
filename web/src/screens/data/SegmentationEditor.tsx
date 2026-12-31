@@ -8,6 +8,7 @@ import { reviewedAfter } from '../../domain/reviewedState';
 import { useOneConfirmPerAct, useReducedPhoto } from '../../components/useReducedPhoto';
 import { useLeftUnconfirmed } from './useLeftUnconfirmed';
 import { useQueryClient } from '@tanstack/react-query';
+import { storeWrite } from '../../api/cacheWrite';
 import { synthetic as SY } from '../../messages.synthetic';
 import { synthesisEntry } from '../../domain/checks';
 import { keys, type Dataset } from '../../api';
@@ -309,7 +310,7 @@ export function SegmentationEditor({
       reopenedByDraft.current = info.reviewed;
       history.accepted(revision);
       if (!info.maskUrl.startsWith('data:'))
-        cache.setQueryData<Dataset>(keys.dataset(projectId), (d) =>
+        storeWrite<Dataset>(cache, keys.dataset(projectId), (d) =>
           d?.kind === 'segmentation'
             ? {
                 ...d,
@@ -812,7 +813,7 @@ export function SegmentationEditor({
               history.accepted(revision);
               if (info.reviewed) toast(L.reopenedByAssist(number));
               if (!info.maskUrl.startsWith('data:'))
-                cache.setQueryData<Dataset>(keys.dataset(projectId), (d) =>
+                storeWrite<Dataset>(cache, keys.dataset(projectId), (d) =>
                   d?.kind === 'segmentation'
                     ? {
                         ...d,

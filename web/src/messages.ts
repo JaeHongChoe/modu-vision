@@ -69,6 +69,7 @@ import { regionReasons } from './messages.region';
 import { rotatedPassNotOffered, routingErrors, routingReasons } from './messages.routing';
 import { scorePercentText } from './domain/thresholdText';
 import { confidencePercent, num } from './domain/num';
+import { reviewWords } from './domain/reviewCount';
 
 /**
  * 놓친 불량의 두 수. 모든 화면(모델 목록, 지정 창, 결과 화면, 후보 목록, 보고서)이 이 이름만 쓴다.
@@ -104,9 +105,11 @@ export const withdrawal = {
   mark: '합격 취소 미완료',
   /** 서버가 알 수 없다고 한 때: 경고가 없어도 이상이 없다고 읽지 않게 한다 */
   unknown: '합격 취소가 모두 완료되었는지 확인할 수 없습니다.',
+  /** 서버의 답이 잇달아 사본의 수와 목록이 맞지 않는 때. 답은 왔으므로 읽지 못했다고 하지 않는다. */
+  unsettled: '합격 폴더에 남은 사본의 수가 확인되지 않았습니다. 다시 확인하고 있습니다.',
   /** 프로젝트 전체의 첫 답을 기다리는 동안. 경고가 없다고도 끝났다고도 하지 않는다. */
   waiting: '합격 취소가 완료되었는지 확인하고 있습니다.',
-  /** 프로젝트의 틀에 있는 경고의 제목. 개수는 서버가 말한 때만 적고, null은 그 뒤에 새 경고가 생긴 때이다. */
+  /** 프로젝트의 틀에 있는 경고의 제목. 개수는 서버가 말한 때만 적고, null은 그 수를 지금의 수로 말할 수 없는 때이다. */
   project: (copies: number | null) =>
     [
       '합격 취소 미완료',
@@ -3170,6 +3173,8 @@ export const inspection = {
       '보관한 사진을 검사에 쓰지 못해 이 사진을 검사하지 못했습니다. 보관한 파일은 삭제하지 않았습니다.',
     secured_copy_changed:
       '사본을 확보한 뒤 파일 내용이 바뀌거나 파일이 없어져 이 사진을 검사하지 못했습니다.',
+    no_completion_signal:
+      '사진이 들어오는 방식이 ‘기본’이어서 저장이 끝난 파일인지 확인할 수 없습니다. 합격 후보는 사람이 확인합니다.',
     model_files_changed: modelFilesNotice,
     model_files_unconfirmed:
       '운영 모델의 파일이 이 사진을 판정한 파일과 같은지 확인되지 않아 사람이 판정을 확인합니다.',
@@ -3923,7 +3928,6 @@ export const training = {
   colOvercalls: '과검출',
   /** 모델 목록의 상태. 한 모델에 하나만 보인다. 나머지 이름은 서버의 판단(modelUse.name)을 쓴다. */
   state: {
-    replace: '운영 중 · 교체 필요',
     unreadable: '파일 읽기 불가',
     refused: '운영 모델 지정 불가',
     unchecked: '학습 확인 필요',
@@ -3962,7 +3966,6 @@ export const training = {
   metricNotRecomputed: (n: number) =>
     `저장된 기록(사진 ${num(n)}장을 대조하지 못해 다시 계산하지 못함)`,
   metricFalse: (n: number) => `과검출 ${num(n)}장`,
-  metricReview: (n: number) => `재검 ${num(n)}장`,
   metricFailed: (n: number) => `판정 실패 ${num(n)}장`,
   metricNote:
     '같은 사진·이름표·분할로 학습한 모델에는 같은 기호(A, B…)가 붙습니다. ‘재평가’는 표시된 시각의 사진과 이름표로 낸 시험 결과입니다. 나머지 수치는 학습 당시 사진과 이름표를 기준으로 합니다. 검증 수치는 모델을 고르는 데 쓰였습니다. 재검은 모델이 확신하지 못한 사진입니다.',
@@ -4126,13 +4129,14 @@ export const training = {
   candidateValidation: (
     missed: number | null,
     rejects: number | null,
-    review: number,
+    /** domain/reviewCount의 구절 */
+    review: string,
     wrong: number | null,
     classification: boolean,
   ) =>
     missed === null
-      ? `검증: 오분류 ${wrong == null ? '미측정' : `${num(wrong)}장`} · 재검 ${num(review)}장`
-      : `검증: ${classification ? '불량을 양품으로 오분류' : '놓친 불량'} ${num(missed)}장 · 과검출 ${rejects == null ? '미측정' : `${num(rejects)}장`} · 재검 ${num(review)}장`,
+      ? `검증: 오분류 ${wrong == null ? '미측정' : `${num(wrong)}장`} · ${review}`
+      : `검증: ${classification ? '불량을 양품으로 오분류' : '놓친 불량'} ${num(missed)}장 · 과검출 ${rejects == null ? '미측정' : `${num(rejects)}장`} · ${review}`,
   candidateBasis: (total?: number | null, classification = false) =>
     classification
       ? `${total != null ? `검증 사진 ${num(total)}장 기준입니다. ` : ''}후보를 고를 때는 불량을 양품으로 오분류한 사진을 모두 셉니다. 확신도가 낮아 재검으로 보낸 사진도 포함합니다. 과검출은 불합격으로 보낸 양품입니다.`
@@ -4224,7 +4228,7 @@ export const training = {
   bannerTest: '학습 당시 시험 사진 기준 (모델을 고르는 데 쓰지 않은 숫자)',
   colMissed: '놓친 불량 (불량을 합격 후보로)',
   colFalse: '과검출 (양품을 불합격)',
-  colReview: '재검',
+  colReview: reviewWords.own,
   colWrong: '오분류',
   colMs: '한 장 처리',
   colSize: '크기',
@@ -4248,10 +4252,7 @@ export const training = {
   msNone: '이 비교의 처리 시간 기록 없음',
   otherTiming: '목록의 측정 기록 보기',
   comparisonTimed: '이 비교에서 측정',
-  colPersonReview: '사람이 확인할 사진',
-  reviewParts: (unsure: number, held: number) =>
-    `재검 ${num(unsure)} + 보류한 합격 후보 ${num(held)}`,
-  reviewShareNote: (pct: number | string) => `전체의 ${pct}${typeof pct === 'number' ? '%' : ''}`,
+  colPersonReview: reviewWords.all,
   countOf: (n: number) => `${num(n)}장`,
   compareOwn: (total: number) =>
     `각 수치는 모든 모델이 판정한 같은 ${num(total)}장 가운데 해당하는 사진 수입니다.`,

@@ -641,9 +641,6 @@ def _digests(root, pid):
         return digests
     original = root / str(pid)
     try:
-        if store.file_there(original) and not os.path.islink(original):
-            with original.open("rb") as stream:
-                digests.add(file_digest(stream, "sha256").hexdigest())
         if store.run_file(root) and not os.path.islink(root / "run.sqlite"):
             # Only the unlocked comparison in _bounded may wait. Publication and callers
             # holding either file must still fail immediately, without a partial answer.
@@ -652,9 +649,21 @@ def _digests(root, pid):
                 db.execute("begin")
                 if "digest" in {row[1] for row in record_wait.first(db, "pragma table_info(snapshots)")}:
                     digests |= {value for value, in db.execute("select digest from snapshots where pid=?", (pid,)) if value}
+                if not digests and "result" in {row[1] for row in db.execute("pragma table_info(photos)")}:
+                    digests |= {value for value, in db.execute(
+                        "select json_extract(result,'$.photoDigest') from photos where id=? and json_valid(result)", (pid,)) if value}
     except (OSError, sqlite3.Error) as exc:
         if record_wait.busy(exc):
             # The caller can hold both stores for publication. A partial set cannot prove a different photo.
+            raise
+        logging.getLogger(__name__).exception("The bytes of a photo could not be read for a comparison")
+    # Only where the inspection recorded no digest is the stored file the photo: another one there now was not judged.
+    try:
+        if not digests and store.file_there(original) and not os.path.islink(original):
+            with original.open("rb") as stream:
+                digests.add(file_digest(stream, "sha256").hexdigest())
+    except OSError as exc:
+        if record_wait.busy(exc):
             raise
         logging.getLogger(__name__).exception("The bytes of a photo could not be read for a comparison")
     return digests

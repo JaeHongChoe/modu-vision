@@ -1,6 +1,7 @@
 import { countWaiting } from '../../domain/waitingCount';
 import { waitForRecords } from '../access/recordPreparation';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQueryClient } from '@tanstack/react-query';
+import { useMutation, useWaitingQuery } from '../../api/cacheWrite';
 import { useNavigate } from 'react-router-dom';
 import { useApi, useCapabilities, useRelease, type Project } from '../../api';
 import type { QueueItem } from '../../api/projectAccess';
@@ -16,7 +17,7 @@ export function useLineQueue(project: Project, focus?: string) {
   const canInspect = project.access?.actions.includes('inspect') ?? true;
   const offered = useRelease().line;
   const enabled = offered && canInspect && Boolean(api?.linePhotoUrl && api.confirmLine);
-  const query = useQuery({
+  const query = useWaitingQuery({
     ...waitForRecords,
     queryKey: ['review-queue', id, 'line', focus ?? 'start'],
     queryFn: () => api!.queue(id, { kind: 'line', summary: true, focus }),

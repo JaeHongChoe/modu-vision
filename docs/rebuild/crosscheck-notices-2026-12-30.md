@@ -420,3 +420,215 @@ Development server (`mvr`), merged head with my new cases.
 ## Not checked in the fifth reading
 
 The whole backend suite, the hosted lane, a real disk fault, a real receiver, damage of a page that is not the first of its table (except the rows of the two queues), damage of the catalogue, two damaged pages at once, simultaneous events, W25 through the assistant, and each repair taken out alone.
+
+## Sixth round
+
+Merged a907586cb1, which includes da984b0c38. The fifth reader's assertions are unchanged. The only changes in those two files remove six strict decorators covering 19 Python cases and one Vitest expected-failure mark.
+
+- W22–W24, 7c65889b81. `_removal_read` can read original receipts if a migration copy fails. `_removal_losses` asks about the receiver, queues and decision receipts independently. Only when a known correction requires a send does SQLite check the ledger's pages with `quick_check(1)`. A damaged write path makes the total unknown and puts the known decision numbers in the preview. The normal sender still tries the corrections. Its write reservation uses a separate connection from the reads that corruption can roll back. A correction does not start unrelated alert retries.
+- `settle_removal` rechecks what is owed after a database exception. An unreadable count by itself cannot waive a known delivery. An unapproved loss gets a 409 with the full project summary, including jobs, and instructions. The last check at the rename still compares the statements. With the receiver off there is no need to open a sender transaction.
+- W25, f4f823b93e. `accepts_statements` checks the remaining decision IDs even if a number fell. A newly named decision requires another approval.
+- W26 and W27, f4f823b93e and e7117e97c1. The assistant passes through the page's `corrections_pending` sentence. `Review.counts` explains an unreadable queue even with zero corrections. `removalPreview` keeps the zero, the queue warning and the approval.
+- a4d8b40922 supersedes the earlier interpretation of I4 and I5 for removal. `_open_work` now checks the same original scores and actions as the individual verdict. `_sorting` shares its connection with `ask_inspection` so the mode, mark and original need at most two opens in the reader's case. In `test_crosscheck_integration_repairs_2026_12_27.py` only line 150 of `test_trial_removal_skips_originals_after_an_external_edit` and line 225 of `test_external_edit_is_seen_before_the_search_and_counts_are_refilled` changed, both to (0, 1). The older review queue and day totals are unchanged.
+
+### Evidence on the development server
+
+- `mvr`, group rollback to a907586cb1. All 19 newly unmarked cases of `test_crosscheck_notices_2026_12_30.py` failed. The exact cases are listed below. These backend changes were rolled back together. An initial uncommitted run of the two changed integration expectations and the open limit showed three passes. Replacing just the original count and mode functions in an isolated copy of those tests reproduced both (0, 0) failures above, with the limit passing, both with and without the app cleanup plugin. Restoring only the old web function gave one pass and one failure in `crosscheckRemoval.test.ts`, “W27: 정정 통보가 0건이고 전송 대기 수만 모를 때도 승인할 수 있다”. The first web attempt lacked Vitest. The server checkout was prepared with npm ci before this rollback.
+- `mvr`, 7c65889b81, focused checks without the cleanup plugin. All 19 reader cases and 14 removal cases passed. The four sweep cases covered the first page of each of 103 installed tables in turn, with the receiver off and on, on the page and through the assistant. All 412 approvals deleted without a 500 or a refusal. For each of the four damaged mail tables both routes delivered the reject to the configured receiver. When the receiver, receipt or decision itself could not be read the sweep required an explicit unknown. For all other unsent corrections it required the decision number before approval and in the record.
+
+| Failing test on rollback | Parameter IDs |
+|---|---|
+| `test_a_correction_the_server_knows_is_sent_or_named` | `[outbox]`, `[failed_alerts]`, `[mail_outbox]`, `[mail_route]`, `[mail_failed]`, `[mail_accepted]` |
+| `test_one_damaged_page_of_the_ledger_leaves_a_way_out` | `[off-drift_fill]`, `[off-ledger_identity]`, `[off-live_copy_returns]`, `[off-restored_numbers]`, `[off-trend_lookup_fill]`, `[on-alert_first_failure]`, `[on-hook_revision]` |
+| `test_a_settlement_that_fails_is_a_refusal_with_a_sentence` | `[decision_revisions]`, `[manual_alert_round]`, `[notice_told]` |
+| `test_a_smaller_number_of_other_corrections_is_shown_first` | — |
+| `test_the_assistant_says_that_a_correction_waits` | — |
+| `test_a_queue_that_cannot_be_read_gives_a_card_that_can_be_approved` | — |
+
+- `mvr`, e7117e97c1. The extra case for a database failure after a known preview and the exact same 409 sentence through the page and the assistant passed alone. All three generator checks, tsc, ESLint and Prettier passed. Web units across 421 files gave 4,072 passed, 0 failed, 12 expected failures and 0 skipped.
+- Chromium on the development server, team mode, stand-in provider. I supplied the unreadable queue fields to a manager's real card and inspected the captures at 1920×1080 and 1366×768. Zero corrections and the queue warning are separate, legible lines. The approval was enabled after reading to the end. The temporary capture `member arrives 1920` passed. `member arrives 1366` failed first because the panel was closed and then because the card had not been scrolled to the end. Opening the panel and scrolling as in the reader's spec passed. No fixture change was kept.
+
+### R802
+
+- In `web/e2e-assistant/journey.spec.ts` the common expected value at line 2441 now includes `secondChecks: 0` and `undecided: 0`. Both approval replies and the stored result keep their complete object comparisons (formerly 2467, 2483 and 2558).
+- Both counts were already present. In `backend/api/v2/project_removal.py`, lines 108–146 count open work, lines 53–55 and 93–102 give it to the card and lines 506–512 to the page. `backend/assistant/runtime.py` 1754–1765 supplies the reviewed counts. `web/src/assistant/removal.ts` 52–65 renders the work counts and correction status.
+- `backend/assistant/project_deletion.py` 42–50 reads the actual deletion reply. `backend/assistant/runtime.py` 1495–1500 copies both counts into the stored step and 2171–2174 states them in the final answer. `web/src/assistant/useAssistantRun.ts` 288 and 471 use the stored step or the direct receipt respectively. Both call `web/src/messages.lifecycle.ts` 309–325, also used by the page at 343 and `StartScreen.tsx` 1076.
+- `mvg assistant` on 1bc62c1722, run 52909605565. The full panel set passed on the hosted team servers, with 62 passed, 0 failed, 0 expected failures and 0 skipped. This includes “삭제 응답을 잃은 관리자는 본인이 승인한 삭제의 저장된 결과를 대조한다” and “담당자가 기록 변경 뒤 다시 승인하면 삭제 결과만 받고 지난 요청은 열 수 없다”.
+
+### Sixth-round verification
+
+`mvr` on e7117e97c1, four processes on the development server. The 69 whole backend files gave 1,902 passed, 0 failed, 4 expected failures and 17 skipped. All 117 reader cases, 23 integration cases and 31 card comparisons passed. The five new tests include the four sweeps and the failure inserted after approval was requested. R802 changed only the browser expectation and report after this run.
+
+<details>
+<summary>Results by file under backend/tests</summary>
+
+| File | Passed | Failed | Expected failures | Skipped |
+|---|---:|---:|---:|---:|
+| `test_assistant_access_changes.py` | 20 | 0 | 0 | 0 |
+| `test_assistant_after_the_join_2026_12_29.py` | 12 | 0 | 0 | 0 |
+| `test_assistant_approval_delivery.py` | 98 | 0 | 0 | 0 |
+| `test_assistant_approval_door_2026_12_24.py` | 86 | 0 | 0 | 0 |
+| `test_assistant_card_details.py` | 4 | 0 | 0 | 0 |
+| `test_assistant_cards_match_writes_2026_12_22.py` | 31 | 0 | 0 | 0 |
+| `test_assistant_cards_name_things_2026_12_29.py` | 9 | 0 | 0 | 0 |
+| `test_assistant_codex_mcp.py` | 0 | 0 | 0 | 4 |
+| `test_assistant_codex_permissions.py` | 0 | 0 | 0 | 2 |
+| `test_assistant_codex_tools.py` | 0 | 0 | 0 | 5 |
+| `test_assistant_collection_pages.py` | 6 | 0 | 0 | 0 |
+| `test_assistant_commit.py` | 11 | 0 | 0 | 0 |
+| `test_assistant_comparison_preview.py` | 6 | 0 | 0 | 0 |
+| `test_assistant_data_boundary.py` | 15 | 0 | 0 | 0 |
+| `test_assistant_decision_preview.py` | 36 | 0 | 0 | 0 |
+| `test_assistant_deletions.py` | 5 | 0 | 0 | 0 |
+| `test_assistant_destination.py` | 27 | 0 | 0 | 0 |
+| `test_assistant_embeddings.py` | 7 | 0 | 0 | 0 |
+| `test_assistant_good_label_2026_12_24.py` | 7 | 0 | 0 | 0 |
+| `test_assistant_job_preview.py` | 42 | 0 | 0 | 0 |
+| `test_assistant_live_replay.py` | 1 | 0 | 0 | 0 |
+| `test_assistant_local_provider.py` | 58 | 0 | 0 | 0 |
+| `test_assistant_operation_preview.py` | 41 | 0 | 0 | 0 |
+| `test_assistant_photo_edits.py` | 33 | 0 | 0 | 0 |
+| `test_assistant_prelabel_preview.py` | 12 | 0 | 0 | 0 |
+| `test_assistant_product_journeys.py` | 22 | 0 | 0 | 0 |
+| `test_assistant_project_changes.py` | 22 | 0 | 0 | 0 |
+| `test_assistant_project_removal.py` | 16 | 0 | 0 | 0 |
+| `test_assistant_reading_preview.py` | 7 | 0 | 0 | 0 |
+| `test_assistant_reads_change_nothing_2026_12_22.py` | 18 | 0 | 0 | 0 |
+| `test_assistant_registered_labels.py` | 16 | 0 | 0 | 0 |
+| `test_assistant_replies.py` | 65 | 0 | 0 | 0 |
+| `test_assistant_review_cards_2026_12_29.py` | 10 | 0 | 0 | 0 |
+| `test_assistant_route_metadata.py` | 2 | 0 | 0 | 0 |
+| `test_assistant_second_check_2026_12_22.py` | 10 | 0 | 0 | 0 |
+| `test_assistant_settings_preview.py` | 36 | 0 | 0 | 0 |
+| `test_assistant_subscription.py` | 16 | 0 | 0 | 0 |
+| `test_assistant_subscription_launch.py` | 0 | 0 | 0 | 5 |
+| `test_assistant_subscription_sandbox.py` | 2 | 0 | 0 | 0 |
+| `test_assistant_task_preview.py` | 14 | 0 | 0 | 0 |
+| `test_assistant_tool_disclosure.py` | 1 | 0 | 0 | 0 |
+| `test_assistant_transcript_preview.py` | 6 | 0 | 0 | 0 |
+| `test_assistant_trends.py` | 6 | 0 | 0 | 0 |
+| `test_assistant_undo_second_answer_2026_12_24.py` | 21 | 0 | 0 | 0 |
+| `test_assistant_write_values.py` | 16 | 0 | 0 | 0 |
+| `test_copy_notices_are_told_2026_12_25.py` | 22 | 0 | 0 | 0 |
+| `test_copy_removal_question_2026_12_24.py` | 11 | 0 | 0 | 0 |
+| `test_crosscheck_assistant_door_2026_12_25.py` | 7 | 0 | 0 | 0 |
+| `test_crosscheck_assistant_door_2026_12_25_names.py` | 4 | 0 | 0 | 0 |
+| `test_crosscheck_assistant_merge_2026_12_29.py` | 6 | 0 | 4 | 0 |
+| `test_crosscheck_integration_repairs_2026_12_27.py` | 23 | 0 | 0 | 0 |
+| `test_crosscheck_lineorig_round2_2026_12_22.py` | 51 | 0 | 0 | 0 |
+| `test_crosscheck_notices_2026_12_30.py` | 117 | 0 | 0 | 0 |
+| `test_journey_notices_2026_12_30.py` | 65 | 0 | 0 | 0 |
+| `test_local_host_remote_assistant.py` | 19 | 0 | 0 | 0 |
+| `test_notice_fields_2026_12_23.py` | 32 | 0 | 0 | 0 |
+| `test_notice_follow_2026_12_23.py` | 179 | 0 | 0 | 0 |
+| `test_notice_numbers_2026_12_29.py` | 9 | 0 | 0 | 0 |
+| `test_notices_third_2026_12_30.py` | 27 | 0 | 0 | 0 |
+| `test_opened_server.py` | 4 | 0 | 0 | 0 |
+| `test_release_gate.py` | 59 | 0 | 0 | 0 |
+| `test_removal_ledger_pages.py` | 5 | 0 | 0 | 0 |
+| `test_removal_notices.py` | 58 | 0 | 0 | 0 |
+| `test_service_text_encoding.py` | 5 | 0 | 0 | 0 |
+| `test_site_time_guard.py` | 71 | 0 | 0 | 0 |
+| `test_team_assistant.py` | 46 | 0 | 0 | 1 |
+| `test_unread_notices_2026_12_23.py` | 24 | 0 | 0 | 0 |
+| `test_upgrade_changes_2026_12_23.py` | 101 | 0 | 0 | 0 |
+| `test_upgrade_comparison.py` | 84 | 0 | 0 | 0 |
+
+</details>
+
+The sweep used one known correction per project, a test receiver and one damaged table root at a time. It does not establish the result of several simultaneous faults, all delivery races or the lock time of `quick_check` on large ledgers. The full backend suite and delivery to an outside receiver were not run.
+
+On 1bc62c1722, `mvr` confirmed tsc, ESLint and Prettier again and ran `crosscheckRemoval.test.ts` with 2 passed, 0 failed, 0 expected failures and 0 skipped. All pytest, generator, web check, browser and temporary team server processes finished. Only the checking shell remained in the development checkout and none of the test ports was listening. Removed the checkout and temporary directory with `mvr --drop`.
+
+# Sixth reading: W22 to W27 after the repair
+
+**Verdict: not signed.** W22 to W27 are closed for the cases that named them, but the removal names five decisions at most, and three findings behind that limit meet the stop rule: with six corrections owed one damaged page leaves no way out (W28), a dialog with an unknown number hides that it names only some of them (W29), and an approval covers a correction exchanged behind the five names (W30). The list for the coordinator holds 3 more items (W31, W32, W33).
+
+Read: 7eaebbeef7 with the author's sixth round d9141d867a, merged into this branch by fast-forward. No product file was changed in this branch.
+
+## 1. Closed or not
+
+The proof is one group rollback of the product part of the round (`git diff a907586cb1 d9141d867a` over `backend/api`, `backend/assistant` and `web/src/assistant/removal.ts`), taken back together in the working copy on the server only. Each repair alone was not taken out.
+
+| No. | State | Fails before, passes after |
+|---|---|---|
+| W22 | closed up to five corrections; beyond that W28 and W29 | `test_a_correction_the_server_knows_is_sent_or_named` (6) |
+| W23 | closed up to five corrections; the same dead end with six is W28 | `test_one_damaged_page_of_the_ledger_leaves_a_way_out` (7) |
+| W24 | closed | `test_a_settlement_that_fails_is_a_refusal_with_a_sentence` (3) |
+| W25 | closed up to five corrections; beyond that W30 | `test_a_smaller_number_of_other_corrections_is_shown_first` |
+| W26 | closed | `test_the_assistant_says_that_a_correction_waits` |
+| W27 | closed | `test_a_queue_that_cannot_be_read_gives_a_card_that_can_be_approved`, and `W27` in `web/src/assistant/crosscheckRemoval.test.ts` |
+
+I read every line that the author changed in my files: six strict marks and one `it.fails` went, nothing else. Every assertion is as strong as before.
+
+## 2. Ruling 1: is it one rule
+
+Mostly. What is owed, and what is known of it, is decided in one place, `decision_records._removal_losses`, for the dialog, the card, the settlement and the last check. Whether the write path works is asked of the whole file (`quick_check`) and not table by table, and `settle_removal` treats every database error alike. Two things are still made by hand:
+
+- the list of six queue tables in `_removal_losses`. It turns the number into "unknown" although the server has just counted the corrections, also when no receiver is set and none of these tables matters. This is the input of W29;
+- the number of names. `CORRECTION_EXAMPLES = 5` is a limit for a sentence, and since this round it is also the list that a failed send is compared with. This is W28.
+
+### Sweeps
+
+One project for each entry, one correction owed, the first page of the table damaged. "Ends" means deleted, within at most three approvals, then the notice switched off, then two more.
+
+| Sweep | Cases | Result |
+|---|---:|---|
+| One table, 104 tables, receiver off and on, page and assistant | 416 | all deleted at the first approval; no 500 |
+| Two tables at once, all 91 pairs of 14 tables, receiver off and on, page and assistant | 364 | all deleted at the first approval; no 500 |
+| Damaged between the dialog and the approval, 104 tables, receiver off and on, page and assistant | 416 | all deleted at the first or second approval; no 500 |
+| Damaged after the first check of the approval, before the settlement, page | 208 | the same |
+| One table, and the receiver answers 503, page | 104 | 101 end in a deletion, most of them after the notice was switched off; 3 do not (W31) |
+
+In every deletion the correction was sent, or its decision was named in the last dialog and in the record, except when `notice_pass_due` was one of the damaged tables (W33). The refusals between dialog and approval name the new numbers. The 14 tables of the pairs: `hook`, `hook_revision`, `notice_pass_due`, `notice_told`, `decisions`, `decision_revisions`, `damaged_decisions`, `outbox`, `mail_outbox`, `delivery_attempts`, `alert_first_failure`, `drift_fill`, `photo_decisions`, `line_words`. So the neighbour with two damaged tables gave no finding of its own.
+
+## 3. Ruling 2
+
+`test_an_approval_of_the_page_covers_the_decisions_of_the_dialog`. Up to five corrections the ruling holds: (1, 2) then (1, 3), or then (3), is refused with the new names. A pure decrease is refused too, by another count of the same dialog (fewer pictures are held by a reject); that asks once more than needed and I count nothing. With seven owed it does not hold: W30. The assistant refuses each of these, because its card is bound to the whole ledger (`test_the_assistant_asks_again_after_any_other_decision`).
+
+## 4. The assistant against the page
+
+The three counts are the same at every place, with each count at 1 and with each unknown: `test_the_assistant_tells_the_three_counts_of_the_page` (dialog, card, final sentence, stored result and record of the deletion) and the new case in `crosscheckRemoval.test.ts` (what the panel and the page make of them).
+
+| Place | Lines |
+|---|---|
+| Source of all | `backend/api/v2/project_removal.py` 53, `statements`, over `corrections_on_removal` and `_open_work` |
+| Dialog of the page | `project_removal.summary` 498; `web/src/messages.lifecycle.ts` 309 and 339 |
+| Card | `project_removal.Review.counts` 93; `backend/assistant/runtime.py` 1787; `web/src/assistant/removal.ts` 63 to 65 |
+| Stored result | `backend/assistant/project_deletion.py` 42 to 50; `runtime.py` 1517 to 1521 |
+| Final sentence | `runtime.py` 2193 to 2196; in the panel `web/src/assistant/useAssistantRun.ts` 288 and 471 |
+
+The words differ a little and the numbers do not: the card says "확정하지 않은 재검 N건", the page and the result say "판정하지 않은 재검 N장".
+
+## 5. New findings
+
+"Stop" is the number of the harm in the stop rule.
+
+| No. | Severity, for whom | Place | Input | Answer of the product | Required | Case |
+|---|---|---|---|---|---|---|
+| W28, stop 3 | MAJOR. For who deletes a project | `decision_records.settle_removal`: `pending.keys() <= set(approved.ids)`, and `ids[:CORRECTION_EXAMPLES]` in `_removal_losses` | The receiver answers, six corrections are owed, one page is damaged: of `drift_fill`, `outbox`, `delivery_attempts` or `alert_first_failure` (cases), or of `hook_revision`, `ledger_identity`, `live_copy_returns`, `restored_numbers` or `trend_lookup_fill` (probe) | Every approval is 409 "정정 통보를 전송하지 못했습니다. 판정 번호를 다시 확인하십시오. 서버 관리자는 설정에서 통보를 해제할 수 있습니다." The new dialog shows the same five names. Switching the notice off is a 503. Approvals after it are 409 | The dialog names every decision that it asks to waive, or says how many it does not name, and the failed send is compared with that | `test_one_damaged_page_with_many_corrections_leaves_a_way_out` (4; with five owed the same damage is deleted) |
+| W29, stop 2 | MAJOR. For the receiver of the parts | `_removal_losses` with `CorrectionLoss.fields`: the rest is said only when the number is known | No receiver is set, seven corrections are owed and every decision can be read; one page of `outbox` or `hook` is damaged | The dialog says that the number is unknown, names five and asks to tell the receiver of the changed decisions. Two decisions that the server knows are named nowhere: not in the dialog, the answer or the record. Deleted at the first approval. The healthy ledger says "외 2건" | As W28 | `test_the_dialog_says_that_it_does_not_name_every_correction` (2, and the healthy control) |
+| W30, stop 2 | MEDIUM. For who approves on the page | `project_removal.accepts_statements`: compares the five names, and the number for the rest | No damage, no receiver, eight photos told as a pass. The dialog shows seven corrections, 1 to 5 by name and "외 2건". Then 7 is a pass again and 8 is rejected | Deleted at the first approval. Photo 8 was no correction when the dialog was read, and neither the dialog nor the record names it | The approval is compared with all decisions that the dialog counted | `test_an_approval_of_the_page_covers_the_decisions_of_the_dialog`, last parameter |
+| W31, list | MEDIUM. For who deletes | `decision_records.configure`, the switch that the refusal names | One correction owed, the receiver answers 503, and one page of `hook_actor`, `alert_first_failure` or `input_stopped` is damaged | `corrections_pending`; switching the notice off is a 503 | The step that the refusal names works. Not counted as stop 3: it needs a receiver that is gone as well, and the other step of the sentence leads on. When the receiver answers the next retry, the approval deletes | `test_a_receiver_that_is_gone_can_be_switched_off` (3) |
+| W32, list | MINOR. For who deletes through the assistant | `backend/assistant/runtime.py` 1251: every `project_removal_changed` gets the sentence of a change | Six corrections owed, a page of `decision_revisions` damaged | "확인한 뒤 … 바뀌어 삭제하지 않았습니다", although nothing changed. The page says that the notice can be switched off, and here that works | The page's sentence, as for W26. Not counted as stop 3: the page shows the step | `test_the_assistant_names_the_way_out_of_a_failed_send` |
+| W33, list | MEDIUM. For the receiver of the parts | `_removal_losses` reads the receipts only from `notice_pass_due` | One page of `notice_pass_due` is damaged; `notice_corrections` can be read and holds the decision | "Unknown", no name, deleted | The decision is named from the second table. Not counted as a stop: the dialog says that the number is unknown and asks to tell the receiver, and in the fifth reading I held an unreadable receipt for unknown. By the letter of ruling 1 the server still knows it, so this one is for the coordinator to rule | `test_a_correction_that_a_second_table_names_is_named` |
+
+W28, W29 and W30 are one cause at three places. W30 needs no damage.
+
+**New or older.** With the author's round taken back, W28 with `outbox` does not appear (the correction was lost in silence then, W22); with `drift_fill`, `delivery_attempts` and `alert_first_failure` the dead end was there before (W23) and stays for six corrections. W29, W30 and W33 are older than this round, and W31 for `hook_actor` and `input_stopped`. I had not found them in the fifth reading, where every case owed one correction or two. W32 came with the round: the page answered 500 there before.
+
+**Cost of `quick_check`, not a finding.** With one correction owed and 200,000 more decisions (874 MB) one check took 0.4 s and one approval ran it twice. The dialog itself took 16 s there, the approval 32 s; the check is not the reason. The file was in the memory of the server; a cold disk was not measured.
+
+## Runs of the sixth reading
+
+Development server (`mvr`).
+
+- Final run, four processes: `test_crosscheck_notices_sixth_2026_12_31.py` 11 passed, 12 expected failures; `test_crosscheck_notices_2026_12_30.py` 117 passed; `test_removal_notices.py`, `test_notices_third_2026_12_30.py` and `test_removal_ledger_pages.py` (the author's sweep) 90 passed; `test_assistant_project_removal.py`, `test_assistant_subscription.py`, `test_team_assistant.py`, `test_crosscheck_integration_repairs_2026_12_27.py` and `test_assistant_cards_match_writes_2026_12_22.py` 132 passed, 1 skipped (it needs a real provider key). Together 350 passed, 0 failed, 12 expected failures, 1 skipped.
+- Web: 37 unit files (`src/assistant` and `messages.lifecycle.test.ts`) 513 passed, 0 failed, 1 expected failure. `tsc --noEmit`, and ESLint and Prettier on my file, pass.
+- Group rollback: the 19 cases of W22 to W27 failed, all that were run. `W27` in `crosscheckRemoval.test.ts` failed and its 3 neighbours passed. Of the new file 10 passed, 9 failed as marked, and 4 failed because that code fails in another way: `[6-outbox]`, `[5-drift_fill]`, W31 `[alert_first_failure]` and W32.
+- Two earlier runs of the new file had 7 failed and then 1 failed. These were mistakes of my cases (the wait before a retry, the search for the stored result, a decrease that another count refuses), corrected before the final run.
+- The probe files with the sweeps are not kept; their results are in section 2.
+
+## Not checked in the sixth reading
+
+The whole backend suite, the hosted lane, the browser cases (the author's hosted assistant run stands), a real disk fault, a real receiver, pairs of tables outside the 14, a damaged page that is not the first of its table, damage of the catalogue, simultaneous events, `quick_check` from a cold disk, W28 and W29 through the assistant, and each repair taken out alone.

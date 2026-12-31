@@ -410,6 +410,7 @@ def test_a_picture_file_that_was_exchanged_afterwards_says_nothing(older):  # no
         older.ledger("update mes.carry_runs set mark=null where run=?", older.name)
     older.plant.restarted(between)
     assert carried.idle(30)
-    assert not unlinked(older) and not notice(older) and older.told()["said"] == REJECT
+    told = older.told()
+    assert not unlinked(older) and not notice(older) and told["said"] == REJECT and told["copy"] is None   # not the judged photo
     assert again(older, 77)[0] == (PASS, "OK")
     never_passes(older, 110)

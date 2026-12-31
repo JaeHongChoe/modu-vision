@@ -6,6 +6,7 @@ import { Button } from '../../components/Button';
 import { Card } from '../../components/Card';
 import { ErrorBlock, LoadingBlock } from '../../components/StateMessage';
 import { formatDateTime } from '../../domain/format';
+import { common } from '../../messages';
 import { list as M, status as S } from '../../messages.labelRequests';
 import { usePersonName } from '../TeamSession';
 import { changeText, readRequests, RequestState } from './LabelRequest';
@@ -33,7 +34,8 @@ export function LabelRequestList({ projectId }: { projectId: string }) {
       <h2>{M.title}</h2>
       <p className="muted">{M.lead}</p>
       {total === 0 ? (
-        <p role="status">{M.empty}</p>
+        // 앞서 받은 목록으로는 요청이 없다고 말하지 않는다
+        <p role="status">{q.isFetchedAfterMount ? M.empty : common.loading}</p>
       ) : (
         <>
           <p>

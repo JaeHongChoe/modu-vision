@@ -1,7 +1,8 @@
 import { PreparingRecords, preparingRecords, waitForRecords } from './recordPreparation';
 import type { ReactNode } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation } from '../../api/cacheWrite';
 import { keys, useApi, type Dataset } from '../../api';
 import type { QueueItem } from '../../api/projectAccess';
 import { LinkButton } from '../../components/Button';

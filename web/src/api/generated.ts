@@ -2418,6 +2418,7 @@ export type InspectionCopy = {
   };
   regionHeld?: number;
   restoredHeld?: number;
+  notCopied?: Array<NotCopied>;
 };
 
 export type InspectionDevice = {
@@ -3832,6 +3833,7 @@ export type ModelResultsResponse = {
   deletedAt?: string | null;
   cleanupPending?: boolean;
   validationPolicy?: { [key: string]: unknown } | null;
+  settingsForecast?: SettingsForecast | null;
   photos?: Array<ResultPhoto> | null;
   explanationPhotos?: Array<ExplanationPhoto> | null;
   mistakes?: Array<{ [key: string]: unknown }> | null;
@@ -3927,6 +3929,12 @@ export type NewDefectReference = {
   photoId: string;
   kind: "good" | "defect" | "borderline";
   caption?: string;
+};
+
+export type NotCopied = {
+  id: number;
+  name: string;
+  message: string;
 };
 
 export type NotDelivered = {
@@ -5864,6 +5872,8 @@ export type RoutingForecast = {
   fastest?: Array<"add_defects_and_retrain" | "retrain_without_misses" | "confirm_defects" | "finish_pass_candidates">;
   progress?: PassProgress | null;
   notShown?: "automatic_pass_not_offered" | null;
+  settingsRevision?: string | null;
+  evaluationId?: string | null;
 };
 
 export type RunningWork = {
@@ -5982,6 +5992,17 @@ export type Settings_Output = {
   secondCheckPercent: number;
   secondCheckBlind?: boolean | null;
   partCheckAllowed?: boolean | null;
+};
+
+export type SettingsForecast = {
+  settingsRevision: string;
+  ordinaryThreshold: number;
+  counts: {
+    [key: string]: number;
+  };
+  testCounts?: {
+    [key: string]: number;
+  } | null;
 };
 
 export type Settlement = {

@@ -18,7 +18,7 @@ import { unreportedTestCount, usableModel } from '../../domain/training';
 import { operation as O } from '../../messages.operation';
 import { app, result as M, server, train, training } from '../../messages';
 import { DesignateDialog } from '../operation/DesignateDialog';
-import { OperatingPill, operatingStopped } from '../operation/FilesChangedNotice';
+import { OperatingState } from './OperatingState';
 import { AnomalyReview } from './AnomalyReview';
 import { SavedEvaluation } from './DeletedModel';
 import { HeldResult } from './ModelInputHold';
@@ -141,10 +141,7 @@ function Stored({ project, modelId }: { project: Project; modelId: string }) {
               <span>학습 강도 {training.speedWord[item.speed]}</span>
             )}
             {active ? (
-              <OperatingPill
-                stopped={operatingStopped(project)}
-                replace={item?.modelUse?.code === 'not_usable'}
-              />
+              <OperatingState project={project} modelId={modelId} item={item} />
             ) : (
               <>운영 모델이 아닙니다.</>
             )}

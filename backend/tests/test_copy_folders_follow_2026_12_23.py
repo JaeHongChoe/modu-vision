@@ -22,7 +22,7 @@ import pytest
 
 from backend.api.v2 import carried, decision_records, inspection, line_inference, live_copies, pass_stops, store
 from backend.tests.test_carried_decisions import ledger, photo, run_id
-from backend.tests.test_crosscheck_paths import shade, until
+from backend.tests.test_crosscheck_paths import publish, shade, until
 from backend.tests.photo_shown import look
 from backend.tests.test_crosscheck_verdict import (  # noqa: F401  (stored_evaluation_pass: autouse fixture)
     decide, goodbad, held_pass, model_pass, stand_in, stored_evaluation_pass, terminal,
@@ -48,10 +48,10 @@ class Floor:
         """A photo the model could not pass by itself, copied while it waits for a person."""
         if kind == "watch":
             started = self.api.post(self.base + "/models/model/inspections/watch",
-                                    json={"folder": "cam", "quietSeconds": .1, "copyTo": "sorted"})
+                                    json={"folder": "cam", "quietSeconds": .1, "publication": "rename", "copyTo": "sorted"})
             assert started.status_code == 202, started.text
             run = self.base + "/inspections/" + started.json()["id"]
-            (self.inbox / name).write_bytes(shade(value))
+            publish(self.inbox / name, shade(value))
             until(lambda: self.files(run))
             self.api.post(run + "/cancel")
             until(lambda: self.api.get(run).json()["state"] not in ("running", "accepted", "paused"), 30)
@@ -1338,9 +1338,9 @@ def test_a_watch_that_runs_while_the_ledger_goes_passes_no_rejected_picture(floo
     older = _copy(store.v2_dir(floor.project) / decision_records.FILE)
     floor.say(SimpleNamespace(run=run, id=run_id(run), summary=summary, pid=1), "NG", floor.other, override=True)
     started = floor.api.post(floor.base + "/models/model/inspections/watch",
-                             json={"folder": "cam", "quietSeconds": .1, "copyTo": "sorted"}).raise_for_status()
+                             json={"folder": "cam", "quietSeconds": .1, "publication": "rename", "copyTo": "sorted"}).raise_for_status()
     exchanged(floor, None if LEDGERS[ledger_is] else older)
-    (floor.inbox / "again.png").write_bytes(shade(200))
+    publish(floor.inbox / "again.png", shade(200))
     until(lambda: folders(floor), 30)
     assert folders(floor) in ([REVIEW], [REJECT])   # the person's reject answers for the picture as soon as it is found
     until(lambda: answers(floor), 20)
