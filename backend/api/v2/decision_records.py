@@ -3368,7 +3368,6 @@ class CorrectionLoss:
         return result
 
 
-
 @contextmanager
 def _removal_read(directory, db):
     """A damaged page can prevent the preview's migration copy. Read whatever
@@ -3439,31 +3438,37 @@ def _removal_losses(ledger, project, state, pending, unknown):
     if not receiver or "통보 전송 기록" in unknown:
         uncertain.update(pending)
     ids = sorted(key for key in uncertain if isinstance(key, str) and re.fullmatch(r"[a-zA-Z0-9_.:-]{1,128}", key))
-    revisions = []
-    for key in ids:
+    revisions = tuple((key, _removal_revision(ledger, project, key, unknown)) for key in ids)
+    return receiver, tuple(ids), revisions
+
+
+def _removal_revision(ledger, project, key, unknown):
+    try:
+        revision = _notice_revision(ledger, key)
+    except REMOVAL_ERRORS:
+        unknown.add("통보 순번")
+        revision = None
+    try:
+        row = ledger.execute("select cast(body as blob), at from mes.decisions where id=?", (key,)).fetchone()
+    except REMOVAL_ERRORS:
+        unknown.add("판정 기록")
+        row = None
+    body = row[0] if row else None
+    if row and unknown:
         try:
-            revision = _notice_revision(ledger, key)
+            # Use the pre-recovery bytes only for an exact reconstruction,
+            # just as the assistant does for the rest of the ledger.
+            from . import project_removal
+            original = ledger.execute("""select run,pid,cast(body as blob) from mes.damaged_decisions
+                                      where id=? and run is not null and restored is not null""", (key,)).fetchone()
+            if original and project_removal._from_inspection(project, original[0], original[1], row[1], body):
+                body = original[2]
         except REMOVAL_ERRORS:
-            unknown.add("통보 순번")
-            revision = None
-        try:
-            row = ledger.execute("select cast(body as blob), at from mes.decisions where id=?", (key,)).fetchone()
-            body = row[0] if row else None
-            if row and unknown:
-                # Use the pre-recovery bytes only for an exact reconstruction,
-                # just as the assistant does for the rest of the ledger.
-                from . import project_removal
-                original = ledger.execute("""select run,pid,cast(body as blob) from mes.damaged_decisions
-                                          where id=? and run is not null and restored is not null""", (key,)).fetchone()
-                if original and project_removal._from_inspection(project, original[0], original[1], row[1], body):
-                    body = original[2]
-        except REMOVAL_ERRORS:
-            unknown.add("판정 기록")
-            body = None
-        # A decision can change while forwarding is off, without a new notice.
-        digest = hashlib.sha256(str(revision).encode() + b":" + (body or b""))
-        revisions.append((key, digest.hexdigest()))
-    return receiver, tuple(ids), tuple(revisions)
+            # A broken recovery index cannot erase a readable revision.
+            unknown.add("판정 복원 기록")
+    # A decision can change while forwarding is off, without a new notice.
+    digest = hashlib.sha256(str(revision).encode() + b":" + (body or b""))
+    return digest.hexdigest()
 
 
 def corrections_on_removal(project, state, *, db=None, pending=None):
@@ -3510,10 +3515,20 @@ def settle_removal(project, removed, approved=None, *, state=None):
         approved = corrections_on_removal(project, state)
     removed.update(approved.fields())
     directory = store.v2_dir(project)
+    # The comparison itself may write the very re-check the person saw.
+    # Accept only that exact revision of an already approved decision, read
+    # in the comparison's own transaction. A later change still refuses.
+    covered = set(approved.revisions)
+    names = set(approved.ids)
+
+    def settled(db, key):
+        if key in names:
+            covered.add((key, _removal_revision(db, project, key, set(approved.unreadable))))
+
     if not (directory / FILE).is_file() or approved.receiver is None:
-        return
+        return covered
     try:
-        _settle_and_send(project, directory, state, approved)
+        _settle_and_send(project, directory, state, approved, settled, covered)
     except REMOVAL_ERRORS as exc:
         if isinstance(exc, ApiV2Error) and exc.code not in ("upgrade_check_failed", "record_file_unreadable"):
             raise
@@ -3524,28 +3539,29 @@ def settle_removal(project, removed, approved=None, *, state=None):
         pending = {}
         now = corrections_on_removal(project, state, pending=pending)
         if now.receiver and pending and (
-                "통보 순번" in now.unreadable or not pending.keys() <= set(approved.ids)
-                or not set(now.revisions) <= set(approved.revisions)):
+                "통보 순번" in now.unreadable or not pending.keys() <= names
+                or not set(now.revisions) <= covered):
             raise ApiV2Error(409, "correction_send_failed",
                              "정정 통보를 전송하지 못했습니다. 판정 번호를 다시 확인하십시오. "
                              "서버 관리자는 설정에서 통보를 해제할 수 있습니다.",
                              details=project_removal.summary(project, state, now)) from exc
     if review is not None:
         project_removal.after_settlement(project, review)
+    return covered
 
 
-def _settle_and_send(project, directory, state, approved):
+def _settle_and_send(project, directory, state, approved, settled, covered):
     from backend.engine.runtime_process_control import runtime_state_lock
     from . import carried, inspection
 
     for root in inspection.home(project).glob("[!.]*"):
         if re.fullmatch("[a-f0-9]{32}", root.name) and not root.is_symlink():
             try:
-                carried.settle_before_removal(project, root, state)
+                carried.settle_before_removal(project, root, state, settled=settled)
             except REMOVAL_ERRORS:
                 # Only project removal can use this fallback. A single inspection still
                 # has to supply its own archived summary and the words it keeps.
-                carried.settle_from_ledger(project, root)
+                carried.settle_from_ledger(project, root, settled=settled)
     if not approved.receiver:
         return
     with connection(directory) as db:
@@ -3555,7 +3571,7 @@ def _settle_and_send(project, directory, state, approved):
         # roll back its transaction, so keep it off the writer's connection.
         current = corrections_on_removal(project, state, pending=pending)
         from . import project_removal
-        if not project_removal.accepts_statements(project_removal.statements(approved, None), project_removal.statements(current, None)):
+        if not project_removal.accepts_count(approved.count, current.count) or not set(current.revisions) <= covered:
             raise ApiV2Error(409, "project_removal_changed", "정정 통보 내역이 바뀌었습니다. 다시 확인한 뒤 삭제를 승인하십시오.",
                              details=project_removal.summary(project, state, current))
         if not pending or not current.receiver:

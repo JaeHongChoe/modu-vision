@@ -135,3 +135,46 @@ def test_switch_off_when_receiver_is_gone(at_rest, session, monkeypatch):  # noq
         if not tables:
             break
     assert not failures, failures
+
+
+def test_send_failure_has_the_same_way_out(at_rest, session, reviewers, monkeypatch):  # noqa: F811
+    case = reading._owed_with_receiver(exits.Case(reviewers, monkeypatch))
+    reading._page(case, "decision_revisions")
+    rid, card = reading._card(session, case)
+    end = reading._approve(session, rid, card)
+    refused = reading._confirmed(case, reading.seen_before(case))
+    assert refused.status_code == end["status"] == 409 and case.root.exists()
+    assert refused.json()["code"] == "correction_send_failed"
+    assert "서버 관리자" in end["text"] == refused.json()["message"]
+    assert sixth._off(case) == 200
+    assert not reading._steps(case, 1) and not case.root.exists()
+
+
+@pytest.mark.parametrize("edit", [False, True])
+def test_only_the_revision_written_by_settlement_is_covered(at_rest, reviewers, monkeypatch, edit):  # noqa: F811
+    from backend.api.v2 import carried
+    from backend.tests.test_secondcheck_undo_2026_12_24 import set_action
+
+    case = exits.Case(reviewers, monkeypatch).by_person()
+    assert exits.notice(case) == exits.PASS and carried.idle(30)
+    assert sixth._off(case) == 200
+    set_action(case.project, case.run, 1, 1, "{")
+    shown = reading.seen_before(case)
+    assert shown["correctionIds"] == [case.id]
+    original = records.settle_removal
+
+    def settle(*args, **kwargs):
+        covered = original(*args, **kwargs)
+        if edit:
+            with records.connection(case.receiver.directory) as db:
+                db.execute("update mes.decision_revisions set revision=revision+1 where id=?", (case.id,))
+        return covered
+
+    monkeypatch.setattr(records, "settle_removal", settle)
+    response = reading._confirmed(case, shown)
+    assert response.status_code == (409 if edit else 200)
+    assert case.root.exists() == edit
+    if edit:
+        assert response.json()["code"] == "project_removal_changed"
+    else:
+        assert reading.recorded(case)["correctionIds"] == [case.id]

@@ -27,6 +27,9 @@ cleanup() {
 trap cleanup EXIT
 openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=localhost \
   -addext subjectAltName=DNS:localhost -keyout "$TMP/key.pem" -out "$TMP/cert.pem" 2>/dev/null
+# 두 팀 서버가 함께 쓰는 이번 시험 인증서의 공개 키만 Chromium에 알린다.
+TEAM_SPKI="$(openssl x509 -in "$TMP/cert.pem" -pubkey -noout | openssl pkey -pubin -outform DER |
+  openssl dgst -sha256 -binary | openssl base64 -A)"
 (cd "$WEB" && VITE_API=http VITE_TEAM_AUTH=1 npx vite build --outDir "$TMP/dist" --emptyOutDir --logLevel warn)
 mkdir -p "$TMP/data/projects" "$TMP/data/backups/scheduled"
 cd "$REPO"
@@ -77,5 +80,6 @@ cd "$WEB"
 MV_TEAM_DATA="$TMP/data" MV_TEAM_PYTHON="$PY" MV_TEAM_NOTICES="$TMP/notices" \
 MV_OPENED__MV_TEAM_NOTICES="$TMP/notices-opened" \
 MV_TEAM_URL="https://localhost:$PORT" MV_OPENED__MV_TEAM_URL="https://localhost:$OPENED_PORT" \
+  MV_TEAM_TEST_SPKI="$TEAM_SPKI" \
   MV_TEAM_TEST_PASSWORD="${MV_E2E_PASSWORD:-fixture-password-123}" \
   npx playwright test -c playwright.team.config.ts "$@"
