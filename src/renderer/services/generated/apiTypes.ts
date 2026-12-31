@@ -4129,6 +4129,7 @@ export type PassCopyIssue = {
   file?: string | null;
   path?: string | null;
   folderChanged?: boolean;
+  inPassFolder?: boolean;
   place?: string | null;
   target?: string | null;
   cause?: "name_taken" | "other_file" | "not_comparable" | null;
@@ -6371,6 +6372,7 @@ export type UpgradeComparisons = {
   references: Array<UpgradeReference>;
   unreadableProjects?: Array<string>;
   reports: Array<UpgradeReport>;
+  projectConflict?: string | null;
   unreadable?: number;
   kept?: UpgradeKeptCopy | null;
 };
@@ -6472,6 +6474,7 @@ export type UpgradeReport = {
   withoutComparison?: boolean;
   notices?: Array<string>;
   approval?: UpgradeApproval | null;
+  approvalUnavailable?: boolean;
 };
 
 export type UpgradeUnreadRecords = {

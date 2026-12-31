@@ -83,7 +83,6 @@ def test_numbers_that_look_the_same_are_told_apart_on_the_page(way):
     assert len({" ".join(unicodedata.normalize("NFC", name).split()) for name in names}) == len(names), names
 
 
-@om(36, "two unreadable records whose numbers have the same bytes are counted as one, and the second goes on")
 def test_two_records_with_the_same_number_are_two(way):
     """One flipped bit in the header of a row makes its number a blob, and the key of the table then holds it twice."""
     way.damage("r1")
@@ -95,7 +94,6 @@ def test_two_records_with_the_same_number_are_two(way):
     assert status == comparison.BLOCKED, (report["result"], report["unreadRecords"])
 
 
-@om(37, "of two folders with one project number only the last one approved and compared counts")
 def test_a_second_folder_of_the_project_does_not_hide_the_first(way):
     """A folder copied beside the project, as people keep one before they repair something."""
     from contextlib import redirect_stdout
@@ -161,7 +159,6 @@ def test_a_damaged_name_neither_ends_nor_excuses_the_comparison(way, body):
     assert way.run(a=OK)[0] == comparison.BLOCKED
 
 
-@om(39, "a model name with a wide or fixed space or a joined sign is reported as unreadable")
 @pytest.mark.parametrize("name", ["라인\u00a01", "라인\u30001", "검사 👩\u200d🔧"])
 def test_a_name_that_people_gave_is_not_called_unreadable(way, name):
     target, = comparison.in_use(way.data)
@@ -172,7 +169,6 @@ def test_a_name_that_people_gave_is_not_called_unreadable(way, name):
     assert not any("표시 이름을 읽을 수 없습니다" in line for line in report["notices"]), report["notices"]
 
 
-@om(40, "a project name that is no text ends the comparison with a traceback")
 def test_a_project_name_that_is_no_text_ends_no_comparison(way):
     path, = way.data.glob("projects/*/project.json")
     path.write_text(json.dumps(json.loads(path.read_text(encoding="utf-8")) | dict(name=7)), encoding="utf-8")

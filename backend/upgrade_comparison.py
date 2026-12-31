@@ -162,7 +162,7 @@ class DuplicateProject(ValueError):
                          "이 상태에서는 승인할 수 없습니다.")
 
 
-def _projects(data, failed, unread=None):
+def _projects(data, failed, copies=None):
     """Check identity before looking up even the first operating model. A copy can be inactive."""
     projects = data / "projects"
     groups = {}
@@ -176,9 +176,9 @@ def _projects(data, failed, unread=None):
             failed.append((folder.name, type(exc).__name__))
     duplicates = [folder.name for group in groups.values() if len(group) > 1 for folder, _ in group]
     if duplicates:
-        if unread is None:
+        if copies is None:
             raise DuplicateProject(duplicates)
-        unread.extend(duplicates)  # The card can still show the report, but cannot pin either copy.
+        copies.extend(duplicates)
     return [group[0] for group in groups.values() if len(group) == 1]
 
 
@@ -200,13 +200,14 @@ def _operating(folder, project):
                 model=state["activeModelId"], state=state) if state.get("activeModelId") else None
 
 
-def in_use(data, unread=None):
+def in_use(data, unread=None, *, copies=None):
     """[{project, name, folder, task, model, state}] of every project with an operating model.
 
     Every project whose settings cannot be read is named: in ``unread``, the list of a caller that goes on without it,
-    or in the ValueError that stops a comparison, which must not leave out a model in use."""
+    or in the ValueError that stops a comparison, which must not leave out a model in use.
+    Only the overview supplies ``copies``: duplicate folders cannot be pinned or approved, even if readable."""
     found, failed = [], []
-    for folder, project in _projects(data, failed, unread):
+    for folder, project in _projects(data, failed, copies):
         try:
             target = _operating(folder, project)
         except DAMAGED as exc:

@@ -98,6 +98,7 @@ class UpgradeReport(BaseModel):
         default=False, description="Nothing was compared. Approving this report switches without any comparison.")
     notices: list[str] = Field(default_factory=list, description="What the release changes whatever the comparison found.")
     approval: UpgradeApproval | None = None
+    approvalUnavailable: bool = Field(default=False, description="This report cannot be approved even after the folders are fixed.")
 
 
 class UpgradeReference(BaseModel):
@@ -129,6 +130,7 @@ class UpgradeComparisons(BaseModel):
     unreadableProjects: list[str] = Field(
         default_factory=list, description="Folders of the projects whose settings or reference could not be read.")
     reports: list[UpgradeReport]
+    projectConflict: str | None = Field(default=None, description="Duplicate project folders currently prevent all approvals.")
     unreadable: int = Field(default=0, description="Reports that could not be read.")
     kept: UpgradeKeptCopy | None = None
 
@@ -172,7 +174,7 @@ def _report(root, facts):
         unreadRecords=[UpgradeUnreadRecords(projectId=row["project"], projectName=row["name"], total=len(row["records"]),
                                             records=row["records"][:SHOWN]) for row in comparison.unread_records(facts)],
         withoutComparison=bool(comparison.without_comparison(facts)),
-        notices=facts.get("notices") or [],
+        notices=facts.get("notices") or [], approvalUnavailable=bool(facts.get("duplicateProjects")),
         approval=UpgradeApproval(**{name: approval[name] for name in ("by", "at", "reason")}) if approval else None)
 
 
@@ -215,8 +217,8 @@ def overview(request):
         return UpgradeComparisons(teamInstall=False, recentPhotos=comparison.RECENT, notPassedPhotos=comparison.NOT_PASSED,
                                    references=[], reports=[])
     try:
-        unread = []
-        pins, targets = comparison.references(root), comparison.in_use(root, unread)
+        unread, copies = [], []
+        pins, targets = comparison.references(root), comparison.in_use(root, unread, copies=copies)
         reports = []
         for facts in comparison.recent(root):
             try:
@@ -240,7 +242,7 @@ def overview(request):
                          "업그레이드 대조 기록을 읽지 못했습니다. 서버의 데이터 폴더를 확인하십시오.") from exc
     return UpgradeComparisons(teamInstall=True, recentPhotos=comparison.RECENT, notPassedPhotos=comparison.NOT_PASSED,
                                references=rows, unreadableProjects=unread, reports=reports, unreadable=unreadable,
-                               kept=kept)
+                               projectConflict=str(comparison.DuplicateProject(copies)) if copies else None, kept=kept)
 
 
 @router.get("/server/upgrade-comparisons", openapi_extra=policy("direct", role="admin"))
@@ -274,8 +276,10 @@ def set_upgrade_reference(project_id: str, body: UpgradeReferenceChange, request
     root = data_root(request)
     if not _team(request):
         raise ApiV2Error(409, "team_install_required", "업그레이드 전후 대조는 팀 서버 설치에서 사용합니다.")
-    unread = []
-    target = next((row for row in comparison.in_use(root, unread) if row["project"] == project_id), None)
+    unread, copies = [], []
+    target = next((row for row in comparison.in_use(root, unread, copies=copies) if row["project"] == project_id), None)
+    if target is None and copies:
+        raise ApiV2Error(409, "upgrade_project_conflict", str(comparison.DuplicateProject(copies)))
     if target is None and any(name.endswith(f"-{project_id}") for name in unread):
         raise ApiV2Error(503, "upgrade_comparisons_unreadable",
                          "프로젝트 설정을 읽지 못했습니다. 서버의 데이터 폴더를 확인하십시오.")

@@ -50,6 +50,20 @@ describe('업그레이드 전후 판정 대조', () => {
     expect(html.lastIndexOf(M.approve)).toBeGreaterThan(html.indexOf(M.newerReport));
   });
 
+  it('프로젝트 번호가 겹치면 어느 보고서도 승인할 수 없고 사본을 옮긴 뒤에도 중복 보고서는 승인할 수 없다', () => {
+    const message = '프로젝트 번호가 같은 폴더가 있습니다(‘검사’, ‘검사 사본’).';
+    data.projectConflict = message;
+    data.reports.push({ ...data.reports[0]!, id: 'earlier' });
+    expect(page()).toContain(message);
+    expect(page()).not.toContain(M.approve);
+    Object.assign(data.reports[0]!, { approvalUnavailable: true, notices: [message] });
+    expect(page().split(message)).toHaveLength(2);
+    data.projectConflict = null;
+    expect(page().split(M.approve)).toHaveLength(2);
+    data.reports.pop();
+    expect(page()).not.toContain(M.approve);
+  });
+
   it('막힌 전환은 바뀐 사진과 승인 단추를 보인다', () => {
     const html = page();
     expect(html).toContain(M.result.blocked);

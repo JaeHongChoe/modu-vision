@@ -290,7 +290,8 @@ def test_an_approval_without_any_comparison_says_so_and_why(judged, tmp_path, ca
     data, cause = data_of(app), tmp_path / "cause"
     for name in ("line-b-0badc0de", "line-c-0badc0df"):
         (data / "projects" / name / "v2").mkdir(parents=True)
-        (data / "projects" / name / "project.json").write_text('{"id":"0badc0de","name":"B"}')
+        manifest = dict(id=name.rsplit("-", 1)[1], name="B")
+        (data / "projects" / name / "project.json").write_text(json.dumps(manifest), encoding="utf-8")
         (data / "projects" / name / "v2" / "state.json").write_text("{")
     before = tmp_path / "before.json"
     before.write_text(json.dumps(dict(models=[], blocks=[], next=NEXT, capturedAt=comparison.now(), device=None)))
@@ -841,6 +842,16 @@ def test_project_list_after_a_folder_was_copied(judged):
     assert [item["id"] for item in entries] == [pid, pid]
 
 
+def test_shipped_line_after_a_folder_was_copied(judged):
+    app, client, pid, base, _ = judged
+    copy_beside_project(app, pid)
+    client.get("/api/v2/projects").raise_for_status()
+    client.cookies.clear()
+    response = client.post(base + "/models/operating/infer", files={"file": ("part.png", png(41), "image/png")})
+    assert response.status_code == 403 and response.json()["code"] == "line_not_offered"
+
+
+@pytest.mark.usefixtures("opened_release")
 def test_line_after_a_folder_was_copied(judged):
     app, client, pid, base, _ = judged
     key = client.post(base + "/inference-keys", json={"name": "검사 라인"}).raise_for_status().json()["key"]
@@ -880,3 +891,23 @@ def test_storage_total_after_a_folder_was_copied(judged):
     before = models()
     copy_beside_project(app, pid)
     assert before > 0 and models() == 2 * before
+
+
+def test_project_conflict_is_not_an_approvable_settings_error(judged, tmp_path):
+    app, client, pid, *_ = judged
+    data = data_of(app)
+    original, copy = copy_beside_project(app, pid)
+
+    def card():
+        return client.get("/api/v2/server/upgrade-comparisons").raise_for_status().json()
+
+    active = card()
+    assert not active["unreadableProjects"] and not active["references"]
+    assert all(name in active["projectConflict"] for name in (original.name, copy.name))
+    assert check(data) == 5
+    blocked = card()["reports"][0]
+    assert blocked["approvalUnavailable"] and active["projectConflict"] in blocked["notices"]
+    copy.rename(tmp_path / "removed")
+    resolved = card()
+    assert not resolved["projectConflict"] and resolved["reports"][0]["approvalUnavailable"]
+    assert [target["projectId"] for target in resolved["references"]] == [pid]
