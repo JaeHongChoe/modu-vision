@@ -1,11 +1,6 @@
 /* ===== 운영 추이 (screens/operation/TrendsScreen.tsx) · 축이 있는 그림 (TrendAxisChart, ParetoChart) =====
    색은 토큰만 쓴다. 비율 선과 Pareto 막대는 판정이 아니므로 판정색을 쓰지 않고, 판정 막대만 판정색과 무늬를 쓴다. */
 
-.page-lg {
-  max-width: 1180px;
-  width: 100%;
-  margin-inline: auto;
-}
 .trends-kpis {
   grid-template-columns: repeat(5, minmax(0, 1fr));
 }
@@ -289,4 +284,55 @@
   border-left: 3px solid var(--review);
   background: var(--review-bg);
   border-radius: var(--r);
+}
+
+/* 라인 응답 시간 (screens/operation/LineResponseScreen.tsx) */
+.line-limit .input {
+  width: 8rem;
+}
+.line-limit p {
+  margin: var(--s-1) 0 0;
+}
+.line-gaps p {
+  margin: 0;
+}
+.line-gaps ul {
+  margin: var(--s-1) 0 0;
+  padding-left: var(--s-4);
+}
+.line-rate {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--s-1) var(--s-3);
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}
+.line-rate b {
+  font-size: var(--fs-num);
+  line-height: 1.25;
+}
+.line-rate + .line-rate {
+  margin-top: calc(var(--s-2) * -1);
+}
+.line-results td.num,
+.line-results th[scope='row'] {
+  white-space: nowrap;
+}
+.line-results {
+  min-width: 44rem;
+}
+.line-each td.num,
+.line-each tbody th {
+  white-space: nowrap;
+}
+.line-each thead th {
+  word-break: keep-all;
+  overflow-wrap: normal;
+}
+.line-results .total > * {
+  font-weight: 600;
+}
+.line-times {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
 }
