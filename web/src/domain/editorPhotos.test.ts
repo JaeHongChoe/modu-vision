@@ -1,5 +1,11 @@
 import { expect, it } from 'vitest';
-import { firstEditorPhoto, nextEditorPhoto } from './editorPhotos';
+import { detectionStripLabel, firstEditorPhoto, nextEditorPhoto } from './editorPhotos';
+
+it('중복 사진은 확인 상태와 박스 수를 함께 읽는다', () => {
+  const copy = { file: 'part-2.png', duplicateOf: 'first' };
+  expect(detectionStripLabel(copy, true, 3)).toBe('part-2.png, 박스 3개, 확인됨, 중복 의심');
+  expect(detectionStripLabel(copy, false, 2)).toBe('part-2.png, 박스 2개, 확인 전, 중복 의심');
+});
 
 const photos = [
   { id: 'depth', inputIssue: 'unsupported_depth' },

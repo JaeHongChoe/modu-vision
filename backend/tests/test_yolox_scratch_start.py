@@ -37,6 +37,16 @@ node = recipe
 for part in fit.SCRATCH_PATIENCE_KEY.split(".")[:-1]:
     node = node[part]
 plain = dict(pretrained=False, epochs=37)
+def own(name):
+    # The rounds that the engine itself waits, where the automatic plan on a processor names none.
+    def stops(part):
+        if isinstance(part, dict):
+            if "EarlyStop" in str(part.get("class_path")):
+                yield part["init_args"]["patience"]
+            part = list(part.values())
+        for one in part if isinstance(part, list) else ():
+            yield from stops(one)
+    return list(stops(yaml.safe_load((Path(getitune.__file__).parent / "recipe" / name).read_text())))
 print(json.dumps(dict(
     before=before, after=float(boxes[:, 4].max()), spread=float(boxes[:, 4].max() - boxes[:, 4].min()),
     keyResolves=fit.SCRATCH_PATIENCE_KEY.rsplit(".", 1)[1] in node,
@@ -44,6 +54,17 @@ print(json.dumps(dict(
     pretrained=fit.scratch_detection_settings("yolox_tiny", True, dict(plain, pretrained=True), {}),
     warm=fit.scratch_detection_settings("yolox_tiny", True, plain, {"warmStart": "job_a"}),
     segmentation=fit.scratch_detection_settings("segnext_t", False, plain, {}),
+    own={name: own(name) for name in ("detection/yolox_tiny.yaml", "detection/yolox_s.yaml", "detection/yolox_tiny_tile.yaml",
+         "detection/yolox_s_tile.yaml", "classification/multi_class_cls/efficientnet_b0.yaml",
+         "classification/multi_class_cls/efficientnet_b3.yaml")},
+    waits=dict(
+        scratch=fit.default_patience(True, False, dict(plain, patience=15), {}),
+        pretrained=fit.default_patience(True, False, dict(plain, pretrained=True, patience=15), {}),
+        pretrainedCpu=fit.default_patience(True, False, dict(plain, pretrained=True), {}),
+        warm=fit.default_patience(True, False, plain, {"warmStart": "job_a"}),
+        segmentation=fit.default_patience(False, True, dict(plain, denseDefaults=True), {}),
+        classification=fit.default_patience(False, False, plain, {}),
+    ),
 )))
 """
 
@@ -62,3 +83,9 @@ def test_scratch_yolox_starts_at_reference_prior_and_keeps_its_rate():
     assert result["keyResolves"]
     assert result["scratch"] == {"model.init_args.scheduler.init_args.main_scheduler_callable.init_args.patience": 37}
     assert result["pretrained"] == result["warm"] == result["segmentation"] == {}
+    # What the settings page shows (training_options: 10 for a detector with its file, 5 for a classification) is what the engine
+    # waits where nothing names a number.
+    assert result["own"] == {name: [10 if name.startswith("detection") else 5] for name in result["own"]}
+    # A detector from nothing waits through all its rounds; every other training keeps the number it had.
+    assert result["waits"] == dict(scratch=37, pretrained=15, pretrainedCpu=None, warm=None, segmentation=15,
+                                   classification=None)

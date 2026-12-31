@@ -19,6 +19,11 @@ def stop_on_owner_exit():
 if __name__ == "__main__" and "--owned" in sys.argv:
     threading.Thread(target=stop_on_owner_exit, daemon=True).start()
 
+if __name__ == "__main__":
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import stay_offline
+    stay_offline.install()
+
 
 import torch
 from datumaro.experimental import Dataset, Sample
@@ -68,6 +73,17 @@ def scratch_detection_settings(model, detection, recipe, advanced):
     return {SCRATCH_PATIENCE_KEY: max(int(recipe["epochs"]), 1)}
 
 
+def default_patience(detection, segmentation, recipe, advanced):
+    """Rounds without improvement before a training stops when nobody chose a number; None keeps the engine's own.
+
+    A detector that starts from nothing scores 0 for its first rounds, and the engine's 10 rounds ended it before it
+    found anything (docs/rebuild/anomaly-job-2026-12-31.md). It runs all its rounds; the best one is kept as before.
+    """
+    if detection and not recipe["pretrained"] and "warmStart" not in advanced:
+        return max(int(recipe["epochs"]), 1)
+    return 15 if segmentation and recipe.get("denseDefaults") else recipe.get("patience")
+
+
 SEGMENTATION_PRETRAINED_LR = 0.00006
 
 
@@ -81,6 +97,7 @@ def segmentation_learning_rate(recipe):
 
 
 def fit(path, work):
+    from native_threads import allowed_threads
     root = path.parent
     cancel = root / "local_cancel.json"
     recipe = json.loads(path.read_text(encoding="utf-8"))
@@ -128,7 +145,7 @@ def fit(path, work):
             rows = detection_rows(recipe, work)
         pending = []
         for image, label, split, *_ in rows:
-            if split == "test" and recipe.get("validation_only"):
+            if split == "test" and (not detection or recipe.get("validation_only")):
                 continue
             if detection:
                 boxes = np.array(label, dtype=np.float32).reshape(-1, 5)
@@ -176,7 +193,7 @@ def fit(path, work):
         settings["data.train_subset.augmentations_cpu"] = ([] if segmentation else [
             dict(class_path="getitune.data.augmentation.transforms.Resize" if detection else "torchvision.transforms.v2.Resize",
                  init_args=dict(size=[size, size], **({"keep_aspect_ratio": True, "pad_value": 114} if detection else {})))])
-    torch.set_num_threads(4)
+    torch.set_num_threads(allowed_threads(4))
     seed_everything(seed, workers=True)
     initial_digest = None
     if (model in ("yolox_tiny", "segnext_t") or model == "yolox_s" and recipe.get("pinWeights")) and recipe["pretrained"]:
@@ -244,9 +261,12 @@ def fit(path, work):
 
     normal_ids = {classes.index(name) for name in recipe.get("normal_classes", []) if name in classes}
     recall_checkpoint = work / "defect-recall.ckpt"
+    # -I removes the script directory. Only add the trusted engine source directory.
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from training_rounds import kept_round, nothing_learned, nothing_learned_exit
+    rounds = []
 
     class Progress(Callback):
-        best_errors = None
         loss_sum = loss_batches = 0
         validated = None
 
@@ -281,14 +301,11 @@ def fit(path, work):
             if budget and time.monotonic() - self.fit_started >= budget:
                 trainer.should_stop = True
                 observed["timeBudgetReached"] = True
-            if not self.defects:
-                return
-            errors = (self.misses, self.rejects)
-            if self.best_errors is None or errors < self.best_errors:
-                self.best_errors = errors
+            rounds.append(dict(epoch=trainer.current_epoch + 1, missed=self.misses, rejected=self.rejects,
+                               defects=self.defects, goods=self.goods))
+            if kept_round(rounds) is rounds[-1]:
                 trainer.save_checkpoint(recall_checkpoint)
-                observed["checkpoint_selection"] = dict(metric="defect_recall", epoch=trainer.current_epoch + 1,
-                                                        missed=self.misses, rejected=self.rejects, defects=self.defects)
+                observed["checkpoint_selection"] = dict(metric="defect_recall", **rounds[-1])
 
         def on_train_start(self, trainer, pl_module):
             self.fit_started = time.monotonic()
@@ -323,7 +340,8 @@ def fit(path, work):
             # The detection recipe divides the rate by 10 when validation mAP stalls.
             observed["finalLearningRate"] = trainer.optimizers[0].param_groups[0]["lr"]
             observed["validation_metrics"] = {str(key): float(value) for key, value in trainer.callback_metrics.items()
-                                              if str(key).startswith("val/") and torch.is_tensor(value) and value.numel() == 1}
+                                              if str(key).startswith("val/") and torch.is_tensor(value)
+                                              and value.numel() == 1 and torch.isfinite(value)}
             if pl_module.device.type == "cuda":
                 observed["peak_reserved_bytes"] = torch.cuda.max_memory_reserved(pl_module.device)
 
@@ -339,7 +357,7 @@ def fit(path, work):
     if cancel.exists():
         return
     callbacks = list(engine.trainer_params.get("callbacks") or [])
-    patience = advanced.get("patience", 15 if segmentation and recipe.get("denseDefaults") else recipe.get("patience"))
+    patience = advanced.get("patience", default_patience(detection, segmentation, recipe, advanced))
     if patience is not None:
         for callback in callbacks:
             if hasattr(callback, "patience"):
@@ -353,6 +371,10 @@ def fit(path, work):
                  callbacks=[*callbacks, Progress()])
     if cancel.exists():
         return
+    if nothing_learned(rounds):
+        # The worker log keeps the counts. No model file is written.
+        print("No round kept, none told good photos and defects apart: " + json.dumps(rounds), flush=True)
+        sys.exit(nothing_learned_exit(recipe))
     if detection:
         observed["checkpoint_metric"] = engine.trainer.checkpoint_callback.monitor
     chosen = recall_checkpoint if recall_checkpoint.is_file() else Path(engine.checkpoint)
@@ -380,7 +402,8 @@ def fit(path, work):
     if recipe.get("requirePassEvidence"):
         # Its checkpoints already used validation labels, so this family has no
         # independent release cohort or cross-fitted pass cutoff.
-        metadata["passGate"] = dict(cutoff=None, normalClass=recipe["normal_classes"][0])
+        from pass_cutoff import learned_good
+        metadata["passGate"] = dict(cutoff=None, normalClass=learned_good(recipe["normal_classes"]))
     if detection:
         head = engine.model.model.bbox_head.test_cfg
         metadata.update(recipe=model, task="detection", input_size=[size, size], preprocessing="rgb_letterbox_top_left",
@@ -413,11 +436,14 @@ def fit(path, work):
     if recipe.get("autoTile"):
         metadata["autoTile"] = True
     if recipe.get("automaticSetting"):
-        metadata["automaticSetting"] = dict(recipe["automaticSetting"], epochsRun=observed["epochsRun"])
+        metadata["automaticSetting"] = dict(recipe["automaticSetting"], epochsRun=observed["epochsRun"], patience=patience)
     if "tileOverlap" in recipe:
         metadata.update(tileSize=recipe["tileSize"], tileOverlap=recipe["tileOverlap"])
         effective.update(tileOverlap=recipe["tileOverlap"], tileReason="small_defects" if recipe.get("autoTile") else "explicit")
     effective.update(advanced)
+    if "firstSeed" in recipe:
+        # The original seed also records the split draw when custom shares were supplied.
+        effective.update(startNumber=2, firstSeed=recipe["firstSeed"])
     effective.update(effectiveBatch=batch, epochsRun=observed["epochsRun"],
                      patience=next((c.patience for c in callbacks if hasattr(c, "patience")), None))
     if oriented:

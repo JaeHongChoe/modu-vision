@@ -1,15 +1,16 @@
 import { describe, expect, it } from 'vitest';
-import { appendPage } from '../../domain/datasetPages';
+import { editorDuplicateWarning } from '../../domain/checks';
+import { appendPage, insertWindow } from '../../domain/datasetPages';
 import type { DetectionDataset } from '../types';
 import { createHttpApi } from './index';
 
 /** 검출 사진 쪽을 주는 가짜 서버. 쪽마다 사진 3장, 앞의 reviewedUntil장은 확인함. */
-function detectionServer(total: number, reviewedUntil: number) {
+function detectionServer(total: number, reviewedUntil: number, segmentation = false) {
   const calls: string[] = [];
   const counts = {
     total,
     reviewed: reviewedUntil,
-    boxesPerClass: { 긁힘: 1 },
+    ...(segmentation ? { photosPerClass: { 긁힘: 1 } } : { boxesPerClass: { 긁힘: 1 } }),
     train: total,
     val: 0,
     ready: false,
@@ -35,14 +36,68 @@ function detectionServer(total: number, reviewedUntil: number) {
         height: 100,
         reviewed: n < reviewedUntil,
         revision: 1,
-        boxes: [],
+        ...(n === 4 ? { duplicateOf: 'p0' } : {}),
+        ...(segmentation ? { maskClasses: [], maskUrl: `/m/${n}` } : { boxes: [] }),
       };
     });
     const next = cursor + 3 < total ? String(cursor + 3) : null;
-    return Response.json({ items, nextCursor: next, counts, duplicateCount: 0 });
+    return Response.json({ items, nextCursor: next, counts, duplicateCount: cursor ? 1 : 2 });
   }) as typeof fetch;
   return { calls, api: createHttpApi({ fetch: fetchImpl }) };
 }
+
+for (const kind of ['detection', 'segmentation'] as const) {
+  it(`${kind}: 첫 쪽과 다음 쪽의 전체 중복 수를 쓰고 사본의 원본 번호를 보존한다`, async () => {
+    const { api } = detectionServer(6, 0, kind === 'segmentation');
+    const head = await api.getDataset('p1');
+    expect(head.kind).toBe(kind);
+    expect(head.duplicateCount).toBe(2);
+    expect(editorDuplicateWarning(head)?.title).toBe('중복 사진 2쌍');
+    const next = await api.getDatasetMore!('p1', '3');
+    expect(next.dataset.duplicateCount).toBe(1);
+    expect(insertWindow(head, 3, next).duplicateCount).toBe(1);
+    const full = appendPage(head, '3', next);
+    if (full.kind === 'classification') throw Error();
+    expect(full.photos[4]?.duplicateOf).toBe('p0');
+    expect(full.duplicateCount).toBe(1);
+    expect(editorDuplicateWarning(full)?.title).toBe('중복 사진 1쌍');
+    expect(editorDuplicateWarning({ ...full, duplicateCount: 0 })).toBeUndefined();
+  });
+}
+
+it('중복 확인은 모든 사본 쪽을 읽고 원본은 번호로 찾는다', async () => {
+  const calls: string[] = [];
+  const fetchImpl = (async (input: RequestInfo | URL) => {
+    const url = new URL(String(input), 'http://x');
+    calls.push(url.search);
+    const single = url.searchParams.get('photoId');
+    const next = url.searchParams.get('cursor');
+    const id = single ?? (next ? 'copy2' : 'copy1');
+    return Response.json({
+      nextCursor: single || next ? null : 'name:copy1',
+      items: [
+        {
+          id,
+          name: id + '.png',
+          revision: 3,
+          reviewed: true,
+          canDelete: !!single,
+          ...(single ? { boxes: [{}] } : { duplicateOf: 'first', boxes: [] }),
+        },
+      ],
+    });
+  }) as typeof fetch;
+  const api = createHttpApi({ fetch: fetchImpl });
+  const copies = await api.editorDuplicates!('p1');
+  expect(copies.map((p) => p.id)).toEqual(['copy1', 'copy2']);
+  expect(copies[1]?.canExclude).toBe(false);
+  expect(calls[0]).toContain('duplicate=true');
+  expect(calls[1]).toContain('cursor=name%3Acopy1');
+  expect(await api.editorDuplicates!('p1', copies[1]!.duplicateOf)).toMatchObject([
+    { id: 'first', revision: 3, canExclude: true, annotation: { boxes: 1 } },
+  ]);
+  expect(calls[2]).toContain('photoId=first');
+});
 
 describe('검출 편집기의 사진 쪽 받기', () => {
   it('첫 쪽에 미확인 사진이 있으면 첫 쪽만 받고 나머지를 more로 남긴다', async () => {
