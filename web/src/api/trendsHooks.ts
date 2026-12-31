@@ -1,4 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
+import { useWaitingQuery } from './cacheWrite';
+import { useOperationDay } from './operationDay';
 import { storageWarning } from './storageWarning';
 import { useApi } from './context';
 import type { DecisionSearchQuery } from './trends';
@@ -11,8 +13,10 @@ export function useOverviewTrends(projectId: string) {
 /** 운영 추이. 결정 기록이 바뀌면(재검 확정 등) 같이 다시 읽도록 `decisions` 열쇠 아래에 둔다. */
 export function useOperationTrends(projectId: string, days: number, interval = 60_000) {
   const trends = useApi().trends;
-  return useQuery({
-    queryKey: ['decisions', projectId, 'trends', days],
+  const calendar = useOperationDay(projectId, !!trends);
+  // 남은 라인 재검의 수도 이 답에서 온다.
+  return useWaitingQuery({
+    queryKey: ['decisions', projectId, 'trends', days, calendar.data?.day],
     queryFn: () => (trends as NonNullable<typeof trends>).trends(projectId, days),
     enabled: Boolean(trends),
     // 이전 기록을 정리하는 동안은 요청마다 정리가 조금씩 진행되므로 자주 부른다.

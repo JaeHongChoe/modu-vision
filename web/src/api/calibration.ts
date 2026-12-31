@@ -1,4 +1,5 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { storeWrite, useMutation } from './cacheWrite';
 import { useApi } from './context';
 import type {
   Calibration,
@@ -11,6 +12,7 @@ import type {
   RejectSafetyList,
 } from './generated';
 import type { Http } from './http/client';
+import { dropRoutingForecast } from './routingForecast';
 
 /**
  * 첫날 기준 맞춤과 자동 불합격 중지. 서버 계약: backend/api/v2/calibration.py
@@ -89,9 +91,10 @@ export function useRejectSafety(projectId: string) {
 function useRefresh(projectId: string) {
   const qc = useQueryClient();
   return (fresh: Calibration) => {
-    qc.setQueryData(calibrationKey(projectId, fresh.modelId), fresh);
+    storeWrite(qc, calibrationKey(projectId, fresh.modelId), fresh);
     void qc.invalidateQueries({ queryKey: ['calibration', projectId] });
     void qc.invalidateQueries({ queryKey: rejectSafetyKey(projectId) });
+    dropRoutingForecast(qc, projectId);
     void qc.invalidateQueries({ queryKey: ['results', projectId] });
     void qc.invalidateQueries({ queryKey: ['evaluationCharts', projectId] });
     void qc.invalidateQueries({ queryKey: ['designations', projectId] });

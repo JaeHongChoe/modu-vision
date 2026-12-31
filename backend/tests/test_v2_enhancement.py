@@ -12,7 +12,7 @@ from backend.api.v2.enhancement_options import EnhancementRecipe
 from backend.engine.enhancement_portable import tiled
 from backend.engine.enhancement_runtime import Processor
 from backend.engine.enhancement_training_input import materialize
-from backend.tests.test_api_v2 import create, imported, photos, server, wait
+from backend.tests.test_api_v2 import save_good_label, create, imported, photos, server, wait
 
 
 @pytest.mark.parametrize("width,height", [(32, 24), (224, 224), (960, 540)])
@@ -166,7 +166,7 @@ def test_real_audit_refuses_a_new_miss_hidden_by_the_same_review(server, monkeyp
     pid = create(api, "보정 후 새로 놓친 불량")
     imported(api, pid, per_label=16)
     base = f"/api/v2/projects/{pid}"
-    api.patch(base, json={"normalLabel": "OK"}).raise_for_status()
+    save_good_label(api, base, "OK").raise_for_status()
     model = train(api, pid)["modelId"]
     wait_for_model_timings()
     runtimes = [SimpleNamespace(metadata={"classes": ["OK", "NG"]}) for _ in range(2)]
@@ -343,6 +343,7 @@ def test_paired_worker_and_package_never_overwrite(tmp_path):
 def test_classification_recipe_training_and_prediction(tmp_path):
     import os
     from pathlib import Path
+    from backend.tests.learnable_photos import SMALL_RECIPE, imported_learnable
     from backend.tests.test_api_v2 import png, wait
     from backend.tests.test_getitune_journey import live_daemon
     from backend.tests.inspection_checks import verify_inspection_package
@@ -353,16 +354,16 @@ def test_classification_recipe_training_and_prediction(tmp_path):
     with live_daemon(tmp_path) as start:
         api, _ = start()
         pid = create(api)
-        imported(api, pid, per_label=16)
+        imported_learnable(api, pid)
         base = f"/api/v2/projects/{pid}"
         recipe = dict(name="조명 보정", method="illumination", gamma=.65)
         stored = api.put(base + "/enhancement/recipe", json={"recipe": recipe}).json()["recipe"]
-        started = api.post(base + "/training", json={"advanced": {"pretrained": False, "epochs": 1}})
+        started = api.post(base + "/training", json={"advanced": SMALL_RECIPE})
         assert started.status_code == 202, started.text
         model = started.json()["id"]
         done = wait(api, pid, model)
         assert done["state"] == "done", done
-        assert done["epoch"] == done["epochs"] == 1 and done["elapsedSeconds"] > 0
+        assert done["epoch"] == done["epochs"] == SMALL_RECIPE["epochs"] and done["elapsedSeconds"] > 0
         url = base + "/models/" + model
         results = api.get(url + "/results")
         assert results.ok, results.text

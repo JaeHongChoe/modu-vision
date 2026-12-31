@@ -351,8 +351,8 @@ def source_annotations_for_image(source,image):
     else:
         config=next((p for p in files if p.suffix=='.yaml'),None)
         if config is None:raise ValueError('YOLO source labels require classes.txt or data.yaml names')
-        import yaml
-        names=yaml.safe_load(read_source_text(config)).get('names')
+        from backend.engine import plain_yaml
+        names=plain_yaml.load(read_source_text(config)).get('names')
         if isinstance(names,list):classes=names
         elif isinstance(names,dict):
             indexed={int(k):v for k,v in names.items()}

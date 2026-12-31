@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { openFind } from './label-page';
 
 // 사진 화면의 이름표 상태 조건과 일괄 작업(제외·되돌리기·영구 삭제·맡기기).
 // 가짜 어댑터(?fake=fast)의 샘플 프로젝트(양품 12장 · 불량 12장) 위에서 돈다.
@@ -7,6 +8,7 @@ async function sample(page: Page, query = '') {
   await page.goto(`/?fake=fast${query}`);
   await page.getByRole('button', { name: '샘플로 시작' }).click();
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('사진과 이름표');
+  await openFind(page);
 }
 
 const bar = (page: Page) => page.getByRole('region', { name: '자료 정리' });
