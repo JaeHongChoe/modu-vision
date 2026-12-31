@@ -255,7 +255,7 @@ def _changes(db):
 
 
 # The inspection in the identifier of a row, whose name stands before the braces.
-RUN = "substr(rtrim({0}id,'0123456789'),1,length(rtrim({0}id,'0123456789'))-1)"
+RUN_IN_NAME = "substr(rtrim({0}id,'0123456789'),1,length(rtrim({0}id,'0123456789'))-1)"
 
 
 def _passes_of_runs(db, created):
@@ -265,7 +265,7 @@ def _passes_of_runs(db, created):
     db.execute("""create table if not exists mes.trend_run_passes(
         run text not null, basis text not null, n integer not null, primary key(run,basis)) without rowid""")
     # ``mark`` deletes a row before it writes it anew: a row that is replaced in place would be counted twice.
-    of = lambda row: f"{RUN.format(row)},coalesce({row}basis,'')"  # noqa: E731
+    of = lambda row: f"{RUN_IN_NAME.format(row)},coalesce({row}basis,'')"  # noqa: E731
     db.execute(f"""create trigger if not exists mes.trend_run_passes_more after insert on trend_waiting when new.kind={PASSED} begin
         insert into trend_run_passes(run,basis,n) values({of("new.")},1) on conflict(run,basis) do update set n=n+1; end""")
     db.execute(f"""create trigger if not exists mes.trend_run_passes_less after delete on trend_waiting when old.kind={PASSED} begin

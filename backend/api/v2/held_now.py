@@ -394,7 +394,7 @@ class _Watch:
         A basis has the start of the inspection in it and nearly always names one alone. Where the inspections of a basis
         differ, the photos of those without a signal are named one by one. ``closed``: held already, and not asked about."""
         runs = defaultdict(list)
-        for run, basis in db.execute(f"""select distinct {waiting_records.RUN.format("w.")},w.basis from mes.trend_waiting w
+        for run, basis in db.execute(f"""select distinct {waiting_records.RUN_IN_NAME.format("w.")},w.basis from mes.trend_waiting w
                 where w.kind={waiting_records.PASSED}""" if unkept else "select run,basis from mes.trend_run_passes"):
             if run not in deleted:
                 runs[basis].append(run)
