@@ -37,7 +37,7 @@ def until(reached, seconds=40):
             return reached()
         except httpx.HTTPStatusError as exc:
             if exc.response.status_code != 503 or "Retry-After" not in exc.response.headers:
-                raise
+                raise AssertionError(exc.response.text) from exc
     end = time.monotonic() + seconds
     while not (found := asked()):
         assert time.monotonic() < end, "it did not happen in time"
