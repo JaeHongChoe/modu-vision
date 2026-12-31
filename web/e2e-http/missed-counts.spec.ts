@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { api, call, seedDetection, sleep, trainFast, until } from './site-helpers';
+import { api, call, seedDetection, sleep, SHORT_DETECTOR, trainFast, until } from './site-helpers';
 
 // 놓친 불량은 화면마다 같은 수(자동 합격 보류 전 판정에서 합격으로 볼 불량 사진)이고, 검출의 위치 수는
 // "위치를 찾지 못한 불량 사진"이라는 다른 이름으로 따로 보인다. 모델 목록·지정 창·결과 화면·모델 비교·보고서를
@@ -37,8 +37,8 @@ test('놓친 불량과 위치를 찾지 못한 불량 사진: 모든 화면이 �
   test.setTimeout(1_800_000);
   await page.setViewportSize({ width: 1366, height: 900 });
   const { id } = await seedDetection('두 수 검출', 80, 56);
-  const previous = await trainFast(id);
-  const latest = await trainFast(id);
+  const previous = await trainFast(id, SHORT_DETECTOR);
+  const latest = await trainFast(id, SHORT_DETECTOR);
   expect(latest).not.toBe(previous);
 
   // 첫 화면의 다음 할 일은 결과 화면과 같은 말을 한다: 위치를 놓치거나 사전 학습이 꺼져 운영에 쓸 수 없으면
@@ -57,7 +57,7 @@ test('놓친 불량과 위치를 찾지 못한 불량 사진: 모든 화면이 �
       '서버 실행 설정에서 사전 학습을 켠 뒤 승인된 파일로 다시 학습하십시오.',
     );
     await expect(page.getByTestId('decision-strip')).toContainText(
-      /이 모델로 검사하지 마십시오\.|비운영 검사만 가능합니다\./,
+      /운영 검사 불가|이 모델로 검사하지 마십시오\.|비운영 검사만 가능합니다\./,
     );
   }
   const retrain =

@@ -56,6 +56,7 @@ import {
   comparisonTestCount,
   unreportedTestCount,
 } from '../../domain/training';
+import { reviewText } from '../../domain/reviewCount';
 import { useAcceleration } from '../../api/accelerationHooks';
 import { formatUnix } from '../../domain/format';
 import { sessionReuseText } from '../../domain/sessionReuse';
@@ -69,7 +70,7 @@ import { record as R } from '../../messages.record';
 import { operation as O } from '../../messages.operation';
 import { sfResult } from '../../messages.sfResult';
 import { DesignateDialog } from '../operation/DesignateDialog';
-import { operatingStopped } from '../operation/FilesChangedNotice';
+import { operatingStopped } from '../../domain/modelStanding';
 import { useDesignationHistory } from '../operation/DesignationHistory';
 import { operatePath } from '../operation/paths';
 import { ModelTimingDetails } from './ModelTimingView';
@@ -234,6 +235,7 @@ export function ModelsPanel({
   };
   const columns = figureColumns(items);
   const rowProps = (m: ModelListItem): RowProps => ({
+    project,
     projectId: project.id,
     task: project.task,
     item: m,
@@ -246,7 +248,6 @@ export function ModelsPanel({
     previous: m.id === history.previous,
     back: m.id === active && active === history.active ? history.back : null,
     columns,
-    stopped: m.id === active && (operatingStopped(project) || !!m.filesUnreadable),
     latest: m.id === latestId,
     checked: picked.includes(m.id),
     pickRef: m.id === picked[0] ? firstPick : null,
@@ -527,6 +528,7 @@ interface RowProps {
   back: ReactNode;
   editor: ModelEditor;
   remove: ReturnType<typeof useDeleteModel>;
+  project: Project;
   projectId: string;
   task: Project['task'];
   item: ModelListItem;
@@ -535,8 +537,6 @@ interface RowProps {
   /** 관리자: 지원 문의용 식별자 접힘을 본다 */
   support: boolean;
   designated: boolean;
-  /** 지정한 뒤에 파일이 바뀌어 판정을 멈춘 운영 모델 */
-  stopped: boolean;
   latest: boolean;
   checked: boolean;
   pickRef: Ref<HTMLInputElement>;
@@ -628,6 +628,8 @@ interface FigureCell {
   warn?: boolean;
   /** 숫자만 보면 놓치는 사실: 위치를 못 찾은 사진, 이전 평가에서 놓친 불량 */
   note?: string | null;
+  /** 이 칸의 수를 모를 때 대신 아는 수와 그 이름 */
+  instead?: string | null;
 }
 
 /**
@@ -651,13 +653,18 @@ function figureCells(item: ModelListItem, columns: string[]): FigureCell[] {
     { label: M.colWrong, value: f?.wrong ?? null, of: f?.total ?? null },
     { label: MC.missed, value: f?.missed ?? null, of: f?.missedOf ?? null, warn: true, note },
     { label: M.colOvercalls, value: f?.falseRejects ?? null, of: f?.falseOf ?? null },
-    { label: M.colReview, value: f?.review ?? null, of: f?.total ?? null },
+    {
+      label: M.colReview,
+      value: f?.review ?? null,
+      of: f?.total ?? null,
+      instead: f?.people == null ? null : reviewText({ review: f.people }),
+    },
   ];
   return cells.filter((cell) => columns.includes(cell.label));
 }
 
 /** 숫자 칸. 아는 분모를 함께 적고, 기록이 없으면 0이 아니라 미측정이라고 한다. */
-function Figure({ value, of, warn, note }: Omit<FigureCell, 'label'>) {
+function Figure({ value, of, warn, note, instead }: Omit<FigureCell, 'label'>) {
   return (
     <>
       {value === null ? (
@@ -668,6 +675,7 @@ function Figure({ value, of, warn, note }: Omit<FigureCell, 'label'>) {
           {of !== null && <span className="small muted"> / {M.countOf(of)}</span>}
         </span>
       )}
+      {instead && <div className="small muted">{instead}</div>}
       {note && <div className="small warn-text">{note}</div>}
     </>
   );
@@ -765,7 +773,12 @@ function ModelCard(props: RowProps) {
       <dl className="facts-list small">
         <dt>{M.colState}</dt>
         <dd>
-          <ModelStanding item={props.item} operating={props.designated} stopped={props.stopped} />
+          <ModelStanding
+            project={props.project}
+            modelId={item.id}
+            item={item}
+            operating={designated}
+          />
         </dd>
         {figureCells(item, props.columns).map((cell) => (
           <Fragment key={cell.label}>
@@ -834,7 +847,12 @@ function ModelRow(props: RowProps) {
           </td>
         ))}
         <td>
-          <ModelStanding item={props.item} operating={props.designated} stopped={props.stopped} />
+          <ModelStanding
+            project={props.project}
+            modelId={item.id}
+            item={item}
+            operating={designated}
+          />
           {item.filesUnreadable && (
             <p role="status" className="small warn-text">
               {result.filesUnreadable}

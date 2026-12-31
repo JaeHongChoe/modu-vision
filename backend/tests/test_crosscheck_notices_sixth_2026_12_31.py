@@ -72,7 +72,7 @@ def _every_step(case):
 # ------------------------------------------------------------------ 1. more corrections than the dialog names
 
 @pytest.mark.parametrize("owed, table", [
-    pytest.param(owed, table, marks=[pytest.mark.xfail(raises=Finding, strict=True, reason="W28")] if owed == 6 else [])
+    pytest.param(owed, table)
     for owed, tables in ((6, ("drift_fill", "outbox", "delivery_attempts", "alert_first_failure")), (5, ("drift_fill", "outbox")))
     for table in tables])
 def test_one_damaged_page_with_many_corrections_leaves_a_way_out(at_rest, reviewers, monkeypatch, owed, table):  # noqa: F811
@@ -89,8 +89,6 @@ def test_one_damaged_page_with_many_corrections_leaves_a_way_out(at_rest, review
 @pytest.mark.parametrize("table", ["outbox", "hook", None])
 def test_the_dialog_says_that_it_does_not_name_every_correction(at_rest, reviewers, monkeypatch, table, request):  # noqa: F811
     """No receiver is set and all seven decisions can be read. ``None`` is the control: the healthy ledger says 외 2건."""
-    if table:
-        request.applymarker(pytest.mark.xfail(raises=Finding, strict=True, reason="W29"))
     case = _told(exits.Case(reviewers, monkeypatch), 7)
     owed = _rejected(case, range(1, 8), "off")
     if table:
@@ -123,12 +121,11 @@ def _changed_between(case, first, later, look, approve):
 
 
 SEVEN = (1, 2, 3, 4, 5, 6, 7)
-W30 = pytest.mark.xfail(raises=Finding, strict=True, reason="W30")
 
 
 @pytest.mark.parametrize("first, later, code", [
     ((1, 2), (1, 3), 409), ((1, 2), (3,), 409), ((1, 2), (2,), 409), (SEVEN, (1, 2, 3, 4, 5, 8), 409),
-    pytest.param(SEVEN, (1, 2, 3, 4, 5, 6, 8), 409, marks=W30)])
+    pytest.param(SEVEN, (1, 2, 3, 4, 5, 6, 8), 409)])
 def test_an_approval_of_the_page_covers_the_decisions_of_the_dialog(at_rest, reviewers, monkeypatch, first, later, code):  # noqa: F811
     """A smaller number is refused by another count of the dialog: fewer pictures are held by a reject."""
     case = exits.Case(reviewers, monkeypatch)
@@ -154,7 +151,7 @@ def test_the_assistant_asks_again_after_any_other_decision(at_rest, session, rev
 # ------------------------------------------------------------------ 3. the receiver does not answer and a page is damaged
 
 @pytest.mark.parametrize("table", [
-    pytest.param(name, marks=pytest.mark.xfail(raises=Finding, strict=True, reason="W31"))
+    pytest.param(name)
     for name in ("hook_actor", "alert_first_failure", "input_stopped")])
 def test_a_receiver_that_is_gone_can_be_switched_off(at_rest, reviewers, monkeypatch, table):  # noqa: F811
     case = reading._owed_with_receiver(exits.Case(reviewers, monkeypatch))
@@ -170,7 +167,6 @@ def test_a_receiver_that_is_gone_can_be_switched_off(at_rest, reviewers, monkeyp
         raise Finding(table, said)
 
 
-@pytest.mark.xfail(raises=Finding, strict=True, reason="W32")
 def test_the_assistant_names_the_way_out_of_a_failed_send(at_rest, session, reviewers, monkeypatch):  # noqa: F811
     """The page says that the correction could not be sent and that the notice can be switched off, which works here."""
     case = _told(exits.Case(reviewers, monkeypatch), 6)
@@ -217,7 +213,6 @@ def test_the_assistant_tells_the_three_counts_of_the_page(at_rest, session, revi
 
 # ------------------------------------------------------------------ 5. the receipt is unreadable, a second table names the decision
 
-@pytest.mark.xfail(raises=Finding, strict=True, reason="W33")
 def test_a_correction_that_a_second_table_names_is_named(at_rest, reviewers, monkeypatch):  # noqa: F811
     """``notice_corrections`` keeps the decisions whose told pass no longer stands. The removal reads only ``notice_pass_due``."""
     case = reading.owed_without_receiver(exits.Case(reviewers, monkeypatch))

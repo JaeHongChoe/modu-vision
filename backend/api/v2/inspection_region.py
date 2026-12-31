@@ -44,7 +44,7 @@ from backend.assistant.catalogue import policy
 from backend.assistant.route_policy import EXCLUSIONS
 from . import region_geometry as geometry
 from .access import ROUTES
-from . import label_names, store
+from . import label_names, review_counts, store
 from .errors import ApiV2Error, not_found
 
 router = APIRouter(prefix="/projects/{project_id}")
@@ -469,9 +469,8 @@ def _scored(project, item, metrics, answers=None):
 
 def history_record(project, item):
     """Hide unsupported zeros and counts measured under another good label. Leave the audit row intact."""
-    from .review_counts import held_scores
     scores = item.get("metrics") or {}
-    if (told := held_scores(scores)) is not scores:
+    if (told := review_counts.held_scores(scores)) is not scores:
         item, scores = dict(item, metrics=told), told
     if project["task"] not in SUPPORTED or (project["task"] != "classification" and scores.get("missed") != 0):
         return item
@@ -556,7 +555,10 @@ def assessment(project, state, entry, model_id=None):
         summary = dict(evaluationId=item.get("id") if isinstance(item.get("id"), str) else None,
                        defectPhotos=None, originalTotal=item["originalTotal"], evaluated=item["evaluated"],
                        **{key: scores.get(key) if _count(scores.get(key), item["evaluated"]) else None
-                          for key in ("missed", "falseRejects", "review")})
+                          for key in ("missed", "falseRejects")})
+        # Every photo that goes to a person now, as each other place tells it.
+        work = review_counts.held_scores(scores).get("review")
+        summary["review"] = work if _count(work, item["evaluated"]) else None
         answers = applied[2] if len(applied) > 2 else None
         current = state if "photos" in state else store.without_photos(state, store.metadata(project)[1])
         if _normal_changed(current, answers):

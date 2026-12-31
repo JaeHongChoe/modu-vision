@@ -1,5 +1,4 @@
-import { useQuery } from '@tanstack/react-query';
-import { useWaitingQuery } from './cacheWrite';
+import { useQuery, useWaitingQuery } from './cacheWrite';
 import { useOperationDay } from './operationDay';
 import { storageWarning } from './storageWarning';
 import { useApi } from './context';

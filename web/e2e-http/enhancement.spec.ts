@@ -6,6 +6,7 @@ import type {
 } from '../src/api/generated';
 import { colourImage, partImage } from './images';
 import {
+  SHORT_DETECTOR,
   api,
   confirmScratchStart,
   fixture,
@@ -43,28 +44,33 @@ const errorsOf = (page: Page) => {
 test('일반 검출 학습에서 따로 둔 시험 사진도 모델 비교와 보정 확인 전에 사용 여부를 묻는다', async ({
   page,
 }) => {
-  test.setTimeout(900_000);
-  // 결함이 없는 합성 배경은 12장마다 같아집니다. 독립 사진 32장으로 시험 8장을 만듭니다.
-  const { id, items } = await seedDetection('검출 시험 보호', 32, 20);
-  expect(new Set(items.map(({ buffer }) => buffer.toString('base64'))).size).toBe(32);
+  test.setTimeout(1_500_000);
+  // 결함이 없는 합성 배경은 12장마다 같아집니다. 독립 사진 40장(불량 30장)으로 학습 24장, 검증 8장, 시험 8장을 만듭니다.
+  const { id, items } = await seedDetection('검출 시험 보호', 40, 30);
+  expect(new Set(items.map(({ buffer }) => buffer.toString('base64'))).size).toBe(40);
   const base = '/projects/' + id;
-  for (const epochs of [1, 2]) {
+  for (const epochs of [80, 90]) {
     const job = await api<{ id: string }>(base + '/training', {
       speed: 'fast',
       confirmations: ['pretrained_required'],
-      advanced: { epochs, splitRatios: [0.5, 0.25, 0.25] },
+      advanced: { ...SHORT_DETECTOR, epochs, splitRatios: [0.6, 0.2, 0.2] },
     });
     const training = await untilWhileMoving(
       '검출 학습',
       () =>
-        api<{ state: string; stage?: string; epoch?: number; step?: number }>(
-          base + '/jobs/' + job.id,
-        ),
+        api<{
+          state: string;
+          stage?: string;
+          epoch?: number;
+          step?: number;
+          error?: string | null;
+          failure?: { code: string } | null;
+        }>(base + '/jobs/' + job.id),
       (v) => ['done', 'failed', 'stopped'].includes(v.state),
       (v) => [v.state, v.stage, v.epoch, v.step].join('|'),
-      360_000,
+      600_000,
     );
-    expect(training.state).toBe('done');
+    expect(training.state, `${training.failure?.code} ${training.error}`).toBe('done');
   }
   const models = async () =>
     (

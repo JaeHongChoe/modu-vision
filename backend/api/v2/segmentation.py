@@ -349,10 +349,11 @@ def snapshot(project, state, assigned=None, synthetic_class=None):
     from .detection import assign_state, signature, split_signature
 
     # The evaluation worker scopes mask overlays to the parent of this dataset.
-    root = store.v2_dir(project) / ("model-input-segmentation-" + signature(state) + ("-" + split_signature(assigned) if assigned else ""))
-    checked = sorted(
-        (pid, p) for pid, p in state["photos"].items() if p.get("reviewed")
-    )
+    # The number is the form of the folder: one written before the order below is not taken again (R795).
+    root = store.v2_dir(project) / ("model-input-segmentation-v2-" + signature(state) + ("-" + split_signature(assigned) if assigned else ""))
+    # What the photos hold orders the input, not their ids: those are new with every upload (R795).
+    reviewed = {pid: p for pid, p in state["photos"].items() if p.get("reviewed")}
+    checked = [(pid, reviewed[pid]) for pid in store.draw_order(reviewed)]
     classes = sorted({c for _, p in checked for c in p["defectPixels"]})
     if synthetic_class:
         import hashlib

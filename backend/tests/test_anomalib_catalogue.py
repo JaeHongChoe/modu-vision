@@ -13,6 +13,7 @@ from backend.tests.evaluation_record import named_by_the_engine
 from backend.tests.test_api_v2 import create, wait
 from backend.tests.test_api_v2_patchcore import upload
 from backend.tests.test_getitune_journey import daemon
+from backend.tests.training_end import require_done
 
 
 @pytest.mark.parametrize("choice", list(RECIPES))
@@ -41,7 +42,7 @@ def test_padim_journey(daemon, tmp_path):
     accepted = api.post(base + "/training", json={"advanced": {"model": "anomalib_padim"}})
     assert accepted.status_code == 202, accepted.text
     job = wait(api, project, accepted.json()["id"], timeout=360)
-    assert job["state"] == "done", job
+    require_done(job)
     model = base + "/models/" + job["modelId"]
     result = api.get(model + "/results").json()
     assert result["reason"] == "no_independent_defect_check"

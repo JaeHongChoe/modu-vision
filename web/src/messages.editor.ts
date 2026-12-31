@@ -56,6 +56,12 @@ export const saveState = {
   dismissConflict: '확인',
   openConflict: '변경된 사진 열기',
   retryBeforeTrain: '저장하지 못한 박스가 있습니다. ‘다시 저장’을 누른 뒤 학습으로 이동하십시오.',
+  /** 저장의 답이 없는 동안 학습 앞의 줄과 이동 안내. 저장되지 않았다고도, 되었다고도 하지 않는다. */
+  unknownBeforeTrain:
+    '변경 사항이 저장되었는지 확인하지 못했습니다. ‘다시 저장’을 누른 뒤 학습으로 이동하십시오.',
+  unknownLeave: '저장되었는지 확인하지 못한 변경이 있습니다.',
+  unknownLeaveBody:
+    '지금 이동하면 이 변경을 다시 보내지 않습니다. 저장되었는지 확인하려면 이 화면에서 ‘다시 저장’을 누르십시오.',
   drawing: '그리고 있는 획이나 도형을 마친 뒤 다시 시도하십시오.',
   maskIdle: '칠한 뒤 사진을 넘기거나 Ctrl+S를 누르면 저장합니다.',
   photoLoading: '사진을 불러오는 중…',

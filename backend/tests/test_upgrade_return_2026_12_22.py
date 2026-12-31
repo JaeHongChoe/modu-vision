@@ -439,7 +439,7 @@ def test_an_upgrade_that_fails_goes_back_also_when_the_kept_ledger_does_not_open
     assert "되돌린 판정 기록 파일이 손상되어 있습니다" in done.stdout and "v2/line-decisions.sqlite · 파일을 열 수 없음" in done.stdout
     kept, = site.kept_aside()
     last = done.stdout.splitlines()[-1]
-    assert "손상된 판정 기록 파일 1개를 복원하십시오." in last and last.endswith(f"새 버전의 데이터는 {kept}에 있습니다.")
+    assert "손상된 판정 기록 파일 1개를 복원하십시오." in last and last.endswith(f"되돌리기 전의 데이터는 {kept}에 있습니다.")
     assert site.head() == site.previous and site.health() == 200
     assert verdicts(kept) == len(site.seeded["verdicts"]) and str(kept) in done.stdout
 

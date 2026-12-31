@@ -9,6 +9,7 @@ from backend.api.v2.errors import ApiV2Error
 from backend.tests.learnable_photos import imported_learnable
 from backend.tests.test_api_v2 import create, imported, server, wait
 from backend.tests.test_getitune_journey import live_daemon, unlearned_is_kept
+from backend.tests.training_end import require_done
 
 
 @pytest.mark.parametrize(
@@ -200,7 +201,7 @@ def test_advanced_journey(tmp_path, unlearned_is_kept):
         assert search.status_code == 202, search.text
         assert search.json()["runs"] == 0
         ranked = wait(api, project, search.json()["id"], timeout=420)
-        assert ranked["state"] == "done", ranked
+        require_done(ranked)
         assert (
             ranked["runs"] == 2
             and ranked["usedForSelection"]
@@ -262,7 +263,7 @@ def test_advanced_journey(tmp_path, unlearned_is_kept):
             json=dict(advanced=dict(**candidates[0], warmStart=models[0])),
         )
         assert warm.status_code == 202, warm.text
-        assert wait(api, project, warm.json()["id"])["state"] == "done"
+        require_done(wait(api, project, warm.json()["id"]))
         results_url = base + f"/models/{models[1]}/results"
         before = api.get(results_url).json()
         held = [p for p in api.get(base + "/photos").json()["items"] if p["split"] == "test"]
@@ -349,7 +350,7 @@ def test_other_models(tmp_path, task, unlearned_is_kept):
         )
         assert reply.status_code == 202, reply.text
         done = wait(api, project, reply.json()["id"], timeout=420)
-        assert done["state"] == "done", done
+        require_done(done)
         entries = done["models"]
         assert len(entries) == 2
         ids = [e["modelId"] for e in entries]

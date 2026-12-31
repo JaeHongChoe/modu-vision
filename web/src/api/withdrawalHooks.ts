@@ -1,5 +1,7 @@
 import { useEffect, useRef, useSyncExternalStore } from 'react';
-import { focusManager, useQuery, useQueryClient } from '@tanstack/react-query';
+import { focusManager, useQueryClient } from '@tanstack/react-query';
+import { useQuery } from './cacheWrite';
+import { place, shownAt, type WithdrawalBook } from '../domain/withdrawal';
 import { useApi } from './context';
 import { leaveStatus, readStatusNow, statusQuery, statusReads } from './statusReads';
 import type { Api } from './types';
@@ -8,11 +10,25 @@ import { withdrawalBook } from './withdrawalWarnings';
 /** 보이는 탭이 프로젝트의 경고를 다시 읽는 간격. 사본의 이동과 수신 확인은 서버가 알려 주지 않는다. */
 export const WITHDRAWAL_READ_MS = 30_000;
 
-/** 합격 폴더에 남은 사본이라고 밝혀 그 수를 적는 문장이 묻는 곳. 말해도 되는지는 WithdrawalBook.inPassFolder가 정한다. */
+const useBook = <T>(book: WithdrawalBook, value: () => T) =>
+  useSyncExternalStore(book.subscribe, value, value);
+
+/**
+ * 합격 폴더에 남아 있을 수 있는 사본의 수를 적는 알림이 묻는 곳. 말해도 되는지는 WithdrawalBook이 정한다.
+ * inTitle: 화면 위의 틀이 그 수(또는 수를 모른다는 것)를 이미 말한다.
+ */
 export function usePassFolderCopies(api: Api, projectId: string) {
   const book = withdrawalBook(api);
-  const copies = () => book.inPassFolder(projectId);
-  return useSyncExternalStore(book.subscribe, copies, copies);
+  return {
+    copies: useBook(book, () => book.inPassFolder(projectId)),
+    inTitle: useBook(
+      book,
+      () =>
+        book.copies(projectId) !== 0 &&
+        shownAt(book.snapshot(), place.project(projectId)).sentences.length > 0,
+    ),
+    firstListOnly: useBook(book, () => book.firstListOnly(projectId)),
+  };
 }
 
 /**

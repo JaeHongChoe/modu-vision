@@ -191,6 +191,7 @@ test('W31 합격 폴더에 실제로 남은 사본의 이동이 시간 초과로
     decisionRevision: Number(done),
     reviewer: null,
     reviewedAt: null,
+    passCopyWarning: done ? COPY : null,
   });
   await page.route(url, (route) =>
     route.fulfill({
@@ -202,6 +203,7 @@ test('W31 합격 폴더에 실제로 남은 사본의 이동이 시간 초과로
         state: 'completed',
         total: 1,
         processed: 1,
+        passCopyWarning: done ? COPY : null,
         counts: done ? { NG: 1 } : { REVIEW: 1 },
         reviewCount: done ? 0 : 1,
         createdAt: '2026-12-20T12:00:00Z',
@@ -230,7 +232,7 @@ test('W31 합격 폴더에 실제로 남은 사본의 이동이 시간 초과로
     if (done) reads++;
     // 장부의 위치는 첫 시도의 시간 한도가 지나면 재검으로 돌아가지만 파일은 합격 폴더에 그대로 있다.
     const moved = { ...row(1), place: timeout ? '재검' : '합격' };
-    return route.fulfill({ json: answer(done ? [moved, other] : [other], 1) });
+    return route.fulfill({ json: done ? answer([moved, other], 2) : answer([other], 1) });
   });
   await page.goto(path(p) + 'inspect/' + id);
   const item = page.locator('[data-inspection-row="1"]');
@@ -247,17 +249,22 @@ test('W31 합격 폴더에 실제로 남은 사본의 이동이 시간 초과로
   await expect(mark).toBeVisible();
   await visibility(page, 'hidden');
   await visibility(page, 'visible');
-  await expect(page.getByText(W.unsettled)).toBeVisible();
-  await expect(title(page)).toHaveText(W.project(null));
+  await expect(title(page)).toHaveText(W.project(2));
+  await expect(page.getByText(W.unsettled)).toHaveCount(0);
   const before = reads;
+  const reply = page.waitForResponse(
+    (response) => response.url().endsWith('/operations-status') && timeout,
+  );
   timeout = true;
   await visibility(page, 'hidden');
   await visibility(page, 'visible');
   await expect.poll(() => reads).toBeGreaterThan(before);
+  await (await reply).finished();
+  // 재검으로 적힌 위치를 읽은 뒤에도 실제 집계에는 두 사본이 모두 든다.
   await page.waitForTimeout(450);
   await expect(mark).toBeVisible();
-  const current = await title(page).innerText();
-  expect(current).not.toBe(W.project(1));
+  await expect(title(page)).toHaveText(W.project(2));
+  await expect(page.getByText(W.unsettled)).toHaveCount(0);
 });
 
 test('W32 수가 확인되지 않았다는 틀 아래 운영 현황도 같은 수를 확정하지 않는다', async ({
@@ -275,5 +282,90 @@ test('W32 수가 확인되지 않았다는 틀 아래 운영 현황도 같은 �
   const group = page.getByRole('group', { name: /현재 판정의 폴더로 옮기지 못한 사본/ });
   await expect(group).toBeVisible();
   const text = await group.innerText();
-  expect(text).not.toContain('사본 1개가 아직 합격 폴더에 있습니다.');
+  expect(text).not.toContain('합격이 아니게 된 사진의 사본');
+});
+
+async function copiesNotice(page: Page, body: object) {
+  const p = await project(page);
+  await page.route(api(p) + '/operations-status', (route) => route.fulfill({ json: body }));
+  await page.goto('/p/' + p + '/operate');
+  const closed = page
+    .locator('.op-notice-toggle[aria-expanded=false]')
+    .filter({ hasText: '현재 판정의 폴더로 옮기지 못한 사본' });
+  const notice = page.getByRole('group', { name: /현재 판정의 폴더로 옮기지 못한 사본/ });
+  await expect(notice.or(closed).first()).toBeVisible();
+  if (await closed.count()) await closed.click();
+  await expect(notice).toBeVisible();
+  return notice;
+}
+
+test('WP5 합격 폴더로 이동한 뒤 기록이 늦은 사본의 현재 위치를 재검으로 단정하지 않는다', async ({
+  page,
+}) => {
+  const notice = await copiesNotice(page, answer([{ ...row(1), place: '재검' }, row(2)], 2));
+  await expect(title(page)).toHaveText(W.project(2));
+  const first = notice.getByRole('listitem').filter({ hasText: 'sample-1.png' });
+  await expect(first).toBeVisible();
+  const text = await first.innerText();
+  test.fail(true, 'WP5 합격 폴더에 남아 있을 수 있지만 위치를 재검으로 단정합니다.');
+  expect(text).not.toContain('지금 재검 폴더');
+});
+
+test('WP6 한 사진에 속한 두 사본을 사진 두 장으로 단정하지 않는다', async ({ page }) => {
+  const copies = ['', 'b'.repeat(32)].map((publication) => ({ ...row(1), publication }));
+  const notice = await copiesNotice(page, answer(copies, 2));
+  await expect(title(page)).toHaveText(W.project(2));
+  await expect(notice.getByRole('listitem').filter({ hasText: 'sample-1.png' })).toHaveCount(2);
+  const text = await notice.innerText();
+  expect(text).not.toContain('사진 2장의 사본');
+});
+
+test('WP9 다른 폴더가 연결되어 위치를 확인하지 못한 사본을 합격 폴더에 있다고 단정하지 않는다', async ({
+  page,
+}) => {
+  const body = answer([row(1)], 1);
+  const notice = await copiesNotice(page, {
+    ...body,
+    passCopyIssues: {
+      ...body.passCopyIssues,
+      folderChanged: 1,
+      items: [{ ...row(1), place: null, folderChanged: true }],
+    },
+  });
+  await expect(notice).toContainText('사본이 있는지 확인하지 못했습니다');
+  const text = await notice.innerText();
+  expect(text).not.toContain('합격 폴더에 있습니다');
+  expect(
+    text.split(
+      '합격이 아니게 된 사진의 사본 1개는 옮긴 것이 확인되지 않아 합격 폴더에 남아 있을 수 있습니다.',
+    ),
+  ).toHaveLength(2);
+});
+
+test('WP10 제목에 수가 없고 알림이 세 종류여도 합격 폴더의 수는 펼치기 전에 보인다', async ({
+  page,
+}) => {
+  const p = await project(page);
+  const body = answer([row(1)], 1);
+  const missing = { ...row(2), state: 'missing', inPassFolder: false, place: null, target: null };
+  await page.route(api(p) + '/operations-status', (route) =>
+    route.fulfill({
+      json: {
+        ...body,
+        omittedInspectionCount: 1,
+        pendingInheritedReturns: 1,
+        passCopyIssues: { ...body.passCopyIssues, missing: 1, items: [missing, row(1)] },
+      },
+    }),
+  );
+  await page.goto('/p/' + p + '/operate');
+  await expect(title(page)).toHaveText(W.project(0));
+  const number = page.getByText('합격이 아니게 된 사진의 사본 1개는', { exact: false });
+  await expect(number).toHaveCount(1);
+  const visible = await number.isVisible();
+  if (!visible) {
+    await page.getByRole('button', { name: /합격을 거둔 사진의 사본/ }).click();
+    await expect(number).toBeVisible();
+  }
+  expect(visible).toBe(true);
 });

@@ -22,6 +22,9 @@ export const editorFrame = {
 
 export const maskRecovery = {
   leaving: (n: number) => `저장하지 않은 마스크가 있습니다 (${n}획)`,
+  unknownLeaving: (n: number) => `저장되었는지 확인하지 못한 마스크가 있습니다 (${n}획)`,
+  unknownLeaveBody:
+    '저장되었는지 확인하려면 ‘편집 계속’을 선택한 뒤 ‘다시 저장’을 누르십시오. 이 브라우저에서 같은 계정으로 사진을 다시 열면 복구본을 사용할 수 있습니다.',
   leaveBody:
     '서버에 저장하려면 ‘편집 계속’을 선택한 뒤 ‘저장’을 누르십시오. 이 브라우저에서 같은 계정으로 사진을 다시 열면 복구본을 사용할 수 있습니다. 서버에 저장하기 전에는 학습에 반영되지 않습니다.',
   keepAndLeave: '복구본 남기고 이동',

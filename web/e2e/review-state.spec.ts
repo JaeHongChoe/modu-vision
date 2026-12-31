@@ -503,13 +503,13 @@ test('운영 현황은 합격을 거둔 뒤 합격 폴더에서 찾지 못했거
   await page.goto('/p/recent-screw/operate?fake=fast&record=pass-copy-missing');
   const notice = page.getByRole('group', { name: '합격을 거둔 사진의 사본을 확인하십시오' });
   await expect(notice).toContainText(
-    '합격 판정을 거둔 사진 1장의 사본이 판정별 복사 폴더의 합격 폴더에 없습니다. 다음 공정에서 이미 가져갔을 수 있으니 해당 부품을 확인하십시오.',
+    '합격 판정을 거둔 사진의 사본 1개가 판정별 복사 폴더의 합격 폴더에 없습니다. 다음 공정에서 이미 가져갔을 수 있으니 해당 부품을 확인하십시오.',
   );
   await expect(notice).toContainText(
     '재검 폴더와 불합격 폴더에 이름에 ‘합격에서_옮김’이 들어 있는 파일이 있는지도 확인하십시오.',
   );
   await expect(notice).toContainText('사본을 현재 판정의 폴더로 아직 옮기지 못했습니다.');
-  await expect(notice).toContainText('그 밖에 2장의 사본은 현재 판정의 폴더로 옮겼습니다.');
+  await expect(notice).toContainText('그 밖에 사본 2개는 현재 판정의 폴더로 옮겼습니다.');
   const items = notice.getByRole('list', { name: '사본을 확인할 사진' }).getByRole('listitem');
   await expect(items).toHaveCount(3);
   await expect(items.nth(0)).toContainText('등록 해제한 폴더에 남음 · cam1-000219.png');
@@ -609,7 +609,7 @@ test('합격 폴더에 없던 사본은 담당자가 확인한 내용을 적어�
   await expect(items).toHaveCount(2);
   await expect(items.nth(1)).toContainText('옮기지 못함 · cam2-000517.png');
   await expect(notice).toContainText(
-    '직접 확인해야 하는 사본 가운데 1장은 담당자가 확인한 내용을 기록했습니다.',
+    '직접 확인해야 하는 항목 가운데 1건은 담당자가 확인한 내용을 기록했습니다.',
   );
   await expect(notice.getByRole('form')).toHaveCount(0);
   await expect(items.nth(1).getByRole('button')).toHaveCount(0);
@@ -631,7 +631,7 @@ test('사람이 처리할 사본은 대기 중인 사본이 많아도 먼저 나
   await expect(items.nth(0)).toContainText('/srv/vision/line1/out · run-live-2-31-cam1-000031.png');
   await expect(items.nth(1)).toContainText('합격 폴더에 들어갔는지 알 수 없음 · cam2-000032.png');
   await expect(items.nth(1).getByRole('button', { name: '확인 내용 기록' })).toBeVisible();
-  await expect(notice).toContainText('그 밖에 5장이 더 있습니다.');
+  await expect(notice).toContainText('그 밖에 5건이 더 있습니다.');
   await notice.getByRole('button', { name: '다음 목록 보기' }).click();
   await expect(items).toHaveCount(25);
   await expect(notice.getByRole('button', { name: '다음 목록 보기' })).toHaveCount(0);
@@ -699,16 +699,17 @@ test('사본의 이름으로 합격 폴더에 있던 다른 파일은 판정한 
   await expect(items).toHaveCount(0);
 });
 
-test('합격이 끝난 사진의 사본이 합격 폴더에 남아 있는 동안 남은 수를 사본 알림의 첫 줄에 보인다', async ({
+test('합격이 끝난 사진의 사본이 합격 폴더에 남아 있을 수 있는 동안 그 수를 화면 위의 제목이 한 번 말한다', async ({
   page,
 }) => {
   await page.goto('/p/recent-screw/operate?fake=fast&record=pass-copy-leaving&role=inspector');
   const notice = page.getByRole('group', {
     name: '현재 판정의 폴더로 옮기지 못한 사본이 있습니다',
   });
-  await expect(notice.getByRole('paragraph').first()).toHaveText(
-    /^합격이 아니게 된 사진의 사본 24개가 아직 합격 폴더에 있습니다\./,
+  await expect(page.locator('.project-warnings b')).toHaveText(
+    '합격 취소 미완료 · 프로젝트 전체 · 사본 24개',
   );
+  await expect(notice).not.toContainText('합격이 아니게 된 사진의 사본');
   await expect(notice.getByRole('listitem').first()).toContainText('지금 합격 폴더, 옮길 곳');
 });
 

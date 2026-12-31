@@ -64,7 +64,7 @@ def _detection(root, cancelled, only_validation):
     from backend.engine.getitune_detection import Detector
 
     # Candidates must finish their comparison before the held-out photos may be read.
-    detector = Detector(dict(project_dir=str(root.parent.parent), models_dir=str(root.parent)), root.name)
+    detector = Detector(dict(project_dir=str(root.parent.parent), models_dir=str(root.parent), task="detection"), root.name)
     detector.cancelled = cancelled
     saved = detector.evaluate_split("val") if only_validation else validation_part(detector.saved_evaluation(finish=True))
     cutoff = saved["confidenceThreshold"]

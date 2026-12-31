@@ -632,3 +632,180 @@ Development server (`mvr`).
 ## Not checked in the sixth reading
 
 The whole backend suite, the hosted lane, the browser cases (the author's hosted assistant run stands), a real disk fault, a real receiver, pairs of tables outside the 14, a damaged page that is not the first of its table, damage of the catalogue, simultaneous events, `quick_check` from a cold disk, W28 and W29 through the assistant, and each repair taken out alone.
+
+## Seventh round
+
+Merged 66556e22f0. The sixth reader's Python file changed only to remove the marks for 12 cases. The merged web file already had four ordinary cases, including the two new count comparisons. It had no expected failure to remove and is unchanged.
+
+### What an approval covers
+
+- W28–W30, 014f310318 and 14a03701d9. `_removal_losses` sorts every known waived decision ID and binds each to the notice revision and the decision bytes. This detects a new decision even when forwarding was off and the notice number did not advance. An exact reconstruction from the inspection keeps its original identity. `CorrectionLoss.identity` hashes the complete sequence. The page echoes this value in `expectedHolds`, including when the other holds are unknown. An assistant approval carries the server's review. A different set or revision requires another approval. During settlement, delivery can reduce what would be lost. The final check also recognizes an exact re-check written by that settlement, as detailed below.
+- `CorrectionLoss.fields` limits the sentence and the preview's `correctionIds` to five. If more are known, both screens offer an expandable list from `allCorrectionIds`. Unknown totals say how many known entries are omitted from the sentence and that there may be others. The page reply, assistant receipt, stored result and deletion record use all known IDs in `correctionIds`. An unknown total stays unknown. The failed-send check uses the complete set and revisions.
+- W33, 014f310318, 146e09341b and 97187a7656. A broken primary receipt read also consults the warning index, prior deliveries and queued passes. Those names do not prove a verdict. A readable primary source takes precedence over stale warnings. An unreadable recovery index cannot erase a readable decision revision.
+- W31, 014f310318 and 146e09341b. A damaged optional attribution read is rolled back after reading the settings, revision and queue. If corruption aborts the ordinary switch-off, `configure` can disconnect without touching unrelated tables. It checks the same preconditions, refuses to skip a restore audit and rotates the settings revision. The normal setup still clears the former receiver's decisions before a new receiver can get them.
+- W32, 014f310318 and 97187a7656. An unreadable notice number cannot prove which revision the sender tried. A failed send without that proof returns 409 `correction_send_failed` with the administrator's switch-off step. The assistant passes the same sentence through. A changed set still gets a new review.
+
+### Timing on the development server
+
+`mvr`, one Python test process, warm synthetic ledger, one correction due, test receiver, team application with a stand-in evaluator and `opened_release` for the line. The temporary test timed the real approval routes. While `_open_work` ran in a second thread it sent a fresh line request, fetched the first decisions page of the other project and replayed a line request on the same server. Every response was 200 and both probes finished before removal returned. The numbers below are seconds.
+
+| Ledger and one-minute load | Step | Total | Open work | First correction read including page check | Fresh line | Other page | Replay |
+|---|---|---:|---:|---:|---:|---:|---:|
+| 200,000 decisions, 920,539,136 bytes, pass-heavy, 20.7–21.2 | Dialog | 15.046 | 14.578 | 0.451 | 0.235 | 0.013 | 0.069 |
+| Same | Approval | 31.219 | 14.675 + 15.329 | 0.425 | 0.243 | 0.013 | 0.061 |
+| 200,001 decisions, 920,543,232 bytes, reject-heavy, 25.3–25.9 | Dialog | 3.288 | 2.529 | 0.742 | 0.215 | 0.008 | 0.058 |
+| Same | Approval | 6.101 | 2.481 + 2.425 | 0.461 | 0.216 | 0.014 | 0.078 |
+
+The pass-heavy approval spent 30.004 seconds in two open-work scans. Each candidate pass needs its current stops checked in Python. The sender took 0.693 seconds including another 0.417-second correction read. The first line and page before removal took 0.499 and 0.012 seconds. Neither concurrent limit was crossed. During preview the chosen row shows “보류 확인 중…” and the project menus are disabled. The dialog opens once the numbers arrive. No cold disk, physical fault, real model or external network latency was measured.
+
+### Checks
+
+- Group rollback on 66556e22f0 with only the marks removed, `mvr`, 11 passed, 12 failed, 0 expected failures, 0 skipped. No separate per-fix rollback. These were the failures in `test_crosscheck_notices_sixth_2026_12_31.py`:
+- `test_one_damaged_page_with_many_corrections_leaves_a_way_out[6-drift_fill]`
+- `test_one_damaged_page_with_many_corrections_leaves_a_way_out[6-alert_first_failure]`
+- `test_a_receiver_that_is_gone_can_be_switched_off[alert_first_failure]`
+- `test_an_approval_of_the_page_covers_the_decisions_of_the_dialog[first4-later4-409]`
+- `test_a_receiver_that_is_gone_can_be_switched_off[input_stopped]`
+- `test_the_dialog_says_that_it_does_not_name_every_correction[hook]`
+- `test_one_damaged_page_with_many_corrections_leaves_a_way_out[6-outbox]`
+- `test_one_damaged_page_with_many_corrections_leaves_a_way_out[6-delivery_attempts]`
+- `test_a_receiver_that_is_gone_can_be_switched_off[hook_actor]`
+- `test_the_assistant_names_the_way_out_of_a_failed_send`
+- `test_the_dialog_says_that_it_does_not_name_every_correction[outbox]`
+- `test_a_correction_that_a_second_table_names_is_named`
+
+- Initial focused checks without the app cleanup plugin, `mvr`, 210 passed, 5 failed, 0 expected failures, 0 skipped. All 23 sixth-reader cases passed. The optional attribution read repeated its SQLite error at commit in `test_removal_correction_set.py::test_switch_off_when_receiver_is_gone`. A stale warning changed the total to unknown in `test_crosscheck_notices_2026_12_30.py::test_every_stored_form_is_counted_the_same_at_the_three_places` for `[line-off]`, `[line-on]`, `[line, person-off]` and `[line, person-on]`. Both causes were corrected in 146e09341b.
+- `mvr` web on 0b47d5c7b6. All 426 unit files ran, 4,183 passed, 0 failed, 3 expected failures, 0 skipped. Both type generators ran and only the web output changed. The three generator checks, tsc, ESLint and Prettier passed. The first baseline command found no Python on the default path. All Python checks used the development server's backend environment explicitly.
+- Temporary Chromium check, `mvr`, 2 passed, 0 failed, 0 expected failures, 0 skipped. Inspected full-size captures of the page dialog and assistant approval at 1366×768 and 1920×1080. A manager's real team session received a simulated unknown total and 200 known IDs. Both lists opened and showed 200 entries, the page scrolled to the last, and the action buttons stayed accessible. The smaller assistant panel scrolls. No captures or temporary test code are tracked.
+- Hosted `mvg assistant`, 14a03701d9, run 52932975557. All 62 passed, 0 failed, 0 expected failures, 0 skipped. The workflow-only branch entry in 0b47d5c7b6 was removed in ec60f14b29.
+- Hosted `mvg workflow customer-life.yml`, 0b47d5c7b6, run 52935483223. Five jobs, 0 passed, 5 failed, 0 expected failures, 0 skipped. All failed at Customer installation. `life (ubuntu-24.04, A)` and `life (ubuntu-22.04, A)` flagged `correctionWarning` in operations status, inspection and inspection photos. `life (ubuntu-22.04, B)` reported that field on eight photos at offline update. `life (ubuntu-24.04, C)` and `life (ubuntu-22.04, C)` reported port recovery exit 3, the wrong revision and a mismatch at `customer_api.py:4317`. No failure named a removal field. This life run failed with the known R799 faults on the old base and was not repeated at the coordinator’s direction.
+- `mvr` on 97187a7656. Across 71 whole Python files, 1,944 passed, 3 failed, 1 setup error, 4 expected failures and 17 skipped. The 104-table switch-off sweep passed. With `hook` or `hook_revision` damaged, the refusal led to an approvable deletion. The other 102 switched off, including all three settings reads with the actual revision headers. The four removal sweeps also passed. The new cases exercised both routes with 6, 7 (unknown total) and 200 corrections. Addition, removal, exchange, changed notice number and changed decision bytes past the first five all required fresh approval.
+- `test_notices_third_2026_12_30.py::test_preview_counts_an_unseen_correction_without_sending_or_naming_it[shipped]` and `[opened_release]` returned 409. The approved comparison itself stores the re-check it projected. Fix e8e7cb00a reads that exact revision in the comparison transaction, only for an ID already covered. A later edit, even of the same ID, still refuses. `test_assistant_destination.py::test_provider_switch_while_waiting_for_a_reply_stops_before_the_next_action` could not bind the fixture port. `test_upgrade_changes_2026_12_23.py::test_every_table_and_store_of_the_product_is_placed` named `trend_waiting_changes`, added by a2fabe8867 in the merged base. No table or store was added by this round.
+
+<details>
+<summary>Development server results by whole file on 97187a7656</summary>
+
+| File under backend/tests | Passed | Failed | Setup errors | Expected failures | Skipped |
+|---|---:|---:|---:|---:|---:|
+| `test_assistant_access_changes.py` | 20 | 0 | 0 | 0 | 0 |
+| `test_assistant_after_the_join_2026_12_29.py` | 12 | 0 | 0 | 0 | 0 |
+| `test_assistant_approval_delivery.py` | 98 | 0 | 0 | 0 | 0 |
+| `test_assistant_approval_door_2026_12_24.py` | 86 | 0 | 0 | 0 | 0 |
+| `test_assistant_card_details.py` | 4 | 0 | 0 | 0 | 0 |
+| `test_assistant_cards_match_writes_2026_12_22.py` | 31 | 0 | 0 | 0 | 0 |
+| `test_assistant_cards_name_things_2026_12_29.py` | 9 | 0 | 0 | 0 | 0 |
+| `test_assistant_codex_mcp.py` | 0 | 0 | 0 | 0 | 4 |
+| `test_assistant_codex_permissions.py` | 0 | 0 | 0 | 0 | 2 |
+| `test_assistant_codex_tools.py` | 0 | 0 | 0 | 0 | 5 |
+| `test_assistant_collection_pages.py` | 6 | 0 | 0 | 0 | 0 |
+| `test_assistant_commit.py` | 11 | 0 | 0 | 0 | 0 |
+| `test_assistant_comparison_preview.py` | 6 | 0 | 0 | 0 | 0 |
+| `test_assistant_data_boundary.py` | 15 | 0 | 0 | 0 | 0 |
+| `test_assistant_decision_preview.py` | 36 | 0 | 0 | 0 | 0 |
+| `test_assistant_deletions.py` | 5 | 0 | 0 | 0 | 0 |
+| `test_assistant_destination.py` | 26 | 0 | 1 | 0 | 0 |
+| `test_assistant_embeddings.py` | 7 | 0 | 0 | 0 | 0 |
+| `test_assistant_good_label_2026_12_24.py` | 7 | 0 | 0 | 0 | 0 |
+| `test_assistant_job_preview.py` | 42 | 0 | 0 | 0 | 0 |
+| `test_assistant_live_replay.py` | 1 | 0 | 0 | 0 | 0 |
+| `test_assistant_local_provider.py` | 58 | 0 | 0 | 0 | 0 |
+| `test_assistant_operation_preview.py` | 41 | 0 | 0 | 0 | 0 |
+| `test_assistant_photo_edits.py` | 33 | 0 | 0 | 0 | 0 |
+| `test_assistant_prelabel_preview.py` | 12 | 0 | 0 | 0 | 0 |
+| `test_assistant_product_journeys.py` | 22 | 0 | 0 | 0 | 0 |
+| `test_assistant_project_changes.py` | 22 | 0 | 0 | 0 | 0 |
+| `test_assistant_project_removal.py` | 16 | 0 | 0 | 0 | 0 |
+| `test_assistant_reading_preview.py` | 7 | 0 | 0 | 0 | 0 |
+| `test_assistant_reads_change_nothing_2026_12_22.py` | 18 | 0 | 0 | 0 | 0 |
+| `test_assistant_registered_labels.py` | 16 | 0 | 0 | 0 | 0 |
+| `test_assistant_replies.py` | 65 | 0 | 0 | 0 | 0 |
+| `test_assistant_review_cards_2026_12_29.py` | 10 | 0 | 0 | 0 | 0 |
+| `test_assistant_route_metadata.py` | 2 | 0 | 0 | 0 | 0 |
+| `test_assistant_second_check_2026_12_22.py` | 10 | 0 | 0 | 0 | 0 |
+| `test_assistant_settings_preview.py` | 36 | 0 | 0 | 0 | 0 |
+| `test_assistant_subscription.py` | 16 | 0 | 0 | 0 | 0 |
+| `test_assistant_subscription_launch.py` | 0 | 0 | 0 | 0 | 5 |
+| `test_assistant_subscription_sandbox.py` | 2 | 0 | 0 | 0 | 0 |
+| `test_assistant_task_preview.py` | 14 | 0 | 0 | 0 | 0 |
+| `test_assistant_tool_disclosure.py` | 1 | 0 | 0 | 0 | 0 |
+| `test_assistant_transcript_preview.py` | 6 | 0 | 0 | 0 | 0 |
+| `test_assistant_trends.py` | 6 | 0 | 0 | 0 | 0 |
+| `test_assistant_undo_second_answer_2026_12_24.py` | 21 | 0 | 0 | 0 | 0 |
+| `test_assistant_write_values.py` | 16 | 0 | 0 | 0 | 0 |
+| `test_copy_notices_are_told_2026_12_25.py` | 22 | 0 | 0 | 0 | 0 |
+| `test_copy_removal_question_2026_12_24.py` | 11 | 0 | 0 | 0 | 0 |
+| `test_crosscheck_assistant_door_2026_12_25.py` | 7 | 0 | 0 | 0 | 0 |
+| `test_crosscheck_assistant_door_2026_12_25_names.py` | 4 | 0 | 0 | 0 | 0 |
+| `test_crosscheck_assistant_merge_2026_12_29.py` | 6 | 0 | 0 | 4 | 0 |
+| `test_crosscheck_integration_repairs_2026_12_27.py` | 23 | 0 | 0 | 0 | 0 |
+| `test_crosscheck_lineorig_round2_2026_12_22.py` | 51 | 0 | 0 | 0 | 0 |
+| `test_crosscheck_notices_2026_12_30.py` | 117 | 0 | 0 | 0 | 0 |
+| `test_crosscheck_notices_sixth_2026_12_31.py` | 23 | 0 | 0 | 0 | 0 |
+| `test_journey_notices_2026_12_30.py` | 65 | 0 | 0 | 0 | 0 |
+| `test_local_host_remote_assistant.py` | 19 | 0 | 0 | 0 | 0 |
+| `test_notice_fields_2026_12_23.py` | 32 | 0 | 0 | 0 | 0 |
+| `test_notice_follow_2026_12_23.py` | 179 | 0 | 0 | 0 | 0 |
+| `test_notice_numbers_2026_12_29.py` | 9 | 0 | 0 | 0 | 0 |
+| `test_notices_third_2026_12_30.py` | 25 | 2 | 0 | 0 | 0 |
+| `test_opened_server.py` | 4 | 0 | 0 | 0 | 0 |
+| `test_release_gate.py` | 59 | 0 | 0 | 0 | 0 |
+| `test_removal_correction_set.py` | 18 | 0 | 0 | 0 | 0 |
+| `test_removal_ledger_pages.py` | 5 | 0 | 0 | 0 | 0 |
+| `test_removal_notices.py` | 58 | 0 | 0 | 0 | 0 |
+| `test_service_text_encoding.py` | 5 | 0 | 0 | 0 | 0 |
+| `test_site_time_guard.py` | 71 | 0 | 0 | 0 | 0 |
+| `test_team_assistant.py` | 46 | 0 | 0 | 0 | 1 |
+| `test_unread_notices_2026_12_23.py` | 24 | 0 | 0 | 0 | 0 |
+| `test_upgrade_changes_2026_12_23.py` | 100 | 1 | 0 | 0 | 0 |
+| `test_upgrade_comparison.py` | 89 | 0 | 0 | 0 | 0 |
+
+</details>
+
+### Join checks
+
+- Before the merge, `mvr` on e8e7cb00a0, app cleanup plugin disabled. The eight files gave 377 passed, 1 failed, 0 expected failures, 0 skipped. The one failure was `test_upgrade_changes_2026_12_23.py::test_every_table_and_store_of_the_product_is_placed` above, with 100 other cases passing. Both earlier 409 cases passed in `test_notices_third_2026_12_30` (27). `test_removal_correction_set` (20) includes both outcomes after settlement, the switch-off sweep and matching the refusal word for word. Also passed `test_crosscheck_notices_sixth_2026_12_31` (23), `test_crosscheck_notices_2026_12_30` (117), `test_removal_notices` (58), `test_assistant_project_removal` (16) and `test_assistant_subscription` (16).
+- Merged 78a5c29e06 without conflicts at 1cfaa65fc0. No edits to the upgrade inventory or the seeding of notice history. The customer-life workflow has no entry for this branch.
+- Hosted `mvg assistant`, 1cfaa65fc0, run 52954266497. All 62 passed, 0 failed, 0 expected failures, 0 skipped.
+- On the coordinator’s instructions I stopped the 459-file selection by its four pytest process IDs and the standalone `test_one_verdict_at_every_exit.py` by its process ID. Their incomplete logs showed 494 passed, 0 failed, 5 expected failures, 3 skipped and 86 passed, 0 failed, 3 expected failures, 0 skipped respectively. These partial counts are excluded below. The coordinator runs the longer file at integration. The assistant runtime search matched 33 files, above the requested limit. I did not run the whole backend suite.
+- Known on the merged base, outside the narrowed rerun, were R809 (three cases in `test_rollback_set_aside_2026_12_22.py`), R812 (`test_release_lock_exits.py::test_the_lock_is_the_last_condition_and_is_about_the_models_own_pass_only`) and the high-load `test_lock_order_2026_12_29.py::test_every_project_page_during_commits`. The timing-sensitive `test_crosscheck_longlocks_third_2026_12_31.py::test_a_pass_from_before_the_history_is_withdrawn_later` passed here.
+- Development server `mvr`, 1cfaa65fc0, 29 whole Python files. The narrowed selection gave 1,157 passed, 0 failed, 0 setup errors, 23 expected failures, 0 skipped. Both notice readings, the new correction cases and all eight guards passed.
+
+<details>
+<summary>Joined backend results by file</summary>
+
+| File | Passed | Failed | Setup errors | Expected failures | Skipped |
+|---|---:|---:|---:|---:|---:|
+| `test_assistant_cards_match_writes_2026_12_22.py` | 31 | 0 | 0 | 0 | 0 |
+| `test_assistant_project_removal.py` | 16 | 0 | 0 | 0 | 0 |
+| `test_assistant_trends.py` | 6 | 0 | 0 | 0 | 0 |
+| `test_crosscheck_integration_repairs_2026_12_27.py` | 23 | 0 | 0 | 0 | 0 |
+| `test_crosscheck_late_2026_12_30.py` | 24 | 0 | 0 | 0 | 0 |
+| `test_crosscheck_lineorig_round2_2026_12_22.py` | 51 | 0 | 0 | 0 | 0 |
+| `test_crosscheck_listwaits_2026_12_30.py` | 87 | 0 | 0 | 9 | 0 |
+| `test_crosscheck_longlocks_fourth_2026_12_31.py` | 26 | 0 | 0 | 10 | 0 |
+| `test_crosscheck_longlocks_third_2026_12_31.py` | 42 | 0 | 0 | 4 | 0 |
+| `test_crosscheck_notices_2026_12_30.py` | 117 | 0 | 0 | 0 | 0 |
+| `test_crosscheck_notices_sixth_2026_12_31.py` | 23 | 0 | 0 | 0 | 0 |
+| `test_crosscheck_writes_data_2026_12_29.py` | 32 | 0 | 0 | 0 | 0 |
+| `test_field_learning_stops.py` | 42 | 0 | 0 | 0 | 0 |
+| `test_label_save_form_2026_12_29.py` | 2 | 0 | 0 | 0 | 0 |
+| `test_late_requests_2026_12_30.py` | 23 | 0 | 0 | 0 | 0 |
+| `test_late_requests_second_2026_12_30.py` | 169 | 0 | 0 | 0 | 0 |
+| `test_list_waits_2026_12_30.py` | 27 | 0 | 0 | 0 | 0 |
+| `test_notices_third_2026_12_30.py` | 27 | 0 | 0 | 0 | 0 |
+| `test_opened_server.py` | 4 | 0 | 0 | 0 | 0 |
+| `test_record_recovery_2026_12_23.py` | 120 | 0 | 0 | 0 | 0 |
+| `test_release_gate.py` | 59 | 0 | 0 | 0 | 0 |
+| `test_removal_correction_set.py` | 20 | 0 | 0 | 0 | 0 |
+| `test_removal_notices.py` | 58 | 0 | 0 | 0 | 0 |
+| `test_repository_checks.py` | 20 | 0 | 0 | 0 | 0 |
+| `test_service_text_encoding.py` | 5 | 0 | 0 | 0 | 0 |
+| `test_site_time_guard.py` | 71 | 0 | 0 | 0 | 0 |
+| `test_upgrade_receipt_history.py` | 6 | 0 | 0 | 0 | 0 |
+| `test_upgrade_report_words_2026_12_30.py` | 4 | 0 | 0 | 0 | 0 |
+| `test_every_test_has_a_lane_2026_12_30.py` | 22 | 0 | 0 | 0 | 0 |
+
+</details>
+
+- Development server `mvr`, 1cfaa65fc0. All 428 web unit files ran, 4,191 passed, 0 failed, 15 expected failures, 0 skipped. Both API type checks, the assistant coverage generator check, TypeScript, ESLint and Prettier passed.
+- The final process listing showed only the checking shell. No pytest, browser, test server, web checks or listeners remained in use by this work. Removed the development checkout and scratch data with `mvr --drop`.

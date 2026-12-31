@@ -73,7 +73,6 @@ const FROM_SERVER: Record<string, string> = {
   '놓친 불량 정정': 'backend/api/v2/report_cover.py',
   '확인 없이 자동 합격': 'backend/api/v2/report_cover.py',
   '모델 판단과 다르게 합격': 'backend/api/v2/report_cover.py',
-  '평가 사진의 재검': 'backend/api/v2/report_tables.py',
   '독립 시험 불량은 29장이며 최소 30장이 필요합니다.': 'backend/api/v2/designation.py',
   '독립 시험 불량은 30장이며 같은 부품을 한 번씩 세면 1건입니다. 최소 30건이 필요합니다.':
     'backend/api/v2/designation.py',

@@ -491,6 +491,8 @@ export interface ImportResult {
   retryOriginal?: boolean;
   /** 사용자가 취소했다. added는 취소 전에 서버에 들어간 사진 수 */
   cancelled?: boolean;
+  /** 취소했고, added 말고도 서버에 들어간 사진이 있는지 확인하지 못했다 */
+  uncounted?: boolean;
 }
 
 export interface RemoveDuplicatesResult {
@@ -1018,6 +1020,7 @@ export interface Reevaluation {
     review?: number | null;
     modelReview?: number | null;
     recordedReview?: number | null;
+    heldPasses?: number | null;
   } | null;
 }
 

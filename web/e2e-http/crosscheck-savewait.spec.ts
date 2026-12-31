@@ -53,13 +53,11 @@ for (const repeat of [false, true]) {
           await expect.poll(state).not.toBe(1);
           const result = await state();
           expect([2, 'warned']).toContain(result);
-          test.fail(true, '같은 프로젝트에 같은 파일이 두 번 들어갔다');
           expect(result).toBe('warned');
         } else {
           release();
           await expect(panel).not.toContainText('확인하고 있습니다');
           const message = await panel.innerText();
-          test.fail(true, '목록에 이미 한 장 있다');
           expect(message).toMatch(/확인하지 못했습니다|사진 1장/);
         }
       } finally {
@@ -96,7 +94,6 @@ test('SV4 이동 성공 직후의 목록 오류는 이동이 저장되었다고 
   await expect(alert).toBeVisible();
   expect(moved).toBe(true);
   const message = await alert.innerText();
-  test.fail(true, '저장된 이동을 미확인으로 표시');
   expect(message).toContain('변경은 저장되었으나');
 });
 
@@ -137,7 +134,6 @@ for (const task of ['detection', 'segmentation'] as const) {
     await expect.poll(() => writes).toBe(2);
     await page.waitForTimeout(10000);
     const message = await line.innerText();
-    test.fail(true, '재전송도 첫 저장처럼 기다린다');
     expect(message).toContain('확인하지 못했습니다');
   });
 
@@ -159,7 +155,6 @@ for (const task of ['detection', 'segmentation'] as const) {
     await page.waitForTimeout(1200);
     const reviewed = (await photosOf(id))[0]?.reviewed;
     expect(typeof reviewed).toBe('boolean');
-    test.fail(true, '줄인 전체 사진을 일부만 본다고 말하고 확인했다');
     expect(reviewed && text.join('').includes('일부만')).toBe(false);
   });
 }
@@ -209,7 +204,6 @@ test('SV7 늦은 저장 확인 뒤에도 방금 되돌린 마스크 획을 다�
     await page.waitForTimeout(1000);
     await expect(area).toHaveAttribute('aria-busy', 'false');
     expect((await photosOf(id))[0]?.maskClasses).toEqual(['흠']);
-    test.fail(true, '늦은 저장이 새 다시 실행 이력을 지운다');
     expect(await redo.isEnabled()).toBe(true);
   } finally {
     release();
@@ -242,7 +236,6 @@ for (const empty of [true, false]) {
     const footer = page.locator('.footbar .why');
     await expect(footer).toBeVisible();
     const text = await footer.innerText();
-    test.fail(true, '이미 저장된 사진이나 박스를 저장하지 못했다고 안내한다');
     expect(text).not.toContain('저장하지 못한');
   });
 }

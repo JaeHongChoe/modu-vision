@@ -10,8 +10,8 @@ import {
   type RemovedMarksSeen,
 } from './ExpertSlot';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
-import { useQuery, useQueryClient, type QueryKey } from '@tanstack/react-query';
-import { useMutation } from '../../api/cacheWrite';
+import { useQueryClient, type QueryKey } from '@tanstack/react-query';
+import { useMutation, useQuery } from '../../api/cacheWrite';
 import { keys } from '../../api/hooks';
 import { common } from '../../messages';
 import { useApi, useCapabilities, useProject } from '../../api';

@@ -1270,6 +1270,29 @@ textarea.folder-entry[wrap='off'] {
 .op-notice-row > :not(.op-notice-head) {
   padding: var(--s-2) var(--s-3) var(--s-3);
 }
+/* 접어도 보이는 경고 한 줄. 높이는 접힌 줄과 같아 칸의 끝에서 줄이 잘리지 않는다. */
+.op-notice-row > .op-notice-lead {
+  display: flex;
+  align-items: center;
+  min-height: calc(var(--notice-height) + 1px);
+  padding: var(--s-1) var(--s-3);
+  background: var(--review-bg);
+}
+/* 사본 알림의 문장은 경고이고 수를 적는 유일한 자리이다. 덧붙이는 말(.small)만 작은 글자로 둔다. */
+.pass-copies > p:not(.small) {
+  font-size: inherit;
+  color: inherit;
+}
+/* 다음 목록 단추는 알림 칸을 어디까지 내렸든 칸의 아래 끝에 온전히 보인다. */
+.op-notice-next {
+  position: sticky;
+  bottom: 0;
+  padding: var(--s-2) 0;
+  background: var(--review-bg);
+}
+.op-notices:has(.op-notice-next) {
+  scroll-padding-bottom: calc(var(--s-6) + var(--s-4));
+}
 .op-notice-toggle span:last-child {
   white-space: nowrap;
   color: var(--review);

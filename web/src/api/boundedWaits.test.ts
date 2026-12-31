@@ -54,6 +54,8 @@ const lost = () => new ApiError('unreachable', '연결 끊김');
 const never = () => new Promise<never>(() => undefined);
 const almost = () => vi.advanceTimersByTimeAsync(REREAD_LIMIT_MS - 1);
 const soon = () => vi.advanceTimersByTimeAsync(1);
+/** 보내기가 한도에 끝난 뒤의 읽기는 남은 시간(0)만 기다린다. 가짜 시계는 그것을 다음 1ms에 부른다. */
+const resendOver = () => vi.advanceTimersByTimeAsync(2);
 
 /** 지금까지의 결과를 볼 수 있는 약속 */
 function watch<T>(work: Promise<T>) {
@@ -277,6 +279,59 @@ describe('마스크 저장의 답을 잃은 뒤의 읽기', () => {
     answer(stored);
     await vi.advanceTimersByTimeAsync(0);
     expect(first.late).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ['획', attempt],
+    ['불량 없음', { ...attempt, edit: { ...attempt.edit, reviewed: true, strokes: [] } }],
+    ['되돌리기', { ...attempt, drawing: undefined }],
+  ] as const)(
+    '%s의 답을 잃고 다시 보낸 저장도 정한 시간에 끝나고, 늦게 저장되었다고 답하면 그때 알린다',
+    async (name, given) => {
+      const sent = given as typeof attempt;
+      const first = await unread('목록', sent);
+      const put: ((saved: object) => void)[] = [];
+      h.api.saveMask = () => new Promise((done) => put.push(done));
+      h.api.getDataset = never;
+      for (const n of [1, 2]) {
+        const again = watch(first.save.mutateAsync(sent));
+        await almost();
+        expect(again.ended).toBe(false);
+        await resendOver();
+        expect(again.error).toMatchObject({ code: 'mask_unknown' });
+        expect(put).toHaveLength(n);
+      }
+      expect(first.save.awaiting('a')).toBe(true);
+      const saved = { mask: { revision: 2 }, readiness: {} };
+      put[0]!(saved);
+      await vi.advanceTimersByTimeAsync(0);
+      if (name === '되돌리기') expect(first.late).not.toHaveBeenCalled();
+      else expect(first.late.mock.calls).toEqual([[sent, saved]]);
+    },
+  );
+
+  it('다시 저장의 보내기와 그 뒤의 읽기는 합쳐 한 번의 한도다', async () => {
+    const first = await unread('목록');
+    h.api.saveMask = () =>
+      new Promise((_, no) => setTimeout(() => no(lost()), REREAD_LIMIT_MS - 2000));
+    h.api.getDataset = never;
+    const again = watch(first.save.mutateAsync(attempt));
+    await almost();
+    expect(again.ended).toBe(false);
+    await resendOver();
+    expect(again.error).toMatchObject({ code: 'mask_unknown' });
+  });
+
+  it('다른 사진을 저장해도 답을 잃은 사진의 저장은 처음 보낸 것이 되지 않는다', async () => {
+    const first = await unread('목록');
+    h.api.saveMask = async () => ({ mask: { revision: 1 }, readiness: {} });
+    await first.save.mutateAsync({ ...attempt, photoId: 'b' });
+    h.api.saveMask = never;
+    h.api.getDataset = never;
+    const again = watch(first.save.mutateAsync(attempt));
+    await almost();
+    await resendOver();
+    expect(again.error).toMatchObject({ code: 'mask_unknown' });
   });
 
   it('되돌리기처럼 획이 없는 저장은 다시 저장이 아니라 다시 불러오기를 권한다', async () => {

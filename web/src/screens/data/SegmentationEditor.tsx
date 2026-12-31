@@ -11,7 +11,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { storeWrite } from '../../api/cacheWrite';
 import { synthetic as SY } from '../../messages.synthetic';
 import { synthesisEntry } from '../../domain/checks';
-import { keys, type Dataset } from '../../api';
+import { keys, newerPhoto, type Dataset } from '../../api';
 import { useMaskProposalHistory, type Snapshot as MaskSnapshot } from './useMaskProposalHistory';
 import { useMaskTools } from './useMaskTools';
 import { useEditorPhoto } from './openPhoto';
@@ -28,7 +28,7 @@ import {
   type DraftHost,
 } from './LabelDrafts';
 import { drafts as DM } from '../../messages.assist';
-import { useEditorDataset, useReloadInTime, type MaskAttempt } from '../../api';
+import { useEditorDataset, resendLimit, useReloadInTime, type MaskAttempt } from '../../api';
 import { ExpertFlag } from '../access/ExpertFlag';
 import { useAwaitsAnswer } from '../access/useQuestions';
 import { question as Q } from '../../messages.secondlabel';
@@ -71,6 +71,7 @@ import { CollapseButton, EditorFile, SideRail, StripRail, UndoRedo } from './Edi
 import { useMaskRecovery } from './useMaskRecovery';
 import { MaskRecoveryNotice } from './MaskRecoveryNotice';
 import { MaskExitGuard } from './MaskExitGuard';
+import { maskProblem } from './SaveLine';
 import { useHoldEditor } from './useOrganize';
 import { useClaimedPhoto } from '../access/ExpertSlot';
 import { useMarksHeld } from '../access/useOpenRequest';
@@ -155,6 +156,9 @@ export function SegmentationEditor({
   /** 마지막으로 보낸 저장: 저장 전 마스크와 저장한 뒤에 할 일 */
   const sent = useRef<{
     strokes: MaskAttempt['edit']['strokes'];
+    /** 보낼 때 서버 마스크의 리비전 */
+    revision: number;
+    photoId: string;
     before: MaskSnapshot | null;
     done: (mask: MaskInfo) => void;
   }>();
@@ -171,6 +175,11 @@ export function SegmentationEditor({
   const info = photo ? masks[photo.id] : undefined;
   const activeClass = classes.includes(pickedClass) ? pickedClass : (classes[0] ?? '');
   const reloadFailed = save.error instanceof ApiError && save.error.code === 'mask_reload_failed';
+  const unknown = save.error instanceof ApiError && save.error.code === 'mask_unknown';
+  /** 되돌리기·다시 실행의 저장에는 다시 보낼 획이 없으므로 서버의 마스크를 다시 읽어 확인한다. */
+  const problem = save.error ? maskProblem(save.error, !save.variables?.drawing) : null;
+  /** 이 사진의 저장이 답을 잃었다. 저장 줄 밖에서도 저장하지 않았다고 말하지 않는다. */
+  const unconfirmed = unknown && !save.isPending && save.variables?.photoId === photo?.id;
   const { query, more } = useEditorDataset(projectId, photo?.id);
   const received = receivedCount(dataset);
   const stalePhoto =
@@ -286,7 +295,7 @@ export function SegmentationEditor({
     activeClass,
     canLabel,
     blocked: Boolean(editBlocked || assisting),
-    blockedReason: dirty ? DM.unsaved : null,
+    blockedReason: dirty ? (unconfirmed ? DM.unknownSave : DM.unsaved) : null,
     upcoming: () => {
       const l = unreviewedOnly
         ? photos.filter((p) => !masks[p.id]?.reviewed || p.id === photo?.id)
@@ -310,23 +319,27 @@ export function SegmentationEditor({
       reopenedByDraft.current = info.reviewed;
       history.accepted(revision);
       if (!info.maskUrl.startsWith('data:'))
-        storeWrite<Dataset>(cache, keys.dataset(projectId), (d) =>
-          d?.kind === 'segmentation'
-            ? {
-                ...d,
-                masks: {
-                  ...d.masks,
-                  [photo.id]: {
-                    ...info,
-                    revision,
-                    reviewed: false,
-                    // 새 마스크를 다시 읽기 전에는 이전 버전의 픽셀 수를 쓰지 않는다.
-                    defectPixels: undefined,
-                    classes: [...new Set([...info.classes, ...accepted.map((a) => a.cls)])],
+        storeWrite<Dataset>(
+          cache,
+          keys.dataset(projectId),
+          (d) =>
+            d?.kind === 'segmentation'
+              ? {
+                  ...d,
+                  masks: {
+                    ...d.masks,
+                    [photo.id]: {
+                      ...info,
+                      revision,
+                      reviewed: false,
+                      // 새 마스크를 다시 읽기 전에는 이전 버전의 픽셀 수를 쓰지 않는다.
+                      defectPixels: undefined,
+                      classes: [...new Set([...info.classes, ...accepted.map((a) => a.cls)])],
+                    },
                   },
-                },
-              }
-            : d,
+                }
+              : d,
+          { newer: newerPhoto(photo.id, revision) },
         );
       await query.refetch();
     },
@@ -426,14 +439,25 @@ export function SegmentationEditor({
     const backup = changes
       ? Promise.race([recovery.keep(), new Promise((resolve) => setTimeout(resolve, 1000))])
       : null;
-    void Promise.all([changes ? history.capture() : null, backup]).then(([before]) => {
-      sent.current = { strokes, before, done };
+    // 앞의 답을 잃은 뒤에 보내는 것은 저장을 누른 때부터 정한 시간 안에 끝난다. 저장 전 마스크를 읽는 데 그 시간을 다 쓰지 않는다.
+    const again = save.awaiting(id);
+    const until = again ? resendLimit() : undefined;
+    const was = sent.current;
+    const kept = was?.photoId === id && was.revision === from ? was.before : null;
+    const soon = <T,>(work: Promise<T>) =>
+      Promise.race([work, new Promise<null>((resolve) => setTimeout(resolve, 1000, null))]);
+    const captured = !changes
+      ? null
+      : (kept ?? (again ? soon(history.capture()) : history.capture()));
+    void Promise.all([captured, backup]).then(([before]) => {
+      sent.current = { photoId: id, revision: from, strokes, before, done };
       save.mutate(
         {
           photoId: id,
           drawing: drawingSent,
           // 불량 없음은 빈 마스크를 확인하는 동작이다. 서버의 기존 마스크를 지우지 않는다.
           edit: { revision: from, reviewed, base: 'current', strokes },
+          ...(until === undefined ? {} : { until }),
         },
         {
           onError: (error) => {
@@ -455,13 +479,17 @@ export function SegmentationEditor({
     });
   };
 
-  // 답을 잃은 저장이 늦게 온 답에 그대로 있다. 그 뒤로 더 그리거나 다시 보내지 않았을 때만 저장됨으로 맺는다.
+  // 답을 잃은 저장이 늦게 온 답에 그대로 있다. 바뀌는 것은 편집의 바탕이 되는 리비전뿐이다: 그 뒤에 더 그린 획과 다시 실행할
+  // 획은 새 바탕 위에 그대로 둔다. 보낸 획을 되돌렸으면 바탕으로 삼을 수 없어, 모르는 채로 두고 아무것도 바꾸지 않는다.
   // 다음 사진으로 옮기지는 않는다: 저장을 누른 때에서 한참 지났고 사람이 다른 것을 보고 있을 수 있다.
   lateSave.current = (attempt, found) => {
     const now = canvas.current?.strokes() ?? [];
     const was = sent.current;
+    const stored = attempt.edit.strokes;
     if (saving.current || attempt.photoId !== photo.id || canvas.current?.drawing()) return;
-    if (!was || was.strokes !== attempt.edit.strokes || !sameStrokes(now, was.strokes)) return;
+    if (was?.photoId !== photo.id || was.revision !== attempt.edit.revision) return;
+    if (!sameStrokes(now.slice(0, stored.length), stored)) return;
+    canvas.current?.rebase(found.mask.revision, now.slice(stored.length));
     history.saved(photo.id, was.before, attempt.edit.revision, found.mask.revision);
     recovery.saved(photo.id);
     setLastSave({ id: photo.id, revision: found.mask.revision, at: new Date() });
@@ -627,23 +655,17 @@ export function SegmentationEditor({
       recovery.restored();
   };
 
-  const unknown = save.error instanceof ApiError && save.error.code === 'mask_unknown';
-  const unknownSave = unknown && Boolean(save.variables?.drawing);
-  /** 되돌리기·다시 실행의 저장. 다시 보낼 획이 없으므로 서버의 마스크를 다시 읽어 확인한다. */
-  const unknownStep = unknown && !unknownSave;
   // 거절된 저장은 그 사진에서만 말한다. 다시 불러오지 못한 저장은 어느 사진에서나 편집을 막으므로 어디서나 보인다.
   const saveLine =
     save.isError && !busySaving && (reloadFailed || save.variables?.photoId === photo.id) ? (
       <div className="save-line error" role="alert">
-        <span>
-          {!reloadFailed && !unknown && M.saveFailed} {save.error.message}
-        </span>
-        {unknownSave && (
+        <span>{problem?.text}</span>
+        {problem?.act === 'resend' && (
           <Button size="sm" disabled={editBlocked} onClick={sendAgain}>
             {M.retrySave}
           </Button>
         )}
-        {(reloadFailed || unknownStep) && (
+        {problem?.act === 'reload' && (
           <Button
             size="sm"
             disabled={reload.isPending}
@@ -689,6 +711,7 @@ export function SegmentationEditor({
         canvas={canvas}
         toTraining={toTraining}
         busy={busySaving}
+        unconfirmed={unconfirmed}
         keep={recovery.keep}
       />
       {!recovery.offer && !assisting && (
@@ -813,24 +836,28 @@ export function SegmentationEditor({
               history.accepted(revision);
               if (info.reviewed) toast(L.reopenedByAssist(number));
               if (!info.maskUrl.startsWith('data:'))
-                storeWrite<Dataset>(cache, keys.dataset(projectId), (d) =>
-                  d?.kind === 'segmentation'
-                    ? {
-                        ...d,
-                        masks: {
-                          ...d.masks,
-                          [photo.id]: {
-                            ...info,
-                            revision,
-                            reviewed: false,
-                            defectPixels: undefined,
-                            classes: info.classes.includes(activeClass)
-                              ? info.classes
-                              : [...info.classes, activeClass],
+                storeWrite<Dataset>(
+                  cache,
+                  keys.dataset(projectId),
+                  (d) =>
+                    d?.kind === 'segmentation'
+                      ? {
+                          ...d,
+                          masks: {
+                            ...d.masks,
+                            [photo.id]: {
+                              ...info,
+                              revision,
+                              reviewed: false,
+                              defectPixels: undefined,
+                              classes: info.classes.includes(activeClass)
+                                ? info.classes
+                                : [...info.classes, activeClass],
+                            },
                           },
-                        },
-                      }
-                    : d,
+                        }
+                      : d,
+                  { newer: newerPhoto(photo.id, revision) },
                 );
               await query.refetch();
             }}
@@ -1082,17 +1109,19 @@ export function SegmentationEditor({
       )}
       <div className="footbar">
         <div className="why">
-          {pendingHidden
-            ? M.hiddenSave
-            : dirty && (readiness.ready || trySynthesis)
-              ? M.unsavedNext
-              : (readiness.ready || trySynthesis) && training.readyNote
-                ? training.readyNote
-                : experiment
-                  ? trySynthesis
-                    ? SY.onlyGood
-                    : SY.needClass
-                  : (readiness.reason ?? M.ready(readiness.reviewed))}
+          {unconfirmed && problem?.beforeTrain
+            ? problem.beforeTrain
+            : pendingHidden
+              ? M.hiddenSave
+              : dirty && (readiness.ready || trySynthesis)
+                ? M.unsavedNext
+                : (readiness.ready || trySynthesis) && training.readyNote
+                  ? training.readyNote
+                  : experiment
+                    ? trySynthesis
+                      ? SY.onlyGood
+                      : SY.needClass
+                    : (readiness.reason ?? M.ready(readiness.reviewed))}
           {readiness.ready && training.operate && !training.active && (
             <PhotoEvaluationNote brief projectId={projectId} dataset={dataset} />
           )}

@@ -86,9 +86,17 @@ it('W35 첫 쪽에서 한 건만 합격 폴더에 남았다고 하면서 앞서 
   const plans = twenty
     .slice(1)
     .map((item) => ({ ...item, photoId: item.photoId + 1, target: null, inPassFolder: false }));
-  await t.read({ ...partial, inPassFolder: 1, items: [row(1), ...plans] });
+  await t.read({
+    ...partial,
+    released: 0,
+    unconfirmed: 0,
+    found: 0,
+    folderChanged: 0,
+    inPassFolder: 1,
+    items: [row(1), ...plans],
+  });
   const marks = [1, 2].filter((id) => t.at(id).includes(copy));
-  expect(t.count() === null || t.count()! >= marks.length).toBe(true);
+  expect([t.count(), marks]).toEqual([1, [1]]);
 });
 
 it('W36 필수 대기 수가 없는 목록으로 쓰기 표시를 거두지 않는다', async () => {

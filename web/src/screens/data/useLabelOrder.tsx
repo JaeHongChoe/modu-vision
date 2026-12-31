@@ -1,4 +1,4 @@
-import { useQuery } from '@tanstack/react-query';
+import { useQuery } from '../../api/cacheWrite';
 import { useCallback, useMemo, useState } from 'react';
 import { useApi, type Project } from '../../api';
 import { data } from '../../messages';

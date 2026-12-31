@@ -131,6 +131,21 @@ export class WithdrawalBook {
   };
   /** 다시 세어야 하면 그 까닭이 생긴 순번. 그 뒤에 보낸 읽기가 답한다. 셀 것이 없으면 0이다. */
   recount = (project: string) => Math.max(this.uncounted(project), this.doubted.get(project) ?? 0);
+  /**
+   * 수를 정하지 못하는 까닭이 첫 목록에 다 실리지 않은 사본뿐인가. 그 까닭이 생긴 뒤에 물은 답도 맞는 답이면서 같을 때이다. 다시
+   * 물어 알 수 있는 것이 없으므로 화면은 확인 중이라고 하지 않는다.
+   */
+  firstListOnly = (project: string) => {
+    const last = this.counted.get(project);
+    const doubted = this.doubted.get(project);
+    return Boolean(
+      last?.clear &&
+      !last.passSettled &&
+      doubted !== undefined &&
+      doubted < last.began &&
+      !this.uncounted(project),
+    );
+  };
   /** 다시 물은 답도 수와 목록이 맞지 않았는가 */
   unsettled = (project: string) => (this.unclear.get(project) ?? 0) > 1;
 
@@ -164,6 +179,7 @@ export class WithdrawalBook {
       this.inPassFolder(project),
       this.recount(project),
       this.unsettled(project),
+      this.firstListOnly(project),
     ].join();
 
   /** 읽기를 보내기 직전의 순번 */

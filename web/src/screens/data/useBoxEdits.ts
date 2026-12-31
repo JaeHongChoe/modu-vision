@@ -5,6 +5,7 @@ import {
   ApiError,
   keys,
   prelabelKeys,
+  resendLimit,
   type PhotoPrelabel,
   useApi,
   useFoundAnnotation,
@@ -54,7 +55,15 @@ export type SaveStatus =
   | { kind: 'pending' }
   | { kind: 'saving' }
   | { kind: 'saved'; at: Date; revision: number | undefined }
-  | { kind: 'error'; photoId: string; file: string; message: string; code: string | null };
+  | {
+      kind: 'error';
+      photoId: string;
+      file: string;
+      message: string;
+      code: string | null;
+      /** 저장하지 못한 것이 아니라, 저장되었는지 확인하지 못했다 */
+      unconfirmed?: boolean;
+    };
 
 const sameBoxes = (a: readonly Box[], b: readonly Box[]) =>
   a.length === b.length && a.every((x, i) => JSON.stringify(x) === JSON.stringify(b[i]));
@@ -409,6 +418,8 @@ export function useBoxEdits({
       };
       const prior = unanswered.current.get(photoId) ?? [];
       const attempts = [{ edit, sent }, ...prior];
+      // 앞의 저장이 답을 잃었으면 다시 보낸 것이다. 처음 저장처럼 끝없이 기다리지 않는다.
+      const until = prior.length ? resendLimit() : undefined;
       unanswered.current.set(photoId, attempts);
       const onLate = (latest: Dataset) => readLate(photoId, latest);
       recover(photoId, {
@@ -419,22 +430,30 @@ export function useBoxEdits({
         sent,
       });
       try {
-        const { annotation: saved } = await mutateRef.current({ photo, annotation: sent, onLate });
+        const { annotation: saved } = await mutateRef.current({
+          photo,
+          annotation: sent,
+          onLate,
+          until,
+        });
         acknowledge(photoId, edit, saved);
         return true;
       } catch (e) {
         let code = e instanceof ApiError ? e.code : null;
         let message = e instanceof Error ? e.message : String(e);
         const unknown = isUnknownOutcome(e);
+        let unconfirmed = false;
         // 거절된 요청은 저장되지 않았다. 그 앞에 답을 잃은 것은 아직 모른다.
         if (code === 'revision_conflict') unanswered.current.delete(photoId);
         else if (!unknown && code !== 'annotation_reload_failed')
           unanswered.current.set(photoId, prior);
         if (unknown || code === 'revision_conflict') {
-          const found = !unknown || (await readPhoto(photoId, onLate));
-          if (found) {
-            const fresh = stored(photoId);
-            if ((fresh.revision ?? 0) > (annotation?.revision ?? 0)) {
+          const found = !unknown || (await readPhoto(photoId, onLate, until));
+          const fresh = stored(photoId);
+          // 읽지 못했어도, 기다리는 동안 앞서 보낸 저장의 늦은 답이 목록에 들어왔을 수 있다.
+          const newer = (fresh.revision ?? 0) > (annotation?.revision ?? 0);
+          if (found || newer) {
+            if (newer) {
               const after = qc.getQueryData<Dataset>(keys.dataset(projectId));
               if (after?.kind === 'detection') learnKinds(data, after);
               for (const attempt of attempts) {
@@ -446,11 +465,14 @@ export function useBoxEdits({
               code = 'revision_conflict';
               message = M.conflict;
             }
-          } else message = S.unknown;
+          } else {
+            message = S.unknown;
+            unconfirmed = true;
+          }
         }
         // 서버가 종류를 거절했거나 사진이 바뀌었다: 종류를 다시 읽어, 이름만 바뀌었으면 박스를 두고 새 이름으로 다시 보낸다.
         if (code === 'invalid_box' || code === 'revision_conflict') {
-          if (code === 'invalid_box') await readPhoto(photoId, onLate);
+          if (code === 'invalid_box') await readPhoto(photoId, onLate, until);
           const after = qc.getQueryData<Dataset>(keys.dataset(projectId));
           if (after?.kind === 'detection') {
             learnKinds(data, after);
@@ -481,6 +503,7 @@ export function useBoxEdits({
           file: photo.file,
           message,
           code,
+          ...(unconfirmed ? { unconfirmed } : {}),
         });
         return false;
       }
@@ -751,6 +774,11 @@ export function useBoxEdits({
     },
     hasChanges: (photoId: string) => photoId in edits,
     onlyEmpty: Object.values(edits).every((edit) => edit.reviewed && !edit.boxes.length),
+    /** 저장되었는지 확인하지 못한 변경이 있다. 저장하지 못했다고 말하지 않는다. */
+    unconfirmed: Object.keys(edits).some((id) => {
+      const s = states.get(id);
+      return s?.kind === 'error' && Boolean(s.unconfirmed);
+    }),
     pending,
     statusFor: (photoId: string): SaveStatus => {
       const here = states.get(photoId);

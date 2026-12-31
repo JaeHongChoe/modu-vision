@@ -6,6 +6,7 @@ import type { Api, Project } from '../../api';
 import type { PassCopyIssues } from '../../api/generated';
 import { withdrawalBook, withWithdrawals } from '../../api/withdrawalWarnings';
 import { withdrawal } from '../../messages';
+import { overview } from '../../messages.operation';
 import { PassCopyNotice } from './PassCopyNotice';
 
 const now = vi.hoisted(() => ({ api: {} as object }));
@@ -256,86 +257,107 @@ it('기록에 없는 사본은 검사 링크 없이 위치를 말하고, 옮기�
   expect(rows[2]).not.toContain('확인 내용 기록');
 });
 
-it('합격이 끝난 사진의 사본이 아직 합격 폴더에 있으면 남은 수를 가장 먼저 한 줄로 말한다', async () => {
-  const line = '합격이 아니게 된 사진의 사본 1,204개가 아직 합격 폴더에 있습니다.';
-  const item = { run: 'abcdef0123', photoId: 3, name: 'part.png', folder: 'out', at: '' };
-  const shown = await told({
-    waiting: 1300,
-    inPassFolder: 1204,
-    items: [{ ...item, state: 'waiting', place: '합격', target: '재검', inPassFolder: true }],
-    next: 20,
-  });
-  expect(shown).toContain(line);
+const MAY = '남아 있을 수 있습니다';
+const inFolder = (n: string) =>
+  `합격이 아니게 된 사진의 사본 ${n}개는 옮긴 것이 확인되지 않아 합격 폴더에 ${MAY}.`;
+const bare = { run: 'abcdef0123', name: 'part.png', folder: 'out', at: '', place: '합격' };
+const copy = (photoId: number, rest: object = {}) =>
+  ({
+    ...bare,
+    photoId,
+    state: 'waiting',
+    target: '재검',
+    inPassFolder: true,
+    ...rest,
+  }) as PassCopyIssues['items'][number];
+const released = copy(90, { state: 'released', inPassFolder: false });
+
+it('틀의 제목이 수를 적지 않는 때에만 합격 폴더에 남아 있을 수 있는 수를 가장 먼저 한 줄로 말한다', async () => {
+  const many = { waiting: 1300, inPassFolder: 1204, items: [copy(3)], next: 20 };
+  expect(await told(many)).not.toContain(MAY);
+  expect(withdrawalBook(now.api as Api).copies('p1')).toBe(1204);
+  const shown = await told({ ...many, released: 1, items: [released, copy(3)] });
+  expect(withdrawalBook(now.api as Api).copies('p1')).toBe(0);
+  expect(shown).toContain(inFolder('1,204'));
   // 쓰지 말라는 말은 화면 위의 경고가 서버의 문장으로 한 번만 한다 (WithdrawalWarnings)
   expect(shown).not.toContain('쓰지 마십시오');
-  expect(shown.indexOf(line)).toBeLessThan(shown.indexOf('아직 옮기지 못했습니다'));
-  // 옮기지 못한 사본이 모두 다른 폴더에 있으면 말하지 않는다
-  expect(await told({ waiting: 1300, inPassFolder: 0, next: 20 })).not.toContain(
-    '아직 합격 폴더에 있습니다',
-  );
-  expect(await told({ waiting: 1300, next: 20 })).not.toContain('아직 합격 폴더에 있습니다');
+  expect(shown.indexOf(MAY)).toBeLessThan(shown.indexOf('서버가 옮길 수 없습니다'));
+  // 옮기지 못한 사본이 모두 합격 폴더를 떠났으면 말하지 않는다
+  for (const none of [{ inPassFolder: 0 }, {}])
+    expect(
+      await told({ waiting: 1300, released: 1, items: [released], next: 20, ...none }),
+    ).not.toContain('합격이 아니게 된 사진의 사본');
 });
 
-it('답의 수와 목록이 맞지 않으면 그 수를 말하지 않고 틀의 말을 쓰며, 맞는 답이 오면 수를 말한다', async () => {
-  const item = { run: 'abcdef0123', name: 'part.png', folder: 'out', at: '', place: '합격' };
-  const copy = (photoId: number) =>
-    ({
-      ...item,
-      photoId,
-      state: 'waiting',
-      target: '재검',
-      inPassFolder: true,
-    }) as PassCopyIssues['items'][number];
+it('답의 수와 목록이 맞지 않으면 틀의 제목이 말하고 알림은 그 수를 말하지 않는다', async () => {
   const wrong = { waiting: 2, inPassFolder: 1, items: [copy(1), copy(2)] };
-  const counting = `<p>${withdrawal.counting}</p>`;
   const shown = await told(wrong);
-  expect(shown).toContain(counting);
-  expect(shown).not.toContain('아직 합격 폴더에 있습니다');
-  expect(shown).toContain('사진 2장의 사본을 현재 판정의 폴더로 아직 옮기지 못했습니다.');
-  const right = await told(wrong, { ...wrong, inPassFolder: 2 });
-  expect(right).not.toContain(counting);
-  expect(right).toContain('합격이 아니게 된 사진의 사본 2개가 아직 합격 폴더에 있습니다.');
+  expect(withdrawalBook(now.api as Api).copies('p1')).toBeNull();
+  expect(shown).not.toContain(withdrawal.counting);
+  expect(shown).not.toContain(MAY);
+  expect(shown).toContain('사본 2개를 현재 판정의 폴더로 아직 옮기지 못했습니다.');
 });
 
-it('알림이 든 답과 창이 적어 둔 수가 달라도 합격 폴더의 줄은 말없이 빠지지 않는다', async () => {
-  const item = { run: 'abcdef0123', name: 'part.png', folder: 'out', at: '', place: '합격' };
-  const copy = (photoId: number) =>
-    ({ ...item, photoId, state: 'waiting', target: '재검', inPassFolder: true }) as const;
+it('틀에 경고가 없거나 알림이 든 답과 창이 적어 둔 수가 달라도 그 줄은 말없이 빠지지 않는다', async () => {
   const two = { waiting: 2, inPassFolder: 2, items: [copy(1), copy(2)], next: null };
-  const number = '사본 2개가 아직 합격 폴더에 있습니다.';
   // 창에 이 프로젝트를 센 답이 없다.
-  expect(await told()).not.toContain(number);
+  expect(await told()).not.toContain(inFolder('2'));
   expect(show(two)).toContain(withdrawal.counting);
   // 적어 둔 답이 더 새것이다. 화면이 새 답을 그리기 전까지 앞의 수를 지금의 수로 말하지 않는다.
   await told(two, {});
   expect(show(two)).toContain(withdrawal.counting);
-  expect(show(two)).not.toContain(number);
+  expect(show(two)).not.toContain(inFolder('2'));
   // 다른 프로젝트의 답은 이 프로젝트의 수를 바꾸지 않는다.
-  await told(two);
+  await told({ ...two, released: 1, items: [released, ...two.items] });
   withdrawalBook(now.api as Api).read(1000, [['p2', {}]]);
-  expect(show(two)).toContain(number);
-  // 수는 있는데 경고의 문장이 없는 답도 그 수를 말한 답이다.
+  expect(show(two)).toContain(inFolder('2'));
+  // 수는 있는데 경고의 문장이 없으면 틀에 제목이 없다. 알림이 그 수를 말한다.
   const api = withWithdrawals({
     operationsStatus: async () => ({ passCopyIssues: { missing: 0, ...two } }),
   } as unknown as Api);
   await api.operationsStatus('p1');
   now.api = api;
-  expect(show(two)).toContain(number);
+  expect(show(two)).toContain(inFolder('2'));
 });
 
-it('사람이 볼 다른 사본이 함께 있어도 합격 폴더에 남은 수는 알림이 말한다', async () => {
-  const item = { run: 'abcdef0123', name: 'part.png', folder: 'out', at: '', target: '재검' };
+it('폴더가 바뀐 사본이 합격 폴더의 수에도 들면 두 문장이 서로 맞고, 거기에 있다고 하지 않는다 (WP9)', async () => {
   const shown = await told({
-    released: 1,
     waiting: 1,
     inPassFolder: 1,
-    items: [
-      { ...item, photoId: 1, state: 'released', inPassFolder: false },
-      { ...item, photoId: 2, state: 'waiting', place: '합격', inPassFolder: true },
-    ],
+    folderChanged: 1,
+    items: [copy(1, { folderChanged: true, place: null })],
   });
-  expect(shown).toContain('합격이 아니게 된 사진의 사본 1개가 아직 합격 폴더에 있습니다.');
-  expect(withdrawalBook(now.api as Api).copies('p1')).toBe(0);
+  expect(shown.split(inFolder('1'))).toHaveLength(2);
+  expect(shown).toContain('연결되어 있어 사본이 있는지 확인하지 못했습니다.');
+  expect(shown).not.toContain('합격 폴더에 있습니다');
+  expect(shown).not.toContain('다른 폴더에 있습니다');
+});
+
+it('사본의 수를 적는 문장은 모두 서버가 세는 단위로 말한다 (WP6)', () => {
+  const M = overview.passCopy;
+  const copies = [
+    M.inPassFolder(2),
+    M.missing(2),
+    M.waiting(2),
+    M.folderChanged(2),
+    M.released(2),
+    M.unconfirmed(2),
+    M.unclear(2),
+    M.found(2),
+    M.elsewhere(2),
+    M.moved(2),
+    M.acknowledgeShown(2),
+    M.target(['a', 'b'], 2),
+  ];
+  for (const text of copies) {
+    expect(text).toMatch(/사본 2개|사본 가운데 2개/);
+    expect(text).not.toMatch(/\d장/);
+  }
+  // 폴더, 파일과 항목을 세는 수
+  expect(M.unlisted(2)).toContain('2곳');
+  expect([M.foreign(2), M.replaced(2)].every((text) => /파일(이)? 2개/.test(text))).toBe(true);
+  for (const text of [M.noted(2), M.acknowledged(2), M.more(2), M.notComparedRuns(2)])
+    expect(text).toContain('2건');
 });
 
 it('서버가 지우지 않은 준비 폴더와 이름이 겹친 두 파일은 확인 번호별로 표시한다', () => {

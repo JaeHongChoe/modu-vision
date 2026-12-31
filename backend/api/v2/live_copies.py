@@ -5745,11 +5745,13 @@ def issues(project, *, paths=False, offset=0):
 
     A pass that was taken back and whose copy was gone, one in a folder whose registration was released, one nobody but a
     person can say anything about, and a pass whose copy may never have been published (``UNCLEAR``) stay here until
-    someone answerable for the project acknowledges them. They come before the ones the server tries again by itself, and
-    ``next`` is where the list goes on. So do the findings of a look into the folders (``mes.copy_findings``), each with its
-    number (``finding``): a file that was in the pass folder without a pass on record (``FOUND``; ``place``: where it was
-    moved, the pass folder: not yet, None: it was gone), the file of a pass that lies elsewhere, and a file that was taken out
-    of the pass folder under the name of a copy and is not its photo (``REPLACED``; ``other``: the name it had there). A copy that waits says
+    someone answerable for the project acknowledges them. These and the findings come first, then waiting copies counted
+    in ``inPassFolder``, then other copies bound for review or reject, then copies bound for pass or still without a target.
+    ``next`` is where the list goes on.
+    The findings of a look into the folders (``mes.copy_findings``) each have a number (``finding``): a file that was in
+    the pass folder without a pass on record (``FOUND``; ``place``: where it was moved, the pass folder: not yet, None:
+    it was gone), the file of a pass that lies elsewhere, and a file that was taken out of the pass folder under the
+    name of a copy and is not its photo (``REPLACED``; ``other``: the name it had there). A copy that waits says
     where it lies (``place``, None: not known) and where it belongs (``target``). So does one whose publication a stop left
     open and that could not be compared since. ``paths``: also say where the folder a person has to look into is on the
     server. ``settingsUnreadSince``: the files of every pass were moved to the review folder, because the settings are lost.
@@ -5786,14 +5788,16 @@ def issues(project, *, paths=False, offset=0):
         rows = db.execute(f"""select * from (
                               select q.run,q.pid,q.photo,q.folder,{_SHOWN_AS} shown,q.at,q.name,q.place,q.detail,q.publication,
                                      q.snapshot,c.label,q.target,null finding,null other,case when q.leftAt is not null then q.leaves end,
-                                     {_STILL_IN_PASS} from mes.live_copy_returns q
+                                     {_STILL_IN_PASS} as in_pass_folder from mes.live_copy_returns q
                               left join mes.copy_files c on c.run=q.run and c.pid=q.pid and c.snapshot=q.publication
                               union all select c.run,c.pid,c.photo,c.folder,'waiting',c.at,c.name,null,null,c.snapshot,c.snapshot,c.label,null,null,null,null,0
                               {open_since}
                               union all select f.run,f.pid,f.photo,f.folder,f.kind,coalesce(f.movedAt,f.foundAt),f.name,null,f.reason,f.publication,
                                      f.publication,f.went,case when f.kind='{ELSEWHERE}' then '{PASS}' end,f.id,f.other,null,0
                               from mes.copy_findings f where {_OPEN_FINDINGS}) where shown='waiting' or shown in ({marks})
-                              order by shown='waiting', at desc, run, pid, publication, finding limit ? offset ?""",
+                              order by case when shown!='waiting' then 0 when in_pass_folder then 1
+                                            when target!='{PASS}' then 2 else 3 end,
+                                       at desc, run, pid, publication, finding limit ? offset ?""",
                           (left, *_FOR_A_PERSON, SHOWN, offset)).fetchall()
         return dict({state: counts.get(state, 0) for state in (*_FOR_A_PERSON, "waiting", "acknowledged")},
                     folderChanged=changed, inPassFolder=inside, moved=counts.get(MOVED, 0), settingsUnreadSince=unread, notCompared=not_compared,

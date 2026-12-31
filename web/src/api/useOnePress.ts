@@ -39,18 +39,27 @@ export function useOnePress(subject: string, shared?: { current: Intent | null }
   };
 }
 
+/** 다시 보낸 요청이 정한 시간 안에 답하지 않았다. 곧바로 실패한 것과 달리 스스로 또 보내지 않는다. */
+class Unanswered extends ApiError {
+  constructor() {
+    super('unreachable', common.serverUnreachable);
+  }
+}
+
 /**
- * 다시 보낸 요청은 정한 시간까지만 기다린다. 처음 요청이 접수되었는지 묻는 것이라 답이 없으면 답을 잃은 것과 같고, 같은
- * 번호로 또 보내도 일은 한 번만 만들어진다. 처음 요청은 오래 걸리는 일일 수 있어 끊지 않는다.
+ * 다시 보낸 요청은 화면이 보냈든 사람이 다시 눌렀든 정한 시간까지만 기다린다. 처음 요청이 접수되었는지 묻는 것이라 답이
+ * 없으면 답을 잃은 것과 같고, 같은 번호로 또 보내도 일은 한 번만 만들어진다. 맨 처음 요청은 오래 걸리는 일일 수 있어
+ * 끊지 않는다.
  */
-async function answerOf<T>(attempt: number, submit: () => Promise<T>): Promise<T> {
-  if (attempt === 0) return submit();
+async function answerOf<T>(first: boolean, submit: () => Promise<T>): Promise<T> {
+  if (first) return submit();
   const answer = await within(REREAD_LIMIT_MS, async () => ({ result: await submit() }));
-  if (!answer) throw new ApiError('unreachable', common.serverUnreachable);
+  if (!answer) throw new Unanswered();
   return answer.result;
 }
 
-type Intent = { input: string; key: string };
+/** sent: 한 번이라도 보냈다. 그 뒤에 보내는 것은 모두 다시 보낸 것이다. */
+type Intent = { input: string; key: string; sent?: boolean };
 function sender(
   subject: string,
   current: { current: Intent | null },
@@ -66,11 +75,14 @@ function sender(
     const prior = last?.input === value ? last : null;
     const act = prior ?? { input: value, key: newIdempotencyKey() };
     current.current = act;
+    const again = !!act.sent;
+    act.sent = true;
     const delays = [1000, 3000, 6000];
     try {
+      if (again) setChecking(true);
       for (let attempt = 0; ; attempt++) {
         try {
-          const result = await answerOf(attempt, () =>
+          const result = await answerOf(!again && attempt === 0, () =>
             submit({ key: act.key, retry: !!prior || attempt > 0 }),
           );
           if (current.current === act) current.current = null;
@@ -80,7 +92,7 @@ function sender(
             if (current.current === act) current.current = null;
             throw error;
           }
-          if (attempt === delays.length)
+          if (attempt === delays.length || error instanceof Unanswered)
             throw new ApiError('outcome_unknown', onePress.unknown(subject));
           setChecking(true);
           await new Promise((resolve) => setTimeout(resolve, delays[attempt]));

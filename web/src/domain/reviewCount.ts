@@ -29,7 +29,7 @@ export interface ReviewCounts {
   heldPasses?: Count;
 }
 
-/** 모델 자신의 재검. 서버(model_use.py)와 같은 순서로 찾는다. */
+/** 모델 자신의 재검. 서버(review_counts.own_review)와 같은 순서로 찾는다. 모르면 null이고 전체로 대신하지 않는다 (V40). */
 export const ownReviews = (c: ReviewCounts): number | null =>
   c.modelReview ?? c.recordedReview ?? null;
 

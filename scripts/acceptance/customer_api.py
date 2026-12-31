@@ -3306,6 +3306,40 @@ def an_evaluation(value, was, now, url):
     return value in [one["id"] for one in listed] if listed else value is None
 
 
+def work_parts(url, now):
+    """(re-checks, held passes) of the evaluation photos that a forecast counts, None where nothing here tells them.
+
+    The published version told the two apart only while it passed photos: ``passed`` are the passes that wait now, and its
+    ``review`` were the re-checks. Of a model that it held it gave one sum. The validation photos of its own chart are then
+    counted again without the hold. Of a test it did not keep how sure the model was of a right call, so there the parts are
+    those of the card in the same answer (``usable`` holds it to the published calls, ``cards_agree`` to the results)."""
+    project, model = model_of(now, url)
+    before = published(f"/projects/{project}/models/{model}/routing-forecast") or {}
+    was, evaluation, card = before.get("evaluation") or {}, now[0], now[-1].get("modelUse") or {}
+    if before.get("held") is False:
+        return was["review"], was["passed"]
+    counts, cells = own_counts(project, model), card.get("cells")
+    if evaluation.get("split") == "val" and counts and counts["total"] == evaluation["photos"]:
+        return counts["review"], was["review"] + was["passed"] - counts["review"]
+    if cells and card.get("split") == evaluation.get("split") and sum(cells.values()) == evaluation["photos"]:
+        return cells["goodReview"] + cells["defectReview"], cells["goodPassed"] + cells["defectPassed"]
+    return None
+
+
+def work_part(key):
+    """``modelReview`` or ``heldPasses`` of the forecast: together they are every photo that the published version passed or
+    sent to a person, and each is the part that ``work_parts`` finds. Both or neither, and neither only where nothing tells them."""
+    names = "modelReview", "heldPasses"
+
+    def rule(value, was, now, url):
+        told, parts = [now[0].get(name) for name in names], work_parts(url, now)
+        if told == [None, None]:
+            return parts is None
+        return (all(count(one) for one in told) and same(value, now[0][key]) and sum(told) == was["review"] + was["passed"]
+                and parts in (None, tuple(told)))
+    return rule
+
+
 def at_present(value, was, now, url):
     """results: what the threshold in force gives. Nobody sets one on this journey, so these are the measured counts."""
     # ``now`` has the published words again where ``release_says`` asked for its own: whether a line is missing is told by that.
@@ -3407,6 +3441,7 @@ ADDED = {
         ".settingsForecast": at_present},
     MODEL + "/routing-forecast": {
         ".settingsRevision": settings_named, ".evaluationId": an_evaluation,
+        ".evaluation.modelReview": work_part("modelReview"), ".evaluation.heldPasses": work_part("heldPasses"),
         ".evaluation.reviewUnknown": zero, ".evaluationOrientation": none, ".trainingOrientation": none, ".modelUse": usable, ".remedy": none,
         ".notShown": exactly(NOT_SHOWN), ".stored.certification": stored_certificate, ".stored.leftOut": none, ".stored.units": none,
         ".stored.misclassifiedDefects": stored_miscalls,
@@ -4318,6 +4353,17 @@ def records(save):
     result(f"projects={len(evidence['projects'])} rows={len(rows)} model, decisions and CSV match")
 
 
+def decide_meanwhile():
+    """A person rejects a photo that waits for a person, while an upgrade that was cut short is on record (R808). From here on
+    ``records`` holds the installation against the state with this verdict; everything else has to be as it was frozen."""
+    records(False)
+    run, _ = json.loads((root / "copy").read_text(encoding="utf-8"))
+    row = [row for row in get(run + "/photos")["items"] if not row["decision"]][-1]
+    decide(run, row, "NG", get(run))
+    records(True)
+    result("a verdict recorded between the cut upgrade and its return")
+
+
 def small():
     with contextlib.redirect_stdout(io.StringIO()):
         base, model = api.run("goodbad")
@@ -4370,6 +4416,6 @@ if __name__ == "__main__":
         attempt(action, lambda: {
             "small": small, "check-small": check_small, "work": work, "again": lambda: work(True), "admin": admin, "login": lambda: result("administrator signed in"),
             "save": lambda: snapshot(args[0], True), "compare": lambda: snapshot(args[0], False),
-            "notices": lambda: keep_notices(*args), "freeze": lambda: records(True), "records": lambda: records(False),
+            "notices": lambda: keep_notices(*args), "freeze": lambda: records(True), "records": lambda: records(False), "meanwhile": decide_meanwhile,
             "last": lambda: (inspect_last(), every_photo("last")), "hook": lambda: hook((root / "base").read_text(encoding="utf-8")),
         }[action]())

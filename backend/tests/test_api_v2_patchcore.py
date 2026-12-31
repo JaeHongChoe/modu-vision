@@ -5,6 +5,7 @@ import pytest
 from PIL import Image
 from backend.tests.test_api_v2 import create, server, wait
 from backend.tests.test_getitune_journey import daemon
+from backend.tests.training_end import require_done
 
 
 def upload(api, pid, count):
@@ -57,7 +58,7 @@ def test_real_model(daemon, tmp_path):
     first.wait(timeout=10)
     api, _ = daemon()
     done = wait(api, pid, job.json()["id"], timeout=240)
-    assert done["state"] == "done", done
+    require_done(done)
     assert done["stage"] == "done" and done["engineStage"] and done["elapsedSeconds"] > 0
     model = base + "/models/" + done["modelId"]
     facts = api.get(model + "/results").json()

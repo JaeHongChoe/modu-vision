@@ -7,7 +7,7 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-it.fails('SV1 같은 번호로 직접 다시 시작한 요청에도 기다림의 끝이 있다', async () => {
+it('SV1 같은 번호로 직접 다시 시작한 요청에도 기다림의 끝이 있다', async () => {
   vi.useFakeTimers();
   const send = creationRequests();
   const keys: string[] = [];

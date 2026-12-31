@@ -46,7 +46,7 @@ export function ReadingData({ project }: { project: Project }) {
   const caps = useCapabilities();
   usePageTitle(M.data.title, project.name);
   const photos = useReadingPhotos(project.id);
-  const uploader = useUpload(project.id);
+  const uploader = useUpload(project.id, { list: readingKeys.photos(project.id) });
   const markStep = useMarkStep(project.id);
   const marked = useRef(false);
   const [draft, update, draftSync] = useDraft(project.id);

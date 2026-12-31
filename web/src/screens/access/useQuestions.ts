@@ -1,5 +1,5 @@
 import { createContext, useContext } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery } from '../../api/cacheWrite';
 import { useApi, useCapabilities } from '../../api';
 import type { ExpertQuestion } from '../../api/labelQuality';
 
