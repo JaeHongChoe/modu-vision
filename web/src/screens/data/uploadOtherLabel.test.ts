@@ -1,5 +1,5 @@
 import type * as React from 'react';
-import { beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 // 화면 없이 훅 하나만 돌린다. 상태와 ref는 순서대로 칸에 남고, 다음 render()가 그 값을 읽는다.
 const h = vi.hoisted(() => ({
@@ -43,6 +43,7 @@ vi.mock('../../api', async (load) => ({
 }));
 
 import { ApiError } from '../../api';
+import { REREAD_LIMIT_MS } from '../../domain/within';
 import { useUpload as hook } from './useUpload';
 
 const render = () => {
@@ -60,6 +61,10 @@ beforeEach(() => {
   h.slots.length = 0;
   h.importPhotos.mockReset();
   h.toast.mockReset();
+});
+
+afterEach(() => {
+  vi.useRealTimers();
 });
 
 const interrupted = () => Promise.reject(new ApiError('upload_interrupted', '끊김'));
@@ -132,4 +137,71 @@ it('이름표가 바뀌면 접수 내역만 확인하고 전체 중 아직 저�
   await settled();
   expect(sentLabels()).toEqual(['양품', '불량']);
   expect(h.importPhotos.mock.calls[1]?.[1].files).toEqual([photos[1]]);
+});
+
+it('접수 내역의 답이 없으면 정한 시간 뒤에 확인하지 못했다고 말하고 바꿔 보낼 수 있다', async () => {
+  vi.useFakeTimers();
+  h.importPhotos.mockImplementationOnce((_, input) => {
+    input.onReceipt(0, () => new Promise(() => undefined));
+    return interrupted();
+  });
+  h.importPhotos.mockResolvedValue({ added: 2 });
+  render().start(photos, '양품');
+  await vi.advanceTimersByTimeAsync(0);
+  render().start(photos, '불량');
+  await vi.advanceTimersByTimeAsync(REREAD_LIMIT_MS - 1);
+  expect(render().choice).toMatchObject({ checking: true });
+  await vi.advanceTimersByTimeAsync(1);
+  expect(render().choice).toMatchObject({ checking: false, uncertain: true });
+  render().replace();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(sentLabels()).toEqual(['양품', '불량']);
+});
+
+type Answer = (result: object) => void;
+/** 취소해도 답이 오지 않는 올리기 */
+function held() {
+  const at: { signal?: AbortSignal; answer?: Answer } = {};
+  h.importPhotos.mockImplementationOnce((_, input: { signal: AbortSignal }) => {
+    at.signal = input.signal;
+    return new Promise((done) => (at.answer = done));
+  });
+  return at;
+}
+
+it('취소는 누른 때에 끝나고, 들어간 사진 수를 알 수 없으면 정한 시간 뒤에 그렇게 말한다', async () => {
+  vi.useFakeTimers();
+  const first = held();
+  render().start(photos, 'ng');
+  expect(render().busy).toBe(true);
+  render().cancel();
+  expect(first.signal!.aborted).toBe(true);
+  expect(render().busy).toBe(false);
+  expect(render().state).toMatchObject({ phase: 'finished', count: 'checking' });
+  await vi.advanceTimersByTimeAsync(REREAD_LIMIT_MS);
+  expect(render().state).toMatchObject({ phase: 'finished', count: 'unknown' });
+  // 늦게 들은 수는 그대로 보인다.
+  first.answer!({ added: 1, cancelled: true });
+  await vi.advanceTimersByTimeAsync(0);
+  expect(render().state).toEqual({
+    phase: 'finished',
+    labelId: 'ng',
+    result: { added: 1, cancelled: true },
+  });
+});
+
+it('취소한 올리기의 늦은 답은 그 뒤에 시작한 올리기를 덮지 않는다', async () => {
+  vi.useFakeTimers();
+  const first = held();
+  const second = held();
+  render().start(photos, 'ng');
+  render().cancel();
+  render().start(photos, 'ok');
+  expect(sentLabels()).toEqual(['ng', 'ok']);
+  first.answer!({ added: 1, cancelled: true });
+  await vi.advanceTimersByTimeAsync(REREAD_LIMIT_MS);
+  expect(render().state).toMatchObject({ phase: 'running', labelId: 'ok' });
+  second.answer!({ added: 2 });
+  await vi.advanceTimersByTimeAsync(0);
+  expect(render().state).toMatchObject({ phase: 'finished', result: { added: 2 } });
 });

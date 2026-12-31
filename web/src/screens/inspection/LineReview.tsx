@@ -40,7 +40,7 @@ import { acted, confirmButtonHandlers, useConfirmGate, usePendingPass } from './
 import { useSeenPass } from './useSeenPass';
 import { lineOutcome, settlementOpen, type Outcome } from './lineOutcome';
 import { useReviewSight } from './ReviewSight';
-import { WithdrawalWarnings } from './WithdrawalWarnings';
+import { WithdrawalOfLine } from './WithdrawalWarnings';
 
 type Verdict = LineAnswer['verdict'];
 type Change = { item: QueueItem; body: LineAnswer };
@@ -348,7 +348,7 @@ function OfferedLineReview({ project, decisionId }: { project: Project; decision
     <section className="screen inspection">
       <div className="review">
         {header}
-        <WithdrawalWarnings projectId={id} line={decisionId} />
+        <WithdrawalOfLine projectId={id} />
         {pendingList && valid && (
           <LinePending
             id={id}

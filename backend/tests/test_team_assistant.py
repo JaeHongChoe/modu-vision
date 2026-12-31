@@ -185,7 +185,16 @@ def test_controls_and_scope(session):
     decision = {"requestId": approval["requestId"], "approve": True}
     response = c.post(url, json=decision)
     assert response.is_success
-    assert response.json() == {"accepted": True, "removal": {"project": project, "complete": True}}
+    assert response.json() == {
+        "accepted": True,
+        "removal": {
+            "project": project,
+            "complete": True,
+            "correctionIds": [],
+            "correctionMessage": "",
+            "undeliveredCorrections": 0,
+        },
+    }
     assert c.post(url, json=decision).status_code in (404, 409)
     # Removal now ends the run immediately, even if the provider would request it again.
     finished = wait(c, rid, "done")["events"]

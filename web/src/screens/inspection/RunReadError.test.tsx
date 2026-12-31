@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vitest';
 import { ApiError, ApiProvider, type Api, type InspectionRun } from '../../api';
 import { createFakeApi } from '../../api/fake';
 import { withWithdrawals } from '../../api/withdrawalWarnings';
+import { ProjectWarnings } from '../ProjectWarnings';
 import { keepsPage } from './keepRead';
 import { RunReadError, RunReadNotice } from './RunReadError';
 
@@ -15,6 +16,7 @@ const page = (error: unknown, api: Api = createFakeApi()) =>
     <QueryClientProvider client={new QueryClient()}>
       <ApiProvider api={api}>
         <MemoryRouter>
+          <ProjectWarnings projectId="p1" page="" />
           <RunReadError runId="12345678" projectId="p1" error={error} onRetry={() => undefined} />
         </MemoryRouter>
       </ApiProvider>

@@ -72,6 +72,16 @@ def installed(tmp_path):
     return settings(unit.read_text(encoding="utf-8")), data
 
 
+def test_registration_names_each_missing_folder_and_when_to_restart(tmp_path):
+    roots = [tmp_path / name for name in ("기존 폴더", "입력 폴더", "출력 폴더")]
+    roots[0].mkdir()
+    done, _, _ = install(tmp_path, systemd_run="echo data; echo asked", roots=os.pathsep.join(map(str, roots)))
+    assert done.returncode == 0 and str(roots[0]) not in done.stderr
+    for path in roots[1:]:
+        assert any(str(path) in line and "서비스를 다시 시작" in line for line in done.stderr.splitlines())
+        assert not path.exists()
+
+
 def test_the_installer_makes_the_data_folder_and_inspection_roots_the_only_writable_paths(installed):
     found, data = installed
     assert found["ProtectSystem"] == "strict"

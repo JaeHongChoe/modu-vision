@@ -170,7 +170,7 @@ def build(db, key, since, rows, *, stream=False, progress=None):
                            (rule,)).fetchone()[0]
     for done, unit in enumerate(_measured(db, "rule=?", (rule,)), 1):
         _add(sums, _store(db, rule, unit), 1)
-        if progress and done % PROGRESS_EVERY == 0:
+        if progress and (done == total or done % PROGRESS_EVERY == 0):
             progress(done, total)
     db.execute("update mes.field_tallies set sums=?,since=? where rule=?", (json.dumps(sums), since, rule))
     return _totals(db, rule, sums, since)

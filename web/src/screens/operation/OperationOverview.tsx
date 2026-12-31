@@ -111,7 +111,6 @@ import { fieldSample, supportsOpenSummary } from './evidenceSample';
 import { FieldGroupingNote, ReadOnlyEvidence } from './ReadOnlyEvidence';
 import { TrendsLink, TrendsSummary } from './TrendsSummary';
 import { WatchDelay } from './WatchDelay';
-import { WithdrawalWarnings } from '../inspection/WithdrawalWarnings';
 
 /**
  * 운영 → 현황 (운영의 첫 화면). 작업자가 먼저 볼 것은 일감이다:
@@ -288,7 +287,6 @@ function Overview({ project, outage }: { project: Project; outage: React.ReactNo
           project.task === 'enhancement' && <p className="lead">{M.restoration.lead}</p>
         )}
       </PageHead>
-      <WithdrawalWarnings projectId={project.id} />
       {outage}
       {storageNotice}
       {(status.data?.normalLabelRequired || project.normalLabelRequired) && (

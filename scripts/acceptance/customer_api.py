@@ -44,8 +44,15 @@ def listen(root, host):
             nonlocal place   # the order of arrival, given here: nothing that is sent can say it
             payload.update(delivery=self.headers.get("X-Modu-Delivery-Id"), arrivedAt=time.time(), place=place)
             place += 1
+            silent = (root / "silent").exists() and payload.get("type", "decision") == "decision"
+            payload.update(answered=not silent)
+            if silent:   # asked for once by ``inspect_last``: the notice is kept, and the server hears nothing
+                (root / "silent").unlink()
             with (root / "received").open("a", encoding="utf-8") as stream:
                 print(json.dumps(payload), file=stream)
+            if silent:
+                self.close_connection = True
+                return
             self.send_response(204)
             self.end_headers()
 
@@ -139,7 +146,7 @@ def notices():
 # each notice its place in the same count. So whether a notice came before an act is read from these two numbers, and from no
 # word of the notice. ``serving``: which release runs the server that knows the receiver. "none": no server knows it.
 PUBLISHED, RELEASED, NOBODY = "published", "this release", "none"
-LISTENER = ("delivery", "arrivedAt", "place")   # what the listener adds to a notice
+LISTENER = ("delivery", "arrivedAt", "place", "answered")   # what the listener adds to a notice
 
 
 def mark(act, phase, **facts):
@@ -181,6 +188,35 @@ def earlier(event, point):
     if type(event.get("place")) is int and "place" in point:
         return event["place"] < point["place"]
     return event["arrivedAt"] < point["at"] if type(event.get("arrivedAt")) is float else None
+
+
+def taken_away():
+    """The marks at which the server that ran gave way to one with earlier data: a return, a restore. What was inspected on the
+    data before such a mark is in no record after it."""
+    updated, marks = False, []
+    for facts, start, _ in acts("serving"):
+        if facts["release"] == RELEASED:
+            updated = True
+        elif updated:
+            marks.append(start)
+    return marks
+
+
+def data_of(event):
+    """On which data the server ran when this notice arrived, as the number of times that they were taken away before."""
+    return sum(earlier(event, mark) is False for mark in taken_away())
+
+
+def stands(start, data):
+    """Is an act of the journey in these data (``data_of``; -1: those of the published server)? What was done before the update is
+    in all of them, and what was done since in the ones that it was done on alone."""
+    first = next((one["at"] for facts, one, _ in acts("serving") if facts["release"] == RELEASED), math.inf)
+    return start["at"] < first or data == sum(mark["at"] <= start["at"] for mark in taken_away())
+
+
+def lists():
+    """[(the data, everything that the server on them listed after its inspection)], as ``reconcile`` kept it."""
+    return [(int(file.name.partition("-")[2] or 0), json.loads(file.read_text(encoding="utf-8"))) for file in sorted(root.glob("inspected*"))]
 
 
 def serving(release, phase):
@@ -295,6 +331,14 @@ def sorting():
     report(base, model, "sorting")
 
 
+def decide(run, row, verdict, state):
+    with acting("decide", decision=f"{run.rpartition('/')[2]}-{row['id']}", verdict=verdict):
+        changed = api.v2("POST", run + f"/photos/{row['id']}/decision", json=dict(
+            policyRevision=state["policyRevision"], revision=row["decisionRevision"], decision=verdict, override=True))
+    assert changed["decision"] == verdict
+    return changed
+
+
 def work(again=False):
     if again:
         base = (root / "base").read_text(encoding="utf-8")
@@ -330,9 +374,7 @@ def work(again=False):
         identifier = f"{run.rpartition('/')[2]}-{row['id']}"
         if again:   # the same picture as the first photo of the first inspection, which a person had passed. Noted before it is done
             (root / "rejected").write_text(json.dumps([run, row["id"], row["name"]]), encoding="utf-8")
-        with acting("decide", decision=identifier, verdict=verdict):
-            changed = api.v2("POST", url, json=dict(guard, decision=verdict, override=True))
-        assert changed["decision"] == verdict
+        changed = decide(run, row, verdict, state)
         if i == 2:
             guard["revision"] = changed["decisionRevision"]
             with acting("decide", decision=identifier, verdict=None):
@@ -366,14 +408,15 @@ def taken_back_told(base):
 
     All three are asked for. The published server puts each state of a record into the queue as a notice of its own and replaces
     none, so the first review is told although a person decided soon after. Only under this release can two be enough: a notice
-    that says something else by the time it leaves goes out as the later one, and its attempt says ``superseded``. No photo that
-    was told by the published server is such a case; of the photos inspected since, ``reconcile`` asks for the last word."""
+    that says something else by the time it leaves goes out as the later one, and its attempt says ``superseded``. What counts in
+    the end is what the model of the receiver follows (``receiver``)."""
     if not (root / "url").exists():
         return
     identifier = json.loads((root / "copy").read_text(encoding="utf-8"))[0].rpartition("/")[2] + "-1"
     for _ in range(30):
         told = [event for event in notices() if event.get("decisionId") == identifier and event.get("type", "decision") == "decision"]
-        if told and told[-1]["verdict"] not in PASSES:
+        last = receiver(told)[0].get(identifier)
+        if last and last["verdict"] not in PASSES:
             break
         time.sleep(1)
     result("photo 1 was told as " + " then ".join(f"{one['verdict']} (notice revision {one.get('noticeRevision')})" for one in told))
@@ -382,9 +425,7 @@ def taken_back_told(base):
         return fail("photo 1: the receiver was never told of the pass")
     if not any(one["verdict"] not in PASSES and not one.get("overrideHistory") for one in told[:passed_[0]]):
         fail("photo 1: the receiver was not told of the review before the pass")
-    last, before = told[-1], told[passed_[-1]]
-    if not corrects(last) or earlier(last, withdrawal()) is not False or not (
-            event_number(last) > event_number(before) and (last.get("noticeRevision") or 0) > (before.get("noticeRevision") or 0)):
+    if not corrects(last) or earlier(last, withdrawal()) is not False:
         fail("photo 1: the receiver was not told that the pass was taken back")
 
 
@@ -406,51 +447,153 @@ def corrects(event):
             and event.get("reasons") == ["changed_evidence", product("verdicts").CONFLICT])
 
 
-def reconcile(base):
-    """Rule 3: what was inspected since the update is in no published answer, and a return takes it away. So the list of the server
-    is kept here, and every receipt is held against it now and at every later stage (``against_the_record``, ``last_word``)."""
-    if not (root / "url").exists():
-        return
+def emptied(base):
+    """The queue of the server once nothing waits in it."""
     for _ in range(30):
         queue = notices_in(os.environ["MV_DATA"])
         if queue and not queue["waiting"]:
-            break
+            return queue
         time.sleep(1)
-    else:
-        fail("notices: the queue does not empty after the inspection")
+    fail("notices: the queue does not empty after the inspection")
+    return queue
+
+
+def reconcile(base, run=None):
+    """Rule 3: what was inspected since the update is in no published answer, and a return takes it away. So the list of the server
+    is kept here with the data that it ran on, and every receipt is held against it now and at every later stage."""
+    if not (root / "url").exists():
+        return
+    queue, data = emptied(base), len(taken_away())
     listed = get(base + "/decisions")["items"]
-    (root / "inspected").write_text(json.dumps(listed), encoding="utf-8")
-    run, photo, _ = json.loads((root / "rejected").read_text(encoding="utf-8"))
-    names = {row["decisionId"] for row in listed}
+    (root / ("inspected" + (f"-{data}" if data else ""))).write_text(json.dumps(listed), encoding="utf-8")
+    runs = [run] if run else [json.loads((root / name).read_text(encoding="utf-8"))[0] for name in ("copy", "rejected")]
+    names, run = {row["decisionId"] for row in listed}, runs[-1]
     if not {f"{run.rpartition('/')[2]}-{row['id']}" for row in get(run + "/photos")["items"]} <= names:
         fail("notices: a photo of the new inspection is in no list of decisions")
     received = notices_of(journeyed(), notices())
-    wrong = sorted(against_the_record(journeyed(), received, queue) | last_word(received))
-    left = [*no_warning_left(base, [json.loads((root / "copy").read_text(encoding="utf-8"))[0], run])]
+    wrong = sorted(against_the_record(journeyed(), received, queue) | stream(received, queue) | last_word(received, queue)
+                   | {*every_state_told(queue, received, listed), *decisions_kept(data, listed)})
+    left = [*no_warning_left(base, runs)]
     for one in (*(f"notices: {one}" for one in wrong), *left):
         fail(one)
     result(f"notices since the update: {len(names)} decisions listed, {len({e.get('decisionId') for e in received} & names)} of them told, "
            + ("differences are listed" if wrong or left else "the last word of each is the one of the list, and no page warns of a correction or a copy any more"))
 
 
-def last_word(received):
-    """While a server runs that knows the receiver, the last thing told of each decision is what its record says. ``received`` ends
-    with the run of the updated server: what a returned server holds is an earlier state, and the operator accepted that loss."""
-    if not (root / "inspected").exists():
-        return set()
-    runs = [(facts["release"], start) for facts, start, _ in acts("serving")]
-    updated = next((n for n, (release, _) in enumerate(runs) if release == RELEASED), len(runs))
-    wrong, runs = set(), [start for release, start in runs[updated:] if release != RELEASED]
-    told = {event["decisionId"]: event for event in received if event.get("type", "decision") == "decision" and event.get("decisionId")
-            and not (runs and earlier(event, runs[0]) is False)}
-    for record in json.loads((root / "inspected").read_text(encoding="utf-8")):
-        event = told.get(record["decisionId"])
+def inspect_last():
+    """After the return, both restores, the new registration, the removal and the reinstall: two new photos, one passed and one
+    rejected by a person, under the same rules. The receiver gives no answer to the reject once, and it has to come again."""
+    if not (root / "url").exists():
+        return
+    base = (root / "base").read_text(encoding="utf-8")
+    then, since = emptied(base), len(notices())
+    folder = root / "line/last"
+    folder.mkdir()
+    (root / "line/last-out").mkdir()
+    for i, kind in enumerate(("good", "defect")):
+        (folder / f"last-{i}.png").write_bytes(photo(900 + i, kind)[0])
+    api.v2("POST", "/server/inspection-folders", json=dict(name="마지막", input=str(folder), output=str(root / "line/last-out")))
+    model = base + "/models/" + get(base + "/models")["activeModelId"]
+    run = base + "/inspections/" + api.v2("POST", model + "/inspections/folder", json=dict(folder="마지막"))["id"]
+    state = api.wait(run, ("completed", "needs_review"), seconds=600)
+    rows = get(run + "/photos")["items"]
+    assert len(rows) == 2 and not any(row.get("processingError") for row in rows)
+    for row, verdict in zip(rows, ("OK", "NG")):
+        emptied(base)
+        if verdict == "NG":
+            (root / "silent").touch()
+        else:   # this release takes no pass on a photo that the person did not open (shown.require)
+            get(run + f"/photos/{row['id']}/image")
+            time.sleep(1)
+        decide(run, row, verdict, state)
+    reconcile(base, run)
+    now, received = notices_in(os.environ["MV_DATA"]), notices()
+    own = notices_of(journeyed(), received[since:])
+    for one in sorted(notices_follow(then, now, own, arrived_after(then, own)) | receipts_match(
+            then, now, notices_of(journeyed(), received), len(notices_of(journeyed(), received[:since])))):
+        fail(f"notices: {one}")
+    unheard = [event["delivery"] for event in own if event.get("answered") is False]
+    if len(unheard) != 1 or sum(event["delivery"] == unheard[0] for event in own) != 2:
+        fail("notices: the one without an answer did not come again once under its number")
+    result(f"inspected after the reinstall={len(rows)} receipts={len(own)} without an answer={len(unheard)}")
+
+
+# ---------- One model of the receiver. The administrator's guide says what a receiver has to do (docs/manual/administrator.md,
+# "수신 서버에서 확인하는 방법", 3): it drops a delivery that it took, by project and number, and of a decision it follows the notice
+# with the largest revision. This is that receiver and nothing more. Every receipt goes through it in the order of arrival.
+SECONDARY = ("modelDisplayName", "overrideHistory", "reasonDetails")   # what the guide lets differ when a waiting pass comes again
+
+
+def told_of(event, *without):
+    """What a notice says, with the fields that leave this release: the published one sent a record whole."""
+    return {key: value for key, value in named_body(event).items() if key not in (*LISTENER, *without)}
+
+
+def receiver(received, now=None):
+    """({decision: the notice that it follows}, [(a receipt, what is wrong with the stream there)])."""
+    taken, follows, wrong = {}, {}, []
+    restores = [start for facts, start, _ in acts("serving") if facts["release"] == NOBODY]
+    for event in received:
+        number, revision = (event.get("project", journeyed()), str(event.get("delivery"))), event.get("noticeRevision")
+        if first := taken.get(number):   # dropped, whatever it says
+            restored = any(earlier(first, mark) and earlier(event, mark) is False for mark in restores) and event.get("verdict") in PASSES
+            if not same(*(told_of(one, *SECONDARY) if restored else {key: one[key] for key in one if key not in LISTENER} for one in (first, event))):
+                wrong.append((event, "a delivery number arrived again with another body"))
+            elif not restored and first.get("answered", True):
+                wrong.append((event, "the server sent again what the receiver had taken"))
+            taken[number] = event
+            continue
+        taken[number] = event
+        if event.get("type", "decision") != "decision" or event.get("decisionId") is None:
+            continue
+        held, by = follows.get(event["decisionId"]), sender(event, now)
+        known, plain = (held or {}).get("noticeRevision"), by != RELEASED and revision is None   # the published server gives none
+        known = known if type(known) is int else None
+        if by == RELEASED and type(revision) is not int:
+            wrong.append((event, "this release told a decision without a revision"))
+        elif held and not (plain and known is None) and not (type(revision) is int and revision > (known or 0)) and not same(
+                told_of(held, "noticeRevision"), told_of(event, "noticeRevision")):
+            wrong.append((event, "a notice says something else than the one before it, and its revision did not rise"))
+        if held is None or (known is None if plain else type(revision) is int and revision > (-1 if known is None else known)):
+            follows[event["decisionId"]] = event
+    return follows, wrong
+
+
+def stream(received, now=None):
+    """What is wrong with the stream of the receipts, each told at the stage at which it is seen first."""
+    wrong = set()
+    for event, said in receiver(received, now)[1]:
+        told_once(wrong, event, f"{said}: first at {first_seen(event)}, photo {event.get('rowId')}, verdict {event.get('verdict')}, revision {event.get('noticeRevision')}")
+    return wrong
+
+
+def last_word(received, now=None):
+    """The state rule: of every photo that the records call decided, the receiver ends with the last word of its record. The records
+    are the published ones; of a photo that was inspected or decided since, the list of the server that did it. What a return or a
+    restore took away stays told as it was: nothing that comes later may move the receiver from there without a record of its own.
+    A notice that still waits excuses its own photo."""
+    rows = (published(f"/projects/{journeyed()}/decisions") or {}).get("items", []) if acts("serving") and (root / "before/urls").exists() else []
+    known, due = {row["decisionId"]: row for row in rows}, {row["decisionId"]: row for row in rows}
+    for data, listed in lists():
+        due.update((row["decisionId"], row) for row in listed if not data or moved_since(row, known))
+    wrong, follows = set(), receiver(received, now)[0]
+    late = {row[3] for row in now["waiting"] if row[1] == "decision"} if now and now["address"] else set()
+    for identifier, record in due.items():
+        event = follows.get(identifier)
+        if identifier in late:
+            continue
         if event is None:
             wrong.add(f"photo {record.get('rowId')} was inspected and the receiver was never told")
-        elif event["verdict"] != as_listed("verdict", record, event) or len(event.get("overrideHistory") or ()) != len(record.get("overrideHistory") or ()):
-            wrong.add(f"the last word on photo {record.get('rowId')} is not what its record says; verdict {record.get('verdict')} -> {event['verdict']}, "
+        elif event.get("verdict") != as_listed("verdict", record, {"verdict": None, **event}) or len(event.get("overrideHistory") or ()) != len(record.get("overrideHistory") or ()):
+            wrong.add(f"the last word on photo {record.get('rowId')} is not what its record says; verdict {record.get('verdict')} -> {event.get('verdict')}, "
                       f"revision {len(record.get('overrideHistory') or ())} -> {len(event.get('overrideHistory') or ())}")
     return wrong
+
+
+def moved_since(row, known):
+    """Was this photo of a list inspected or decided on these data, and not already before the update?"""
+    before = known.get(row["decisionId"])
+    return before is None or len(before.get("overrideHistory") or ()) != len(row.get("overrideHistory") or ())
 
 
 def routes():
@@ -1693,17 +1836,18 @@ def against_the_record(project, received, now=None):
         return set()
     listed = (published(f"/projects/{project}/decisions") or {}).get("items", [])
     records, wrong = {row["decisionId"]: row for row in listed if row.get("decisionId")}, set()
-    since = {row["decisionId"]: row for row in json.loads((root / "inspected").read_text(encoding="utf-8"))} if (root / "inspected").exists() else {}
+    kept = {data: {row["decisionId"]: row for row in rows} for data, rows in lists()}
     for event in received:
         identifier = event.get("decisionId")
         if identifier is None or event.get("type", "decision") != "decision":
             continue
         record, by, passes = records.get(identifier), sender(event, now), event.get("verdict") in PASSES
+        since = kept.get(data_of(event), {})   # a list belongs to the server that had the inspection
         line = decided(identifier, record or since.get(identifier))
         stood, fields = as_it_stood(record, event, since.get(identifier)), set()
         said = out_of_time(event, line, record, by)
         if said is None and record is None and identifier not in since:
-            if not passes and not (since and acts("serving")):
+            if not passes and not (kept and acts("serving")):
                 continue   # before the list of the new inspection is there: ``reconcile`` asks again
             said = "one arrived for a photo that no list of the journey has"
         elif stood is None:   # a history that no record of it has
@@ -1713,6 +1857,7 @@ def against_the_record(project, received, now=None):
         if said is None:
             both = stood.keys() & event.keys()
             fields |= differing({key: as_listed(key, stood, event) for key in both}, {key: event[key] for key in both}, by=by)
+            fields |= told_of(stood).keys() - event.keys()   # a body is whole
             said = ANOTHER if fields else None
         if said:
             whole = record or since.get(identifier) or {}
@@ -1723,15 +1868,20 @@ def against_the_record(project, received, now=None):
     return wrong
 
 
-def decided(identifier, record):
+def decided(identifier, record, data=None):
     """What persons decided of a photo, and when: [(the decision, the mark before it, the mark after it)]. The journey knows its own
-    acts. Of what it did not mark the saved record says the time. The reject of the same picture ends the pass of the first one."""
-    own = [(facts["verdict"], start, end or start) for facts, start, end in acts("decide") if facts["decision"] == identifier]
-    line = own or [(one.get("decision"), at_, at_) for one in (record or {}).get("overrideHistory") or ()
+    acts. Of what it did not mark the saved record says the time. The reject of the same picture ends the pass of the first one.
+    ``data``: only the acts that these data have (``stands``), and nothing from the record."""
+    made = [(facts, start, end) for facts, start, end in acts("decide") if data is None or stands(start, data)]
+    own = [(facts["verdict"], start, end or start) for facts, start, end in made if facts["decision"] == identifier]
+    line = own or [(one.get("decision"), at_, at_) for one in (record or {}).get("overrideHistory") or () if data is None
                    if (at_ := dict(at=datetime.fromisoformat(one["at"]).timestamp()) if one.get("at") else None)]
     if (root / "rejected").exists():
         run, photo, name = json.loads((root / "rejected").read_text(encoding="utf-8"))
-        ends = [end or start for facts, start, end in acts("decide") if facts["decision"] == f"{run.rpartition('/')[2]}-{photo}"] or [withdrawal()]
+        ends = [end or start for facts, start, end in made if facts["decision"] == f"{run.rpartition('/')[2]}-{photo}"]
+        if data is not None and not ends:
+            return line
+        ends = ends or [withdrawal()]
         if not own and identifier == f"{run.rpartition('/')[2]}-{photo}":
             line = [("NG", withdrawal(), ends[0])]
         elif record and record.get("name") == name and line and line[-1][0] == "OK" and not identifier.startswith(run.rpartition("/")[2] + "-"):
@@ -1747,8 +1897,9 @@ def out_of_time(event, line, record, by):
     if told is not None:
         if [one.get("decision") for one in told] != [one[0] for one in line[:len(told)]]:
             return "one arrived with a decision that nobody made"
-        if told and earlier(event, line[len(told) - 1][1]) is not False:
-            return "one arrived before the decision that it names"
+    named_ = [one.get("at") for one in told or ()] + [(event.get("carriedDecision") or {}).get("reviewedAt")]
+    if any(at_ and not holds_for(lambda came, saved: came >= datetime.fromisoformat(saved).timestamp(), event.get("arrivedAt"), at_) for at_ in named_):
+        return "one arrived before the decision that it names was saved"   # the listener and the server read one clock
     if event.get("verdict") not in PASSES:
         return None   # a review or a reject can be late; that it is the last word is asked for by ``last_word``
     began = sum(earlier(event, start) is False for _, start, _ in line)
@@ -1799,7 +1950,7 @@ def withdrawn(record, event):
     run = json.loads((root / "copy").read_text(encoding="utf-8"))[0].rpartition("/")[2]
     _, _, name = json.loads((root / "rejected").read_text(encoding="utf-8"))
     known, told = record.get("overrideHistory") or [], event["overrideHistory"]
-    return (record.get("decisionId") == run + "-1" and record.get("name") == name and record["verdict"] in PASSES and corrects(event)
+    return (not data_of(event) and record.get("decisionId") == run + "-1" and record.get("name") == name and record["verdict"] in PASSES and corrects(event)
             and any(same(form, told[:-1]) for form in (known, named_body(record).get("overrideHistory") or [])))
 
 
@@ -2675,7 +2826,6 @@ def usable(value, was, now, url):
         inner = at(policy, outer)
         if isinstance(inner, dict):
             inner.pop(key, None) if one is ABSENT else inner.update({key: one})
-    policy["noPassLine"] = without_a_line(was, now, url)
     split = result.get("split")
     if not split:   # the evaluation is known from the list of the models alone
         split = next((side for side in ("test", "val") if (was.get("metrics") or {}).get(side)), None)
@@ -2684,16 +2834,20 @@ def usable(value, was, now, url):
     if facts.get("split", split) != split:
         return False
     listed = (was.get("metrics") or {}).get(split) or {}
-    for key in ("defects", "missed"):   # two records of the same photos: the one that knows of more misses holds
-        known = [one[key] for one in (facts, listed) if type(one.get(key)) is int]
-        if known:
-            facts[key] = max(known)
+    known = [one["missed"] for one in (facts, listed) if type(one.get("missed")) is int]
+    if known:   # two records of the same photos: the one that knows of more misses holds
+        facts["missed"] = max(known)
+    # Rule 5: how many good photos and defects there were is counted from the published table of the calls and from the journey's
+    # own photos. A summary never takes the place of what was counted, and where two of them differ nothing is said by either.
+    without = policy["noPassLine"] = without_a_line(was, now, url)
+    counted_ = tested(result, evaluated(*place), without), cohort(project, split, evaluated(*place).normal)
+    sums = *counted_, facts, {"defects": listed.get("defects")}
+    if any(len({one[key] for one in sums if type(one.get(key)) is int}) > 1 for key in ("good", "defects", "total")):
+        return False
     result.update(evaluationFacts=facts, validationPolicy=policy)
     if ("counts",) not in says or split != "val":
-        # Rule 5: how many good photos and defects there were is counted from the journey's own photos, and the misses are those
-        # that the published evaluation had. Without them no number of the card is taken, and the product says so.
-        shown = tested(result, evaluated(*place), policy["noPassLine"]) or cohort(project, split, evaluated(*place).normal)
-        due = dict(shown, **{key: facts[key] for key in ("defects",) if type(facts.get(key)) is int})
+        # The misses are those that the published evaluation had. Without them no number of the card is taken.
+        due = counted_[0] or counted_[1]
         misses = due.get("missed", facts.get("missed"))
         if None not in (due.get("good"), due.get("defects"), misses):
             # How many of them wait for a person is in no published answer of a test. It is taken from the card, inside these counts.
@@ -3174,6 +3328,10 @@ def unnamed(group, url, left, right):
             allowed = False
         if not allowed:
             found[place] = shape(value) if rule else "no rule names it: " + shape(value)
+    for key in WARNINGS:   # asked for also where the answer does not have the key
+        if rule := isinstance(right, dict) and key not in right and rules.get("." + key):
+            if not rule(None, left, (right,), url):
+                found[f".{key}"] = "missing although its cause stands"
     return found
 
 
@@ -3693,11 +3851,11 @@ def snapshot(name, save):
             for number, (then, waits) in queues.items():
                 own = "" if number == journeyed() else f" of project {list(queues).index(number)}"
                 arrived, new = notices_of(number, received), notices_of(number, fresh)
-                wrong = notices_follow(then, waits, new, arrived_after(then, new, backup)) | against_the_record(number, arrived, waits)
+                wrong = notices_follow(then, waits, new, arrived_after(then, new, backup)) | against_the_record(number, arrived, waits) | stream(arrived, waits)
                 if acts("serving") and any(sender(event, waits) is None for event in new):
                     wrong.add("one arrived and nothing proves which server sent it")
                 if not own:
-                    wrong |= last_word(arrived) | ({*every_state_told(then, arrived)} if step == "compare" else set())
+                    wrong |= last_word(arrived, waits) | ({*every_state_told(then, arrived)} if step == "compare" else set())
                 if new and not waits["address"] and (own or not step.startswith("restore-")):   # the journey's own one: below
                     wrong.add("one arrived for a project that has no receiver")
                 if step in ("compare", "reinstall"):
@@ -3737,38 +3895,68 @@ def snapshot(name, save):
         initial = json.loads((folder / "events").read_text(encoding="utf-8"))
         if received[:len(initial)] != initial:
             fail("listener history changed")
-        seen = {e["delivery"] for e in initial}
-        if any(e["delivery"] in seen for e in received[len(initial):]):
-            fail("previous delivery repeated")
     verify_passes(copies)
 
 
 def the_order_holds(received, save):
-    """The evidence itself: the listener counted without a gap, and what the published server recorded of the journey's decisions
-    lies inside the marks of these decisions, on the same clock."""
+    """The evidence itself: the listener counted without a gap, and the published record has the journey's decisions."""
     if not acts("serving"):
         return
     if any(type(event.get("place")) is not int or event["place"] != n for n, event in enumerate(received)):
         yield "the listener lost the order of arrival"
-    rows = (published(f"/projects/{journeyed()}/decisions") or {}).get("items", []) if not save else []
-    for row in rows:
-        known = row.get("overrideHistory") or []
-        own = [(facts["verdict"], start, end) for facts, start, end in acts("decide") if facts["decision"] == row.get("decisionId")]
-        if [one["decision"] for one in known] != [one[0] for one in own] or not all(end and start["at"] - 1 <= datetime.fromisoformat(
-                one["at"]).timestamp() <= end["at"] + 1 for one, (_, start, end) in zip(known, own)):
-            yield f"the record of photo {row.get('rowId')} does not have the decisions of the journey"
+    if not save:
+        yield from decisions_kept(-1, (published(f"/projects/{journeyed()}/decisions") or {}).get("items", []))
 
 
-def every_state_told(backup, received):
-    """The published server tells each state of a record with a notice of its own, in order, and replaces none. With an empty queue
-    all of them have arrived: the review, and each decision after it."""
-    if not acts("serving") or backup["waiting"] or backup["failed"]:
+def decisions_kept(data, rows):
+    """Every decision that the journey made on these data is in the list of the server, in order and inside its marks on the same
+    clock, and no other one is."""
+    if not acts("serving"):
         return
-    for row in (published(f"/projects/{journeyed()}/decisions") or {}).get("items", []):
-        told = [len(event.get("overrideHistory") or ()) for event in received if event.get("decisionId") == row["decisionId"]
-                and event.get("type", "decision") == "decision" and sender(event) == PUBLISHED]
-        if told != [*range(len(row.get("overrideHistory") or ()) + 1)]:
-            yield f"the published server did not tell each state of photo {row.get('rowId')} once and in order: revisions {told}"
+    for row in rows:
+        known, own = row.get("overrideHistory") or [], decided(row.get("decisionId"), row, data)
+        if [one["decision"] for one in known] != [one[0] for one in own] or not all(
+                start["at"] - 1 <= datetime.fromisoformat(one["at"]).timestamp() <= end["at"] + 1 for one, (_, start, end) in zip(known, own)):
+            yield f"the record of photo {row.get('rowId')} does not have the decisions of the journey"
+    if {facts["decision"] for facts, start, _ in acts("decide") if stands(start, data)} - {row.get("decisionId") for row in rows}:
+        yield "a decision of the journey is in no list"
+
+
+def every_state_told(queue, received, listed=None):
+    """The published server tells each state of a record with a notice of its own, in order, and replaces none: the review, and each
+    decision after it. This release (``listed``: its list) may replace a notice that had not left. Then an attempt says
+    ``superseded``, under a number between the two states that were told, and it stands for one state alone. A decision that still
+    waits excuses its own photo and nothing else."""
+    if not acts("serving"):
+        return
+    late = {row[3] for row in queue["waiting"] if row[1] == "decision"}
+    rows = (published(f"/projects/{journeyed()}/decisions") or {}).get("items", []) if listed is None else listed
+    told, gaps = {}, []
+    for event in received:
+        if event.get("type", "decision") == "decision" and (listed is not None or sender(event) == PUBLISHED):
+            told.setdefault(event.get("decisionId"), []).append((len(event.get("overrideHistory") or ()), event_number(event)))
+    for row in rows:
+        states, photo_ = told.get(row["decisionId"], []), row.get("rowId")
+        due = [*range(len(row.get("overrideHistory") or ()) + 1)]
+        if row["decisionId"] in late:
+            continue
+        if listed is None:
+            if [state for state, _ in states] != due:
+                yield f"the published server did not tell each state of photo {photo_} once and in order: revisions {[state for state, _ in states]}"
+            continue
+        for state in {*due} - {one for one, _ in states}:
+            gaps.append((min((number for one, number in states if one > state), default=0), max((number for one, number in states if one < state), default=0), photo_, state))
+    replaced = sorted({row[0] for row in queue["attempts"] if row[4] == SUPERSEDED})
+    if listed is not None:   # an attempt names no decision, so every number that this server used is accounted for as well
+        came = {event_number(event) for event in received if data_of(event) == len(taken_away())}
+        if lost := {*range(min(came, default=0), queue["last"] + 1)} - {*came, *replaced, *(row[0] for name in ("waiting", "failed") for row in queue[name])}:
+            yield f"{len(lost)} delivery numbers were used, and neither a receipt nor an attempt says what became of them"
+    for until, after, photo_, state in sorted(gaps, key=lambda gap: gap[:2]):
+        found = next((number for number in replaced if after < number < until), None)
+        if found is None:
+            yield f"revision {state} of photo {photo_} was never told, and no attempt says that a later one took its place"
+        else:
+            replaced.remove(found)
 
 
 def since_the_queue(name, received):
@@ -4027,5 +4215,5 @@ if __name__ == "__main__":
             "small": small, "check-small": check_small, "work": work, "again": lambda: work(True), "admin": admin, "login": lambda: result("administrator signed in"),
             "save": lambda: snapshot(args[0], True), "compare": lambda: snapshot(args[0], False),
             "notices": lambda: keep_notices(*args), "freeze": lambda: records(True), "records": lambda: records(False),
-            "hook": lambda: hook((root / "base").read_text(encoding="utf-8")),
+            "last": inspect_last, "hook": lambda: hook((root / "base").read_text(encoding="utf-8")),
         }[action]())

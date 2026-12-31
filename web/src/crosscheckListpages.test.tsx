@@ -357,3 +357,48 @@ it('이견 정리 뒤 갱신에 실패하면 이전 사진을 다시 열 수 없
   expect(html).not.toMatch(/3장 남아|의견이 갈린 다음 사진/);
   cache.clear();
 });
+
+// ---------------------------------------------------------------- 세 번째 읽기(LG9부터)
+
+/** 불합격으로 판정된 사진의 두 번째 확인. 첫 의견을 숨기는 프로젝트에서도 서버는 검사자에게 'second'로 준다. */
+const rejectCheck = { ...check, decision: 'NG', confirmsReject: true };
+
+it('모델 조치가 있으면 검사자의 지금 할 일에 불합격 두 번째 확인이 나온다', () => {
+  expect(todo(3, { items: [rejectCheck], modelStops: [stop] })).toContain(
+    '불합격 두 번째 확인 4장',
+  );
+});
+it.fails('LG9 모델 조치가 없어도 검사자의 지금 할 일에 불합격 두 번째 확인이 나온다', () => {
+  expect(todo(0, { items: [rejectCheck] })).toContain('불합격 두 번째 확인 4장');
+});
+
+it.fails('LG12 이견 정리 뒤 남은 장수를 읽는 동안 읽는 중이라고 말한다', () => {
+  const cache = still();
+  const html = view(cache, <AfterSettlement projectId="p" />);
+  const blank = view(cache, null);
+  cache.clear();
+  expect(html).not.toBe(blank);
+});
+
+it('한 곳은 준비 중이고 한 곳은 읽지 못했으면 두 이름을 각자의 문장에 적는다', () => {
+  const cache = still();
+  const other = { ...summary, id: 'q', name: '읽지 못한 곳' };
+  const key = ['review-queue', 'today', ['p', 'q']];
+  received.add(JSON.stringify(key));
+  cache.setQueryData(key, {
+    groups: {},
+    unavailable: { p: 'records_preparing', q: 'unavailable' },
+  });
+  function Two() {
+    return <TodayQueue queue={useQueueRows([summary, other])} inspectionTotals={[]} held={null} />;
+  }
+  const html = view(cache, <Two />);
+  cache.clear();
+  const [preparing, failed] = html.split('role="alert"');
+  expect(preparing).toContain(project.name);
+  expect(preparing).toContain(text.preparing);
+  expect(preparing).not.toContain(other.name);
+  expect(failed).toContain(other.name);
+  expect(failed).toContain('다시 시도');
+  expect(html).not.toMatch(/\d장/);
+});

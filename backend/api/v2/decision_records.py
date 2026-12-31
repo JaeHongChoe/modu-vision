@@ -325,7 +325,7 @@ def attach_preview(db, directory, *, private=False, as_is=False, removal=False):
         return
     record_wait.first(db, "attach database ? as mes", (read_form.uri(path),))
     # Removal reads the original pass receipts. Do not replace damaged text by
-    # JSON null in a migration copy just because the status-page index is absent.
+    # JSON null in a migration copy just because a status index or recount receipt is absent.
     if as_is or not private and complete(db, removal=removal):
         return
     db.execute("detach database mes")
@@ -355,7 +355,7 @@ def _kept_names():
 
 def complete(db, *, removal=False):
     """Does the attached ledger have everything that this version keeps in one?"""
-    required = _kept_names() - {"notice_corrections"} if removal else _kept_names()
+    required = _kept_names() - {"notice_corrections", "field_credit_recounts"} if removal else _kept_names()
     return required <= {row[0] for row in record_wait.first(db, "select name from mes.sqlite_master")}
 
 

@@ -344,3 +344,71 @@ Q17  AssertionError: assert ('backend/tests/test_sample.py' in []) is True
 - 바뀐 것: 이 실행의 폴더는 맡은 일의 이름 `<work>`, `<home>`, `<tmp>`, `<python>`으로 바꾸고 그 뒤를 계속 씁니다. 가장 긴 폴더부터 찾습니다. `..`로 그 폴더를 벗어나는 경로와 그 밖의 절대 경로는 전처럼 거기서 줄을 끊습니다. 기록, 합친 결과, pytest의 출력이 같은 `record.public`을 씁니다.
 - GitHub의 줄은 이제 이렇게 보입니다: `assert [('drift', '<tmp>/t/second')] == [('copy', '<tmp>/t/second'), 3]`. 전에는 `assert [('drift', '<path>`에서 끝났습니다. Windows 작업의 시험 폴더(`C:\ProgramData\…`)는 이 넷에 들지 않아 여전히 끊깁니다.
 - 수: 개발 서버의 `99314f0b21`에서 정해진 여섯 파일 378건 통과, 실패·건너뜀·예상한 실패 없음. 그 뒤에는 이 줄만 더했습니다. GitHub와 Windows에서는 아직 돌리지 않았습니다.
+
+## 아홉 번째 검토 뒤에 고친 것: Q68부터 Q75까지
+
+검토: `crosscheck-late-2026-12-30.md`의 “Ninth reading”. 검토자의 경우는 `backend/tests/test_crosscheck_late_ninth_2026_12_31.py`이고, 고쳐서 통과한 표시 아홉 개만 뗐습니다. 하나(Q71의 경로)는 남습니다. 고친 커밋은 `40015cd3bb`입니다.
+
+| 정한 것 | 지키는 곳 | 하는 일 |
+|---|---|---|
+| **1. 이름은 모을 때 한 번 정한다 (Q75)** | `record.Record.names` | 시험을 모을 때 공개 이름을 정해 두고 그 시험의 모든 줄에 그대로 씁니다. 시험이 도는 동안 바꾼 폴더, 기계 이름, 계정은 이름에 영향을 주지 않습니다. |
+| **2. 매개변수의 경계를 남긴다 (Q68)** | 기록의 새 칸 `ids`, `outcomes.ambiguous` | 기록에 매개변수 이름의 목록이 들어갑니다. 한 이름이 두 작업에서 다른 목록을 뜻하면 어느 쪽도 인정하지 않고, “One name stands for different parameters in two lanes” 아래에 이름과 두 목록과 작업을 적습니다. 목록 파일로 덮을 수 없습니다. |
+| **3. 돌린 함수는 모은 파일의 것이어야 한다 (Q69)** | `record.body`, `record._imported` | 파일 이름이 아니라 전체 경로를 견줍니다. 예외는 하나입니다. 모은 파일에 그 이름의 `def`가 없고, `from … import …`가 바로 그 함수를 그 이름으로 가져온 경우입니다. 나머지는 `unknown`입니다. 다른 파일의 클래스에서 물려받은 시험도 그렇습니다. |
+| **4. 역할 이름 뒤의 `..` (Q72)** | `record._roles` | 뒤의 어디에든 `..` 칸이 있으면 빈칸이 있어도 역할 이름 자리에서 줄을 끊습니다. |
+| **5. 계정과 기계 이름 (Q70)** | `record._nobody` | 온전한 낱말일 때 `<user>`와 `<host>`로 바꿉니다. 역할 이름 뒤, 실패 기록, 건너뛴 까닭에서도 같습니다. 세 글자보다 짧은 이름은 그대로 둡니다. |
+| **6. 매개변수 이름은 소스의 글이다 (Q71)** | `record._stable` | 기계 이름은 `<host>`로 바꿉니다. 모을 때 거절하는 것은 켜지 않았습니다(아래의 수). |
+| **7. 병합 검사 (Q73, Q74)** | `related_checks.full_regression_runs`, `gate_decision` | 한 쪽(50건)이 가득 차면 다음 쪽을 읽습니다. `HISTORY_PAGES`(10쪽, 500건)까지 가득 차면 그 까닭으로 거절합니다. 시작한 때를 모르는 실행은 `created`라고 적습니다. |
+| **8. pytest의 바탕 폴더** | `record.BASES` | `--basetemp`로 준 폴더와 그것이 가리키는 폴더만 `<tmp>`입니다. 그 위의 폴더와 옆의 폴더는 전처럼 `<path>`에서 끊깁니다. |
+| **빠른 확인** | `nowhere._given` | 같은 시험 파일이 스스로 정하는 변수는 작업에 요구하는 것으로 보지 않습니다. 두 방법 가운데 이쪽이 작고, 다음 파일에도 다시 적을 것이 없습니다. 파일이 정하지 않는 변수는 전처럼 알립니다. |
+
+**The recorder protects the account name and the host name of the run and the folders of the run. It does not promise anything for other values that a test prints.** 기록 도구는 이 실행의 계정 이름, 기계 이름, 폴더만 지킵니다. 시험이 출력하는 다른 값에 대해서는 아무것도 약속하지 않습니다.
+
+매개변수 이름 안의 계정은 바꾸지 않습니다. GitHub의 계정은 작업마다 다르고(`runner`처럼 흔한 낱말입니다), 바꾸면 한 시험의 이름이 작업마다 달라집니다. 지금 모이는 이름에는 하나도 없습니다.
+
+**규칙 6의 수.** 역할 이름으로 바꾼 뒤에도 절대 경로로 읽히는 이름은 서버 시험 28,102건 가운데 602건, 파일 48개입니다. 열 건보다 많으므로 거절을 켜지 않았습니다. 기계 이름이 든 것은 0건, 라인 시험 275건 가운데서는 0건입니다. 목록을 읽어 보니 제품의 주소(`/login`), 지어낸 경로, 경로로 잘못 읽힌 줄바꿈과 글자 표기였고, 개발 서버의 실제 폴더는 찾지 못했습니다. 그래서 환경에서 읽은 바깥 경로를 이름에 넣는 시험은 여전히 그 경로를 공개합니다. 검토자의 `test_runtime_parameter_in_record_and_summary`가 이것을 보이며 표시를 그대로 둡니다. 파일별 수(`test_`와 `.py`는 뺌): `acceptance_guards_2026_12_30` 255, `joined_outcomes_2026_12_30` 90, `held_passes_answers_2026_12_30` 41, `crosscheck_guard_2026_12_22` 29, `late_requests_second_2026_12_30` 22, `local_web_app` 17, `v2_hardening_contract` 14, `evaluation_after_a_move_2026_12_25` 12, `label_format_audit_2026_12_19` 10, `pass_line_for_several_kinds_2026_12_29` 8, `queue_scale_2026_12_29` 7, `crosscheck_comparison_2026_12_30` 6, `v2_model_kinds` 6, `backup_while_writing_2026_12_24` 6, `journey_notices_2026_12_30` 6, `review_claude_allowed_folders_2026_12_22` 5, `one_damaged_record_2026_12_29` 4, `crosscheck_life_2026_12_30` 4, `operations_criterion` 4, `release_lock_records` 3, `review_claude_astra_fix_2026_12_22` 3, `numeric_preparation` 3, `assistant_local_provider` 3, `release_gate` 3, `team_restore_receipts` 3, `assistant_commit` 3, `held_numbers_2026_12_30` 3, `acceptance_outbound` 3, `label_twins_2026_12_25` 2, `acceptance_service_sandbox` 2, `label_names_2026_12_25` 2, `evaluation_training_provenance` 2, `stateless_graph_2026_12_23` 2, `scale_acceptance` 2, `source_coco_relative_paths` 2, `training_memory_2026_12_27` 2, `factory_security` 1, `service_s3_01_archive` 1, `flow_batch_cli` 1, `studio_cli` 1, `acceptance_input` 1, `evaluation_recovery` 1, `v2_training_failures` 1, `repository_checks` 1, `server_certificate` 1, `visa_benchmark_inputs` 1, 공개하지 않는 파일 2개에 3.
+
+**규칙 3의 수.** 바꾼 뒤 서버 시험 28,102건 가운데 `unknown`은 0건입니다. 다른 파일에서 정의한 함수를 돌리는 것은 14건이고 모두 `test_service_integrity.py`가 이름으로 가져온 것입니다. 이 14건은 모두 통과했고 본문에 들어간 것으로 기록되었습니다.
+
+**다음 GitHub 실행에서 확인할 것**
+
+1. Q75: 마지막 작업의 “Not run in any lane…” 아래에 `backend/tests/test_joined_outcomes_2026_12_30.py::test_a_folder_of_this_run_becomes_its_role_and_the_line_goes_on[`로 시작하는 줄이 없습니다. 전에는 `[collected, and then deselected or never started]`가 여섯 줄, `[passed before its body]`가 여섯 줄이었습니다. 끝줄은 “Every test ran in at least one lane or is on the list.”입니다.
+2. “One name stands for different parameters in two lanes”가 없습니다.
+3. 작업별 줄에 `not provable`과 `ambiguous`가 없습니다.
+4. Windows 작업의 시험 폴더가 `<tmp>\…`로 보이고 `ProgramData`는 보이지 않습니다. 단계의 머리에 적히는 명령은 예외입니다.
+
+### 병합한 커밋의 GitHub 실행이 보인 목록
+
+모든 작업이 결과를 남긴 첫 실행이 어느 작업도 돌리지 않는 시험 40건을 말했습니다. 목록 파일에는 아무것도 더하지 않았습니다.
+
+| 시험 | 고친 것 |
+|---|---|
+| `test_published_evaluations.py` 23건 | 여덟 `backend` 작업이 pytest 앞에서 `scripts/acceptance/published_version`에 적힌 커밋 하나만 받습니다. 받지 못하면 그 단계가 실패하므로 조용히 건너뛰지 않습니다. 로그인하지 않은 새 저장소에서 그 커밋 하나를 받을 수 있는 것을 확인했습니다. |
+| `test_assistant_approval_door_2026_12_24.py` 11건 | 돌 수 없는 조합을 만들지 않습니다. 없어진 이름은 11건이고 나머지 이름은 글자까지 같습니다. |
+| `test_acceptance_old_python_2026_12_30.py` 3건 | 같은 작업에 Python 3.10을 두는 단계 하나를 더했습니다. 시험이 쓰는 파이썬은 3.13 그대로입니다. 어느 조각이 이 파일을 맡는지는 파일 무게에 따라 바뀌므로 여덟 조각 모두에 있습니다. |
+| `test_compare_readings.py` 3건 | 이 작업의 일이 아닙니다. 다른 가지에서 고칩니다. |
+
+두 단계가 빠지거나 실패를 삼키게 바뀌면 `test_the_backend_lane_has_what_its_tests_would_skip_for`가 실패합니다. GitHub에서는 아직 돌리지 않았습니다. 다음 실행의 “Not run in any lane…” 아래에 이 세 파일이 없어야 합니다.
+
+### 실행한 시험 (개발 서버)
+
+- `a151a337ac`: 623건 통과, 예상한 실패 1건(위의 Q71 경로), 실패 1건. 검토자의 일곱 파일, 이 보고서의 시험 파일 둘, 네 가지 지킴이 시험, 모든 시험에 작업이 있는지, 저장소 점검, `test_service_integrity`를 포함합니다. 실패는 전과 같은 `test_source_ci_model_lanes`의 한 건(`@playwright/test`가 서버에 없음)입니다. 이 실행의 기록을 합치면 풀리지 않은 이름이 0건입니다. Q75의 열두 이름도 없습니다.
+- GitHub 목록을 고친 뒤: 336건 통과, 실패와 건너뜀 없음. 위의 세 파일 가운데 앞의 23건과 뒤의 3건도 모두 돌았습니다.
+- 되돌려 보기: 고친 것 열셋을 하나씩 되돌리면 모두 실패합니다. 검토자의 경우가 없는 것은 `test_the_base_folder_of_pytest…`(바탕 폴더), `test_the_gate_reads_the_whole_history…`(읽는 한도), `test_a_file_of_the_same_name_elsewhere…`(가져온 시험), `test_every_test_runs_in_some_lane`(빠른 확인)이 잡습니다.
+- 모으기: 서버 시험 28,102건이 이름 거절 없이 끝까지 모였습니다.
+- **실행하지 않은 것:** 전체 시험, 바뀐 작업 파일의 GitHub 실행, Windows, 엔진 작업, 브라우저 시험. 라인 시험은 `pymodbus`가 개발 서버에 없어 275건만 모였고 돌리지 않았습니다.
+
+### What these checks do not prove
+
+The record says that the code of a test started, not that it checked anything. The recorder cannot see through a wrapper that hides its test: such a test is `unknown`, also when the wrapper did call it. It does not know two parameters apart that have the same ids and other values. It protects the account name, the host name and the folders of the run, and no other value that a test prints or puts into a parameter id. An outside path in an id stays, and so does the rest of a neighbouring folder whose name continues a folder of the run after a space. Steps that are not Python tests are outside of it: installing, browser tests, service scripts, and the head that GitHub prints above each step. The direct integration commands on Windows have no second filter, so what a test writes past pytest is public there as it is. A further reading checks the repairs and the hosted run. A new synthetic class is added to this list, unless it shows a real test of this repository credited wrongly or real machine text in public output.
+
+The list still excuses 109 tests, which no hosted lane runs. By what they lack:
+
+| What they lack | Tests |
+|---|---:|
+| A line device, a simulator of one, or the cross-check environment for the protocols (GenTL 11, video stream 11, `pymcprotocol` 7, `pyXGTClient` 3, `pylogix` 2, `ab_server` 2, `pycomm3` 1, the environment itself 1) | 38 |
+| A Codex installation, the development server, wheels or a company key (Codex 5 + 2 + 1, development server 5, pinned installation 4, `MODU_WHEELS` 2, key 1) | 20 |
+| Weights or an optional engine (SAM2 and Grounding DINO 4, OpenVINO 4 + 2 + 1 + 1, DINOv3 2 + 2 + 1, OCR 2 + 1, YOLO 1 + 1, ResNet18 1, SAM cold start 1, restoration 1, oriented boxes 1) | 26 |
+| Photos or a package of a real site | 11 |
+| A GPU (CUDA 3 + 1, Metal 1) | 5 |
+| Another system (macOS files 2 + 1 + 1, Windows file sharing 2, a file system that ignores letter case 1) | 7 |
+| An hour each: a full disk | 2 |

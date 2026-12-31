@@ -14,6 +14,9 @@ ENGINE = "MODU_" + "GETITUNE_PYTHON"
 SKIPS = f"    if not os.getenv('{ENGINE}'): pytest.skip('engine')\n"
 MADE = "import os, pytest\ndef made():\n  @pytest.fixture(autouse=True)\n  def engine():\n  " + SKIPS + "  return engine\nneeded = made()\n"
 BODY = "def test_body(): pass\n"
+OWN = "import os, pytest, subprocess, sys\n"
+CHILD = ("def test_body():\n    source = \"import os, pytest\\nif not os.getenv('MV_" + "OWN'): pytest.skip('no')\"\n"
+         "    subprocess.run([sys.executable, '-c', source], env=dict(os.environ, MV_" + "OWN='x'))\n")
 
 
 @pytest.mark.skipif(not sys.platform.startswith("linux"), reason="the lanes run on Linux")
@@ -45,8 +48,13 @@ def test_the_variables_of_a_lane_are_those_of_its_hosted_job():
     ("", "import pytest\ndef test_body(tmp_path):\n    with open(__file__):\n        pytest.skip('no')\n", ("test_body", "always skips: pytest.skip('no')")),
     ("", "import pytest\ndef test_body():\n    with pytest.raises(BaseException):\n        pytest.skip('no')\n", None),
     ("", "import shutil, pytest\ndef test_body():\n    if not shutil.which('no-such-tool'):\n        pytest.skip('no')\n", None),   # the joined result tells
+    # The file gives this name to its own child process, whose source it holds. Another name in it is still a request.
+    ("", OWN + CHILD, None),
+    ("", OWN + CHILD.replace("dict(os.environ, MV_" + "OWN='x')", "dict(os.environ)"), ("test_body", "asks for MV_OWN")),
+    ("", OWN + CHILD + "def test_more():\n    if not os.getenv('MV_" + "NEW'): pytest.skip('no')\n", ("test_more", "asks for MV_NEW")),
+    ("", OWN + "def test_body(monkeypatch):\n    monkeypatch.setenv('MV_" + "OWN', 'x')\n    if not os.getenv('MV_" + "OWN'): pytest.skip('no')\n", None),
 ], ids=["made", "mark", "module", "fixture", "variable", "hook", "found fixture", "found mark", "written down", "plain", "case",
-        "with", "caught", "a tool"])
+        "with", "caught", "a tool", "its own child", "a child of others", "another name", "its own"])
 def test_what_no_lane_runs_is_told(tmp_path, conftest, source, told):
     folder = tmp_path / "backend/tests"
     folder.mkdir(parents=True)

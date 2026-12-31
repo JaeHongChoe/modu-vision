@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { OPENED } from './opened';
-import { blobPhoto, photosOf, waitForMarks } from './label-photos';
+import { blobPhoto, photosOf, waitForMarks, waitForSeen } from './label-photos';
 import { api, fixture, unrouteSettled, upload } from './site-helpers';
 
 test('Q57 되돌림을 저장한 뒤의 안내', { tag: OPENED }, async ({ page }) => {
@@ -67,6 +67,7 @@ for (const mode of ['전송 전', '저장 뒤', '목록 지연', '다른 사람�
     await expect(page.getByRole('button', { name: '불량 없음', exact: true })).toBeEnabled();
     await expect(page.locator('.stage')).toHaveAttribute('aria-busy', 'false');
     await waitForMarks(page);
+    await waitForSeen(page);
     const current = page.locator('.strip [aria-current="true"]');
     const name = await current.getAttribute('aria-label');
     const before = await photosOf(id);

@@ -4,10 +4,12 @@
  *
  * 1. 경고를 실은 답은 쓰기이든 읽기이든 그 자리에 경고를 남긴다.
  * 2. 쓰기의 답은 경고를 거두지 않는다. 경고가 없는 답도 이상이 없다는 뜻이 아니다.
- * 3. 읽기는 그 범위에서 읽은 경고만 거둔다. 경고가 생긴 뒤에 시작한 읽기여야 한다.
+ * 3. 읽기는 그 범위에서 읽은 경고만 거둔다. 경고를 싣거나 다시 확인한 마지막 답이 도착한 뒤에 보낸 읽기여야 한다.
+ *    그때 이미 가고 있던 읽기는 거두지 않는다. 늦게 온 답이 끝난 경고를 잠시 되살리는 일은 있어도 먼저 거두지는 않는다.
  * 4. 쓰기의 답은 같은 사진의 다른 검사에 남은 사본도 말할 수 있고, 어느 검사인지는 싣지 않는다. 그래서 쓰기가 남긴
  *    경고는 프로젝트 전체를 읽은 답(운영 현황)만 거둔다.
- * 5. 서버가 알 수 없다고 한 읽기(프로젝트 중지, 기록 유실)는 아무것도 거두지 않는다.
+ * 5. 서버가 알 수 없다고 한 읽기(프로젝트 중지, 기록 유실)는 아무것도 거두지 않는다. 알 수 없다는 안내도 3과 같이
+ *    그 답이 도착한 뒤에 보낸 읽기만 거둔다.
  */
 export const WARNING_FIELDS = ['passCopyWarning', 'correctionWarning'] as const;
 export type WarningField = (typeof WARNING_FIELDS)[number];
@@ -30,13 +32,15 @@ export interface Withdrawal {
   text: string;
   from: 'act' | 'read';
 }
+/** at: 경고를 싣거나 다시 확인한 마지막 답이 도착한 순번 */
 type Kept = Withdrawal & { at: number };
 
 export class WithdrawalBook {
   private clock = 0;
   private kept: Kept[] = [];
   private shown: readonly Withdrawal[] = [];
-  private unsure = new Set<string>();
+  /** 알 수 없다는 마지막 답이 도착한 순번 */
+  private unsure = new Map<string, number>();
   private listeners = new Set<() => void>();
 
   subscribe = (listener: () => void) => {
@@ -56,29 +60,50 @@ export class WithdrawalBook {
     if (this.keep(at, answer, 'act', ++this.clock)) this.changed();
   }
 
-  /** `began`에 보낸 읽기의 답. `known`이 거짓이면 경고가 없어도 거두지 않는다. */
-  read(began: number, answers: readonly (readonly [string, Warned])[], known = true) {
+  /**
+   * `began`에 보낸 읽기의 답. `known`이 거짓이면 경고가 없어도 거두지 않는다.
+   * `named`는 답이 번호로 말한 사진의 경고이다. 답은 일부만 말할 수 있으므로 여기에 없는 사진은 거두지 않는다.
+   * `all`이면 사본이 남은 사진을 빠짐없이 말한 답이다. 그때는 답이 말하지 않은 검사와 사진에서 읽은 사본 경고도 거둔다.
+   */
+  read(
+    began: number,
+    answers: readonly (readonly [string, Warned])[],
+    known = true,
+    named: readonly (readonly [string, Warned])[] = [],
+    all = false,
+  ) {
+    const arrived = ++this.clock;
     let changed = false;
     for (const [scope, answer] of answers) {
-      changed = this.keep(scope, answer, 'read', began) || changed;
+      changed = this.keep(scope, answer, 'read', arrived) || changed;
       const whole = !scope.includes('/');
-      if (whole && this.unsure.has(scope) === known) {
-        if (known) this.unsure.delete(scope);
-        else this.unsure.add(scope);
-        changed = true;
+      if (whole) {
+        const said = this.unsure.get(scope);
+        if (!known) this.unsure.set(scope, arrived);
+        else if (said !== undefined && said < began) this.unsure.delete(scope);
+        changed = changed || this.unsure.has(scope) !== (said !== undefined);
       }
-      if (!known) continue;
-      const left = this.kept.filter(
-        (item) =>
-          answer[item.field] ||
-          item.at >= began ||
-          !inside(item.place, scope) ||
-          (item.from === 'act' && !whole),
-      );
+      const left = this.kept.filter((item) => {
+        if (!inside(item.place, scope)) return true;
+        const ended =
+          all &&
+          item.field === 'passCopyWarning' &&
+          item.from === 'read' &&
+          item.at < began &&
+          item.place.startsWith(scope + '/run/') &&
+          !named.some(([at]) => inside(at, item.place));
+        if (ended) return false;
+        if (answer[item.field]) {
+          item.at = arrived;
+          return true;
+        }
+        return !known || item.at >= began || (item.from === 'act' && !whole);
+      });
       if (left.length === this.kept.length) continue;
       this.kept = left;
       changed = true;
     }
+    for (const [at, answer] of named) changed = this.keep(at, answer, 'read', arrived) || changed;
     if (changed) this.changed();
   }
 
@@ -90,7 +115,7 @@ export class WithdrawalBook {
       const prior = this.kept.find((k) => k.field === field && k.place === at && k.from === from);
       if (!prior) this.kept = [...this.kept, { field, place: at, text, from, at: time }];
       else {
-        prior.at = Math.max(prior.at, time);
+        prior.at = time;
         if (prior.text === text) continue;
         prior.text = text;
       }

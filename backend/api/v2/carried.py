@@ -2405,7 +2405,7 @@ class Stopped(Exception):
 
 def checking(project):
     """None, or how far the reading of this project's inspections is while it runs (``ensure``):
-    ``dict(done=, total=)``, counted in inspections. A comparison a request started (``compare``) is said only when it
+    ``dict(done=, total=)``, counted in inspections unless the recount message names another unit. A comparison a request started (``compare``) is said only when it
     takes longer than the requests wait for it."""
     key = _key(project)
     with _guard:
@@ -2823,7 +2823,12 @@ def require_ready(project, *, named=False, line=False):
         from .lifecycle import DISK_MESSAGE
         raise ApiV2Error(507, "disk_nearly_full", DISK_MESSAGE) from exc
     if progress:
-        raise ApiV2Error(503, CHECK_RUNNING, CHECK_MESSAGE.format(**progress) if progress["total"] else START_MESSAGE,
+        if progress.get("recount"):
+            message = (f"업그레이드 확인을 진행하는 중입니다. {progress['recount']} "
+                       "확인이 끝날 때까지 이 프로젝트의 검사와 판정은 응답하지 않습니다. 잠시 뒤 다시 시도하십시오.")
+        else:
+            message = CHECK_MESSAGE.format(**progress) if progress["total"] else START_MESSAGE
+        raise ApiV2Error(503, CHECK_RUNNING, message,
                          details=dict(progress, project=project["id"]) if named else progress)
     if isinstance(exc, ApiV2Error):
         raise exc
@@ -2852,12 +2857,17 @@ def ensure(project, *, stop=None, announce=False):
     if not store.v2_dir(project).is_dir():
         return
 
-    def progress(done, total):
+    def progress(done, total, recount=None):
         if stop is not None and done < total and stop():
             raise Stopped()
         if announce:
             with _guard:
                 _checking[key] = dict(done=done, total=total)
+                if recount:
+                    _checking[key]["recount"] = recount
+
+    def recount_progress(done, total):
+        progress(done, total, decision_records.field_evidence.recount_message())
 
     # One at a time, and no decision is written in the project while its inspections are being read. What is found can be a
     # person's reject that the ledger lacks: a line answer recorded while this waits for the lock is no pass (``line_stops``).
@@ -2876,7 +2886,7 @@ def ensure(project, *, stop=None, announce=False):
         try:
             from . import drift_watch, inspection
             # A rule is counted once, after the last record: nothing between here and ``finish`` reads what it counted.
-            with decision_records.field_evidence.together(progress=progress):
+            with decision_records.field_evidence.together(progress=recount_progress):
                 # Before anything reads the ledger: a row that cannot be read is kept apart, and a re-check stands there.
                 if record_recovery.set_aside(store.v2_dir(project), decision_records.FILE, inspection.home(project), project.get("id")):
                     _unindexed.clear()   # the indexes over the ledger can be made now

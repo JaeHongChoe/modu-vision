@@ -128,7 +128,7 @@ import { operation as O } from '../../messages.operation';
 import { useFolderChoice } from './useFolderChoice';
 import { UnsavedNotice } from './UnsavedNotice';
 import { ReviewMode } from './ReviewMode';
-import { WithdrawalMark, WithdrawalWarnings } from './WithdrawalWarnings';
+import { WithdrawalMark, WithdrawalOfRun } from './WithdrawalWarnings';
 import { DisplacedRejectNotice, WaitingNotice } from '../operation/RecordNotices';
 import { useReviewRows, type useRunRows } from './useRunRows';
 import { outputFolderLabel } from './folderNames';
@@ -390,7 +390,7 @@ function Run({
           />
         )}
       </div>
-      <WithdrawalWarnings projectId={project.id} run={run.id} />
+      <WithdrawalOfRun projectId={project.id} run={run.id} />
 
       {!run.watch && (active || run.processed < run.total || finishedHere) && (
         <Card pad className={watchedHere ? 'stack run-progress-kept' : 'stack'}>
