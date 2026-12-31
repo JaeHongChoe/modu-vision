@@ -10,6 +10,7 @@ import functools
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 from types import SimpleNamespace
 
@@ -73,6 +74,12 @@ class Life:
         listed = self.answers["remove" if stage in ("remove", "reinstall") else "before"]
         return sorted(url for url in listed if url in self.asked(stage))
 
+    def sample(self, stage):
+        """The answers of the last sample of a stage that saves no snapshot (``read_whole``). What else is asked there serves the next step
+        of the journey, and is part of no sample."""
+        own = re.escape("/api/v2" + self.base)
+        return [url for url in self.answers[stage] if re.fullmatch(own + "/(decisions|operations-status|inspections/[^/?]+(/photos)?)", url)]
+
     @functools.cache
     def asked(self, stage):
         with changed(get=lambda path: json.loads(self.answers["remove" if stage in ("remove", "reinstall") else "before"]["/api/v2" + path][0][1]), root=self.folder("routes", {})):
@@ -96,9 +103,6 @@ class Life:
         root = self.folder(stage, run["end" if final else "start"])
         for file in ([*root.glob("inspected*"), *root.glob("sample*")] if stage == "continue" else ()):
             file.unlink()
-        if stage == "inspect-last":   # its photos are made again
-            for used in ("last", "last-out"):
-                shutil.rmtree(root / "line" / used, ignore_errors=True)
         (root / "acts").write_text(self.text(run["end"]["acts"]), encoding="utf-8")
         (root / "received").write_text(self.text(run["end"]["received"]), encoding="utf-8")
         for earlier in EARLIER.get(stage, ()):
@@ -133,6 +137,9 @@ class Life:
         run, told, errors = self.run_of(stage), self.answers[stage], []
         answers, phase = answers or {}, [1 if stage != "inspect-last" else 0]
         listed = urls if urls is not None else self.urls("remove")
+        if stage == "inspect-last":   # the photos of the stage are made each time
+            for used in ("last", "last-out"):
+                shutil.rmtree(root / "line" / used, ignore_errors=True)
         given = [self.text(one) for one in run["queues"]]
         given = queues or [json.loads(one) for one in given]
         events = received if received is not None else [json.loads(line) for line in (root / "received").read_text(encoding="utf-8").splitlines()]

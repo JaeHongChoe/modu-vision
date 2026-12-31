@@ -285,9 +285,18 @@ return_copies.main()
     folder = live_copies.PASS if stop == "before_record" else live_copies.REJECT
     assert made.recorded(first_pid) == [f"{folder}/{copy_file_name(first_pid)}"]
     monkeypatch.setattr(undo, "ASK_COPIES", real_ask)
-    made.asked.clear()
+    calls = []
+
+    def listened(command, **options):
+        if command[0] != "git":
+            calls.append((next((word for word in ("look", "move") if word in command), "another"), json.loads(options["input"])))
+        return real_run(command, **options)
+
+    monkeypatch.setattr(undo.subprocess, "run", listened)
     undo.put_back(made.data, made.checkout)
-    retry, = made.asked
+    # What is new is looked at before the return goes on (K116), and that look moves nothing. The copies are moved in one call.
+    assert [what for what, _ in calls] == ["look", "move"]
+    retry = calls[-1][1]
     assert {r["pid"] for r in retry["rows"]} == ({second_pid} if stop == "after_receipt" else {1, 2})
     assert made.places(first_pid) == [live_copies.REJECT]
     assert made.places(second_pid) == [live_copies.REJECT]

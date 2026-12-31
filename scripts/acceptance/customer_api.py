@@ -535,7 +535,7 @@ def verdicts_agree(run, view, photos, listed, whole=False):
 def read_whole(base, runs):
     """One complete read of what a verdict is told by: the list of the decisions, every inspection with its photos, the page of the
     operation. The queue and the receipts are read after it (``settled``) and belong to the same sample."""
-    return dict(listed=get(base + "/decisions")["items"], runs={run: dict(view=get(run), photos=get(run + "/photos")["items"]) for run in runs},
+    return dict(listed=get(base + "/decisions")["items"], runs={run: dict(view=get(run), page=get(run + "/photos")) for run in runs},
                 status=get(base + "/operations-status"))
 
 
@@ -626,6 +626,122 @@ def rests(base, listed):
     return wrong
 
 
+FOLLOWS = {"counts", "decisionVersion", "needsReviewCount", "reviewCount", "state"}   # a decision on a photo moves these of its inspection
+DECIDED = {"decision", "decisionRevision", "needsReview", "previousDecision", "reasonCode", "reasonMessage", "recordedVerdict", "rejectElsewhere", "returnedFor",
+           "reviewedAt", "reviewer", "undoRecords"}   # and these of the photo
+DESIGNATED = {"activeModelId", "passCriterion", "passCriterionRevision"}   # the model that this stage trained and designated is named on the page of the operation
+
+
+def tops(before, now):
+    """The fields of the first level that are other ones now."""
+    return {key for key in before.keys() | now.keys() if not same(before.get(key, ABSENT), now.get(key, ABSENT))}
+
+
+def held_before(base, sample):
+    """What the pages of the sample say of an inspection, of its photos and of the operation, held against the stage before field by
+    field. Only what follows from a longer history of a photo, or from the model of this stage, can be another value. An inspection
+    that is new has every field of a known one, and what is counted nowhere in this journey stays at the number that it has there."""
+    (known, whole), stage, wrong = stood_before(base), STAGE_BEFORE.get(step), set()
+    if not whole:
+        return wrong
+    grown = {row["decisionId"] for row in sample["listed"] if (old := known.get(row["decisionId"])) and len(old.get("overrideHistory") or []) != len(row.get("overrideHistory") or [])}
+    views = {run: view for run in sample["runs"] if (view := told_at(stage, run))}
+    for run, one in sample["runs"].items():
+        name, page = run.rpartition("/")[2], grouped("/api/v2" + run)
+        if run in views:
+            rows = {row["id"]: row for row in (told_at(stage, run + "/photos") or {}).get("items", ())}
+            own = {number.rpartition("-")[2] for number in grown if number.rpartition("-")[0] == name}
+            if other := {key for key in tops(views[run], one["view"]) if key in views[run] or one["view"][key] != 0} - (FOLLOWS if own else set()):
+                wrong.add(f"{page} has another {','.join(sorted(other))} than at the stage before")
+            for row in one["page"]["items"]:
+                if other := tops(rows.get(row["id"]) or {}, row) - (DECIDED if str(row["id"]) in own else set()):
+                    wrong.add(f"{page} photo {row['id']} has another {','.join(sorted(other))} than at the stage before")
+        elif views:
+            like, new = next(iter(views.values())), one["view"]
+            if gone := like.keys() - new.keys():
+                wrong.add(f"{page} is new and lacks {','.join(sorted(gone))}")
+            if other := {key for key, value in like.items() if key not in {*FOLLOWS, "designationRevision", "processed", "total"} and type(value) in (int, bool, type(None))
+                         and key in new and type(new[key]) in (int, bool) and not same(value, new[key])}:
+                wrong.add(f"{page} is new and counts {','.join(sorted(other))}")
+    if old := told_at(stage, base + "/operations-status"):
+        trained = any(run not in views and one["view"].get("modelId") != next(iter(views.values()), {}).get("modelId") for run, one in sample["runs"].items())
+        if other := tops(old, sample["status"]) - (DESIGNATED if trained else set()):
+            wrong.add(f"{grouped('/api/v2' + base + '/operations-status')} has another {','.join(sorted(other))} than at the stage before")
+        # The evaluation in the rule of the pass is that of the model. The rule itself is the one of before.
+        if other := tops(old.get("passCriterion") or {}, sample["status"].get("passCriterion") or {}) - (
+                {"approvalRevision", "certification", "facts"} & (sample["status"].get("passCriterion") or {}).keys()):
+            wrong.add(f"the page of the operation has another {','.join(sorted(other))} in the rule of the pass than at the stage before")
+    if listed := [*known.values()]:
+        always = set.intersection(*(set(row) for row in listed))
+        for row in sample["listed"]:
+            # A photo that was drawn to be judged without the answer of the model does not tell it (decision_records.hide_pending_prediction).
+            if (gone := always - row.keys()) and not product("decision_records").undecided_sample(row):
+                wrong.add(f"the record of photo {row.get('rowId')} lacks {','.join(sorted(gone))}")
+        shown = [set(row) for run in views for row in (told_at(stage, run + "/photos") or {}).get("items", ())]
+        for run, one in sample["runs"].items():
+            for row in one["page"]["items"] if shown else ():
+                if gone := set.intersection(*shown) - row.keys() - {"reason"}:   # only a photo that the model does not reject has one
+                    wrong.add(f"{grouped('/api/v2' + run)} photo {row['id']} lacks {','.join(sorted(gone))}")
+    return wrong
+
+
+def said_twice(sample):
+    """What two answers of the sample say of one photo, one inspection or one evaluation, and what a record says twice of itself. The
+    values come from one source and are compared with each other: none of them is taken because it has the right shape."""
+    records, wrong = {row["decisionId"]: row for row in sample["listed"]}, set()
+
+    def alike(what, *pairs):
+        for name, left, right in pairs:
+            if left is not ABSENT and right is not ABSENT and not same(left, right):
+                wrong.add(f"{what} says two things of {name}")
+
+    pictures = {}
+    for row in sample["listed"]:
+        history, what = row.get("overrideHistory") or [], f"the record of photo {row.get('rowId')}"
+        first, last = row.get("firstAnswer", ABSENT), history[-1] if history else {}
+        if first is not ABSENT:
+            alike(what, ("its first answer", first and first.get("verdict"), row.get("initialVerdict") if history else None))
+            taken = last.get("event") == "undo" and (last.get("act") or {}).get("kind") == "return"
+            alike(what, ("the pass that was taken back", row.get("recordedVerdict"), RECORDED[last.get("previous")] if taken else None))
+        for i, entry in enumerate(history):
+            alike(what, ("an entry of its history", (entry.get("act") or {}).get("verdict", ABSENT), entry.get("decision")), ("the order of its history", entry.get("revision", ABSENT), i + 1),
+                  ("what an entry replaced", entry.get("previous", ABSENT), history[i - 1].get("decision") if i else None))
+        alike(what, ("the name of one picture", pictures.setdefault(("hash", row.get("photoHash")), row.get("name", ABSENT)), row.get("name", ABSENT)))
+        alike(what, ("the picture of one name", pictures.setdefault(("file", row.get("name")), row.get("photoHash", ABSENT)), row.get("photoHash", ABSENT)))
+    for run, one in sample["runs"].items():
+        name, view, photos = run.rpartition("/")[2], one["view"], one["page"]["items"]
+        what = grouped("/api/v2" + run)
+        alike(what, ("the length of its list", one["page"].get("total", ABSENT), len(photos)), ("its number", view.get("id", ABSENT), name),
+              ("the photos that a person has to see", view.get("needsReviewCount", ABSENT), sum(bool(row.get("needsReview")) for row in photos)),
+              ("the decisions on its photos", view.get("decisionVersion", ABSENT), sum(row.get("decisionRevision") or 0 for row in photos)))
+        for row in photos:
+            record, what_ = records.get(f"{name}-{row['id']}"), f"photo {row['id']}"
+            if record is None:
+                continue   # ``verdicts_agree`` objects
+            alike(what_, *((key, row[key], record[key]) for key in sorted(row.keys() & record.keys() - {"verdict", "recordedVerdict"})),
+                  *((key, view[key], record[key]) for key in sorted(view.keys() & record.keys())),
+                  ("the call of the model", row.get("sampleOf") or row.get("verdict") or ABSENT, record.get("modelVerdict", ABSENT)), ("its confidence", row.get("confidence", ABSENT), record.get("score", ABSENT)),
+                  ("the decision of a person", row.get("decision", ABSENT), record.get("humanVerdict", ABSENT)),
+                  ("the number of its decisions", row.get("decisionRevision", ABSENT), len(record["overrideHistory"]) if "overrideHistory" in record else ABSENT),
+                  ("the pass that was taken back", RECORDED.get(row["recordedVerdict"], row["recordedVerdict"]) if "recordedVerdict" in row else ABSENT, record.get("recordedVerdict", ABSENT)),
+                  ("a good that the model did not give", row.get("heldModelGood", ABSENT), record.get("modelWouldPass", ABSENT)),
+                  ("a reject of a person", row.get("rejectedBefore", ABSENT), any(entry.get("decision") == "NG" for entry in record["overrideHistory"]) if "overrideHistory" in record else ABSENT),
+                  ("the number of the photo", row["id"], record.get("rowId", ABSENT)), ("its inspection", name, record.get("runId", ABSENT)))
+            if earlier_ := row.get("previousDecision"):   # what a person said of the same picture in another inspection
+                source = records.get(f"{earlier_.get('sourceRun')}-{earlier_.get('sourcePhotoId')}") or {}
+                if source.get("photoHash", ABSENT) != record.get("photoHash") or earlier_.get("decision") not in {entry.get("decision") for entry in source.get("overrideHistory") or []}:
+                    wrong.add(f"{what_} names a decision that no person gave on its picture")
+    status, newest_ = sample["status"], max((one["view"] for one in sample["runs"].values()), key=lambda view: view.get("createdAt") or "", default={})
+    alike("the page of the operation", ("the designated model", status.get("activeModelId", ABSENT), newest_.get("modelId", ABSENT)))
+    criterion, used = status.get("passCriterion") or {}, (newest_.get("policy") or {}).get("passCriterion") or {}
+    facts, old = criterion.get("facts") or {}, used.get("facts") or {}
+    alike("the page of the operation", *((f"the evaluation, {key}", facts.get(key, "nothing"), old[key]) for key in sorted(old) if "facts" in criterion),
+          *((f"the rule of the pass, {key}", criterion[key], used[key]) for key in ("rule", "ruleRevision", "minimumDefects", "exceptionEnabled") if key in criterion and key in used),
+          *((f"the proof of the rule, {key}", (criterion.get("certification") or {}).get(key, "nothing"), (used.get("certification") or {})[key])
+            for key in ("met", "cohort", "reason") if key in (used.get("certification") or {}) and "certification" in criterion))
+    return wrong
+
+
 def every_photo(*names):
     """The end of a stage. Everything is read whole once more and held field by field against the sample that ``reconcile`` judged and
     saved: a verdict that only this read says has gone through no rule. ``verdicts_agree`` is asked for whole inspections, each kept
@@ -634,7 +750,7 @@ def every_photo(*names):
     runs = [json.loads((root / name).read_text(encoding="utf-8"))[0] for name in names]
     again, kept, photos = read_whole(base, runs), root / f"sample{number_of_data()}", 0
     for run in runs:
-        rows = again["runs"][run]["photos"]
+        rows = again["runs"][run]["page"]["items"]
         photos += len(rows)
         for one in sorted(verdicts_agree(run, again["runs"][run]["view"], rows, again["listed"], whole=True)):
             fail(f"verdicts: {one}")
@@ -656,6 +772,17 @@ def every_photo(*names):
     result(f"verdicts of {photos} photos in {len(names)} inspections were held against the list of decisions and the counts")
 
 
+def on_the_way(then, before, now, received):
+    """What is wrong with the queue and the receipts of a stage that goes on with the queue of the stage before (``then``, and the
+    receipts ``before``), in the project of the journey and in every other one."""
+    for project, old, new in each_queue(then, now):
+        own, since = notices_of(project, received), len(notices_of(project, before))
+        if new["last"] != max([old["last"], *(row[0] for name in ("waiting", "failed", "attempts") for row in new[name])]):
+            yield "notices: the last number of a queue is not the highest that it gave"
+        for one in sorted(notices_follow(old, new, own[since:], arrived_after(old, own[since:], then)) | receipts_match(old, new, own, since)):
+            yield f"notices{'' if project == journeyed() else ' of another project'}: {one}"
+
+
 def reconcile(base, run=None):
     """Rule 3: what was inspected since the update is in no published answer, and a return takes it away. So the list of the server
     is kept here with the data that it ran on, and every receipt is held against it now and at every later stage.
@@ -668,14 +795,21 @@ def reconcile(base, run=None):
     runs = [run] if run else [json.loads((root / name).read_text(encoding="utf-8"))[0] for name in ("copy", "rejected")]
     first = json.loads((root / "copy").read_text(encoding="utf-8"))[0]
     sample = read_whole(base, [*dict.fromkeys((first, *runs))])
-    listed, (view, photos), left = sample["listed"], sample["runs"][runs[-1]].values(), [*no_warning_left(base, sample, runs)]
+    listed, (view, photos), left = sample["listed"], (sample["runs"][runs[-1]]["view"], sample["runs"][runs[-1]]["page"]["items"]), [*no_warning_left(base, sample, runs)]
     (queue, events), data = settled(), len(taken_away())
     (root / f"inspected{number_of_data()}").write_text(json.dumps(listed), encoding="utf-8")
     (root / f"sample{number_of_data()}").write_text(json.dumps(dict(sample, queue=queue, received=events)), encoding="utf-8")
     names, received = {row["decisionId"] for row in listed}, notices_of(journeyed(), events)
     wrong = sorted(against_the_record(journeyed(), received, queue) | stream(received, queue) | last_word(received, queue) | verdicts_agree(runs[-1], view, photos, listed)
                    | {*every_state_told(queue, received, listed), *decisions_kept(data, listed)})
-    left += [f"verdicts: {one}" for one in sorted(rests(base, listed))]
+    left += [f"verdicts: {one}" for one in sorted(rests(base, listed) | held_before(base, sample) | said_twice(sample))]
+    folder = root / str(STAGE_BEFORE.get(step))
+    if (folder / "events").exists():
+        before = json.loads((folder / "events").read_text(encoding="utf-8"))
+        if not same(events[:len(before)], before):
+            left.append("notices: what the receiver took before this stage reads in another way now")
+        if run is None:   # ``inspect_last`` has read both itself when it began
+            left += on_the_way(json.loads((folder / "notices").read_text(encoding="utf-8")), before, queue, events)
     for one in (*(f"notices: {one}" for one in wrong), *left):
         fail(one)
     result(f"notices since the update: {len(names)} decisions listed, {len({e.get('decisionId') for e in received} & names)} of them told, "
@@ -713,9 +847,8 @@ def inspect_last():
         decide(run, row, verdict, state)
     now, received = reconcile(base, run)   # the one sample of the state checks, for the checks of the transport as well
     own = notices_of(journeyed(), received[since:])
-    for one in sorted(notices_follow(then, now, own, arrived_after(then, own)) | receipts_match(
-            then, now, notices_of(journeyed(), received), len(notices_of(journeyed(), received[:since])))):
-        fail(f"notices: {one}")
+    for one in on_the_way(then, before, now, received):
+        fail(one)
     unheard = {event["delivery"]: [one for one in own if one["delivery"] == event["delivery"]] for event in own if event.get("answered") is False}
     for number, sent in unheard.items():
         result(f"the notice without an answer: delivery {number}, " + ", then ".join(
@@ -1662,7 +1795,7 @@ def as_restored(target, urls):
             continue
         old, new = file.read_bytes(), here.read_bytes()
         allowed = {*TO_DATE.get(group, "").split(), *AGAIN.get(group, "").split()}
-        if group in (*NOTICES, SERVER + "/backups"):
+        if group in (*NOTICES, *GROWING):
             old, new = registered(url, still(group, json.loads(old))), without_new_rows(group, json.loads(old), still(group, json.loads(new)))[0]
             old, new = json.dumps(old).encode(), json.dumps(new).encode()
         if group in DAILY:
@@ -3416,7 +3549,7 @@ def warned_until_told(row, settled, arrived):
 def no_warning_left(base, sample, runs):
     """The receiver has every correction (the queue is empty): neither warning stands on any page of the sample that can show one."""
     for path, answers in ((base + "/operations-status", [sample["status"]]), *((run, [sample["runs"][run]["view"]]) for run in runs),
-                          *((run + "/photos", sample["runs"][run]["photos"]) for run in runs)):
+                          *((run + "/photos", sample["runs"][run]["page"]["items"]) for run in runs)):
         for key in WARNINGS:
             for _ in range(sum(one.get(key) is not None for one in answers)):
                 yield f"{key} still stands on {grouped('/api/v2' + path)} although the receiver has every correction"
