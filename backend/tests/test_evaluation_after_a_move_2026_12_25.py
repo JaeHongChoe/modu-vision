@@ -269,7 +269,11 @@ def test_a_trained_model_is_evaluated_the_same_after_a_restore(tmp_path, kind):
     task = ENGINES[kind][0]
     source, target = tmp_path / "server", tmp_path / "moved"
     source.mkdir()
-    chosen = dict(patch_resnet18=dict(model=kind, patchSize=128, stride=64, epochs=1)).get(kind, dict(model=kind))
+    chosen = dict(
+        patch_resnet18=dict(model=kind, patchSize=128, stride=64, epochs=1),
+        # All rounds: a detector from nothing scores 0 at first, and the default stops it before it has learned (R793).
+        detection=dict(model="yolox_tiny", inputSize=320, batchSize=4, epochs=50, patience=50, seed=472,
+                       learningRate=.001, augmentation="none")).get(kind, dict(model=kind))
     with live_daemon(source) as start:
         api, _ = start()
         pid = create(api, "이전할 모델", task)
@@ -278,7 +282,7 @@ def test_a_trained_model_is_evaluated_the_same_after_a_restore(tmp_path, kind):
             mask_the_right_half(api, pid)
         started = api.post(f"/api/v2/projects/{pid}/training", json=dict(
             speed="fast", confirmations=["pretrained_required"], **(
-                dict(advanced=chosen) if task == "classification" else {})))
+                dict(advanced=chosen) if task != "segmentation" else {})))
         assert started.status_code == 202, started.text
         done = wait(api, pid, started.json()["id"], timeout=600, while_moving=True)
         require_done(done)
