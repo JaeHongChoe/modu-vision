@@ -106,9 +106,15 @@ export const withdrawal = {
   unknown: '합격 취소가 모두 완료되었는지 확인할 수 없습니다.',
   /** 프로젝트 전체의 첫 답을 기다리는 동안. 경고가 없다고도 끝났다고도 하지 않는다. */
   waiting: '합격 취소가 완료되었는지 확인하고 있습니다.',
-  /** 프로젝트의 틀에 있는 경고의 제목. 개수는 서버가 말한 때만 적는다. */
-  project: (copies: number) =>
-    ['합격 취소 미완료', '프로젝트 전체', copies > 0 && `사본 ${copies.toLocaleString('ko-KR')}개`]
+  /** 프로젝트의 틀에 있는 경고의 제목. 개수는 서버가 말한 때만 적고, null은 그 뒤에 새 경고가 생긴 때이다. */
+  project: (copies: number | null) =>
+    [
+      '합격 취소 미완료',
+      '프로젝트 전체',
+      copies === null
+        ? '사본 수 확인 중'
+        : copies > 0 && `사본 ${copies.toLocaleString('ko-KR')}개`,
+    ]
       .filter(Boolean)
       .join(' · '),
   toStatus: '운영 현황 보기',

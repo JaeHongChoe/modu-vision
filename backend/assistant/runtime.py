@@ -54,6 +54,7 @@ NORMAL_LABEL_MISSING = "양품 이름표를 찾을 수 없습니다. 사진과 �
 DESTINATION_CHANGED = "도우미 연결이 바뀌었습니다. 처리한 단계와 요청을 보낼 곳을 확인한 뒤 다시 요청하십시오."
 SAME_SETTINGS = "현재 설정과 같습니다. 바꿀 값이 없어 저장하지 않았습니다."
 SETTING_UNAVAILABLE = "현재 프로젝트에서 확인할 수 없는 설정입니다. 프로젝트와 변경할 항목을 확인하십시오."
+NOT_KNOWN = "not_known"   # what stands where a project has no numbers now: neither a zero nor an empty list
 STORAGE_WARNING = "서버의 저장 공간이 부족합니다. 관리자에게 공간 확보를 요청하십시오. 이미 접수된 작업은 작업 화면에서 확인하십시오."
 
 
@@ -644,6 +645,21 @@ class Runtime:
                 # Without it a finished first round reads like a finished inspection.
                 out[k] = {name: v[name] for name in ("pending", "agreed", "disagreed", "unmatched")
                           if type(v.get(name)) is int}
+            elif k == "uncounted" and isinstance(v, list) and v:
+                # Projects whose numbers are not known now. Without them an incomplete answer reads like an empty one.
+                out[k] = [{"projectId": item["projectId"], "numbers": NOT_KNOWN} for item in v[:collection_pages.SIZE]
+                          if isinstance(item, dict) and isinstance(item.get("projectId"), str)]
+            elif k == "unavailable" and isinstance(v, dict) and v:
+                out[k] = [{"projectId": project, "numbers": NOT_KNOWN} for project in list(v)[:collection_pages.SIZE] if isinstance(project, str)]
+            elif k == "stoppedProjects" and isinstance(v, list) and v:
+                # An inspection that cannot be read leaves the project its numbers, without the photos of that inspection.
+                out[k] = [{**({"projectId": item["projectId"]} if isinstance(item.get("projectId"), str) else {}),
+                           "numbers": "not_complete" if item.get("reason") == "inspections_unreadable" else NOT_KNOWN}
+                          for item in v[:collection_pages.SIZE] if isinstance(item, dict)]
+            elif k == "leftOut" and isinstance(v, dict) and v:
+                # Photos that wait and are in no list and no number of the answer.
+                out[k] = [{"projectId": project, **{name: number[name] for name in ("inspections", "photos") if type(number.get(name)) is int}}
+                          for project, number in list(v.items())[:collection_pages.SIZE] if isinstance(number, dict)]
             elif k in ("nextCursor","id") and type(v) is int:
                 out[k]=v
             elif k=="counts" and obj.get("mode") in ("sorting","inspection") and isinstance(v,dict):
@@ -1357,7 +1373,13 @@ class Runtime:
                 ) if key in raw}
             if name in {"list_projects", "home_summary"} and r["project"]:
                 key = "id" if name == "list_projects" else "projectId"
-                raw = {"items": [p for p in raw["items"] if p[key] == r["project"]]}
+                # What is not known of this project stays with it. That there are others is not told.
+                raw = {"items": [p for p in raw["items"] if p[key] == r["project"]],
+                       **{mark: [p for p in raw[mark] if p["projectId"] == r["project"]]
+                          for mark in ("uncounted", "stoppedProjects") if raw.get(mark)}}
+            if name == "review_queue" and r["project"]:
+                raw = dict(raw, **{mark: {project: said for project, said in raw[mark].items() if project == r["project"]}
+                                   for mark in ("unavailable", "leftOut") if raw.get(mark)})
             if name == "operation_trends":
                 result = trend_summary.summary(raw, lambda label: self.alias(r, label))
             elif name == "operation_day":
