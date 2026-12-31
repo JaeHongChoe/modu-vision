@@ -126,7 +126,9 @@ def test_the_sums_and_filters_ask_the_way_of_intake_per_inspection(watching, mon
 @pytest.mark.parametrize("met", [True, False], ids=["the evaluation allows it", "the evaluation does not"])
 @pytest.mark.parametrize("way", ["settled", "rename"])
 def test_a_fresh_photo_names_what_an_earlier_pass_of_the_same_watch_names(watching, monkeypatch, closed, met, way):  # noqa: F811
-    """Z63. What is judged now and what an earlier version left as a pass: one reason and one sentence for one situation."""
+    """Z63. What is judged now and what an earlier version left as a pass: one reason for one situation. The
+    sentence is one as well, except where the stored evaluation holds the photo: ``pass_candidate_held`` of a fresh photo has the
+    sentence of every held candidate (``reason_message``), and the earlier pass names the evaluation."""
     api, base, _, start, drop, _ = watching
     assert allow_exception(api, base).status_code == 200
     run = start(publication=way)
@@ -146,5 +148,5 @@ def test_a_fresh_photo_names_what_an_earlier_pass_of_the_same_watch_names(watchi
     said = {release_gate.AUTOMATIC_PASS_CODE: "pass_candidate_held"}   # a fresh photo says the lock with this code and its sentence
     assert (old["verdict"], new["verdict"]) == (("REVIEW", "REVIEW") if reason else ("OK", "OK"))
     assert (old.get("reasonCode"), new.get("reason")) == (reason, said.get(reason, reason))
-    if reason:
+    if reason and met:
         assert old["reasonMessage"] == reason_message(new["reason"], new.get("fieldAssignment"), new)

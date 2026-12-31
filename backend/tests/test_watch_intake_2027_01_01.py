@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import sqlite3
 import subprocess
+import time
 from types import SimpleNamespace
 
 import pytest
@@ -167,18 +168,23 @@ def test_a_comparison_that_became_due_again_is_not_told_as_a_failed_one(watching
     """Z64. The comparison a request waited for ended well, and another change asked for the next one."""
     api, base, project, *_ = watching
     api.get(base).raise_for_status()
-    monkeypatch.setattr(carried, "compare", lambda *args, **kwargs: None)
-    carried.ask_again(carried._key(project), "again")
-    with pytest.raises(ApiV2Error) as answer:
-        carried.require_ready(project, named=True)
+    with monkeypatch.context() as patch:
+        patch.setattr(carried, "compare", lambda *args, **kwargs: None)
+        carried.ask_again(carried._key(project), "again")
+        with pytest.raises(ApiV2Error) as answer:
+            carried.require_ready(project, named=True)
+        # One that did fail is told as failed.
+        patch.setitem(carried._failed, carried._key(project), (0., OSError("disk")))
+        with pytest.raises(ApiV2Error) as failed:
+            carried.require_ready(project)
     refused = answer.value
     assert (refused.status, refused.code, refused.message) == (503, carried.CHECK_RUNNING, carried.DUE_MESSAGE)
     assert refused.details == dict(done=0, total=0, project=project["id"])
-    # One that did fail is told as failed.
-    monkeypatch.setitem(carried._failed, carried._key(project), (0., OSError("disk")))
-    with pytest.raises(ApiV2Error) as answer:
-        carried.require_ready(project)
-    assert (answer.value.code, answer.value.message) == (carried.CHECK_FAILED, carried.CHECK_FAILED_MESSAGE)
+    assert (failed.value.code, failed.value.message) == (carried.CHECK_FAILED, carried.CHECK_FAILED_MESSAGE)
+    deadline = time.monotonic() + 30
+    while api.get(base).status_code == 503:   # the comparison that was due is made
+        assert time.monotonic() < deadline
+        time.sleep(.05)
 
 
 def test_only_judged_photos_without_a_copy_are_named_and_never_a_lost_one(camera):  # noqa: F811
