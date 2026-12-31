@@ -277,3 +277,41 @@ Z20과 Z24, 그리고 Z3~Z14는 이렇게 하나씩 빼 보지 않았습니다. 
 - 넣지 않은 곳: `held_now.MODEL_PAGE`(모델 하나를 고치면 풀리는 사유만), 웹의 `heldReason.SAID`(문장을 숨기는 목록이라 넣으면 까닭이 보이지 않음)
 
 이 사유는 `기본`으로 받은 실시간 검사의 사진에만 붙습니다. 라인 요청에는 붙지 않는다고 설명서에 적었습니다.
+
+## R812: 출시 잠금이 마지막 조건이다
+`pass_stops.CONDITIONS`에서 `completion_signal`을 `release` 앞, `rejected_elsewhere` 뒤로 옮겼습니다. 가드(`test_release_lock_exits.py`)는 합친 코드의 것 그대로입니다.
+
+순서만 바꾸면 이전 판이 남긴 합격에서 두 답이 갈라집니다. 검사를 여는 쪽(사진 목록, 보고서)은 감시 설정을 읽어 `no_completion_signal`을 말하고, 판정 기록만 읽는 쪽(알림, 결정 목록, 장수)은 기록에 그 항목이 없어 `automatic_pass_not_offered`를 말합니다. 그래서 접수 방식을 묻는 함수를 하나로 했습니다(`pass_stops._signal`, `_way_of_intake`). 기록에 답이 없으면 그 검사의 감시 설정에 묻고, 한 검사에 한 번만 엽니다. 검사가 없으면 신호가 없는 것으로 봅니다. 장수와 목록(`held_now`), 날짜별 변화(`drift_days`)도 같은 함수를 씁니다. 다섯 번째 수정의 Z52 가운데 이 부분을 먼저 넣은 것입니다.
+
+새로 판정하는 사진은 이 순서와 관계가 없습니다. 판정할 때 이미 재검으로 기록하기 때문입니다. 잠금이 닫혀 있으면 그 까닭은 `pass_candidate_held`(잠금의 문장)이고, 열려 있으면 `no_completion_signal`입니다.
+
+**잠금이 닫혀 있을 때, 신호 없는 감시가 이전 판에서 받은 합격이 곳마다 말하는 것.** 개발 서버에서 같은 사례를 두 순서로 돌려 읽었습니다(부하 약 23). 판정은 모든 곳에서 두 순서 모두 재검입니다.
+
+| 곳 | 조건이 잠금 뒤에 있을 때 | 지금 |
+|---|---|---|
+| 알림 | `automatic_pass_not_offered` | `no_completion_signal` |
+| 분류 폴더 | `재검` 폴더(까닭을 쓰지 않음) | `재검` 폴더 |
+| 결정 목록 | `automatic_pass_not_offered` | `no_completion_signal` |
+| 사진 목록 | `automatic_pass_not_offered` | `no_completion_signal` |
+| 보고서 | 잠금의 문장 | `no_completion_signal`의 문장 |
+
+- 사람이 보는 문장은 "이번 버전은 자동 합격을 열지 않습니다"에서 "사진이 들어오는 방식이 '기본'이어서 저장이 끝난 파일인지 확인할 수 없습니다"로 바뀝니다. 뒤의 문장은 사람이 고칠 수 있는 일입니다.
+- 세는 까닭(`held_now`)도 `no_completion_signal`이며, 위의 목록과 같습니다.
+- 잠금이 열려 있으면 어느 순서에서도 `no_completion_signal`입니다. `이름 바꾸기`로 받은 사진은 전과 같습니다. 닫혀 있으면 잠금의 까닭, 열려 있으면 합격입니다.
+- 까닭을 놓는 표는 R807 그대로입니다. 순서가 바뀌어도 새로 넣거나 뺄 까닭이 없습니다.
+
+사례: `test_completion_signal_before_the_lock_2026_12_31.py`.
+
+## 호스팅 전체 실행에서 빨갰던 이전 사례 21건
+기준은 합친 코드 `7eaebbeef7`이고, 같은 서버에서 나란히 돌렸습니다.
+
+| 사례 | 수 | 기준에서 | 결정 |
+|---|---|---|---|
+| `test_release_lock_exits…lock_is_the_last_condition…` | 1 | 빨강 | R812로 제품을 고침. 시험은 바꾸지 않음 |
+| `test_review_verdict_third…rv3_5…` | 1 | 빨강 | **준비를 바꿈.** 사례의 주제는 백업 중의 불합격이므로 감시를 `rename`으로 받음 |
+| `test_upgrade_opinions_corpus…return_agrees…` | 11 | 빨강 | **준비를 바꿈.** 준비 자료의 기록이 다른 파일의 해시를 갖고 있었음. 자료의 파일 해시를 넣고, 그 판에 없던 표시를 뺌 |
+| `test_crosscheck_explain_round3…photo_cache_after_restore` | 3 | 빨강 | **기대값을 바꿈, 조정자의 허락(Z26).** 바뀐 파일은 409 `photo_changed`로 거절됨. 되돌린 뒤 다시 보이는 확인은 그대로이고, 거절도 남지 않음을 뜻함. 세 주소의 답은 같은 형식임 |
+| `test_long_copy…move_waits_for_snapshot_digest` | 1 | **초록** | **준비를 바꿈.** 이 수정이 해시가 아닌 값을 읽지 않으므로 진짜 해시를 넣음 |
+| `test_rollback_set_aside…starts_the_service_again` | 3 | 빨강 | 손대지 않음. 기록에 `stop`이 없음 |
+| `test_upgrade_changes…every_table_and_store…` | 1 | 빨강 | 손대지 않음. 다른 작업의 표 `trend_waiting_changes`가 목록에 없음 |
+

@@ -35,14 +35,21 @@ def test_an_earlier_pass_of_a_watch_names_one_reason_everywhere(watching, monkey
     case.run, case.summary = run, api.get(run).json()
     verdict = REVIEW if reason else PASS
     case.expected, case.state = (verdict, verdict, reason), "the model's pass"
-    notice = exits.notice(case)
-    said = dict(notice=(notice, (case.receiver.sent[-1].get("reasons") or [None])[0] if reason else None),
+    case.receiver.sent.clear()
+    decision_records.announce(case.receiver.directory, case.id)
+
+    def left():   # this server runs, and its own round may hold the queue at the moment
+        case.receiver.deliver(due=True)
+        return [notice for notice in case.receiver.sent if notice.get("decisionId") == case.id]
+
+    until(left)
+    notice = left()[-1]
+    said = dict(notice=(notice["verdict"], notice["reasons"][0] if reason else None),
                 sorted_folder=(exits.sorted_folder(case), reason), decision_list=exits.decision_list(case),
                 photo_list=exits.photo_list(case), report=exits.report(case))
     with decision_records.preview_connection(store.v2_dir(project)) as db:
         held = held_now.read(project, store.metadata(project)[0], ledger=db)
         said["sums"] = verdict, getattr(held.of(exits.run_id(run), ledger=db).get(1), "reason", None)
-    print(said)
     assert said == dict.fromkeys(said, (verdict, reason))
 
 
