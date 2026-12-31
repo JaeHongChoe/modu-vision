@@ -20,7 +20,7 @@ from backend.api.v2 import (decision_records, designation, field_evidence, inspe
 from backend.engine.training_recipes import YOLOX_TINY_SHA256
 from backend.tests.evaluation_record import with_measured_files
 from backend.tests.test_api_v2 import create
-from backend.tests.test_crosscheck_paths import shade, until
+from backend.tests.test_crosscheck_paths import publish, shade, until
 from backend.tests.test_crosscheck_verdict import project_of, rows, terminal
 from backend.tests.test_v2_evaluation_charts import MODEL
 
@@ -226,7 +226,7 @@ class Doors:
 
     def folder(self):
         for i in range(2):
-            (self.inbox / f"f{i}.png").write_bytes(self.photo())
+            publish(self.inbox / f"f{i}.png", self.photo())
         try:
             return self.finished(self.api.post(self.model + "/inspections/folder", json={"folder": "cam"}))
         finally:
@@ -235,12 +235,12 @@ class Doors:
 
     def watch(self):
         return self.base + "/inspections/" + self.api.post(self.model + "/inspections/watch", json={
-            "folder": "cam", "quietSeconds": .1, "copyTo": "sorted"}).raise_for_status().json()["id"]
+            "folder": "cam", "quietSeconds": .1, "publication": "rename", "copyTo": "sorted"}).raise_for_status().json()["id"]
 
     def arrives(self, run):
         """Two photos come to a live inspection: what it answered, and the folders its copies went to."""
         for i in range(2):
-            (self.inbox / f"l{i}.png").write_bytes(self.photo())
+            publish(self.inbox / f"l{i}.png", self.photo())
         copies = lambda: [path for path in self.out.rglob("*.png") if not path.name.startswith(".")]
         until(lambda: self.api.get(run).json()["processed"] == 2 and len(copies()) == 2, 60)
         answers = {(row[0], row[1]) for row in rows(self.api, run).values()}

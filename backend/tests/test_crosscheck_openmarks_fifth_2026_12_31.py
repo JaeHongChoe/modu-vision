@@ -104,7 +104,6 @@ def test_more_photos_that_neither_release_judges_wait(way):
     assert any("1장에서 2장으로 늘었습니다" in line for line in report["notices"]), report["notices"]
 
 
-@om(33, "records whose number is damaged text become one record, and a second one goes on under the approval of the first")
 def test_two_records_with_a_damaged_number_are_two(way):
     way.damage(b"\xff1")
     approved(way)
@@ -224,7 +223,6 @@ def test_a_removed_project_can_be_approved_away(way):
     assert tool(way.data, "compare", before) == 0
 
 
-@om(34, "a damaged entry of the model list ends the whole comparison, only because its display name is looked up")
 @pytest.mark.parametrize("body", ["{", "[1]", '{"created_at":"yesterday"}'])
 def test_a_display_name_that_cannot_be_read_ends_no_comparison(way, body):
     path, = way.data.glob("projects/*/v2/catalog.sqlite")
@@ -270,7 +268,6 @@ def test_the_other_causes_name_a_step_that_can_help(monkeypatch, code, says):
 
 
 @linux
-@om(35, "a stop refused by a backup that a person runs asks for the state of the scheduled one, which is inactive")
 def test_a_stop_beside_a_backup_run_by_hand_names_that_backup(service):  # noqa: F811
     root, env, tmp = service
     executable(tmp / "bin/hold", '#!/bin/bash\ntouch "$REACHED"\nfor n in {1..300}; do [[ -e $REACHED ]] || exit 0; sleep .1; done\n')

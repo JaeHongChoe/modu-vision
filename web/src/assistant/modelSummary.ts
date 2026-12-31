@@ -1,8 +1,9 @@
 import { assistantLocal as L } from '../messages.assistantLocal';
-import { assistant as M, training } from '../messages';
+import { assistant as M } from '../messages';
 import { classReview } from '../messages.routing';
 import { comparisonIds } from '../domain/modelNames';
 import { classificationCounts } from '../domain/comparePhotos';
+import { reviewText } from '../domain/reviewCount';
 import { accuracyText } from '../domain/resultOutcome';
 import { labelName, type Timeline } from './timeline';
 
@@ -54,21 +55,6 @@ function missLines(facts: Fields | null, unit: string, warnings: number[]) {
   return lines;
 }
 
-/**
- * 전체는 언제나 `사람이 확인할 사진`이다. 재검과 보류한 합격 후보는 서버가 준 것만 그 이름으로 말하고,
- * 없는 항목을 전체에서 빼거나 더해 만들지 않는다 (V21).
- */
-function reviewText(all: number, unsure: number | null, held: number | null) {
-  if (unsure === all && held === 0) return `재검 ${formatCount(all)}장`;
-  const parts =
-    unsure !== null && held !== null
-      ? unsure + held === all && training.reviewParts(unsure, held)
-      : unsure !== null
-        ? `재검 ${formatCount(unsure)}`
-        : held !== null && `보류한 합격 후보 ${formatCount(held)}`;
-  return `${training.colPersonReview} ${formatCount(all)}장${parts ? `(${parts})` : ''}`;
-}
-
 /** 비교가 실제로 끝난 모델과 사용한 사진을 표시합니다. 답이 다르면 순위를 제시하지 않습니다. */
 export function comparisonSummary(
   title: string,
@@ -109,8 +95,14 @@ export function comparisonSummary(
         detail.push(data ? missLines(m, cohort(result.split), [])[0]! : classReview.count(null));
       if (wrong !== null && wrong <= total)
         detail.push(`${classification ? '전체 ' : ''}오분류 ${formatCount(wrong)}장`);
-      const [unsure, held] = [count(m.modelReview), count(m.heldPasses)];
-      if (review !== null && review <= total) detail.push(reviewText(review, unsure, held));
+      if (review !== null && review <= total)
+        detail.push(
+          reviewText({
+            review,
+            modelReview: count(m.modelReview),
+            heldPasses: count(m.heldPasses),
+          }),
+        );
     }
     lines.push(detail.join(' · '));
   });

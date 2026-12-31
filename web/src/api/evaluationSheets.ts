@@ -1,5 +1,6 @@
 import { useOperationDay } from './operationDay';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { storeWrite, useMutation } from './cacheWrite';
 import { ApiError } from './types';
 import { useApi } from './context';
 import type {
@@ -181,7 +182,7 @@ export function useCreateSheet(projectId: string) {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (input: SheetRequest) => api!.createSheet(projectId, input),
-    onSuccess: (made) => qc.setQueryData(sheetKey(projectId, made.id), made),
+    onSuccess: (made) => storeWrite(qc, sheetKey(projectId, made.id), made),
     // 저장한 뒤에는 목록만 갱신한다. 거절된 경우에만 새로운 결론이 필요하다.
     onSettled: (_, error) => {
       void qc.invalidateQueries({ queryKey: listKey(projectId) });

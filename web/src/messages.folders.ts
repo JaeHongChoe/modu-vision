@@ -51,6 +51,9 @@ export const folderFacts = {
  * 완료 표시 방식은 완료 표시를 찾은 뒤부터 잰다.
  */
 export const arrivalRule = {
+  /** '기본'에는 저장이 끝났다는 신호가 없다: 방식을 고르는 곳과 자동 합격의 조건을 보이는 곳이 같은 문장을 쓴다 */
+  settledNoPass:
+    '사진이 들어오는 방식을 ‘기본’으로 고른 실시간 검사는 저장이 끝난 파일인지 확인할 수 없으므로 자동 합격하지 않습니다.',
   settled: (seconds: number) => `${seconds}초 동안 바뀌지 않으면 판정`,
   rename: (seconds: number, pattern: string) =>
     `임시 이름 패턴(${pattern})과 맞지 않는 파일이 ${seconds}초 동안 바뀌지 않으면 판정`,

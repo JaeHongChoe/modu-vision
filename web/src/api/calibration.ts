@@ -1,4 +1,5 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { storeWrite, useMutation } from './cacheWrite';
 import { useApi } from './context';
 import type {
   Calibration,
@@ -90,7 +91,7 @@ export function useRejectSafety(projectId: string) {
 function useRefresh(projectId: string) {
   const qc = useQueryClient();
   return (fresh: Calibration) => {
-    qc.setQueryData(calibrationKey(projectId, fresh.modelId), fresh);
+    storeWrite(qc, calibrationKey(projectId, fresh.modelId), fresh);
     void qc.invalidateQueries({ queryKey: ['calibration', projectId] });
     void qc.invalidateQueries({ queryKey: rejectSafetyKey(projectId) });
     dropRoutingForecast(qc, projectId);

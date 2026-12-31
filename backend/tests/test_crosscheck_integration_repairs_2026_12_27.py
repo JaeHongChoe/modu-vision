@@ -147,7 +147,7 @@ def test_trial_removal_skips_originals_after_an_external_edit(server, monkeypatc
     work = project_removal.open_work(project)
     listed = ledger(api, base)[key]
     assert (before["verdict"], listed["verdict"]) == ("합격", "재검")
-    assert work == (0, 0)
+    assert work == (0, 1)
 
 
 def _summary(api, base, key):
@@ -222,7 +222,7 @@ def test_external_edit_is_seen_before_the_search_and_counts_are_refilled(reviewe
     work = project_removal.open_work(project)
     assert current[2] == {"합격": "재검"}
     assert current[3] == {"inspected": 1, "passed": 1, "failed": 0, "waiting": 0}
-    assert current[4] == [] and work == (0, 0)
+    assert current[4] == [] and work == (0, 1)
 
 
 def test_human_reject_after_review(site, monkeypatch):

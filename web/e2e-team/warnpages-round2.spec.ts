@@ -599,37 +599,86 @@ test('접힌 제목의 수는 센 시각과 함께 있고 펼칠 때, 탭이 돌
   await expect(summary).toContainText(time);
 });
 
-test('답이 느려도 30초마다 새로 묻고, 열린 요청은 둘을 넘지 않으며, 앞의 답도 보인다', async ({
+test('답이 모두 61초 걸려도 언제 생긴 경고든 답 두 번 안에 보이고, 열린 요청은 둘을 넘지 않는다', async ({
   page,
 }) => {
-  const waits: ((body: object) => Promise<void>)[] = [];
+  test.setTimeout(180_000);
+  const SLOW = 61_000;
+  const STEP = 1_000;
+  // 화면의 시계로 5분. 경고는 묻기 직전, 물은 직후, 묻는 사이에 하나씩 생긴다.
+  const born = [
+    { at: 29_000, text: '사본 경고 가' },
+    { at: 91_000, text: '사본 경고 나' },
+    { at: 165_000, text: '사본 경고 다' },
+  ];
+  let now = 0;
+  let live = false;
+  let most = 0;
+  const waits: { asked: number; send: () => Promise<void> }[] = [];
+  const asked: number[] = [];
+  await page.clock.install();
+  await open(page, {
+    status: async (_, answer) => {
+      if (!live) return answer();
+      const at = now;
+      asked.push(at);
+      const text = born.filter((one) => one.at <= at).at(-1)?.text;
+      await new Promise<void>((done) => {
+        waits.push({
+          asked: at,
+          send: async () => {
+            await answer(text ? { passCopyWarning: text } : {});
+            done();
+          },
+        });
+        most = Math.max(most, waits.length);
+      });
+    },
+  });
+  await expect(page.locator('.withdrawal-wait')).toHaveCount(0);
+  live = true;
+  const shown = new Map<string, number>();
+  while (now < 300_000) {
+    now += STEP;
+    const due = waits.filter((one) => now - one.asked >= SLOW);
+    for (const one of due) {
+      waits.splice(waits.indexOf(one), 1);
+      await one.send();
+    }
+    if (due.length) {
+      const text = born.filter((one) => one.at <= now - SLOW).at(-1)?.text;
+      if (text) await expect(warning(page)).toContainText(text);
+    }
+    const count = asked.length;
+    await page.clock.runFor(STEP);
+    const next = (asked.at(-1) ?? 0) + 30_000;
+    if (now >= next + STEP) await expect.poll(() => asked.length).toBeGreaterThan(count);
+    for (const { text } of born)
+      if (!shown.has(text) && (await page.getByText(text).count())) shown.set(text, now);
+  }
+  for (const { at, text } of born) {
+    expect(shown.get(text)! - at, text).toBeGreaterThan(0);
+    // 시계를 1초씩 돌리므로 한 걸음까지 늦게 잰다.
+    expect(shown.get(text)! - at, text).toBeLessThanOrEqual(2 * SLOW + 2 * STEP);
+  }
+  expect(most).toBe(2);
+  expect(asked.length).toBeGreaterThanOrEqual(9);
+  expect(asked.length).toBeLessThanOrEqual(11);
+});
+
+test('조회 둘이 이미 열려 있을 때 탭으로 돌아오면 자리가 나는 대로 묻고 답 두 번 안에 경고가 보인다', async ({
+  page,
+}) => {
+  const SLOW = 61_000;
+  const waits: ((body?: object) => Promise<void>)[] = [];
   let hold = false;
   await page.clock.install();
-  // 거둔 요청은 서버에서 알 수 없으므로 화면에서 센다.
-  await page.addInitScript(() => {
-    const count = { open: 0, most: 0 };
-    Object.assign(window, { statusReads: count });
-    const send = window.fetch;
-    window.fetch = async (input, init) => {
-      if (!String(input).endsWith('/operations-status')) return send(input, init);
-      count.most = Math.max(count.most, ++count.open);
-      try {
-        return await send(input, init);
-      } finally {
-        count.open--;
-      }
-    };
-  });
-  const reads = () =>
-    page.evaluate(
-      () => (window as unknown as { statusReads: { open: number; most: number } }).statusReads,
-    );
   await open(page, {
     status: async (_, answer) => {
       if (!hold) return answer();
       await new Promise<void>((done) => {
         waits.push(async (body) => {
-          await answer(body).catch(() => undefined);
+          await answer(body);
           done();
         });
       });
@@ -637,22 +686,139 @@ test('답이 느려도 30초마다 새로 묻고, 열린 요청은 둘을 넘지
   });
   await expect(page.locator('.withdrawal-wait')).toHaveCount(0);
   hold = true;
-  for (let n = 1; n <= 4; n++) {
-    await page.clock.fastForward(30_000);
-    await expect.poll(() => waits.length).toBe(n);
-  }
-  // 거둔 요청은 다음 요청을 보낸 바로 뒤에 끝나므로 세는 순간에는 셋까지 보일 수 있다.
-  await expect.poll(async () => (await reads()).open).toBe(2);
-  expect((await reads()).most).toBeLessThanOrEqual(3);
-  await waits[0]!({ passCopyWarning: COPY });
-  await expect(warning(page)).toContainText(COPY);
-  // 앞의 경고가 오기 전에 보낸 요청은 경고를 거두지 않고, 그 뒤에 보낸 요청이 거둔다.
-  await waits[3]!({});
-  await expect(warning(page)).toContainText(COPY);
-  await page.clock.fastForward(30_000);
-  await expect.poll(() => waits.length).toBe(5);
-  await waits[4]!({});
+  const show = (value: string) =>
+    page.evaluate((state) => {
+      Object.defineProperty(document, 'visibilityState', { value: state, configurable: true });
+      document.dispatchEvent(new Event('visibilitychange', { bubbles: true }));
+    }, value);
+  // 0초와 1초에 돌아와 둘이 열린다. 2초에 가려진 사이 경고가 생기고 3초에 돌아온다.
+  await show('hidden');
+  await show('visible');
+  await expect.poll(() => waits.length).toBe(1);
+  await page.clock.runFor(1_000);
+  await show('hidden');
+  await show('visible');
+  await expect.poll(() => waits.length).toBe(2);
+  await page.clock.runFor(1_000);
+  await show('hidden');
+  await page.clock.runFor(1_000);
+  await show('visible');
+  await page.clock.runFor(SLOW - 3_000);
+  expect(waits).toHaveLength(2);
+  // 61초: 첫 답이 오면 돌아온 때의 물음을 바로 보낸다. 시계의 다음 때를 기다리지 않는다.
+  await waits[0]!();
+  await expect.poll(() => waits.length).toBe(3);
+  await page.clock.runFor(1_000);
+  await waits[1]!();
+  await page.clock.runFor(SLOW - 1_000);
   await expect(warning(page)).toHaveCount(0);
+  // 122초: 돌아온 때(3초)부터 답 두 번(122초)이 지나기 전이다.
+  await waits[2]!({ passCopyWarning: COPY });
+  await expect(warning(page)).toContainText(COPY);
+});
+
+test('같은 검사에서 합격이 취소된 사진에만 표시하고, 게시가 확인되지 않은 사본에는 표시하지 않는다', async ({
+  page,
+}) => {
+  const copy = {
+    name: 'part.png',
+    folder: 'out',
+    at: '2026-12-20T12:00:00Z',
+    run: 'b'.repeat(32),
+    place: '합격',
+    state: 'waiting',
+    folderChanged: false,
+  };
+  const items = [
+    { ...copy, photoId: 1, target: '불합격' },
+    { ...copy, photoId: 2, target: null },
+  ];
+  let release = () => {};
+  const wait = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const project = await open(page, {
+    status: async (_, answer) => {
+      await wait;
+      await answer({
+        passCopyWarning: COPY,
+        passCopyIssues: { missing: 0, waiting: 2, inPassFolder: 1, items, next: null },
+      });
+    },
+  });
+  // 검사와 사진을 다시 읽은 답이 표시를 바꾸기 전에 프로젝트의 답만으로 붙은 표시를 본다.
+  await page.route(`**/projects/${project}/inspections/**`, () => new Promise(() => {}));
+  release();
+  const row = (n: number) => page.locator(`[data-inspection-row="${n}"]`);
+  await expect(warning(page).locator('b')).toHaveText(withdrawal.project(1));
+  await expect(row(1).getByText(withdrawal.mark)).toHaveCount(1);
+  await expect(row(2).getByText(withdrawal.mark)).toHaveCount(0);
+  await expect(row(3).getByText(withdrawal.mark)).toHaveCount(0);
+  await expect(page.getByText(withdrawal.ofRun([]))).toHaveCount(1);
+});
+
+test('사본의 수를 다시 세는 동안의 제목은 한 줄에 다 보이고 아래의 사진과 단추를 옮기지 않는다', async ({
+  page,
+}) => {
+  let release = () => {};
+  const wait = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let reads = 0;
+  // 첫 답은 이 검사의 사진을 모른다. 다시 물은 답은 붙들어 둔다.
+  await open(page, {
+    warned: [1],
+    status: async (_, answer) => {
+      const first = ++reads === 1;
+      if (!first) await wait;
+      await answer({
+        passCopyWarning: COPY,
+        passCopyIssues: { missing: 0, waiting: 12, inPassFolder: 12, items: [], next: 12 },
+      });
+    },
+  });
+  const title = warning(page).locator('b');
+  await expect(title).toHaveText(withdrawal.project(null));
+  const look = async (scheme: 'light' | 'dark', width: number, height: number) => {
+    await page.emulateMedia({ colorScheme: scheme });
+    await page.setViewportSize({ width, height });
+    await page.waitForTimeout(400);
+    const seen = await title.evaluate((el) => {
+      const range = document.createRange();
+      range.selectNodeContents(el);
+      const box = el.closest('.warn')!;
+      const text = range.getBoundingClientRect();
+      const frame = box.getBoundingClientRect();
+      return {
+        lines: new Set([...range.getClientRects()].map((r) => Math.round(r.top))).size,
+        cut:
+          box.scrollWidth > box.clientWidth ||
+          text.right > frame.right ||
+          text.left < frame.left ||
+          document.documentElement.scrollWidth > document.documentElement.clientWidth,
+        room: Math.round(frame.right - text.right),
+      };
+    });
+    return { ...seen, tops: await tops(page) };
+  };
+  const sizes = [...SIZES, [1024, 768], [683, 384]] as const;
+  const every = async () => {
+    const all = [];
+    for (const scheme of ['light', 'dark'] as const)
+      for (const [width, height] of sizes)
+        all.push({ scheme, width, ...(await look(scheme, width, height)) });
+    return all;
+  };
+  const counting = await every();
+  release();
+  await expect(title).toHaveText(withdrawal.project(12));
+  const counted = await every();
+  for (const [i, one] of counting.entries()) {
+    const { tops: at, ...seen } = one;
+    console.log('title', JSON.stringify(seen));
+    expect(seen).toMatchObject({ lines: 1, cut: false });
+    expect(at).toEqual(counted[i]!.tops);
+  }
 });
 
 test('보낸 승인의 결과는 서버의 답만으로 말하고, 칸이 닫혀도 닫을 때까지 보이는 곳에 있다', async ({

@@ -1,7 +1,8 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useSyncExternalStore } from 'react';
 import { focusManager, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useApi } from './context';
-import { readStatusNow, statusQuery, statusReads } from './statusReads';
+import { leaveStatus, readStatusNow, statusQuery, statusReads } from './statusReads';
+import { withdrawalBook } from './withdrawalWarnings';
 
 /** 보이는 탭이 프로젝트의 경고를 다시 읽는 간격. 사본의 이동과 수신 확인은 서버가 알려 주지 않는다. */
 export const WITHDRAWAL_READ_MS = 30_000;
@@ -9,8 +10,8 @@ export const WITHDRAWAL_READ_MS = 30_000;
 /**
  * 프로젝트 전체의 경고(운영 현황의 답)를 읽는 한 곳. 프로젝트의 틀(ProjectWarnings)만 부르며, 다른 화면은 경고 때문에
  * 따로 읽거나 시계를 두지 않는다. 프로젝트의 화면(`page`)을 열 때, 탭이 다시 보일 때, 보이는 동안 마지막 요청을 보낸
- * 때부터 30초마다 새 요청을 보내고, 가고 있는 요청을 기다리지 않는다. 답의 차례는 statusReads.ts가 지키고, 답을 적어 두는
- * 일은 withdrawalWarnings.ts가 한다.
+ * 때부터 30초마다, 마지막 답이 세지 않은 사본의 경고가 생길 때 묻고, 가고 있는 요청을 기다리지 않는다. 답의 차례와
+ * 자리는 statusReads.ts가 지키고, 답을 적어 두는 일은 withdrawalWarnings.ts가 한다.
  */
 export function useWithdrawalStatus(projectId: string, page: string) {
   const api = useApi();
@@ -27,16 +28,32 @@ export function useWithdrawalStatus(projectId: string, page: string) {
   const at = `${projectId} ${page}`;
   if (opened.current.at !== at) opened.current = { at, turn: statusReads(api, projectId).last };
   useEffect(() => {
-    if (statusReads(api, projectId).last === opened.current.turn) void readStatusNow(qc, projectId);
+    if (statusReads(api, projectId).last === opened.current.turn)
+      void readStatusNow(api, qc, projectId);
   }, [api, qc, projectId, page]);
+  // 다른 프로젝트로 옮기면 이 프로젝트의 느린 조회가 자리를 차지하지 않는다. 화면이 모두 내려간 뒤에 확인한다.
+  useEffect(
+    () => () => {
+      window.setTimeout(() => leaveStatus(api, qc, projectId), 0);
+    },
+    [api, qc, projectId],
+  );
   // 가려지기 전에 보낸 요청의 답은 다시 보인 뒤의 답이 아니다.
   useEffect(
     () =>
       focusManager.subscribe((visible) => {
-        if (visible) void readStatusNow(qc, projectId);
+        if (visible) void readStatusNow(api, qc, projectId);
       }),
-    [projectId, qc],
+    [api, projectId, qc],
   );
+  // 마지막 답이 세지 않은 사본의 경고. 그 뒤에 보낸 요청이 이미 가고 있으면 한 번 더 보내지 않는다.
+  const book = withdrawalBook(api);
+  const uncounted = () => book.uncounted(projectId);
+  const newer = useSyncExternalStore(book.subscribe, uncounted, uncounted);
+  useEffect(() => {
+    if (newer && !statusReads(api, projectId).open.some((one) => one.began > newer))
+      void readStatusNow(api, qc, projectId);
+  }, [api, qc, projectId, newer]);
   useEffect(() => {
     let timer = 0;
     const wait = (ms: number) => {
@@ -46,7 +63,7 @@ export function useWithdrawalStatus(projectId: string, page: string) {
       // 다른 까닭으로 읽었으면 그때부터 30초를 센다.
       const left = statusReads(api, projectId).sentAt + WITHDRAWAL_READ_MS - performance.now();
       if (left > 0) return wait(left);
-      if (focusManager.isFocused()) void readStatusNow(qc, projectId);
+      if (focusManager.isFocused()) void readStatusNow(api, qc, projectId);
       wait(WITHDRAWAL_READ_MS);
     };
     wait(WITHDRAWAL_READ_MS);

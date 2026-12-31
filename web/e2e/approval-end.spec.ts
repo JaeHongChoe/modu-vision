@@ -220,3 +220,62 @@ test('낮은 창에서도 단추 줄은 글과 다른 자리에 있고, 까닭�
   await page.keyboard.press('Enter');
   await expect(panel).toContainText(RUNS);
 });
+
+// 사진이 있는 카드와 없는 카드를 실제 도우미 창에서 승인한다. 카드가 창보다 길면 사진과 글의 끝은 함께 보이지 않는다.
+for (const [width, height] of [
+  [1366, 768],
+  [1920, 1080],
+  [1366, 480],
+] as const)
+  for (const scenario of ['decision', 'approvals'] as const)
+    test(`${scenario === 'decision' ? '사진이 있는' : '사진이 없는'} 카드가 일부만 보이다가 내려온 뒤에도 승인할 수 있다 (${width}x${height})`, async ({
+      page,
+    }) => {
+      await page.route('**/photos/2/image?*', (route) =>
+        route.fulfill({
+          contentType: 'image/svg+xml',
+          body: '<svg xmlns="http://www.w3.org/2000/svg" width="640" height="480"><circle cx="320" cy="240" r="90"/></svg>',
+        }),
+      );
+      await page.setViewportSize({ width, height });
+      await page.goto(`/?fake=fast&assistant=${scenario}`);
+      await page.getByRole('button', { name: '샘플로 시작' }).click();
+      await expect(page.getByRole('heading', { level: 1 })).toHaveText('사진과 이름표');
+      await page.locator('.assistant-toggle').click();
+      const panel = page.locator('[data-assistant-panel]');
+      await panel.getByLabel('도우미에게 요청').fill('진행해 주십시오.');
+      await panel.getByRole('button', { name: '보내기', exact: true }).click();
+      const card = panel.locator('[data-approval].approval');
+      const yes = card.getByRole('button', { name: '승인하고 실행', exact: true });
+      const body = panel.locator('.ap-body');
+      const picture = card.locator('.tl-decision-picture');
+      await expect(yes).toBeVisible();
+      if (scenario === 'decision') {
+        await expect(picture.locator('img')).toBeVisible();
+        await card.getByRole('checkbox').check();
+      }
+      // 카드의 위쪽만 보이게 두었다가, 마우스 휠로 끝까지 내린다
+      await body.evaluate((el) => (el.scrollTop = 0));
+      await body.hover();
+      await page.mouse.wheel(0, 5000);
+      // 휠은 조금 뒤에 옮긴다. 끝에 닿은 뒤에 되돌아간다.
+      await expect
+        .poll(() => body.evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight))
+        .toBeLessThanOrEqual(1);
+      await expect(card.locator('[data-unread]')).toHaveCount(0);
+      if (scenario === 'decision') {
+        // 사진이 창 밖으로 나갔으면 까닭을 말하고, 돌아가 보면 받는다. 단추 줄은 그대로 보인다.
+        const away = await picture.evaluate((el) => {
+          const area = el.closest('.ap-body')!.getBoundingClientRect();
+          return el.getBoundingClientRect().bottom <= area.top;
+        });
+        if (height === 480) expect(away).toBe(true);
+        if (away) await expect(yes).toHaveAttribute('aria-disabled', 'true');
+        await picture.evaluate((el) => el.scrollIntoView({ block: 'nearest' }));
+      }
+      await expect(yes).not.toHaveAttribute('aria-disabled');
+      await expect(yes).toBeInViewport({ ratio: 1 });
+      await yes.click();
+      if (scenario === 'decision') await expect(panel).toContainText('판정을 바꿨습니다.');
+      else await expect(panel).toContainText('자료 시점 저장 작업을 승인하시겠습니까?');
+    });

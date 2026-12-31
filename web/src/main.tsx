@@ -8,6 +8,7 @@ import { ApiProvider } from './api';
 // 어댑터를 연결하는 곳은 여기 한 군데다. 기본은 가짜 어댑터, VITE_API=http 이면 /api/v2 에 연결한다.
 import { createFakeApi, parseFakeOptions } from './api/fake';
 import { createHttpApi } from './api/http';
+import { queryDefaults } from './api/queryDefaults';
 import { ownFetch } from './api/ownSignIn';
 import { ThemeProvider } from './theme';
 import { AssistantProvider } from './assistant/context';
@@ -33,9 +34,7 @@ const assistant =
     : import.meta.env.VITE_API === 'http'
       ? null
       : createFakeAssistant(parseFakeAssistantOptions(window.location.search), api);
-const queryClient = new QueryClient({
-  defaultOptions: { queries: { retry: false, refetchOnWindowFocus: false } },
-});
+const queryClient = new QueryClient({ defaultOptions: queryDefaults });
 
 // 저장되지 않은 변경이 있으면 화면 안의 링크와 브라우저의 뒤로 가기를 함께 보호한다.
 const router = createBrowserRouter([

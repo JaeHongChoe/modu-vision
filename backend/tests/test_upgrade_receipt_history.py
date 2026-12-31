@@ -2,6 +2,9 @@
 from contextlib import closing
 import json
 import sqlite3
+import time
+
+import pytest
 
 from backend import upgrade_return
 from backend.api.v2 import decision_records, record_recovery
@@ -81,9 +84,18 @@ def test_an_overruled_automatic_pass_waits_for_the_receivers_confirmation(opened
     key = f"{part.id}-{part.pid}"
 
     def offer():
-        with decision_records.connection(receiver.directory) as db:
-            db.execute("update mes.outbox set due=0")
-        deliver(receiver.directory)
+        # A drift alert can take a turn. Wait for a new offer of this decision,
+        # even when the previous refusal had exactly the same verdict.
+        before = len(receiver.verdicts(part.run))
+        for _ in range(30):
+            with decision_records.connection(receiver.directory) as db:
+                db.execute("update mes.outbox set due=case when json_extract(body,'$.decisionId')=? then 0 else ? end",
+                           (key, time.time() + 600))
+            deliver(receiver.directory)
+            if len(receiver.verdicts(part.run)) > before:
+                return
+            time.sleep(.1)
+        raise AssertionError(receiver.verdicts(part.run))
 
     floor.check(part, "합격")
     offer()
@@ -104,11 +116,11 @@ def test_an_overruled_automatic_pass_waits_for_the_receivers_confirmation(opened
     assert _read_warning(floor, part, "correctionWarning") == decision_records.CORRECTION_WARNING
     receiver.status = 503
     offer()
-    assert receiver.verdicts(part.run)[-1] == "불합격"
+    assert receiver.verdicts(part.run) == ["합격", "불합격"]
     assert _read_warning(floor, part, "correctionWarning") == decision_records.CORRECTION_WARNING
     receiver.status = 204
     offer()
-    assert receiver.verdicts(part.run)[-1] == "불합격"
+    assert receiver.verdicts(part.run) == ["합격", "불합격", "불합격"]
     assert _read_warning(floor, part, "correctionWarning") is None
 
 
@@ -121,3 +133,73 @@ def test_only_offered_pass_notices_are_evidence_in_the_published_queue(tmp_path)
             db.execute("insert into outbox(body,attempts,due) values (?,?,?)",
                        (json.dumps(dict(decisionId=f"run-{pid}", verdict="합격")), attempts, due))
     assert warnings(tmp_path) == ["run-2", "run-3"]
+
+
+@pytest.mark.parametrize("word, verdict", [
+    pytest.param("NG", "불합격", id="a person rejects"),
+    pytest.param(None, "재검", id="a label changes"),
+])
+def test_a_withdrawal_while_the_upgrade_count_waits_has_its_own_receipt(floor, monkeypatch, word, verdict):  # noqa: F811
+    """The comparison is still pending when the person acts. Its total cannot acknowledge their correction."""
+    from backend.api.v2 import notice_follow
+    from backend.tests.test_crosscheck_longlocks_second_2026_12_30 import Told
+
+    told = Told(floor, monkeypatch)
+    with decision_records.connection(told.directory) as db:
+        for kind in ("trigger", "table"):
+            for name, in db.execute("select name from mes.sqlite_master where type=? and name glob 'notice_*'", (kind,)).fetchall():
+                db.execute(f'drop {kind} mes."{name}"')
+    told.first_opening()
+    notice_follow._seen.pop(str(told.directory), None)
+    with monkeypatch.context() as hold:
+        hold.setattr(notice_follow, "first_start", lambda directory, change: False)
+        told.deliver(told.directory)
+        assert told.told() == ("합격", 1)
+        with decision_records.connection(told.directory) as db:
+            assert db.execute("select 1 from mes.notice_change_items where id=? and verdict is null", (told.key,)).fetchone()
+        floor.say(told.part, word)
+        assert told.warned() == [True] * 3
+    told.receiver.status = 503
+    assert notice_follow.first_start(told.directory, notice_follow.CHANGES[0])
+    told.send(verdict)
+    assert told.receiver.verdicts(told.part.run) == ["합격", verdict]
+    assert told.told() == (verdict, 0)
+    assert told.warned() == [True] * 3
+    told.receiver.status = 204
+    told.send()
+    assert told.receiver.verdicts(told.part.run) == ["합격", verdict, verdict]
+    assert told.told() == (verdict, 1)
+    assert told.warned() == [False] * 3
+    with decision_records.connection(told.directory) as db:
+        assert not [item for item in notice_follow.changes(db) if item["kind"] == "upgrade"]
+
+
+def test_an_uncertain_withdrawal_without_a_queue_is_offered_again(floor, monkeypatch):  # noqa: F811
+    """An address change discarded both the receipts and the queue. No new human action is needed."""
+    from backend.api.v2 import notice_follow
+    from backend.tests.test_crosscheck_longlocks_second_2026_12_30 import Told
+
+    told = Told(floor, monkeypatch)
+    floor.say(told.part, None)
+    with decision_records.connection(told.directory) as db:
+        db.execute("delete from mes.outbox")
+        db.execute("delete from mes.delivery_attempts")
+        db.execute("insert or replace into mes.hook_revision values(1,'changed')")
+        for kind in ("trigger", "table"):
+            for name, in db.execute("select name from mes.sqlite_master where type=? and name glob 'notice_*'", (kind,)).fetchall():
+                db.execute(f'drop {kind} mes."{name}"')
+    told.first_opening()
+    assert told.warned() == [True] * 3
+    told.receiver.status = 503
+    for _ in range(30):
+        notice_follow._seen.pop(str(told.directory), None)
+        told.send()
+        if told.receiver.verdicts(told.part.run)[-1] == "재검":
+            break
+        time.sleep(.1)
+    assert told.receiver.verdicts(told.part.run) == ["합격", "재검"]
+    assert told.warned() == [True] * 3
+    told.receiver.status = 204
+    told.send()
+    assert told.receiver.verdicts(told.part.run) == ["합격", "재검", "재검"]
+    assert told.warned() == [False] * 3

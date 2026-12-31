@@ -990,7 +990,7 @@ def test_current_controls_at_publication(server, camera_root, monkeypatch, sourc
         else:
             body = dict(folder="camera")
             if source == "watch":
-                body["quietSeconds"] = .1
+                body.update(quietSeconds=.1, publication="rename")
             response = api.post(post, json=body)
         response.raise_for_status()
         run = base + "/inspections/" + response.json()["id"]

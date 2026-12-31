@@ -9,6 +9,7 @@ import { labelEdit as L, type EarlyCause, type FoldedCause } from '../../message
 import { useOneConfirmPerAct, useReducedPhoto } from '../../components/useReducedPhoto';
 import { useLeftUnconfirmed } from './useLeftUnconfirmed';
 import { useQueryClient } from '@tanstack/react-query';
+import { storeWrite } from '../../api/cacheWrite';
 import { keys, type Dataset } from '../../api';
 import { AssistEditor } from './AssistEditor';
 import { useAssistLeave } from './useAssistLeave';
@@ -450,7 +451,7 @@ export function DetectionEditor({
         w: (100 * d.w) / size.width,
         h: (100 * d.h) / size.height,
       }));
-      cache.setQueryData<Dataset>(keys.dataset(projectId), (d) =>
+      storeWrite<Dataset>(cache, keys.dataset(projectId), (d) =>
         d?.kind === 'detection'
           ? {
               ...d,
@@ -1142,7 +1143,7 @@ export function DetectionEditor({
               };
               edits.recordAccepted(photo.id, { boxes, reviewed: reviewed(photo.id) }, revision);
               if (reviewed(photo.id)) toast(L.reopenedByAssist(positionOf(dataset, cur)));
-              cache.setQueryData<Dataset>(keys.dataset(projectId), (d) =>
+              storeWrite<Dataset>(cache, keys.dataset(projectId), (d) =>
                 d?.kind === 'detection'
                   ? {
                       ...d,

@@ -27,6 +27,7 @@ from backend.team_server import make_app
 from backend.tests import test_crosscheck_verdict as stand
 from backend.tests.test_api_v2 import png
 from backend.tests.test_carried_decisions import run_id
+from backend.tests.test_crosscheck_paths import publish
 from backend.tests.test_crosscheck_verdict import held_pass, model_pass, stand_in, stored_evaluation_pass, terminal  # noqa: F401  (fixture)
 from backend.tests.test_crosscheck_verdict_round6_2026_12_22 import _restart
 from backend.tests.test_crosscheck_verdict_second_2026_12_19 import reviewers  # noqa: F401  (fixture)
@@ -451,7 +452,7 @@ class Live(Case):
             return restored_passes.first_photo(db, run_id(self.run))
 
     def arrives(self, name, dot, number, judged=True):
-        (self.inbox / name).write_bytes(png(dot=dot))
+        publish(self.inbox / name, png(dot=dot))
         self.number = self.record_id = None
         until(lambda: any(row["name"] == name for row in self.photos()))
         self.number = next(row["id"] for row in self.photos() if row["name"] == name)
@@ -500,7 +501,8 @@ def live(reviewers, monkeypatch, tmp_path_factory):  # noqa: F811
         return model_pass(name)
 
     stand_in(monkeypatch, judged)
-    started = made.api.post(made.base + "/models/model/inspections/watch", json=dict(folder="cam", quietSeconds=.1))
+    started = made.api.post(made.base + "/models/model/inspections/watch",
+                             json=dict(folder="cam", quietSeconds=.1, publication="rename"))
     assert started.status_code == 202, started.text
     made.run = f"{made.base}/inspections/{started.json()['id']}"
     yield made
@@ -576,11 +578,11 @@ def test_what_lies_in_the_folder_at_the_first_look_waits_for_a_person_and_what_a
     live.rejected_by_a_person()
     live.ends()
     before = restored(live)
-    (live.inbox / "between.png").write_bytes(png(dot=3))
+    publish(live.inbox / "between.png", png(dot=3))
     kept = {path.name: path.read_bytes() for path in live.inbox.iterdir()}
     for name, data in kept.items():
         (live.inbox / name).unlink()
-        (live.inbox / name).write_bytes(data)
+        publish(live.inbox / name, data)
     live.api.post(live.run + "/watch/resume").raise_for_status()
     until(lambda: {row["name"] for row in live.photos() if row["result"]} == {"first.png", "second.png", "between.png"})
     drain(live)
@@ -616,12 +618,12 @@ def test_each_folder_is_held_once_and_in_every_later_inspection_of_it(live):
         return verdicts
 
     assert inspected("cam") == {"first.png": []}
-    (live.other_inbox / "lay.png").write_bytes(png(dot=5))
+    publish(live.other_inbox / "lay.png", png(dot=5))
     assert inspected("cam2") == {"lay.png": []}
     assert held_names(live) == ["first.png", "lay.png"]
-    (live.other_inbox / "new.png").write_bytes(png(dot=6))
+    publish(live.other_inbox / "new.png", png(dot=6))
     assert inspected("cam2") == {"lay.png": [], "new.png": [PASS]}
-    (live.inbox / "later.png").write_bytes(png(dot=7))
+    publish(live.inbox / "later.png", png(dot=7))
     assert inspected("cam") == {"first.png": [], "later.png": [PASS]}
 
 
@@ -731,7 +733,7 @@ def test_a_volume_exchanged_under_a_running_watch_is_a_new_folder(live, caplog):
     mounted.goes_on()
     assert mounted.walks == 1, "the folder is walked once, not in every round"
     live.api.post(live.run + "/watch/pause").raise_for_status()
-    (live.inbox / "lay.png").write_bytes(png(dot=3))
+    publish(live.inbox / "lay.png", png(dot=3))
     mounted.volume = 2
     live.api.post(live.run + "/watch/resume").raise_for_status()
     until(lambda: any(row["name"] == "lay.png" and row["result"] for row in live.photos()))

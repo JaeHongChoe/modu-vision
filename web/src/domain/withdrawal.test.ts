@@ -219,4 +219,72 @@ describe('합격 취소 경고', () => {
     read(run, COPY);
     expect(kept.snapshot()).toBe(before);
   });
+
+  it('수와 목록이 맞지 않는 답은 쓰기의 것이든 읽은 것이든 사본의 표시를 거두지 않고 통보는 거둔다', () => {
+    const { kept, said } = book();
+    const other = place.photo('p', 'r', 4);
+    kept.acted(photo, { ...COPY, ...NOTICE });
+    kept.read(kept.begin(), [[other, { ...COPY, ...NOTICE }]]);
+    kept.read(kept.begin(), [['p', {}]], true, [], null, { count: 0, clear: false });
+    expect([said(photo), said(other)]).toEqual([['사본'], ['사본']]);
+    kept.read(kept.begin(), [['p', {}]], true, [], [], { count: 0, clear: true });
+    expect(said('p')).toEqual([]);
+  });
+
+  it('사본의 수는 그 답을 물은 뒤에 생긴 경고가 있으면 모르고, 그 경고 뒤에 물은 답이 다시 말한다', () => {
+    const { kept } = book();
+    const other = place.photo('p', 'other', 1);
+    const status = (began: number, count: number, named: string[]) =>
+      kept.read(
+        began,
+        [['p', COPY]],
+        true,
+        named.map((at) => [at, COPY] as const),
+        named,
+        {
+          count,
+          clear: true,
+        },
+      );
+    kept.read(kept.begin(), [[run, COPY]]);
+    // 아직 센 답이 없다.
+    expect([kept.copies('p'), kept.uncounted('p')]).toEqual([0, 0]);
+    status(kept.begin(), 1, [other]);
+    expect(kept.copies('p')).toBe(1);
+    // 그 답이 번호로 말한 사진과 검사는 이미 세었다.
+    kept.read(kept.begin(), [[place.run('p', 'other'), COPY]]);
+    expect(kept.copies('p')).toBe(1);
+    const early = kept.begin();
+    const before = kept.snapshot();
+    kept.read(kept.begin(), [[photo, COPY]]);
+    expect(kept.copies('p')).toBeNull();
+    expect(kept.snapshot()).not.toBe(before);
+    expect(kept.copies('p2')).toBe(0);
+    status(early, 1, [other]);
+    expect(kept.copies('p')).toBeNull();
+    status(kept.begin(), 2, [other, photo]);
+    expect(kept.copies('p')).toBe(2);
+    // 이미 센 사진이라도 다시 취소하면 새 일이다.
+    kept.acted(photo, COPY);
+    expect(kept.copies('p')).toBeNull();
+    status(kept.begin(), 3, [other, photo]);
+    kept.acted(photo, COPY);
+    expect(kept.copies('p')).toBeNull();
+    status(kept.begin(), 3, [other, photo]);
+    // 통보의 경고는 사본의 수를 바꾸지 않는다.
+    kept.acted(photo, NOTICE);
+    expect(kept.copies('p')).toBe(3);
+  });
+
+  it('사본의 수만 달라져도 화면을 다시 그린다', () => {
+    const { kept } = book();
+    const status = (count: number) =>
+      kept.read(kept.begin(), [['p', COPY]], true, [], null, { count, clear: true });
+    status(1);
+    const before = kept.snapshot();
+    status(1);
+    expect(kept.snapshot()).toBe(before);
+    status(2);
+    expect(kept.snapshot()).not.toBe(before);
+  });
 });
