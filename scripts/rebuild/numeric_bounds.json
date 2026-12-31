@@ -1,0 +1,24 @@
+{
+ "purpose": "A tripwire for a changed computing path between the inspection GPU and the CPU, not a measure of quality. A run above a bound with no verdict changed stops the gate until the path is explained (TF32 and the other precision switches, the runner, the versions of the libraries and the driver).",
+ "rule": "Seven families: three times the largest difference seen in two sets of newly trained models. rfdetr: the median difference, at the geometric mean of the nearest values of both paths. The bounds are not moved because a run exceeded them. They hold for these versions only.",
+ "measured": "2026-12-23, 3,000 synthetic photos per family and set, |GPU - CPU| with use_tf32=0 and cudnn_conv_algo_search=HEURISTIC; control: the same models and photos with TF32 on",
+ "versions": {
+  "gpu": "NVIDIA GeForce RTX 4090",
+  "driver": "580.178.04",
+  "cuda": "12.9",
+  "cudnn": "9.29.0",
+  "onnxruntime": "1.26.0",
+  "torch": "2.14.0+cu130"
+ },
+ "families": {
+  "quick": {"statistic": "largest", "bound": 5.0e-3, "largest": [1.65e-3, 3.33e-5], "control": [1.41, 5.02e-2]},
+  "classifier": {"statistic": "largest", "bound": 7.2e-7, "largest": [2.38e-7, 1.79e-7], "control": [2.40e-5, 7.27e-6]},
+  "patch": {"statistic": "largest", "bound": 1.3e-5, "largest": [3.84e-6, 4.02e-6], "control": [5.00e-3, 5.17e-3]},
+  "detection": {"statistic": "largest", "bound": 2.0e-5, "largest": [6.38e-6, 3.58e-6], "control": [1.20e-2, 1.00e-2]},
+  "segmentation": {"statistic": "largest", "bound": 3.9e-5, "largest": [1.28e-5, 7.81e-6], "control": [2.86e-3, 1.71e-3]},
+  "oriented": {"statistic": "largest", "bound": 2.6e-6, "largest": [7.45e-7, 8.64e-7], "control": [1.10e-3, 6.78e-4]},
+  "rfdetr": {"statistic": "median", "bound": 1.1e-6, "median": [4.28e-8, 2.89e-8], "controlMedian": [5.60e-5, 2.83e-5],
+             "largest": [4.32e-4, 7.52e-4], "control": [1.04e-2, 4.16e-3]},
+  "anomaly": {"statistic": "largest", "bound": 1.7e-6, "largest": [5.36e-7, 5.36e-7], "control": [3.41e-4, 3.50e-4]}
+ }
+}
