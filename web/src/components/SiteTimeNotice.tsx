@@ -1,4 +1,4 @@
-import { useQuery } from '@tanstack/react-query';
+import { useQuery } from '../api/cacheWrite';
 import { useCanAdminister } from '../api';
 import { readServerClock, siteClockSource, useSiteClock } from '../api/siteClock';
 import { siteTime as M } from '../messages.sitetime';

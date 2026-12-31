@@ -1,5 +1,5 @@
 import * as Dialog from '@radix-ui/react-dialog';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery } from '../../api/cacheWrite';
 import { useState } from 'react';
 import { useApi } from '../../api';
 import type { UnseenDifference, UnseenDrawing, UnseenMark } from '../../api/generated';

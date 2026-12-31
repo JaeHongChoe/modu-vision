@@ -7,8 +7,8 @@ import { RegionCard } from '../data/RegionCard';
 import { SmallestDefectCard } from './SmallestDefectCard';
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
-import { useIsMutating, useQuery, useQueryClient } from '@tanstack/react-query';
-import { storeWrite, useMutation, useWaitingQuery } from '../../api/cacheWrite';
+import { useIsMutating, useQueryClient } from '@tanstack/react-query';
+import { storeWrite, useMutation, useQuery, useWaitingQuery } from '../../api/cacheWrite';
 import {
   useApi,
   useCapabilities,

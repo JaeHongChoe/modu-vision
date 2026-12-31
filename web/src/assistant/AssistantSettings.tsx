@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQueryClient } from '@tanstack/react-query';
+import { useQuery } from '../api/cacheWrite';
 import { Button } from '../components/Button';
 import { PageHeading } from '../components/PageHeading';
 import { LoadingBlock } from '../components/StateMessage';

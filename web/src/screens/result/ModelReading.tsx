@@ -1,5 +1,5 @@
 import { josa } from '../../domain/josa';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery } from '../../api/cacheWrite';
 import { useApi, type Project } from '../../api';
 import type { ModelInputSize } from '../../api/generated';
 

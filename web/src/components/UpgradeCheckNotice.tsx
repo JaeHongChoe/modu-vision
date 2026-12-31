@@ -1,5 +1,6 @@
 import { useEffect } from 'react';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQueryClient } from '@tanstack/react-query';
+import { useQuery } from '../api/cacheWrite';
 import { useApi } from '../api';
 import { clearStartCheck, updateStartCheck, useStartCheck } from '../api/startCheck';
 import { upgradeCheck as M } from '../messages.lifecycle';

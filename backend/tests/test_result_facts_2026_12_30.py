@@ -48,14 +48,17 @@ def report(monkeypatch, source, suspended):  # noqa: F811
     monkeypatch.setattr(report_tables, "model_reference", display_names.model_reference)
     monkeypatch.setattr(report_tables.store, "metadata", lambda _: ({}, None))
     tables = report_tables.make_model(None, dict(PROJECT, task="classification"), "m1", datetime.now(timezone.utc))
-    kpi = next(kpi for kpi in tables.cover.kpis if kpi.label == "재검")
-    return dict(tuple(row) for row in tables[0].rows)["재검"], kpi.value
+    rows = dict(tuple(row) for row in tables[0].rows)
+    # The total has its own name; where nothing is held, every photo that goes to a person is a re-check of the model.
+    name = next(name for name in ("사람이 확인할 사진", "재검") if name in rows)
+    kpi = next(kpi for kpi in tables.cover.kpis if kpi.label == name)
+    return name, rows[name], kpi.value
 
 
 def test_the_cover_of_the_report_counts_the_passes_that_a_person_confirms(named, monkeypatch, source, retest):  # noqa: F811
-    assert report(monkeypatch, source, True) == (5, "5장")
+    assert report(monkeypatch, source, True) == ("사람이 확인할 사진", 5, "5장")
     as_stored_before(source[2])
-    assert report(monkeypatch, source, True) == (5, "5장")
+    assert report(monkeypatch, source, True) == ("사람이 확인할 사진", 5, "5장")
 
 
 def test_an_evaluation_stored_before_is_forecast_with_the_rule_in_force(monkeypatch, source, retest):  # noqa: F811
@@ -69,7 +72,7 @@ def test_an_open_pass_keeps_its_numbers(named, monkeypatch, opened_release, sour
     """Where the rule in force lets the model pass, nothing about these numbers changes."""
     ev = answered(monkeypatch, source, False)["evaluation"]
     assert (ev["passed"], ev["review"], ev["rejected"], ev["toPerson"]) == (5, 0, 5, .5)
-    assert report(monkeypatch, source, False) == (0, "0장")
+    assert report(monkeypatch, source, False) == ("재검", 0, "0장")
     scores = source[2]["evaluations"][0]["metrics"]
     assert scores["review"] == 0 and review_counts.held_scores(scores) is scores
     # A model that is held for a reason of its own passes nothing, in that release as well.

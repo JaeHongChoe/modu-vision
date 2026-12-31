@@ -5836,6 +5836,8 @@ export type RoutedCounts = {
   passed: number;
   rejected: number;
   review: number;
+  modelReview?: number | null;
+  heldPasses?: number | null;
   reviewDefects: number;
   reviewGood: number;
   reviewUnknown?: number;

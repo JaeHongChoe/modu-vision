@@ -1,7 +1,8 @@
 import { useReconcileDecisions } from './unsaved';
 import { inspectionTask } from '../../domain/tasks';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQueryClient } from '@tanstack/react-query';
+import { useQuery } from '../../api/cacheWrite';
 import {
   keys,
   patchInspectionRows,

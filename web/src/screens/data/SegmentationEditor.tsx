@@ -11,7 +11,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { storeWrite } from '../../api/cacheWrite';
 import { synthetic as SY } from '../../messages.synthetic';
 import { synthesisEntry } from '../../domain/checks';
-import { keys, type Dataset } from '../../api';
+import { keys, newerPhoto, type Dataset } from '../../api';
 import { useMaskProposalHistory, type Snapshot as MaskSnapshot } from './useMaskProposalHistory';
 import { useMaskTools } from './useMaskTools';
 import { useEditorPhoto } from './openPhoto';
@@ -310,23 +310,27 @@ export function SegmentationEditor({
       reopenedByDraft.current = info.reviewed;
       history.accepted(revision);
       if (!info.maskUrl.startsWith('data:'))
-        storeWrite<Dataset>(cache, keys.dataset(projectId), (d) =>
-          d?.kind === 'segmentation'
-            ? {
-                ...d,
-                masks: {
-                  ...d.masks,
-                  [photo.id]: {
-                    ...info,
-                    revision,
-                    reviewed: false,
-                    // 새 마스크를 다시 읽기 전에는 이전 버전의 픽셀 수를 쓰지 않는다.
-                    defectPixels: undefined,
-                    classes: [...new Set([...info.classes, ...accepted.map((a) => a.cls)])],
+        storeWrite<Dataset>(
+          cache,
+          keys.dataset(projectId),
+          (d) =>
+            d?.kind === 'segmentation'
+              ? {
+                  ...d,
+                  masks: {
+                    ...d.masks,
+                    [photo.id]: {
+                      ...info,
+                      revision,
+                      reviewed: false,
+                      // 새 마스크를 다시 읽기 전에는 이전 버전의 픽셀 수를 쓰지 않는다.
+                      defectPixels: undefined,
+                      classes: [...new Set([...info.classes, ...accepted.map((a) => a.cls)])],
+                    },
                   },
-                },
-              }
-            : d,
+                }
+              : d,
+          { newer: newerPhoto(photo.id, revision) },
         );
       await query.refetch();
     },
@@ -813,24 +817,28 @@ export function SegmentationEditor({
               history.accepted(revision);
               if (info.reviewed) toast(L.reopenedByAssist(number));
               if (!info.maskUrl.startsWith('data:'))
-                storeWrite<Dataset>(cache, keys.dataset(projectId), (d) =>
-                  d?.kind === 'segmentation'
-                    ? {
-                        ...d,
-                        masks: {
-                          ...d.masks,
-                          [photo.id]: {
-                            ...info,
-                            revision,
-                            reviewed: false,
-                            defectPixels: undefined,
-                            classes: info.classes.includes(activeClass)
-                              ? info.classes
-                              : [...info.classes, activeClass],
+                storeWrite<Dataset>(
+                  cache,
+                  keys.dataset(projectId),
+                  (d) =>
+                    d?.kind === 'segmentation'
+                      ? {
+                          ...d,
+                          masks: {
+                            ...d.masks,
+                            [photo.id]: {
+                              ...info,
+                              revision,
+                              reviewed: false,
+                              defectPixels: undefined,
+                              classes: info.classes.includes(activeClass)
+                                ? info.classes
+                                : [...info.classes, activeClass],
+                            },
                           },
-                        },
-                      }
-                    : d,
+                        }
+                      : d,
+                  { newer: newerPhoto(photo.id, revision) },
                 );
               await query.refetch();
             }}

@@ -7,8 +7,8 @@ import {
 } from './recordPreparation';
 import { usePersonName } from '../TeamSession';
 import { useState } from 'react';
-import { useQueries, useQueryClient } from '@tanstack/react-query';
-import { useWaitingQuery } from '../../api/cacheWrite';
+import { useQueryClient } from '@tanstack/react-query';
+import { useQueries, useWaitingQuery } from '../../api/cacheWrite';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import {
   useApi,

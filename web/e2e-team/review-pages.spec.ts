@@ -66,6 +66,9 @@ test('확인 화면은 무엇을 기록하는지, 무엇이 열려 있는지, �
       ['/access/assignment', 'PUT', { userId, role: 'inspector' }],
       ['/review/settings', 'PUT', { secondCheckPercent: 100, secondCheckBlind: false }],
       ['', 'PATCH', { reviewThreshold: 1 }],
+      // 두 사람 확인이 모두를 보는 운영 검사에서는 모델의 불합격도 모두 사람이 확인한다. 비운영 검사에서는 확신도가 꼭 1인
+      // 불합격을 모델이 확정하므로, 한 번 학습한 모델이 무어라 하는지에 이 시험이 달리게 된다 (R811).
+      [`/models/${modelId}/active`, 'PUT', { reason: '확인 화면 시험' }],
     ] as const)
       expect((await send(page, project + path, method, body)).status).toBe(200);
     const photos = Array.from({ length: PHOTOS }, (_, i) =>
@@ -95,6 +98,13 @@ test('확인 화면은 무엇을 기록하는지, 무엇이 열려 있는지, �
     await expect
       .poll(async () => (await send(page, run)).value?.state, { timeout: 120_000 })
       .toMatch(/^(completed|needs_review)$/);
+    // 모델의 답과 관계없이 모든 사진이 사람을 기다린다. 아니면 여기서 누가 무엇으로 정했는지 보이고 멈춘다.
+    const asked = (await send(page, run + '/photos')).value.items as Record<string, unknown>[];
+    expect(
+      asked.filter((photo) => photo.verdict !== 'REVIEW' || photo.decision !== null),
+      '사람을 기다리지 않는 사진',
+    ).toEqual([]);
+    expect(asked).toHaveLength(PHOTOS);
     const policyRevision: string = (await send(page, run)).value.policyRevision;
     const row = async (who: Page, photo: number) =>
       (await send(who, run + '/photos')).value.items.find((r: { id: number }) => r.id === photo);

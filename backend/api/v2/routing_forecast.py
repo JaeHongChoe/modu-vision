@@ -37,6 +37,10 @@ class RoutedCounts(BaseModel):
     passed: int
     rejected: int
     review: int
+    """Every evaluation photo that goes to a person before the random sample, a held pass among them. It is no 재검."""
+    modelReview: int | None = None
+    heldPasses: int | None = None
+    """Its two parts, where the record tells them: the model was not sure, or its pass is held."""
     reviewDefects: int
     reviewGood: int
     reviewUnknown: int = 0
@@ -244,6 +248,7 @@ def field_batch(project, model_id, state, gate, percent):
 def forecast(request, project, model_id, seen=None):
     """``seen`` collects what this answer was computed from, for the progress shown beside it (pass_progress.py)."""
     from . import calibration
+    from .report_cover import photo_work
     from .report_tables import model_rows
     state = store.read_state(project)  # the label helpers read the photo table
     percent = max(state.get("fieldAuditPercent", field_evidence.DEFAULT_AUDIT_PERCENT), review_claims.percent(state))
@@ -325,6 +330,12 @@ def forecast(request, project, model_id, seen=None):
         rows = [dict(row, verdict="REVIEW") if row["verdict"] == "NG" else row for row in rows]
     if known and rows:
         counts = routed_counts(rows, held, percent, split, reject_draw(applied, model_state, percent, model_id))
+        if latest:
+            work = review_counts.evaluation_work(item.get("metrics") or {}, passes_held)
+        else:
+            work = photo_work(project["task"], rows, dict(applied, automaticPassSuspended=held, automaticRejectHeld=reject_held))
+        if None not in (work["own"], work["held"]) and work["own"] + work["held"] == counts["review"]:
+            counts.update(modelReview=work["own"], heldPasses=work["held"])
         if (project["task"] == "anomaly" and held and "defectThreshold" in applied
                 and applied["defectThreshold"] is None and counts["review"] == len(rows)):
             # No score can bypass review. This is a policy guarantee, not an estimate from a small sample.

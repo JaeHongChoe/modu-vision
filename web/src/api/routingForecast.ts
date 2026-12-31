@@ -1,9 +1,9 @@
 import { useEffect, useRef } from 'react';
-import { useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
+import { useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { periodicRead, useRefreshAtMidnight } from './siteRefresh';
 import { useApi } from './context';
 import { routing } from '../messages.routing';
-import { beginRequest, storeRead } from './cacheWrite';
+import { beginRequest, storeRead, useQuery } from './cacheWrite';
 import { ApiError } from './types';
 import type { RoutingForecast } from './generated';
 import type { Api, Project, Reevaluation } from './types';
@@ -44,27 +44,24 @@ const presentOf = (qc: QueryClient, projectId: string, modelId: string): Present
   };
 };
 
-/** 모르는 값은 다르다고 하지 않는다. 답이 한 값이라도 다르게 말하면 지난 답이다. */
-const sameEvaluation = (answer: RoutingForecast, now: Present) =>
-  now.evaluation === undefined || answer.evaluationId === now.evaluation;
+/** 화면이 모르는 값은 다르다고 하지 않는다. 답이 한 값이라도 다르게 말하면 지난 답이다. */
 const sameBasis = (answer: RoutingForecast, now: Present) =>
   (now.settings === undefined || answer.settingsRevision === now.settings) &&
-  sameEvaluation(answer, now);
-/** 서버의 답에는 언제나 두 값이 있다. */
-const named = (answer: RoutingForecast) =>
-  answer.settingsRevision != null && answer.evaluationId !== undefined;
+  (now.evaluation === undefined || answer.evaluationId === now.evaluation);
 
-/** 지금부터 읽어 넣는다. 읽지 못하면 아는 값을 그대로 둔다: 여기의 실패로 화면 전체를 오류로 바꾸지 않는다. */
+/** 지금부터 읽어 넣는다. 읽지 못하면 확인하지 못한 것이므로 실패한다 (V34). */
 async function readNow<T>(qc: QueryClient, queryKey: readonly unknown[], read: () => Promise<T>) {
   const since = beginRequest();
-  const value = await read().catch(() => undefined);
-  if (value !== undefined) storeRead(qc, queryKey, since, value);
+  const value = await read();
+  storeRead(qc, queryKey, since, value);
+  return value;
 }
 
 const ASKS = 3;
 /**
- * 예상량을 묻고, 답이 온 뒤에 읽은 설정과 견준다. 답이 오는 동안 다른 창에서 설정을 저장했으면 이 창은 그 일을 모르므로
- * 자기가 아는 번호와 견주는 것으로는 모자란다 (V29). 다르면 다시 묻고, 거듭 달라지면 읽지 못한 것으로 한다.
+ * 예상량을 묻고, 답이 온 뒤에 설정과 평가 이력을 새로 읽어 견준다. 답이 오는 동안 다른 창에서 설정을 저장하거나 다시
+ * 평가했으면 이 창은 그 일을 모르므로 자기가 알던 것과 견주는 것으로는 모자란다 (V29, V33). 다르면 다시 묻고, 거듭 달라지면
+ * 읽지 못한 것으로 한다. 둘 가운데 하나라도 읽지 못하면 그 실패가 예상량의 실패다 (V34).
  */
 export async function askRoutingForecast(
   api: Api,
@@ -72,20 +69,61 @@ export async function askRoutingForecast(
   projectId: string,
   modelId: string,
 ) {
-  // 평가 이력을 읽지 못해도 예상량은 묻는다.
-  const list = api.evaluations && (async () => api.evaluations!.list(projectId, modelId));
-  if (list)
-    await qc
-      .ensureQueryData({ queryKey: evaluationsKey(projectId, modelId), queryFn: list })
-      .catch(() => undefined);
   for (let n = 0; n < ASKS; n++) {
     const answer = await api.routingForecast!(projectId, modelId);
-    await readNow(qc, projectKey(projectId), async () => api.getProject(projectId));
-    if (list && !sameEvaluation(answer, presentOf(qc, projectId, modelId)))
-      await readNow(qc, evaluationsKey(projectId, modelId), list);
-    if (named(answer) && sameBasis(answer, presentOf(qc, projectId, modelId))) return answer;
+    const [project, history] = await Promise.all([
+      readNow(qc, projectKey(projectId), async () => api.getProject(projectId)),
+      api.evaluations &&
+        readNow(qc, evaluationsKey(projectId, modelId), async () =>
+          api.evaluations!.list(projectId, modelId),
+        ),
+    ]);
+    const read: Present = {
+      settings: project.settingsRevision ?? null,
+      evaluation: history && (history[0]?.id ?? null),
+    };
+    if (
+      answer.settingsRevision != null &&
+      answer.evaluationId !== undefined &&
+      sameBasis(answer, read) &&
+      sameBasis(answer, presentOf(qc, projectId, modelId))
+    )
+      return answer;
   }
   throw new ApiError('settings_changing', routing.changing);
+}
+
+/**
+ * 결과 화면이 보이는 동안 설정 번호와 평가 이력을 읽는 간격. 다른 창에서 저장하거나 다시 평가한 것은 늦어도 이 간격과 답을 받는
+ * 시간 뒤에 보인다. 창으로 돌아오면 간격을 기다리지 않는다.
+ */
+export const BASIS_READ_MS = 30_000;
+const basisRead = {
+  refetchInterval: BASIS_READ_MS,
+  // 자리마다 따로 읽지 않게 한다: 간격 안에 읽은 답은 새로 연 자리도 함께 쓴다.
+  staleTime: BASIS_READ_MS,
+  refetchOnWindowFocus: 'always',
+} as const;
+
+/** 이 창이 마지막으로 결과를 읽은 근거. 다른 창이 바꾼 것을 알게 되면 그 결과와 모델 목록도 다시 읽는다. */
+const resultsRead = new WeakMap<QueryClient, Map<string, string>>();
+function rereadResults(qc: QueryClient, projectId: string, modelId: string, present: Present) {
+  if (present.settings === undefined || present.evaluation === undefined) return;
+  const seen = resultsRead.get(qc) ?? new Map<string, string>();
+  resultsRead.set(qc, seen);
+  const id = JSON.stringify([projectId, modelId]);
+  const now = JSON.stringify(present);
+  const last = seen.get(id);
+  seen.set(id, now);
+  if (last === undefined || last === now) return;
+  for (const queryKey of [
+    ['results', projectId],
+    ['models', projectId],
+  ])
+    void qc.invalidateQueries(
+      { queryKey, predicate: (query) => query.queryKey[2] !== 'routing-forecast' },
+      { cancelRefetch: false },
+    );
 }
 
 /**
@@ -103,8 +141,8 @@ export function useRoutingForecast(projectId: string, modelId: string | null | u
   const {
     data,
     isFetching: asking,
-    isError,
-    error,
+    isError: unanswered,
+    error: failure,
     refetch,
   } = useQuery<RoutingForecast>({
     queryKey,
@@ -114,14 +152,31 @@ export function useRoutingForecast(projectId: string, modelId: string | null | u
     ...periodicRead,
   });
   useRefreshAtMidnight(refetch, Boolean(modelId && api.routingForecast));
-  // 다시 평가한 기록이 바뀌면 이 답도 다시 견준다. 이력은 여기서 읽지 않고, 읽는 곳의 값을 함께 본다.
-  useQuery<Reevaluation[]>({
+  // 설정과 평가 이력은 물을 때 한 번 읽는다. 그 뒤에는 여기서 이어 읽어, 다른 창에서 바뀐 것을 간격 안에 안다.
+  const known = (queryKey: readonly unknown[]) =>
+    Boolean(modelId && api.routingForecast && cache.getQueryData(queryKey) !== undefined);
+  const settings = useQuery<Project>({
+    queryKey: projectKey(projectId),
+    queryFn: () => api.getProject(projectId),
+    enabled: known(projectKey(projectId)),
+    ...basisRead,
+  });
+  const history = useQuery<Reevaluation[]>({
     queryKey: evaluationsKey(projectId, id),
     queryFn: () => api.evaluations!.list(projectId, id),
-    enabled: false,
+    enabled: Boolean(api.evaluations) && known(evaluationsKey(projectId, id)),
+    ...basisRead,
   });
   const present = presentOf(cache, projectId, id);
+  const { settings: revision, evaluation } = present;
+  useEffect(
+    () => rereadResults(cache, projectId, id, { settings: revision, evaluation }),
+    [cache, projectId, id, revision, evaluation],
+  );
   const current = !!data && sameBasis(data, present);
+  // 지금의 설정이나 평가를 읽지 못했으면 앞서 확인한 번호로 지금의 답이라고 하지 않는다 (V34).
+  const isError = unanswered || settings.isError || history.isError;
+  const error = failure ?? settings.error ?? history.error;
   // 화면을 새로 열 때는 재확인 전의 지난번 수치를 쓰지 않는다. 이미 보인 답을 같은 근거로 다시 물을 때(연결 복구, 창 복귀,
   // 5분마다)는 새 답이 올 때까지 둔다: 단추와 초점이 사라지지 않는다 (R742).
   const shown = useRef<string>();

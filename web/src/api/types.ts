@@ -1018,6 +1018,7 @@ export interface Reevaluation {
     review?: number | null;
     modelReview?: number | null;
     recordedReview?: number | null;
+    heldPasses?: number | null;
   } | null;
 }
 

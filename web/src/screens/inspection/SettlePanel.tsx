@@ -1,6 +1,6 @@
 import { PreparingRecords, preparingRecords, waitForRecords } from '../access/recordPreparation';
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery } from '../../api/cacheWrite';
 import { ApiError, useApi, useUndoInspection } from '../../api';
 import type { InspectionRow, SettlementState } from '../../api/inspection';
 import type { QueueItem } from '../../api/projectAccess';

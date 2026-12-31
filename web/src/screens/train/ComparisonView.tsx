@@ -12,7 +12,6 @@ import { Card } from '../../components/Card';
 import { Fold } from '../../components/Fold';
 import { Pill } from '../../components/Tag';
 import { ModelStanding } from '../../components/ModelStanding';
-import { operatingStopped } from '../operation/FilesChangedNotice';
 import { WarningBox } from '../../components/Warning';
 import { pretrainingBlocks } from '../../domain/denseReading';
 import { classificationCounts, comparisonEvidence } from '../../domain/comparePhotos';
@@ -213,7 +212,12 @@ export function ComparisonView({
                     <span className="small muted">{M.modelNumber(modelNumber(r.modelId))}</span>
                     <div>
                       {r.modelId === activeModelId && (
-                        <ModelStanding item={item} operating stopped={operatingStopped(project)} />
+                        <ModelStanding
+                          project={project}
+                          modelId={r.modelId}
+                          item={item}
+                          operating
+                        />
                       )}
                       {r.modelId !== activeModelId &&
                         project.access &&

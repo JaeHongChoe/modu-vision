@@ -48,7 +48,10 @@ const sources = (dir = ''): string[] =>
     return /\.tsx?$/.test(path) && !/\.(test|test-d)\.tsx?$/.test(path) ? [path] : [];
   });
 
-/** 저장의 답이 아니어서 직접 넣는 곳. 넣는 줄과 까닭을 함께 적는다. */
+/**
+ * 한 길 밖에서 직접 넣어도 되는 곳의 하나뿐인 목록. 넣는 줄과 까닭을 함께 적는다. 이 창에만 있는 초안과 진행 표시만 여기에
+ * 둔다: 서버에서 받아 남기는 답은 목록에 올리지 않고 cacheWrite로 넣는다.
+ */
 const LOCAL: Record<string, string[]> = {
   // 이 창에만 있는 초안과 진행 표시: 서버의 상태가 아니다
   'screens/access/DefectBook.tsx': ['setQueryData(draftKey'],
@@ -58,20 +61,37 @@ const LOCAL: Record<string, string[]> = {
     'setQueryData<Edit | null>(mutationKey',
   ],
   'api/hooks.ts': [
-    // 오늘 화면의 첫 쪽: 그 조회 자신이 읽는 도중에 알린다
+    // 프로젝트 목록을 읽는 동안의 진행: 다 읽으면 버리는 앞부분이고, 읽는 요청이 스스로 알린다
     'setQueryData(previewKey',
     // 결과를 확인하지 못한 사진 작업의 안내: 이 창에만 있다
     'setQueryData<UnreadOutcome>(outcomeKey(projectId)',
     'setQueryData(queryKey, (now?: UnreadOutcome | null)',
     'setQueryData(keys.resultsChecking(projectId)',
-    // 확정한 줄은 기록 번호로 지키고, 앞선 읽기는 settleReads가 끝낸다
-    'setQueriesData<InfiniteData<InspectionRowPage> | InspectionRowPage>({ queryKey',
+    // 다시 평가하는 단계와 그 실패: 이 창이 누른 일의 진행이다
     'setQueryData(stateKey',
   ],
-  // 운영 현황의 앞선 요청의 답: 차례는 statusReads가 지키고, 이 열쇠에는 저장의 답을 넣는 곳이 없다
-  'api/statusReads.ts': ['setQueryData(key, answer)'],
-  // 이어 받은 쪽을 붙인다: 이미 있는 줄은 바꾸지 않는다
-  'api/datasetHooks.ts': ["setQueryData<Dataset>(['dataset'"],
+};
+
+/** 한 길을 비켜 가는 말: 저장소에 바로 넣기, 조회의 상태를 바로 고치기, 차례를 적지 않는 조회와 저장의 훅 */
+const PAST: [RegExp, string][] = [
+  [
+    /\bimport (?:type )?\{[^}]*\b(?:useQuery|useQueries|useInfiniteQuery|useMutation|useSuspense\w+|usePrefetch\w+)\b[^}]*\} from '@tanstack\/react-query'/,
+    '도구의 훅',
+  ],
+  [
+    /\bimport (?!type )\* as \w+ from '@tanstack\/|require\('@tanstack\/|import\('@tanstack\//,
+    '도구 전체',
+  ],
+  [
+    /(?<!dataTransfer)\.setData\(|\b(?:query|cache|state)\w*\.setState\(|\bhydrate\(/,
+    '조회의 상태',
+  ],
+];
+/** 도구의 훅에 처음 값으로 넣는 것도 넣는 일이다. 이 창에만 있는 값의 처음 상태만 둔다. */
+const INITIAL: Record<string, string> = {
+  'api/hooks.ts': 'initialData: false',
+  'api/readingHooks.ts': 'initialData: null',
+  'screens/operation/useReviewUpdates.ts': 'initialData: null',
 };
 
 /** 저장의 답을 넣는 자리의 수. 늘거나 줄면 보고서의 목록도 고친다. */
@@ -105,7 +125,7 @@ const WRITES: Record<string, number> = {
 };
 
 describe('저장의 답은 한 길로만 조회 저장소에 들어간다 (V25, V31)', () => {
-  it('다른 길로 값을 넣거나 react-query의 useMutation을 바로 쓰는 파일이 없다', () => {
+  it('다른 길로 값을 넣거나 react-query의 조회와 저장 훅을 바로 쓰는 파일이 없다', () => {
     const writes: Record<string, number> = {};
     const wrong: string[] = [];
     for (const path of sources()) {
@@ -117,8 +137,9 @@ describe('저장의 답은 한 길로만 조회 저장소에 들어간다 (V25, 
       const listed = LOCAL[path] ?? [];
       if (direct.length !== listed.length || direct.some((d, i) => !d.startsWith(listed[i]!)))
         wrong.push(`${path}: ${direct.join(' / ')}`);
-      if (/import \{[^}]*\buseMutation\b[^}]*\} from '@tanstack\/react-query'/.test(text))
-        wrong.push(`${path}: useMutation`);
+      for (const [past, what] of PAST) if (past.test(text)) wrong.push(`${path}: ${what}`);
+      const initial = text.match(/\binitialData: \S+?(?=,)/g)?.join(' ');
+      if (initial !== INITIAL[path]) wrong.push(`${path}: ${initial}`);
       const count = text.match(/\bstoreWrite(?:<[^(]*>)?\(/g)?.length ?? 0;
       if (count) writes[path] = count;
     }
@@ -452,7 +473,7 @@ describe('저장이 틀리게 만든 목록은 새 목록이 올 때까지 읽�
     // 바뀐 검사를 쓰지 않는 자리는 기다리지 않는다
     expect(seen(client, 'r').data).toEqual(list('old').items);
     expect(seen(client, 'other').data).toBeUndefined();
-    await client.fetchQuery({ queryKey: key, queryFn: async () => list('new'), staleTime: 0 });
+    client.setQueryData(key, list('new'));
     expect(seen(client)).toMatchObject({ data: list('new').items, isPending: false });
     client.clear();
   });
@@ -473,6 +494,76 @@ const OUTSIDE: Record<string, string> = {
   // 맡은 사진이 풀리는 시각만 찾는다
   'screens/inspection/SettlePanel.tsx': 'useQuery',
 };
+
+/**
+ * 답 둘의 차례: 먼저 시작한 것과 나중에 시작한 것이 어느 길로 왔든, 도착한 차례와 관계없이 나중에 시작한 요청의 답이 남는다.
+ */
+describe('남아 있는 답은 언제나 더 나중에 시작한 요청의 것이다 (V33~V36)', () => {
+  const key = ['project', 'p'];
+  const make = () => new QueryClient({ defaultOptions: queryDefaults });
+  /** 요청을 시작하고, 답을 넣는 일을 돌려준다 */
+  const ways: Record<string, (client: QueryClient, value: string) => () => Promise<unknown>> = {
+    '조회 도구의 읽기': (client, value) => {
+      const { answer, release } = hold<Project>();
+      const read = client.fetchQuery({ queryKey: key, queryFn: () => answer }).catch(() => {});
+      return () => (release(project(value)), read);
+    },
+    '그 밖에서 한 읽기': (client, value) => {
+      const since = beginRequest();
+      return async () => storeRead(client, key, since, project(value));
+    },
+    '저장의 답': (client, value) => {
+      const { answer, release } = hold<Project>();
+      const save = mount(
+        client,
+        { renameProject: () => answer },
+        () => useRenameProject() as never,
+      );
+      const done = save({ id: 'p' } as never);
+      return () => (release(project(value)), done);
+    },
+  };
+  const names = Object.keys(ways);
+  // 같은 열쇠를 도구로 두 번 읽으면 가고 있는 요청 하나를 함께 쓴다: 견줄 둘이 없다
+  const orders = names
+    .flatMap((first) => names.map((second) => [first, second] as const))
+    .filter(([first, second]) => first !== second || first !== '조회 도구의 읽기');
+  it.each(orders)('%s 다음에 시작한 %s', async (first, second) => {
+    const client = make();
+    const kept = () => client.getQueryData<Project>(key)?.name;
+    const early = ways[first]!(client, 'early');
+    await settle();
+    const late = ways[second]!(client, 'late');
+    await settle();
+    await late();
+    await settle();
+    expect(kept()).toBe('late');
+    await early();
+    await settle();
+    expect(kept()).toBe('late');
+    client.clear();
+  });
+
+  it('읽기 자신의 답도 넣은 답으로 남아, 그보다 먼저 시작한 읽기의 답을 막는다 (V35)', async () => {
+    const client = make();
+    const since = beginRequest();
+    await client.fetchQuery({ queryKey: key, queryFn: async () => 'library' });
+    storeRead(client, key, since, 'before');
+    expect(client.getQueryData(key)).toBe('library');
+    expect(client.getQueryState(key)?.isInvalidated).toBe(true);
+  });
+
+  it('함수로 고치는 답도 늦었으면 넣지 않고 다시 읽는다 (V36)', async () => {
+    const client = make();
+    const since = beginRequest();
+    await client.fetchQuery({ queryKey: key, queryFn: async () => ['new', 'old'] });
+    const put = vi.fn((list?: string[]) => ['late', ...(list ?? [])]);
+    expect(storeWrite(client, key, put, { since })).toBeUndefined();
+    expect(put).not.toHaveBeenCalled();
+    expect(client.getQueryData(key)).toEqual(['new', 'old']);
+    expect(client.getQueryState(key)?.isInvalidated).toBe(true);
+  });
+});
 
 it('할 일을 세거나 없다고 말하는 목록은 한 훅으로만 읽는다 (LG1)', () => {
   const outside: Record<string, string> = {};

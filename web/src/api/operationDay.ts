@@ -1,4 +1,4 @@
-import { useQuery } from '@tanstack/react-query';
+import { useQuery } from './cacheWrite';
 import { browserDay } from '../domain/operationTime';
 import { useApi } from './context';
 import { ApiError } from './types';

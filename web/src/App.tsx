@@ -8,7 +8,8 @@ import {
   useMatch,
   useNavigate,
 } from 'react-router-dom';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQueryClient } from '@tanstack/react-query';
+import { openPage, useQuery } from './api/cacheWrite';
 import { retainedProject } from './api/projectFile';
 import { RetryNotice } from './components/StateMessage';
 import { ToastProvider } from './components/Toast';
@@ -64,6 +65,9 @@ function stepFromPath(pathname: string): JourneyStep {
 function Shell() {
   const navigate = useNavigate();
   const { pathname } = useLocation();
+  const pages = useQueryClient();
+  // 새 화면의 자리들이 그려지기 전에 정한다: 그 자리들은 이보다 먼저 시작한 요청의 빈 답으로 없다고 말하지 않는다.
+  openPage(pages, pathname);
   const { mode, cycle } = useTheme();
   const assistant = useMaybeAssistant();
   const user = useAccount();

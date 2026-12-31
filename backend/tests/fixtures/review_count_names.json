@@ -1,0 +1,17 @@
+{
+  "note": "The three names of the evaluation photos that go to a person. Read by web/src/domain/reviewNames.test.ts and backend/tests/test_review_names_2026_12_31.py: both sides must say the same phrase for the same numbers.",
+  "names": {"all": "사람이 확인할 사진", "own": "재검", "held": "보류한 합격 후보", "unmeasured": "미측정"},
+  "cases": [
+    {"review": 7, "own": 2, "held": 5, "says": "사람이 확인할 사진 7장(재검 2 + 보류한 합격 후보 5)"},
+    {"review": 7, "own": 2, "held": null, "says": "사람이 확인할 사진 7장(재검 2)"},
+    {"review": 7, "own": null, "held": 5, "says": "사람이 확인할 사진 7장(보류한 합격 후보 5)"},
+    {"review": 7, "own": null, "held": null, "says": "사람이 확인할 사진 7장"},
+    {"review": 7, "own": 2, "held": 4, "says": "사람이 확인할 사진 7장"},
+    {"review": 5, "own": 0, "held": 5, "says": "사람이 확인할 사진 5장(재검 0 + 보류한 합격 후보 5)"},
+    {"review": 2, "own": 2, "held": 0, "says": "재검 2장"},
+    {"review": 0, "own": 0, "held": 0, "says": "재검 0장"},
+    {"review": 1234, "own": 1001, "held": 233, "says": "사람이 확인할 사진 1,234장(재검 1,001 + 보류한 합격 후보 233)"},
+    {"review": null, "own": 3, "held": null, "says": "재검 3장"},
+    {"review": null, "own": null, "held": null, "says": "사람이 확인할 사진 미측정"}
+  ]
+}
