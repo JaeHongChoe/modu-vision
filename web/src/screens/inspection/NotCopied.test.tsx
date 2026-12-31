@@ -4,7 +4,11 @@ import { errorReferences } from '../../api/errors';
 import { copyResult } from '../../messages.inspect';
 import { NotCopied } from './RunView';
 
-const first = { id: 1, name: 'a.png', message: '판정한 뒤 파일이 바뀌어 복사하지 않았습니다.' };
+const first = {
+  id: 1,
+  name: 'a.png',
+  message: '판정한 뒤 파일이 바뀌어 복사하지 않았습니다.',
+};
 const rows = [
   first,
   { id: 2, name: 'b.png', message: '서버에 보관한 파일이 없어 복사하지 않았습니다.' },

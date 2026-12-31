@@ -476,19 +476,23 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
   const passCopyKey = (item: PassCopyRef) =>
     `${item.run}-${item.photoId}-${item.publication ?? ''}-${item.finding ?? ''}`;
   /**
-   * 확인할 합격 사본. 서버처럼 사람이 처리할 것이 먼저다. (record=pass-copy-missing, pass-copy-many, pass-copy-found,
+   * 확인할 합격 사본. 사진에 경고를 띄울 사본부터 보여 준다. (record=pass-copy-missing, pass-copy-many, pass-copy-found,
    * pass-copy-replaced, pass-copy-leaving)
    */
   const openPassCopies = (): PassCopyIssue[] => {
+    const waitingInPass = scene.has('pass-copy-leaving');
     const copy = (
       state: PassCopyIssue['state'],
       run: string,
       photoId: number,
       name: string,
       at: string,
+      warnsPhoto = state === 'waiting' && waitingInPass,
       path?: string,
     ): PassCopyIssue => ({
       run,
+      warnsPhoto,
+      inPassFolder: warnsPhoto && state !== 'missing',
       photoId,
       publication: `.${run}-${photoId}`,
       name,
@@ -497,7 +501,10 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
       at,
       file: `${run}-${photoId}-${name}`,
       path,
-      ...(state === 'waiting' && { place: '합격', target: '불합격' }),
+      ...(state === 'waiting' && {
+        place: '합격',
+        target: '불합격',
+      }),
     });
     const few = scene.has('pass-copy-missing')
       ? [
@@ -507,9 +514,10 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
             8,
             'cam1-000219.png',
             '2026-12-01T05:20:00Z',
+            true,
             '/srv/vision/line1/out',
           ),
-          copy('missing', 'run-live-3', 14, 'cam2-000482.png', '2026-12-01T05:12:00Z'),
+          copy('missing', 'run-live-3', 14, 'cam2-000482.png', '2026-12-01T05:12:00Z', true),
           copy('waiting', 'run-live-3', 21, 'cam2-000517.png', '2026-12-01T05:14:00Z'),
         ]
       : [];
@@ -521,6 +529,7 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
             31,
             'cam1-000031.png',
             '2026-11-28T05:20:00Z',
+            true,
             '/srv/vision/line1/out',
           ),
           copy(
@@ -529,6 +538,7 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
             32,
             'cam2-000032.png',
             '2026-11-28T05:10:00Z',
+            false,
             '/srv/vision/line2/out',
           ),
           ...Array.from({ length: 23 }, (_, i) =>
@@ -552,7 +562,7 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
             finding: 1,
           },
           {
-            ...copy('found', 'run-live-3', 42, 'cam2-000042.png', '2026-12-01T05:15:00Z'),
+            ...copy('found', 'run-live-3', 42, 'cam2-000042.png', '2026-12-01T05:15:00Z', true),
             file: '합격/run-live-3-42-cam2-000042.png',
             place: '합격',
             finding: 2,
@@ -619,9 +629,14 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
           })),
         ]
       : [];
-    return [...few, ...many, ...found, ...replaced, ...leaving, ...noted].filter(
-      (item) => !acknowledgedCopies.has(passCopyKey(item)),
-    );
+    return [...few, ...many, ...found, ...replaced, ...leaving, ...noted]
+      .filter((item) => !acknowledgedCopies.has(passCopyKey(item)))
+      .sort(
+        (a, b) =>
+          Number(b.inPassFolder) - Number(a.inPassFolder) ||
+          Number(b.warnsPhoto) - Number(a.warnsPhoto) ||
+          Number(a.state === 'waiting') - Number(b.state === 'waiting'),
+      );
   };
   const passCopies = (offset: number): PassCopyIssues => {
     const open = openPassCopies();
@@ -641,7 +656,8 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
       unlisted: count('unlisted'),
       noted: count('noted'),
       folderChanged: open.filter((item) => item.folderChanged).length,
-      ...(scene.has('pass-copy-leaving') && { inPassFolder: open.length }),
+      inPassFolder: open.filter((item) => item.inPassFolder).length,
+      warnsPhoto: open.filter((item) => item.warnsPhoto).length,
       ...(scene.has('copy-folder-held') && {
         notCompared: {
           since: '2026-12-01T05:10:00Z',

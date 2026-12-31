@@ -137,6 +137,8 @@ CHECK_MESSAGE = ("업그레이드 확인을 진행하는 중입니다. 이전 �
                  "잠시 뒤 다시 시도하십시오.")
 START_MESSAGE = ("서버를 시작하면서 이 프로젝트의 판정 기록을 확인하고 있습니다. "
                  "확인이 끝날 때까지 검사와 판정은 응답하지 않습니다. 잠시 뒤 다시 시도하십시오.")
+DUE_MESSAGE = ("이 프로젝트의 검사 기록과 판정을 다시 대조합니다. "
+               "대조를 마칠 때까지 검사와 판정은 응답하지 않습니다. 잠시 뒤 다시 시도하십시오.")
 CHECK_FAILED = "upgrade_check_failed"
 CHECK_FAILED_MESSAGE = ("이 프로젝트의 검사 기록과 판정을 대조하지 못했습니다. 대조를 마칠 때까지 검사와 판정을 표시하지 않습니다. "
                         "잠시 뒤 다시 시도하고, 계속되면 서버 관리자에게 알리십시오.")
@@ -293,7 +295,7 @@ def require_not_queued(db, run, pid):
 
 
 def _key(project):
-    return str(store.v2_dir(project))
+    return store.v2_key(project)
 
 
 # ------------------------------------------------------------------ change marks
@@ -2570,7 +2572,7 @@ def action_owed(project, run, pid):
 REMOVAL_COMPARE_LIMIT = 100
 
 
-def settle_before_removal(project, root, state):
+def settle_before_removal(project, root, state, *, settled=None):
     """Called with the project lock. A name survives a failed worker in _found, a restart in OWED.
     Settle the whole batch in one transaction. A busy inspection cannot delay its deletion: its
     ledger records and the archived count then say re-check without writing the inspection."""
@@ -2588,16 +2590,16 @@ def settle_before_removal(project, root, state):
         return set()
     if len(pids) <= REMOVAL_COMPARE_LIMIT:
         try:
-            _compare_photos(project, root, state, sorted(pids), .05, removing=True)
+            _compare_photos(project, root, state, sorted(pids), .05, removing=True, settled=settled)
         except (sqlite3.Error, OSError, ValueError, KeyError, TypeError, ApiV2Error):
             logging.getLogger(__name__).warning("Keeping unreadable actions as re-checks in the ledger", exc_info=True)
         else:
             _paid(root, since, pids)
             return set()
-    return settle_from_ledger(project, root, pids)
+    return settle_from_ledger(project, root, pids, settled=settled)
 
 
-def settle_from_ledger(project, root, pids=None):
+def settle_from_ledger(project, root, pids=None, *, settled=None):
     """With no readable inspection, withdraw every pass the ledger still knows for this run."""
     held = set()
     with decision_records.connection(store.v2_dir(project)) as db:
@@ -2615,6 +2617,8 @@ def settle_from_ledger(project, root, pids=None):
                 item.update(verdict="재검", humanVerdict=None, reasons=["changed_evidence", record_recovery.UNMATCHED])
                 _save(db, project, item)
                 _already_told(db, key)
+                if settled:
+                    settled(db, key)
                 held.add(key)
     return held
 
@@ -2627,7 +2631,7 @@ def _already_told(db, key):
                   and not exists(select 1 from mes.notice_pass_due where id=?)""", (key, key, key))
 
 
-def _compare_photos(project, root, state, pids, timeout, *, removing=False):
+def _compare_photos(project, root, state, pids, timeout, *, removing=False, settled=None):
     from . import inspection
 
     deleted = inspection.deleted_run_ids(state)
@@ -2650,6 +2654,8 @@ def _compare_photos(project, root, state, pids, timeout, *, removing=False):
                                             field_state=state if result.get("fieldAssignment") else None)
                 if removing:
                     _already_told(db, f"{root.name}-{pid}")
+                    if settled:
+                        settled(db, f"{root.name}-{pid}")
                 _returns(project, db, root, only=pid)
                 if _queue_unsupported(db, project, root.name, pid, (inspection.carry.read(db, pid) or {}).get("pixels"), None, deleted):
                     with _guard:
@@ -2837,6 +2843,9 @@ def require_ready(project, *, named=False, line=False):
                          details=dict(progress, project=project["id"]) if named else progress)
     if isinstance(exc, ApiV2Error):
         raise exc
+    if exc is None:   # nothing failed: the comparison ended, and another one became due before this look
+        state = dict(done=0, total=0)
+        raise ApiV2Error(503, CHECK_RUNNING, DUE_MESSAGE, details=dict(state, project=project["id"]) if named else state)
     raise ApiV2Error(503, CHECK_FAILED, CHECK_FAILED_MESSAGE) from exc
 
 

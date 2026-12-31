@@ -1,16 +1,49 @@
-import { modelStanding, TONE, type ModelFacts, type ShownStanding } from '../domain/modelStanding';
+import type { ModelListItem, Project } from '../api';
+import { useRoutingForecast } from '../api/routingForecast';
+import {
+  modelStanding,
+  operatingStopped,
+  TONE,
+  type ShownStanding,
+  type StandingInput,
+} from '../domain/modelStanding';
 import { Pill } from './Tag';
 
 /** 모델의 상태를 그리는 하나뿐인 표시. 첫 카드도 이것으로 그린다. */
-export function StandingPill({ standing, word, title, plain }: ShownStanding) {
+export function StandingPill({ standing, word, title, plain, unsure }: ShownStanding) {
   if (plain) return <span className="small muted">{word}</span>;
   return (
-    <Pill tone={TONE[standing]} {...(title ? { title } : {})}>
+    <Pill {...(!unsure && { tone: TONE[standing] })} {...(title ? { title } : {})}>
       {word}
     </Pill>
   );
 }
 
-export function ModelStanding(facts: ModelFacts) {
-  return <StandingPill {...modelStanding(facts)} />;
+interface Place {
+  project: Project;
+  modelId: string | null;
+  /** 모델 목록의 그 줄. 목록을 읽지 못했거나 거기 없으면 undefined */
+  item: ModelListItem | undefined;
+  /** 이 자리가 운영 모델로 보이는 모델인가 */
+  operating: boolean;
+}
+
+/**
+ * 상태의 입력을 만드는 하나뿐인 곳. 제목, 모델 안내, 목록의 줄, 비교표와 카드가 모두 이것을 쓴다 (V44).
+ * 지금의 보류는 운영 모델과 결과 화면이 보이는 모델만 묻는다. 후보마다 묻지는 않는다: 목록의 다른 줄은 저장한 평가의 판단이다.
+ */
+export function useStandingInput({ project, modelId, item, operating }: Place): StandingInput {
+  const asked = operating || modelId === (project.activeModelId ?? project.latestModelId ?? null);
+  const query = useRoutingForecast(project.id, asked ? modelId : null);
+  return {
+    model: item ?? null,
+    needs: { goodLabel: !!project.normalLabelRequired },
+    holds: query.isError ? 'failed' : query.isFetching ? 'loading' : (query.data ?? 'unasked'),
+    operating,
+    stopped: operating && (operatingStopped(project) || !!item?.filesUnreadable),
+  };
+}
+
+export function ModelStanding(place: Place) {
+  return <StandingPill {...modelStanding(useStandingInput(place))} />;
 }

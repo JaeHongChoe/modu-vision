@@ -7,8 +7,14 @@ import { RegionCard } from '../data/RegionCard';
 import { SmallestDefectCard } from './SmallestDefectCard';
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
-import { useIsMutating, useQuery, useQueryClient } from '@tanstack/react-query';
-import { storeWrite, useMutation, useWaitingQuery } from '../../api/cacheWrite';
+import { useIsMutating, useQueryClient } from '@tanstack/react-query';
+import {
+  beginRequest,
+  storeWrite,
+  useMutation,
+  useQuery,
+  useWaitingQuery,
+} from '../../api/cacheWrite';
 import {
   useApi,
   useCapabilities,
@@ -1493,14 +1499,18 @@ function SecondCheck({ id, api }: { id: string; api: ProjectAccessApi }) {
       // 표본 확인 비율과 달리 이 경로는 저장 조건을 받지 않는다. 적용 직전에 서버 값을 다시 확인한다.
       const checked = await current.refetch();
       if (!checked.isSuccess || checked.data.secondCheckPercent !== before) return false;
+      // 저장은 방금 읽은 답보다 나중에 시작한 요청이다.
+      const since = beginRequest();
       await api.secondCheck(id, { secondCheckPercent: value });
-      return true;
+      return since;
     },
-    onSuccess: (confirmed, { value }) => {
-      if (!confirmed) return;
+    onSuccess: (since, { value }) => {
+      if (since === false) return;
       setSaved({ value, message: M.second.saved(value, now()) });
       // 비율만 보냈으므로 서버는 가림 설정을 그대로 둔다. 캐시도 그 값을 남긴다.
-      storeWrite<CheckSettings>(cache, key, (old) => ({ ...old, secondCheckPercent: value }));
+      storeWrite<CheckSettings>(cache, key, (old) => ({ ...old, secondCheckPercent: value }), {
+        since,
+      });
       setDraft(undefined);
       void copies.refetch();
     },
@@ -1534,18 +1544,21 @@ function SecondCheck({ id, api }: { id: string; api: ProjectAccessApi }) {
       const checked = await current.refetch();
       if (!checked.isSuccess) throw checked.error ?? new Error(M.second.malformed);
       if ((checked.data[name] !== false) !== before) return false;
+      const since = beginRequest();
       await api.secondCheck(id, {
         secondCheckPercent: checked.data.secondCheckPercent,
         [name]: on,
       });
-      return true;
+      return since;
     },
-    onSuccess: (confirmed, { name, on }) => {
-      if (!confirmed) {
+    onSuccess: (since, { name, on }) => {
+      if (since === false) {
         setSwitchDone({ name, message: M.second.blindChanged });
         return;
       }
-      storeWrite<CheckSettings>(cache, key, (old) => (old ? { ...old, [name]: on } : old));
+      storeWrite<CheckSettings>(cache, key, (old) => (old ? { ...old, [name]: on } : old), {
+        since,
+      });
       setSwitchDone({
         name,
         message: (name === 'secondCheckBlind' ? M.second.blindSaved : M.second.partSaved)(

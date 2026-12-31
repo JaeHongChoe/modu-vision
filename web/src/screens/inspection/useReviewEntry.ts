@@ -34,20 +34,22 @@ export const reviewEntryState: ReviewEntryState = { review: true };
 
 /**
  * 주소 상태에 review가 있으면 확정하지 않은 첫 사진으로 한 장씩 확인을 연다. 한 번만 연다
- * (확인을 닫은 뒤 목록이 다시 그려져도 다시 열지 않는다).
+ * (확인을 닫은 뒤 목록이 다시 그려져도 다시 열지 않는다). 같은 화면의 링크로 다른 사진을 고르면 그 사진을 연다.
  */
 export function useReviewEntry(
   rows: InspectionRow[],
   available: InspectionRow | undefined,
   open: (id: number) => void,
 ) {
-  const state = useLocation().state as Partial<ReviewEntryState> | null;
-  const done = useRef(false);
+  const location = useLocation();
+  const state = location.state as Partial<ReviewEntryState> | null;
+  const key = location.key;
+  const done = useRef<string | null>(null);
   useEffect(() => {
-    if (done.current || !state?.review) return;
+    if (done.current === key || !state?.review) return;
     const first = state.photoId ? rows.find((r) => r.id === Number(state.photoId)) : available;
     if (!first) return;
-    done.current = true;
+    done.current = key;
     open(first.id);
-  }, [state, rows, available, open]);
+  }, [key, state, rows, available, open]);
 }

@@ -11,6 +11,7 @@ from backend.tests.evaluation_record import named_by_the_engine
 from backend.tests.learnable_photos import learnable_drop
 from backend.tests.test_api_v2 import save_good_label, create, imported, wait, folder_drop
 from backend.tests.test_getitune_journey import live_daemon
+from backend.tests.training_end import require_done
 
 
 def test_saved_candidate_never_attaches_to_an_ambiguous_or_relabelled_file(monkeypatch):
@@ -82,7 +83,7 @@ def test_patch_journey(tmp_path):
         job = api.post(base + "/training", json=dict(advanced=options))
         assert job.status_code == 202, job.text
         done = wait(api, pid, job.json()["id"], timeout=240)
-        assert done["state"] == "done", done
+        require_done(done)
         model = base + "/models/" + done["modelId"]
         result = api.get(model + "/results").json()
         named_by_the_engine(tmp_path, done["modelId"], result)
@@ -160,7 +161,7 @@ def test_region_journey(tmp_path, task):
         )
         assert result.status_code == 202, result.text
         job = wait(api, pid, result.json()["id"])
-        assert job["state"] == "done", job
+        require_done(job)
         model = base + "/models/" + job["modelId"]
         saved = api.get(model + "/results").json()
         assert saved["photos"]
@@ -221,7 +222,7 @@ def test_search_and_inspection(tmp_path):
         )
         assert job.status_code == 202, job.text
         done = wait(api, pid, job.json()["id"], timeout=360)
-        assert done["state"] == "done", done
+        require_done(done)
         assert api.get(base).json()["latestModelId"] == done["selectedModelId"]
         models = [c["modelId"] for c in done["models"]]
         compared = api.post(base + "/models/compare", json=dict(models=models)).json()

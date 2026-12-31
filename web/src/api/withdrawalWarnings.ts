@@ -1,4 +1,4 @@
-import { place, WithdrawalBook, type Warned } from '../domain/withdrawal';
+import { place, WithdrawalBook, type Copies, type Warned } from '../domain/withdrawal';
 import type { PassCopyIssues } from './generated';
 import type { Api } from './types';
 
@@ -24,10 +24,8 @@ type Source = {
       known?: (answer: Answer) => boolean;
       /** 답이 번호로 말한 사진의 경고. 답에 실린 목록은 일부일 수 있다. */
       named?: (answer: Answer, project: string) => [string, Warned][];
-      /** 사본의 목록을 끝까지 실은 답이면 거기에 적힌 사진. 아니면 null */
-      listed?: (answer: Answer, project: string) => string[] | null;
-      /** 합격 폴더에 남은 사본의 수와, 답의 수와 목록이 서로 맞는가 */
-      copies?: (answer: Answer, project: string) => { count: number; clear: boolean };
+      /** 프로젝트를 읽은 답이 사본에 대해 말한 것 */
+      copies?: (answer: Answer, project: string) => Copies;
     }
 );
 
@@ -37,24 +35,34 @@ const onDrift = (project: string) => place.drift(project);
 const onLine = (project: string, decision: string) => place.line(project, decision);
 
 type Copy = PassCopyIssues['items'][number];
-/** 합격 폴더에 넣으려던 사본인데 넣었는지 확인되지 않았다. 옮길 곳이 없으므로 합격이 취소된 사본이 아니다. */
-const planned = (copy: Copy) => copy.state === 'waiting' && copy.place === '합격' && !copy.target;
+/**
+ * 합격이 끝난 사진의 사본이 합격 폴더에 남아 있는지는 서버가 행마다 말한다(inPassFolder). 화면은 상태나 폴더로 짐작하지 않는다.
+ * 이 수가 세는 것은 대기 행뿐이므로, 대기 행에 이 값이 없으면 이전 버전의 서버가 보낸 답이다 (clear).
+ */
+const inPassFolder = (copy: Copy) => copy.inPassFolder === true;
+const ofState = (state: Copy['state']) => (copy: Copy) => copy.state === state;
+const folderChanged = (copy: Copy) => copy.folderChanged === true;
+/**
+ * 합격 폴더에 남았다고 세지는 않지만 방금 취소한 사진의 표시를 붙드는 종류. 사람이 찾아야 하는 사본이다. `holds`가 있으면 그
+ * 가운데 일부만 붙든다. 게시 여부를 모르는 합격(unclear)과, 합격 폴더를 떠난 대기 사본은 붙들지 않는다.
+ */
+const FOR_PERSON: {
+  count: 'missing' | 'released' | 'unconfirmed' | 'found' | 'folderChanged';
+  rows: (copy: Copy) => boolean;
+  holds?: (copy: Copy) => boolean;
+}[] = [
+  { count: 'missing', rows: ofState('missing') },
+  { count: 'released', rows: ofState('released') },
+  { count: 'unconfirmed', rows: ofState('unconfirmed') },
+  { count: 'found', rows: ofState('found'), holds: (copy) => copy.place === '합격' },
+  // 다시 합격이 된 사진의 사본은 취소가 아니다.
+  { count: 'folderChanged', rows: folderChanged, holds: (copy) => copy.target !== '합격' },
+];
 
-/** 합격이 아니게 되었는데 사본이 아직 합격 폴더에 있는 사진 (서버의 inPassFolder와 같은 조건) */
-const inPassFolder = (answer: Answer, project: string): [string, Warned][] =>
-  (answer.passCopyWarning ? (answer.passCopyIssues?.items ?? []) : [])
-    .filter(
-      (copy) =>
-        copy.state === 'waiting' &&
-        copy.place === '합격' &&
-        !planned(copy) &&
-        copy.target !== '합격' &&
-        !copy.folderChanged,
-    )
-    .map((copy) => [
-      place.photo(project, copy.run, copy.photoId),
-      { passCopyWarning: answer.passCopyWarning },
-    ]);
+const photosOf = (answer: Answer, project: string, which: (copy: Copy) => boolean) =>
+  (answer.passCopyIssues?.items ?? [])
+    .filter(which)
+    .map((copy) => place.photo(project, copy.run, copy.photoId));
 
 const STATES = [
   'missing',
@@ -70,30 +78,51 @@ const STATES = [
   'noted',
 ] as const satisfies readonly Copy['state'][];
 
-/** 다음 쪽이 없다고 하면서 센 수보다 적게 실은 답은 빠진 사진이 있어, 사본이 어떻게 되었는지 확인할 수 없다. */
-const clear = (answer: Answer, project: string): boolean => {
-  const issues = answer.passCopyIssues;
-  if (!issues || issues.next !== null) return true;
+/**
+ * 답의 수와 목록이 서로 맞는가. 목록을 끝까지 실었으면 말한 수마다 그 수가 세는 행의 수와 같아야 하고, 다음 쪽이 있으면
+ * 행이 수보다 많지 않아야 한다. 반드시 실어야 하는 수(missing, waiting)나 다음 쪽의 번호(next)를 빠뜨린 답은 견줄 수 없으므로
+ * 맞지 않는 답이다. 빠뜨려도 되는 수는 있을 때만 견준다. 대기 행이 inPassFolder를 싣지 않은 답(이전 버전의 서버)도 어느
+ * 사본이 합격 폴더에 있는지 말하지 않았으므로 견줄 수 없다. moved와 acknowledged는 목록에 싣지 않는 사본의 수이므로 견주지 않는다.
+ */
+const clear = ({ passCopyIssues: issues }: Answer): boolean => {
+  if (!issues) return true;
+  if ([issues.next, issues.missing, issues.waiting].includes(undefined)) return false;
+  if (issues.items.some((copy) => copy.state === 'waiting' && copy.inPassFolder === undefined))
+    return false;
+  const agrees = (count: number | undefined, counts: (copy: Copy) => boolean) => {
+    const rows = issues.items.filter(counts).length;
+    return count === undefined || (issues.next === null ? rows === count : rows <= count);
+  };
   return (
-    inPassFolder(answer, project).length >= (issues.inPassFolder ?? 0) &&
-    STATES.every(
-      (state) => issues.items.filter((copy) => copy.state === state).length >= (issues[state] ?? 0),
-    )
+    STATES.every((state) => agrees(issues[state], ofState(state))) &&
+    agrees(issues.inPassFolder, inPassFolder) &&
+    agrees(issues.folderChanged, folderChanged)
   );
 };
 
-/**
- * 사본의 목록을 끝까지 실은 답이면 거기에 적힌 모든 사진. 서버가 옮길 수 없는 폴더의 사본처럼 서버의 개수에 들지 않는
- * 상태도 꺼냈다고 확인된 것은 아니므로 함께 넣는다. 합격이 취소되지 않은 사본은 넣지 않는다.
- */
-const wholeList = (answer: Answer, project: string): string[] | null => {
+/** 프로젝트를 읽은 답이 사본에 대해 말한 것. 한 종류의 행이 그 수만큼 실렸으면 다음 쪽에는 그 종류가 없다. */
+const copiesOf = (answer: Answer, project: string): Copies => {
   const issues = answer.passCopyIssues;
   // 경고는 있는데 목록이 없는 답은 어느 사진인지 말하지 않은 답이다.
-  if (!issues) return answer.passCopyWarning ? null : [];
-  if (issues.next !== null || !clear(answer, project)) return null;
-  return issues.items
-    .filter((copy) => !planned(copy))
-    .map((copy) => place.photo(project, copy.run, copy.photoId));
+  const silent = !issues && Boolean(answer.passCopyWarning);
+  const listed = (which: (copy: Copy) => boolean) => issues?.items.filter(which).length ?? 0;
+  const settled = (count: number | undefined, rows: (copy: Copy) => boolean) =>
+    issues ? (count === undefined ? issues.next === null : listed(rows) === count) : !silent;
+  const count = issues?.inPassFolder ?? (answer.passCopyWarning ? null : 0);
+  return {
+    count,
+    clear: clear(answer),
+    inPass: photosOf(answer, project, inPassFolder),
+    passSettled: settled(count ?? undefined, inPassFolder),
+    others: FOR_PERSON.flatMap(({ rows, holds = () => true }) =>
+      photosOf(answer, project, (copy) => rows(copy) && holds(copy)),
+    ),
+    othersSettled: FOR_PERSON.every((kind) => settled(issues?.[kind.count], kind.rows)),
+    otherCount: FOR_PERSON.reduce(
+      (sum, kind) => sum + (issues?.[kind.count] ?? listed(kind.rows)),
+      0,
+    ),
+  };
 };
 
 export const WITHDRAWAL_SOURCES: readonly Source[] = [
@@ -122,12 +151,14 @@ export const WITHDRAWAL_SOURCES: readonly Source[] = [
     method: 'operationsStatus',
     read: (answer, project) => [[place.project(project), answer]],
     known: (answer) => !answer.stopped && !answer.ledgerLoss,
-    named: inPassFolder,
-    listed: wholeList,
-    copies: (answer, project) => ({
-      count: answer.passCopyWarning ? (answer.passCopyIssues?.inPassFolder ?? 0) : 0,
-      clear: clear(answer, project),
-    }),
+    named: (answer, project) =>
+      answer.passCopyWarning
+        ? photosOf(answer, project, inPassFolder).map((at) => [
+            at,
+            { passCopyWarning: answer.passCopyWarning },
+          ])
+        : [],
+    copies: copiesOf,
   },
 ];
 
@@ -159,7 +190,6 @@ function listened(method: Method, owner: object, source: Source, book: Withdrawa
           source.read(answer, project, ...rest),
           source.known?.(answer) ?? true,
           source.named?.(answer, project),
-          source.listed?.(answer, project),
           source.copies?.(answer, project),
         );
       return answer;

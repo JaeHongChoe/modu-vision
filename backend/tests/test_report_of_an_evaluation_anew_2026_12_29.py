@@ -13,9 +13,10 @@ JUDGED = dict(total=1200, wrong=3, goods=700, defects=500, missed=2, falseReject
 
 @pytest.mark.parametrize("scores,said", [
     (SORTED, [("시험 사진", 1200), ("정답과 같게 분류한 사진", 1197), ("재검 예상", 5)]),
-    (JUDGED, [("시험 사진", 1200), ("불량 사진", 500), ("정답과 같게 분류한 사진", 1197), ("놓친 불량", 2), ("과검출", 4), ("재검", 5)]),
+    (JUDGED, [("시험 사진", 1200), ("불량 사진", 500), ("정답과 같게 분류한 사진", 1197), ("놓친 불량", 2), ("과검출", 4),
+              ("사람이 확인할 사진", 5)]),
     (dict(JUDGED, missed=None), [("시험 사진", 1200), ("불량 사진", 500), ("정답과 같게 분류한 사진", 1197), ("놓친 불량", "미측정"),
-                                 ("과검출", 4), ("재검", 5)]),
+                                 ("과검출", 4), ("사람이 확인할 사진", 5)]),
     (dict(total=1200, missed=1, review=5), [("시험 사진", 1200), ("놓친 불량", 1), ("재검 예상", 5)]),
 ], ids=("kinds only", "good and defects", "misses not measured", "right answers not measured"))
 def test_the_report_names_what_the_model_was_asked(named, monkeypatch, scores, said):  # noqa: F811

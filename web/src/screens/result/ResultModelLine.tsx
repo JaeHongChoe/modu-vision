@@ -21,11 +21,9 @@ import { ReportButton } from './ReportButton';
 export function ResultTitle({ project, report = true }: { project: Project; report?: boolean }) {
   const { models, items, activeId, usedId: shownId, canCompare } = useResultModel(project);
   const catalogue = useTrainingCatalogue(project.id).data?.models;
-  const forecast = useRoutingForecast(project.id, shownId);
   const shown = items.find((i) => i.id === shownId);
   if (!shownId && !models.isLoading) return <PageHeading>{app.steps.result}</PageHeading>;
   const operate = project.access?.actions.includes('operate') ?? true;
-  const use = forecast.isError ? undefined : (forecast.data?.modelUse ?? shown?.modelUse);
   const newer =
     !!shown &&
     activeId !== null &&
@@ -89,8 +87,8 @@ export function ResultTitle({ project, report = true }: { project: Project; repo
           ) : (
             <span>{items.length < 2 ? M.compareNeedsTwo : M.compareNeedsSameSplit}</span>
           ))}
-        {/* 저장된 평가가 이미 판단했으면(평가 통과) 자동 확인의 실패는 모델 목록에만 남긴다: 한 화면이 두 말을 하지 않는다. */}
-        {shown?.learningCheckFailed && use?.code !== 'usable' && (
+        {/* 평가를 통과했어도 확인하지 못한 학습은 주의다. 카드와 목록이 같은 말을 한다 (V44). */}
+        {shown?.learningCheckFailed && (
           <span className="warn-text">
             <br />
             {record.learningCheckFailed}

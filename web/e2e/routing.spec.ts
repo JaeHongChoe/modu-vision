@@ -17,7 +17,9 @@ test('결과 확인의 자동 합격 카드는 펼치면 하루에 사람이 확
     const card = page.getByRole('region', { name: '자동 합격' });
     const workload = page.locator('[data-figure="review"]');
     await expect(workload).toContainText('운영 검사 예상');
-    await expect(workload).toContainText('시험 40장 중 재검 34장 + 표본 약 0.3장');
+    await expect(workload).toContainText(
+      '시험 40장 중 사람이 확인할 사진 34장(재검 3 + 보류한 합격 후보 31) + 표본 약 0.3장',
+    );
     const box = card.getByTestId('routing-forecast');
     await expect(box).toHaveCount(0);
     await card.getByRole('button', { name: /근거 보기/ }).click();
@@ -83,7 +85,9 @@ test('운영 모델 지정 대화상자에도 지금 설정의 재검 양과 자
     '지정 후 자동 합격: 보류 이번 버전은 자동 합격을 열지 않습니다. 합격 후보는 사람이 확인합니다.',
   );
   const workload = dialog.getByTestId('designation-daily');
-  await expect(workload).toContainText('시험 40장 중 재검 34장 + 표본 약 0.3장');
+  await expect(workload).toContainText(
+    '시험 40장 중 사람이 확인할 사진 34장(재검 3 + 보류한 합격 후보 31) + 표본 약 0.3장',
+  );
   await expect(workload).toContainText(
     '비운영 검사에서는 사람이 확인할 사진을 합격·불합격 후보 중에서 따로 뽑지 않습니다.',
   );

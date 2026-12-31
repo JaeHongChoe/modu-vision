@@ -18,6 +18,7 @@ from backend.engine.getitune_runtime import Classifier
 from backend.engine.training_files import MissingPicture, present, recipe
 from backend.tests.test_api_v2 import create, wait
 from backend.tests.test_model_identity_after_a_move_2026_12_24 import ENGINES, _photos, moved, opened
+from backend.tests.training_end import require_done
 
 MODEL = "job_before_the_move"
 OLD_FOLDER = ("gone", "with other pictures")
@@ -268,7 +269,11 @@ def test_a_trained_model_is_evaluated_the_same_after_a_restore(tmp_path, kind):
     task = ENGINES[kind][0]
     source, target = tmp_path / "server", tmp_path / "moved"
     source.mkdir()
-    chosen = dict(patch_resnet18=dict(model=kind, patchSize=128, stride=64, epochs=1)).get(kind, dict(model=kind))
+    chosen = dict(
+        patch_resnet18=dict(model=kind, patchSize=128, stride=64, epochs=1),
+        # All rounds: a detector from nothing scores 0 at first, and the default stops it before it has learned (R793).
+        detection=dict(model="yolox_tiny", inputSize=320, batchSize=4, epochs=50, patience=50, seed=472,
+                       learningRate=.001, augmentation="none")).get(kind, dict(model=kind))
     with live_daemon(source) as start:
         api, _ = start()
         pid = create(api, "이전할 모델", task)
@@ -277,10 +282,10 @@ def test_a_trained_model_is_evaluated_the_same_after_a_restore(tmp_path, kind):
             mask_the_right_half(api, pid)
         started = api.post(f"/api/v2/projects/{pid}/training", json=dict(
             speed="fast", confirmations=["pretrained_required"], **(
-                dict(advanced=chosen) if task == "classification" else {})))
+                dict(advanced=chosen) if task != "segmentation" else {})))
         assert started.status_code == 202, started.text
         done = wait(api, pid, started.json()["id"], timeout=600, while_moving=True)
-        assert done["state"] == "done", done
+        require_done(done)
         model = done["modelId"]
     (source / "data").rename(source / "state")
     before = evaluated(opened(source, pid), model, task, kind)

@@ -254,6 +254,10 @@ def _changes(db):
             delete from trend_waiting_changes where seq=last_insert_rowid()-{CHANGES}; end""")
 
 
+# The inspection in the identifier of a row, whose name stands before the braces.
+RUN = "substr(rtrim({0}id,'0123456789'),1,length(rtrim({0}id,'0123456789'))-1)"
+
+
 def _passes_of_runs(db, created):
     """``trend_run_passes``: how many rows of the passes the model gave each inspection has, by what their photos came in with. The
     file keeps the number with every row that is written or taken away, so no sum over inspections reads the rows themselves."""
@@ -261,7 +265,7 @@ def _passes_of_runs(db, created):
     db.execute("""create table if not exists mes.trend_run_passes(
         run text not null, basis text not null, n integer not null, primary key(run,basis)) without rowid""")
     # ``mark`` deletes a row before it writes it anew: a row that is replaced in place would be counted twice.
-    of = lambda row: f"substr(rtrim({row}id,'0123456789'),1,length(rtrim({row}id,'0123456789'))-1),coalesce({row}basis,'')"  # noqa: E731
+    of = lambda row: f"{RUN.format(row)},coalesce({row}basis,'')"  # noqa: E731
     db.execute(f"""create trigger if not exists mes.trend_run_passes_more after insert on trend_waiting when new.kind={PASSED} begin
         insert into trend_run_passes(run,basis,n) values({of("new.")},1) on conflict(run,basis) do update set n=n+1; end""")
     db.execute(f"""create trigger if not exists mes.trend_run_passes_less after delete on trend_waiting when old.kind={PASSED} begin

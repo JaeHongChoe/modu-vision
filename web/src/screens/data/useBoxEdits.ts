@@ -5,6 +5,7 @@ import {
   ApiError,
   keys,
   prelabelKeys,
+  resendLimit,
   type PhotoPrelabel,
   useApi,
   useFoundAnnotation,
@@ -54,10 +55,25 @@ export type SaveStatus =
   | { kind: 'pending' }
   | { kind: 'saving' }
   | { kind: 'saved'; at: Date; revision: number | undefined }
-  | { kind: 'error'; photoId: string; file: string; message: string; code: string | null };
+  | {
+      kind: 'error';
+      photoId: string;
+      file: string;
+      message: string;
+      code: string | null;
+      /** 저장하지 못한 것이 아니라, 저장되었는지 확인하지 못했다 */
+      unconfirmed?: boolean;
+      /** 나중에 보낸 저장이 거절된 까닭. 앞의 저장은 다시 읽어야 안다. 읽어서 서버에 없으면 이 말만 남는다. */
+      refusal?: string;
+      /** 앞의 저장이 서버에 있는지 다시 읽는 중이다 */
+      checking?: boolean;
+    };
 
 const sameBoxes = (a: readonly Box[], b: readonly Box[]) =>
   a.length === b.length && a.every((x, i) => JSON.stringify(x) === JSON.stringify(b[i]));
+
+/** 저장한 뒤의 읽기에 실패했다 */
+const UNREAD = 'annotation_reload_failed';
 
 export const clockText = (d: Date) => siteText(d).slice(11);
 
@@ -409,6 +425,8 @@ export function useBoxEdits({
       };
       const prior = unanswered.current.get(photoId) ?? [];
       const attempts = [{ edit, sent }, ...prior];
+      // 앞의 저장이 답을 잃었으면 다시 보낸 것이다. 처음 저장처럼 끝없이 기다리지 않는다.
+      const until = prior.length ? resendLimit() : undefined;
       unanswered.current.set(photoId, attempts);
       const onLate = (latest: Dataset) => readLate(photoId, latest);
       recover(photoId, {
@@ -419,22 +437,29 @@ export function useBoxEdits({
         sent,
       });
       try {
-        const { annotation: saved } = await mutateRef.current({ photo, annotation: sent, onLate });
+        const { annotation: saved } = await mutateRef.current({
+          photo,
+          annotation: sent,
+          onLate,
+          until,
+        });
         acknowledge(photoId, edit, saved);
         return true;
       } catch (e) {
         let code = e instanceof ApiError ? e.code : null;
         let message = e instanceof Error ? e.message : String(e);
         const unknown = isUnknownOutcome(e);
+        let unconfirmed = false;
         // 거절된 요청은 저장되지 않았다. 그 앞에 답을 잃은 것은 아직 모른다.
         if (code === 'revision_conflict') unanswered.current.delete(photoId);
-        else if (!unknown && code !== 'annotation_reload_failed')
-          unanswered.current.set(photoId, prior);
+        else if (!unknown && code !== UNREAD) unanswered.current.set(photoId, prior);
         if (unknown || code === 'revision_conflict') {
-          const found = !unknown || (await readPhoto(photoId, onLate));
-          if (found) {
-            const fresh = stored(photoId);
-            if ((fresh.revision ?? 0) > (annotation?.revision ?? 0)) {
+          const found = !unknown || (await readPhoto(photoId, onLate, until));
+          const fresh = stored(photoId);
+          // 읽지 못했어도, 기다리는 동안 앞서 보낸 저장의 늦은 답이 목록에 들어왔을 수 있다.
+          const newer = (fresh.revision ?? 0) > (annotation?.revision ?? 0);
+          if (found || newer) {
+            if (newer) {
               const after = qc.getQueryData<Dataset>(keys.dataset(projectId));
               if (after?.kind === 'detection') learnKinds(data, after);
               for (const attempt of attempts) {
@@ -446,11 +471,36 @@ export function useBoxEdits({
               code = 'revision_conflict';
               message = M.conflict;
             }
-          } else message = S.unknown;
+          } else {
+            message = S.unknown;
+            unconfirmed = true;
+          }
+        }
+        // 거절은 이번에 보낸 것의 일이다. 그 앞에 답을 잃은 저장이 있으면 다시 읽어야 안다.
+        let refusal: string | undefined;
+        if (!unknown && prior.length && code !== 'revision_conflict' && code !== UNREAD) {
+          const found = await readPhoto(photoId, onLate, until);
+          const fresh = stored(photoId);
+          if ((fresh.revision ?? 0) > (annotation?.revision ?? 0)) {
+            const after = qc.getQueryData<Dataset>(keys.dataset(projectId));
+            if (after?.kind === 'detection') learnKinds(data, after);
+            const same = arrived(photoId, fresh, photo.original);
+            if (same) {
+              acknowledge(photoId, same.edit, fresh);
+              // 거절된 것이 더 있으면 flush가 저장된 것 위에 다시 보내고, 그 답이 정한다.
+              return true;
+            }
+            code = 'revision_conflict';
+            message = M.conflict;
+          } else if (!found) {
+            refusal = message;
+            message = S.refusedUnknown(refusal);
+            unconfirmed = true;
+          }
         }
         // 서버가 종류를 거절했거나 사진이 바뀌었다: 종류를 다시 읽어, 이름만 바뀌었으면 박스를 두고 새 이름으로 다시 보낸다.
-        if (code === 'invalid_box' || code === 'revision_conflict') {
-          if (code === 'invalid_box') await readPhoto(photoId, onLate);
+        if (refusal === undefined && (code === 'invalid_box' || code === 'revision_conflict')) {
+          if (code === 'invalid_box') await readPhoto(photoId, onLate, until);
           const after = qc.getQueryData<Dataset>(keys.dataset(projectId));
           if (after?.kind === 'detection') {
             learnKinds(data, after);
@@ -481,6 +531,8 @@ export function useBoxEdits({
           file: photo.file,
           message,
           code,
+          ...(unconfirmed ? { unconfirmed } : {}),
+          ...(refusal === undefined ? {} : { refusal }),
         });
         return false;
       }
@@ -501,6 +553,7 @@ export function useBoxEdits({
       learnKinds,
       rebase,
       carryOver,
+      arrived,
     ],
   );
 
@@ -530,6 +583,42 @@ export function useBoxEdits({
   );
 
   flushRef.current = flush;
+
+  /** 답을 잃은 앞의 저장이 서버에 있는지 다시 읽는다. 아무것도 보내지 않는다. */
+  const settle = async (photoId: string) => {
+    const was = statesRef.current.get(photoId);
+    if (was?.kind !== 'error' || !was.unconfirmed || was.checking) return;
+    const checking = { ...was, checking: true };
+    setStatus(photoId, checking);
+    const from = bases.current.get(photoId)?.revision ?? 0;
+    const found = await readPhoto(photoId, (latest) => readLate(photoId, latest));
+    // 읽는 동안 사람이 더 고쳤으면 그 저장이 정한다. 읽은 목록에 새 박스가 있으면 위의 효과가 먼저 맺었을 수 있다.
+    if (statesRef.current.get(photoId) !== checking) return;
+    const fresh = stored(photoId);
+    if ((fresh.revision ?? 0) > from) {
+      const size = datasetRef.current.photos.find((p) => p.id === photoId)?.original;
+      const same = arrived(photoId, fresh, size);
+      if (same) {
+        acknowledge(photoId, same.edit, fresh);
+        void flush(photoId);
+        return;
+      }
+      forget(photoId);
+      renewed(photoId);
+      setStatus(photoId, {
+        kind: 'error',
+        photoId,
+        file: was.file,
+        message: M.conflict,
+        code: 'revision_conflict',
+      });
+    } else if (!found) setStatus(photoId, was);
+    // 서버의 박스가 그대로다: 앞의 저장도 되지 않았다. 거절된 까닭만 남는다.
+    else {
+      const { file, code, message, refusal } = was;
+      setStatus(photoId, { kind: 'error', photoId, file, code, message: refusal ?? message });
+    }
+  };
 
   const schedule = useCallback(
     (photoId: string) => {
@@ -634,6 +723,7 @@ export function useBoxEdits({
     const refused = states.get(photoId);
     if (
       refused?.kind === 'error' &&
+      !refused.unconfirmed &&
       refused.code === 'label_request_open' &&
       sameBoxes(res.value.boxes, serverBoxes(photoId))
     ) {
@@ -751,6 +841,17 @@ export function useBoxEdits({
     },
     hasChanges: (photoId: string) => photoId in edits,
     onlyEmpty: Object.values(edits).every((edit) => edit.reviewed && !edit.boxes.length),
+    /** 저장되었는지 확인하지 못한 변경이 있다. 저장하지 못했다고 말하지 않는다. */
+    unconfirmed: Object.keys(edits).some((id) => {
+      const s = states.get(id);
+      return s?.kind === 'error' && Boolean(s.unconfirmed);
+    }),
+    /** 그 가운데 확인하는 단추가 `다시 저장`이 아니라 `다시 불러오기`인 것이 있다 */
+    unread: Object.keys(edits).some((id) => {
+      const s = states.get(id);
+      return s?.kind === 'error' && s.refusal !== undefined;
+    }),
+    settle,
     pending,
     statusFor: (photoId: string): SaveStatus => {
       const here = states.get(photoId);

@@ -1,14 +1,10 @@
 import { countWaiting } from '../../domain/waitingCount';
-import {
-  PREPARATION_WAIT,
-  PreparingRecords,
-  preparingRecords,
-  waitForRecords,
-} from './recordPreparation';
+import { PreparingRecords, preparingRecords } from './recordPreparation';
+import { todayQuery } from '../../api/todayQuery';
 import { usePersonName } from '../TeamSession';
 import { useState } from 'react';
-import { useQueries, useQueryClient } from '@tanstack/react-query';
-import { useWaitingQuery } from '../../api/cacheWrite';
+import { useQueryClient } from '@tanstack/react-query';
+import { useQueries, useWaitingQuery } from '../../api/cacheWrite';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import {
   useApi,
@@ -26,7 +22,7 @@ import { Segmented } from '../../components/Segmented';
 import { Pill } from '../../components/Tag';
 import { useToast } from '../../components/Toast';
 import { common, inspection } from '../../messages';
-import { formatShortId, formatTimeOfDay } from '../../domain/format';
+import { formatSecondOfDay, formatShortId, formatTimeOfDay } from '../../domain/format';
 import { claim as C, queue as M, modelHold as S } from '../../messages.access';
 import { operation as O } from '../../messages.operation';
 import { home as H } from '../../messages.home';
@@ -213,6 +209,8 @@ export interface QueueRows {
   modelStops?: { project: ProjectSummary; stop: ModelStop }[];
   preparingProjects?: ProjectSummary[];
   fileWarnings?: ProjectSummary[];
+  /** 검사가 파일을 쓰고 있어 조금 전에 읽은 항목을 표시하는 프로젝트 */
+  earlier?: { project: ProjectSummary; time: string }[];
   preparing?: boolean;
   pending: boolean;
 }
@@ -228,18 +226,7 @@ export function useQueueRows(projects: ProjectSummary[]): QueueRows {
   const api = useApi().projectAccess;
   const targets = api ? projects.filter((p) => p.access?.actions.includes('review')) : [];
   const ids = targets.map((p) => p.id);
-  const query = useWaitingQuery({
-    ...waitForRecords,
-    queryKey: ['review-queue', 'today', ids],
-    queryFn: () => api!.today(ids),
-    enabled: ids.length > 0,
-    staleTime: 0,
-    refetchInterval: ({ state }) =>
-      ids.some((id) => state.data?.unavailable[id] === 'records_preparing')
-        ? PREPARATION_WAIT
-        : 30_000,
-    networkMode: 'always',
-  });
+  const query = useWaitingQuery(todayQuery(api, ids));
   // 다른 화면에서 마친 확인을 다시 누르지 않도록 새 조회가 끝나야 목록을 엽니다.
   const preparing = preparingRecords(query.failureReason);
   const pending = ids.length > 0 && query.isPending;
@@ -249,6 +236,7 @@ export function useQueueRows(projects: ProjectSummary[]): QueueRows {
   const modelStops: NonNullable<QueueRows['modelStops']> = [];
   const preparingProjects: ProjectSummary[] = [];
   const fileWarnings: ProjectSummary[] = [];
+  const earlier: NonNullable<QueueRows['earlier']> = [];
   const named = new Map(targets.map((p) => [p.id, p]));
   if (data) {
     for (const stop of data.modelStops ?? []) {
@@ -273,6 +261,8 @@ export function useQueueRows(projects: ProjectSummary[]): QueueRows {
       } else {
         if (data?.modelWarnings?.[project.id] === 'model_files_unconfirmed')
           fileWarnings.push(project);
+        const time = formatSecondOfDay(data?.readAt?.[project.id]);
+        if (time) earlier.push({ project, time });
         for (const item of items) rows.push({ project, item });
       }
     }
@@ -283,6 +273,7 @@ export function useQueueRows(projects: ProjectSummary[]): QueueRows {
     total: ids.length,
     preparingProjects,
     fileWarnings,
+    earlier,
     loaded: pending || preparing ? 0 : ids.length - missing.length - preparingProjects.length,
     retry: () => void query.refetch(),
     rows,
@@ -488,6 +479,12 @@ export function TodayQueue({ covered = false, ...props }: TodayQueueProps) {
             <bdi>{project.name}</bdi>
           </strong>{' '}
           · {S.fileWarning}
+        </p>
+      ))}
+      {/* 몇 초마다 바뀌는 시각이므로 화면 낭독기가 매번 읽는 상태 알림으로 두지 않는다. */}
+      {props.queue.earlier?.map(({ project, time }) => (
+        <p key={project.id} className="small muted" data-read-at={project.id}>
+          <bdi>{project.name}</bdi> · {H.readAtWhy(time)}
         </p>
       ))}
       {props.queue.modelStops?.map(({ project, stop }) => (

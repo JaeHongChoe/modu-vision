@@ -13,7 +13,7 @@ from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import approval_revision, decision_records, drift_gate, ledger_mark, photo_pages, shown, store
+from . import approval_revision, at_rest, decision_records, drift_gate, ledger_mark, photo_pages, shown, store
 from .errors import ApiV2Error, storage_full
 
 _log = logging.getLogger(__name__)
@@ -27,18 +27,15 @@ def accepts_count(shown, current):
         current == shown or current is not None and current <= (shown or 0))
 
 
-def accepts_statements(shown, current):
-    if not all(accepts_count(shown[key], current[key]) for key in ("undeliveredCorrections", "secondChecks", "undecided")):
-        return False
-    before, now = shown["correctionIds"], current["correctionIds"]
-    if not isinstance(before, list) or not all(isinstance(key, str) for key in before):
-        return False
-    # Acknowledgements can shorten the list, including one with an unknown total.
-    # They never authorize a newly named decision.
-    if current["undeliveredCorrections"] is not None and current["undeliveredCorrections"] == shown["undeliveredCorrections"]:
-        return before == now
-    return all(key in before for key in now)
+def accepts_counts(shown, current):
+    return all(accepts_count(shown[key], current[key]) for key in ("undeliveredCorrections", "secondChecks", "undecided"))
 
+
+def accepts_statements(shown, current):
+    if not accepts_counts(shown, current):
+        return False
+    return (shown["correctionIds"] == current["correctionIds"]
+            and shown.get("correctionSet") == current.get("correctionSet"))
 
 
 def statement_text(values):
@@ -52,7 +49,10 @@ def statement_text(values):
 
 def statements(corrections, work):
     waiting, undecided = work or (None, None)
-    return dict(secondChecks=waiting, undecided=undecided, **corrections.fields())
+    result = dict(secondChecks=waiting, undecided=undecided, **corrections.fields(preview=True))
+    if corrections.ids:
+        result["correctionSet"] = corrections.identity
+    return result
 
 
 @dataclass(frozen=True)
@@ -281,7 +281,7 @@ def _runs(directory):
                 continue
             if not stat.S_ISREG(info.st_mode):
                 raise ValueError
-            rows.append((entry.name, info.st_dev, info.st_ino, info.st_mtime_ns))
+            rows.append((entry.name, at_rest.store_mark(Path(entry.path) / "run.sqlite")))
     return tuple(sorted(rows))
 
 
@@ -506,6 +506,10 @@ def summary(project, state, corrections=None, *, review=None):
     work = (review.second_checks, review.undecided) if review else open_work(project) or (None, None)
     holds = ending_holds(project, state)
     # Older pages echo the complete holds object, even when they do not yet name the work counts.
+    if corrections.ids:
+        if holds is None:
+            holds = dict(unidentified=None, fileNames=None, pictures=None)
+        holds["correctionSet"] = corrections.identity
     if holds is not None:
         holds.update(secondChecks=work[0], undecided=work[1])
     return dict(name=name, photos=len(state["photos"]), excluded=excluded, models=models,
@@ -515,6 +519,8 @@ def summary(project, state, corrections=None, *, review=None):
 def check_summary(shown, expected_holds, expected_corrections, expected_ids):
     """Compare the numbers from the dialog, including an explicit null for an unreadable count."""
     expected = dict(shown)
+    if expected_corrections is not None or expected_ids is not None or expected_holds is not None:
+        expected.pop("correctionSet", None)
     try:
         if expected_corrections is not None:
             expected["undeliveredCorrections"] = json.loads(expected_corrections)
@@ -523,13 +529,15 @@ def check_summary(shown, expected_holds, expected_corrections, expected_ids):
         if expected_holds is not None:
             holds = json.loads(expected_holds)
             if isinstance(holds, dict):
+                if token := holds.pop("correctionSet", None):
+                    expected["correctionSet"] = token
                 for key in ("secondChecks", "undecided"):
                     if key in holds:
                         expected[key] = holds.pop(key)
                 holds = holds or None
             actual = shown["holds"]
             if actual:
-                actual = {key: value for key, value in actual.items() if key not in ("secondChecks", "undecided")}
+                actual = {key: value for key, value in actual.items() if key not in ("secondChecks", "undecided", "correctionSet")}
             if holds != actual:
                 return False
     except (ValueError, RecursionError):

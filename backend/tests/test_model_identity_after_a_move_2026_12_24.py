@@ -17,6 +17,7 @@ from backend.engine import model_files
 from backend.tests.learnable_photos import imported_learnable
 from backend.tests.test_api_v2 import create, imported, png, train, wait, wait_for_model_timings
 from backend.tests.test_getitune_journey import unlearned_is_kept  # noqa: F401  (fixture)
+from backend.tests.training_end import require_done
 
 FORMS = ("today", "older")
 PLACES = ("another folder", "the same folder")
@@ -239,7 +240,7 @@ def test_a_trained_model_judges_the_same_after_the_move(unlearned_is_kept, tmp_p
         started = api.post(f"/api/v2/projects/{pid}/training", json=body)
         assert started.status_code == 202, started.text
         done = wait(api, pid, started.json()["id"], timeout=600, while_moving=True)
-        assert done["state"] == "done", done
+        require_done(done)
         model = done["modelId"]
         api.get(f"/api/v2/projects/{pid}/models/{model}/results").raise_for_status()
         first = _answer(api, pid, model, photo)

@@ -1,11 +1,11 @@
 import { Fragment, useId, useState, type FormEvent, type ReactNode } from 'react';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { useMutation } from '../../api/cacheWrite';
+import { useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery } from '../../api/cacheWrite';
 import { statusQuery } from '../../api/statusReads';
-import { Link } from 'react-router-dom';
+import { Link, useLocation } from 'react-router-dom';
 import { ApiError, isInterruptedWatch, useApi, type InspectionRun, type Project } from '../../api';
 import { useHomeSummary } from '../../api/homeHooks';
-import type { InspectionStatus, WatchProgress } from '../../api/generated';
+import type { InspectionStatus, UncopiedPhotos, WatchProgress } from '../../api/generated';
 import { Button } from '../../components/Button';
 import { Fold } from '../../components/Fold';
 import { formatDateTime, formatStampSeconds } from '../../domain/format';
@@ -86,6 +86,28 @@ function KeptCopies({ progress }: { progress: WatchProgress }) {
   );
 }
 
+/** 판정했으나 결과 폴더에 넣지 못한 사진. 폴더만 보는 사람은 그 사진이 빠진 것을 알 수 없으므로 이름과 결과로 가는 길을 둔다. */
+function Uncopied({ missing, to }: { missing: UncopiedPhotos; to?: string }) {
+  const here = useLocation().pathname;
+  return (
+    <div className="warn" data-watch-uncopied="">
+      <p>{M.uncopied(missing.count)}</p>
+      <details className="small">
+        <summary>{M.uncopiedNames(missing.recent.length, missing.count)}</summary>
+        <ul className="keylist">
+          {missing.recent.map((photo) => (
+            <li key={photo.id} dir="auto">
+              <Link className="link" to={to ?? here} state={{ review: true, photoId: String(photo.id) }}>
+                {photo.name}
+              </Link>
+            </li>
+          ))}
+        </ul>
+      </details>
+    </div>
+  );
+}
+
 /** 서버가 아는 값만 적는다. 모르는 값은 모른다고 적고 다른 수로 채우지 않는다. */
 function Figures({ progress: p }: { progress: WatchProgress }) {
   const at = formatDateTime(p.oldestWaitingAt);
@@ -123,7 +145,14 @@ export function RunWatchProgress({
   const names = run.replacedPhotos?.recent ?? [];
   const stopped = isInterruptedWatch(run);
   const active = ACTIVE.includes(run.state) || (stopped && waitingPhotos(progress) > 0);
-  if (!active && !progress.lost && !progress.lostUnknown && !progress.keptCopies) return null;
+  if (
+    !active &&
+    !progress.lost &&
+    !progress.lostUnknown &&
+    !progress.keptCopies &&
+    !progress.uncopied
+  )
+    return null;
   return (
     <div className="stack" style={{ marginBlock: 'var(--s-3)' }}>
       <BehindNotice progress={progress} />
@@ -149,6 +178,7 @@ export function RunWatchProgress({
         )}
       </Lost>
       <KeptCopies progress={progress} />
+      {progress.uncopied && <Uncopied missing={progress.uncopied} />}
       {active && (
         <Fold
           summary={M.summary(
@@ -311,6 +341,7 @@ export function WatchDelay({ project }: { project: Project }) {
             </Link>
           </Lost>
           <KeptCopies progress={w.progress} />
+          {w.progress.uncopied && <Uncopied missing={w.progress.uncopied} to={to(w.id)} />}
         </Fragment>
       ))}
       <Fold summary={M.summary(sum('unsecured'), sum('unjudged'), held)}>

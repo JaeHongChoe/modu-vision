@@ -1,7 +1,16 @@
 import { request as send } from 'node:http';
 import { expect, test, type Locator, type Page, type Request } from '@playwright/test';
 import { largePng } from './images';
-import { api, backend, seedDetection, token, trainFast, until, upload } from './site-helpers';
+import {
+  api,
+  backend,
+  seedDetection,
+  token,
+  SHORT_DETECTOR,
+  trainFast,
+  until,
+  upload,
+} from './site-helpers';
 
 /**
  * 진짜 백엔드의 공통 사진 뷰어 (1차 1-A): 20 MP 합성 사진으로 박스 편집기와 한 장씩 확인을 연다.
@@ -236,7 +245,7 @@ test('20 MP 검사 사진: 한 장씩 확인은 원본 해상도 조각을 받�
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));
   const { id } = await seedDetection('e2e 큰 사진 검사', 40, 28);
-  const model = await trainFast(id);
+  const model = await trainFast(id, SHORT_DETECTOR);
   const form = new FormData();
   form.append('files', new Blob([new Uint8Array(await largePhotoFile())]), 'large-20mp.png');
   const started = await uploadAlone(`/projects/${id}/models/${model}/inspections/upload`, form);

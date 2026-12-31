@@ -1485,6 +1485,7 @@ export type DiskReport = {
   totalBytes: number;
   freeBytes: number;
   minimumFreeBytes: number;
+  unavailableProjects?: number;
 };
 
 export type DismissRequest = {
@@ -2602,6 +2603,7 @@ export type HomeProject = {
   watchBehind?: WatchBehind | null;
   awaitingReviewCount: number;
   trialReviewCount?: number;
+  readAt?: string | null;
   waitsToStore?: boolean | null;
   ledgerLoss?: LedgerLoss | null;
   copyFolderHold?: "unconfirmed" | "missing" | "other" | null;
@@ -4129,6 +4131,8 @@ export type PassCopyIssue = {
   file?: string | null;
   path?: string | null;
   folderChanged?: boolean;
+  warnsPhoto: boolean;
+  inPassFolder?: boolean;
   place?: string | null;
   target?: string | null;
   cause?: "name_taken" | "other_file" | "not_comparable" | null;
@@ -4149,6 +4153,7 @@ export type PassCopyIssues = {
   unlisted?: number;
   noted?: number;
   folderChanged?: number;
+  warnsPhoto: number;
   inPassFolder?: number;
   moved?: number;
   acknowledged?: number;
@@ -5313,6 +5318,9 @@ export type ReviewQueueView = {
   unavailable?: {
     [key: string]: "review_origin_missing" | "upgrade_check_running" | "records_preparing" | "unavailable";
   };
+  readAt?: {
+    [key: string]: string;
+  } | null;
   leftOut?: {
     [key: string]: LeftOut;
   };
@@ -5369,6 +5377,8 @@ export type RoutedCounts = {
   passed: number;
   rejected: number;
   review: number;
+  modelReview?: number | null;
+  heldPasses?: number | null;
   reviewDefects: number;
   reviewGood: number;
   reviewUnknown?: number;
@@ -5519,9 +5529,9 @@ export type ServerDiskReport = {
   totalBytes: number;
   freeBytes: number;
   minimumFreeBytes: number;
+  unavailableProjects?: number;
   afterUpgrade?: string | null;
   backup: BackupStatus;
-  unavailableProjects?: number;
 };
 
 export type ServerQueue = {
@@ -6371,6 +6381,7 @@ export type UpgradeComparisons = {
   references: Array<UpgradeReference>;
   unreadableProjects?: Array<string>;
   reports: Array<UpgradeReport>;
+  projectConflict?: string | null;
   unreadable?: number;
   kept?: UpgradeKeptCopy | null;
 };
@@ -6472,6 +6483,7 @@ export type UpgradeReport = {
   withoutComparison?: boolean;
   notices?: Array<string>;
   approval?: UpgradeApproval | null;
+  approvalUnavailable?: boolean;
 };
 
 export type UpgradeUnreadRecords = {

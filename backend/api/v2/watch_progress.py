@@ -16,6 +16,7 @@ LIMIT_KEY = "watchBehindSeconds"
 DEFAULT_LIMIT = 300
 PACE_SECONDS = 300.
 PACE_FROM = 30.   # a pace of a shorter time says nothing
+NAMED = 20
 
 
 class WatchLimit(BaseModel):
@@ -25,6 +26,19 @@ class WatchLimit(BaseModel):
 
 class WatchLimitChange(WatchLimit):
     expected: int | None = Field(default=None, ge=60, le=86400)
+
+
+class UncopiedPhoto(BaseModel):
+    id: int
+    name: str
+
+
+class UncopiedPhotos(BaseModel):
+    """Photos of this watch that were judged and that it put into no folder: the stored file was gone or was no longer the
+    photo that was judged, or its record cannot be read. The photo stands in the results all the same."""
+    count: int
+    # The latest of them, at most ``NAMED``.
+    recent: list[UncopiedPhoto]
 
 
 class WatchProgress(BaseModel):
@@ -50,6 +64,8 @@ class WatchProgress(BaseModel):
     # Copies of photos that the server did not remove although no photo names them, because it cannot confirm that they are not
     # needed. A person looks at them. Null: not counted.
     keptCopies: int | None = None
+    # Judged photos without a copy in the folder of the results. Null: none, or the watch copies nothing.
+    uncopied: UncopiedPhotos | None = None
     behindLimitSeconds: int
     # The watch runs, and its oldest waiting photo is older than the limit.
     behind: bool
@@ -147,6 +163,21 @@ def reported(db, root, seconds):
         db.commit()
 
 
+def uncopied(db):
+    """The rounds of ``inspection.copy_watch_results`` that ended without a copy have an empty folder name on record. A photo
+    that was lost before it could be judged has one too, and is told as lost."""
+    from . import watch
+    if "copiedLabel" not in {row[1] for row in db.execute("pragma table_info(snapshots)")}:
+        return None
+    lost = ("and not exists(select 1 from watch_replaced r where r.pid=p.id)"
+            if db.execute("select 1 from sqlite_master where name='watch_replaced'").fetchone() else "")
+    found = f"""from snapshots s join photos p on p.id=s.pid where s.copied=1 and s.copiedLabel='' and p.result is not null {lost}
+                and coalesce(case when json_valid(p.result) then json_extract(p.result,'$.reason') end,'')!=?"""
+    count, = db.execute(f"select count(*) {found}", (watch.STOPPED_WITHOUT_COPY,)).fetchone()
+    return dict(count=count, recent=[dict(id=pid, name=name) for pid, name in db.execute(
+        f"select p.id,p.name {found} order by p.id desc limit {NAMED}", (watch.STOPPED_WITHOUT_COPY,))]) if count else None
+
+
 def view(db, root, state, intake=None, *, running, now=None):
     """``db``: the open file of the inspection. ``state``: the project's settings, for the limit. ``intake``:
     ``watch_journal.snapshot``, read before ``db``."""
@@ -154,6 +185,8 @@ def view(db, root, state, intake=None, *, running, now=None):
     now = time.time() if now is None else now
     clock = watch.clock(root)
     counts = watch.waiting_counts(db, intake, late=clock.still("run", clock.debt("run")))
+    if missing := uncopied(db):
+        counts["uncopied"] = missing
     met, seconds, oldest = pace(root), limit(state), counts.pop("oldest")
     waited = 0 if oldest is None else clock.ahead_of(now) - oldest
     behind = bool(running and waited > seconds)

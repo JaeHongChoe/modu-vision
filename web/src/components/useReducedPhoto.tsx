@@ -31,8 +31,7 @@ export type UnseenView = 'reduced' | 'partial' | 'waiting' | 'lost' | 'coarse' |
  * - late: 청한 원본의 답이 아직 없다
  * - uncounted: 기다리는 원본은 없는데 본 것으로 세지 못했다
  */
-type Asked = UnseenView | 'late' | 'uncounted';
-const stillWaiting = (view: Asked) => view === 'waiting' || view === 'late' || view === 'uncounted';
+export type Asked = UnseenView | 'late' | 'uncounted';
 type Shown = Pick<StageValues, 'scaleBrowserPixels' | 'enlarged' | 'originalNotSeen'> & {
   /** 이 배율에 필요한 그림이 더 올 것이 없다 (StageHandle) */
   nothingSharper: boolean;
@@ -54,6 +53,22 @@ const stillShowing = (now: Shown) =>
  */
 export const enlargedAndShowing = (now: Shown, needed: number) =>
   unseenView(now, needed) === 'partial' && stillShowing(now);
+
+/**
+ * 지금 보는 상태에 맞는 물음의 말. 물음이 열린 채로 보는 상태가 바뀌면 이것으로 바꾼다.
+ * open: 지금 띄운 물음 (없으면 null). 일부만 본다는 물음은 그대로 일부를 보는 동안 원본을 더 받아도 그대로다.
+ * askedAgo: 기다리는 원본을 청한 지 얼마나 되었는가 (ms). 기다리는 원본이 없으면 null
+ */
+export function sentenceFor(
+  open: Asked | null,
+  now: { view: UnseenView; enlargedAndShowing: boolean; askedAgo: number | null },
+): Asked {
+  const showing =
+    now.view === 'waiting' || (now.enlargedAndShowing && open !== null && open !== 'partial');
+  if (!showing) return now.view;
+  if (now.askedAgo !== null) return now.askedAgo >= REREAD_LIMIT_MS ? 'late' : 'waiting';
+  return open === 'uncounted' ? 'uncounted' : 'waiting';
+}
 
 /** 필요한 배율로 실제로 본 자리가 있어야 한다. 앞 사진에서 이어진 확대 배율은 세지 않는다. */
 function useSeenAtScale(photoId: string | undefined, ready: boolean, scale: number) {
@@ -162,46 +177,40 @@ export function useReducedPhoto(options: {
     by: PersonAct;
     shownAt: number | null;
     view: Asked;
-    /** 줄여 본 물음에서 확대해 `waiting`이 되었다 */
-    enlarged?: boolean;
     /** `waiting`이 된 때. 화면이 원본을 청한 때를 알면 한도는 그때부터 센다. */
     since: number;
+    /** 말에 적힌 배율 */
+    percent: string;
   } | null>(null);
   const percentNow = () => view.percent() ?? viewer.zoomFit;
-  /** 물음을 지우지 않고 말만 바꾼다. 바뀐 말을 읽을 시간은 새로 센다. */
-  const turn = (to: Asked, enlarged?: boolean) => {
+  const sentenceNow = (open: Asked | null): Asked => {
+    const since = view.originalAskedAt();
+    return sentenceFor(open, {
+      view: view.unseenNow(),
+      enlargedAndShowing: view.enlargedAndShowing(),
+      askedAgo: since === null ? null : performance.now() - since,
+    });
+  };
+  /** 물음을 지우지 않고 말을 바꾼다. 바뀐 말을 읽을 시간은 새로 센다. */
+  const turn = (to: Asked, percent = percentNow()) => {
     const open = question.current;
     if (!open) return;
     question.current = {
       ...open,
       view: to,
       shownAt: null,
-      since: to === 'waiting' ? performance.now() : open.since,
-      enlarged: enlarged ?? open.enlarged,
+      percent,
+      since: to === 'waiting' && open.view !== 'waiting' ? performance.now() : open.since,
     };
-    setAsked((a) => a && { ...a, view: to });
+    setAsked({ id: open.id, percent, view: to });
   };
-  /** 보는 상태가 달라져 물음의 말이 맞지 않게 되면 말을 바꾸거나 물음을 끝낸다. 끝난 뒤 누르면 그때의 상태로 묻는다. */
+  /** 열린 물음은 늘 지금 보는 상태를 말한다. 상태나 말하는 배율이 달라졌으면 새로 묻는 것과 같다. */
   const follow = () => {
     const open = question.current;
-    if (!open || open.id !== photoId || open.view === 'partial') return;
-    const now = view.unseenNow();
-    const same = open.enlarged
-      ? view.enlargedAndShowing()
-      : now === (stillWaiting(open.view) ? 'waiting' : open.view);
-    if (same) {
-      // 기다리던 원본이 왔다. 곧 본 것으로 세므로 ‘아직 받지 못했습니다’를 남기지 않는다.
-      if (open.view === 'late' && view.originalAskedAt() === null) return turn('waiting');
-      const percent = percentNow();
-      setAsked((a) => (a && a.percent !== percent ? { ...a, percent } : a));
-      return;
-    }
-    if (open.view === 'reduced' && view.enlargedAndShowing()) return turn('waiting', true);
-    // 기다리던 원본을 받지 못하게 되었다. 물음이 사라지면 본 것으로 센 것처럼 보이므로 말만 바꾼다.
-    if (stillWaiting(open.view) && !open.enlarged && (now === 'lost' || now === 'coarse'))
-      return turn(now);
-    question.current = null;
-    setAsked(null);
+    if (!open || open.id !== photoId) return;
+    const to = sentenceNow(open.view);
+    const percent = percentNow();
+    if (to !== open.view || (to === 'reduced' && percent !== open.percent)) turn(to, percent);
   };
   useEffect(() => {
     question.current = null;
@@ -209,6 +218,12 @@ export function useReducedPhoto(options: {
   }, [photoId, scale]);
   const shown = Boolean(asked && asked.id === photoId && !view.seen);
   const partial = asked?.view === 'partial';
+  // 본 것으로 세면 물음은 끝난다. 남겨 두면 나중에 다시 나왔을 때 읽지 않은 물음을 읽은 것으로 센다.
+  useEffect(() => {
+    if (!view.seen) return;
+    question.current = null;
+    setAsked(null);
+  }, [view.seen]);
   useEffect(() => {
     if (shown && question.current) question.current.shownAt ??= performance.now();
   }, [shown, asked]);
@@ -269,12 +284,17 @@ export function useReducedPhoto(options: {
       const act = personAct();
       const before = question.current;
       if (before?.id === photoId) return before.view !== 'waiting' && answers(act, before);
-      const now = view.unseenNow();
-      const since = view.originalAskedAt();
-      const overdue = since !== null && performance.now() - since >= REREAD_LIMIT_MS;
-      const unseen: Asked = now === 'waiting' && overdue ? 'late' : now;
-      question.current = { id: photoId, by: act, shownAt: null, view: unseen, since: act.at };
-      setAsked({ id: photoId, percent: percentNow(), view: unseen });
+      const unseen = sentenceNow(null);
+      const percent = percentNow();
+      question.current = {
+        id: photoId,
+        by: act,
+        shownAt: null,
+        view: unseen,
+        since: act.at,
+        percent,
+      };
+      setAsked({ id: photoId, percent, view: unseen });
       return false;
     },
     notice:
@@ -285,14 +305,9 @@ export function useReducedPhoto(options: {
             <Button
               size="sm"
               onClick={() => {
-                if (!partial) {
-                  view.toScale();
-                  return follow();
-                }
-                // 사진 전체를 보게 되면 물음은 끝난다. 다시 누르면 그때의 배율로 묻는다.
-                view.toFit();
-                question.current = null;
-                setAsked(null);
+                if (partial) view.toFit();
+                else view.toScale();
+                follow();
               }}
             >
               {partial ? M.toWhole : M.toScale(target)}

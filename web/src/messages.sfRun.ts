@@ -22,6 +22,15 @@ export const readError = {
   unsaved: (count: number, names: string) =>
     `저장되지 않은 판정이 ${num(count)}장 있습니다: ${names}${count > 3 ? ` 외 ${num(count - 3)}장` : ''}`,
   checkAgain: (name: string) => `${name} 다시 확인`,
+  /** 저장의 답도, 저장되었는지 다시 읽은 답도 받지 못했다 */
+  unknown: (count: number, names: string) =>
+    `저장되었는지 확인하지 못한 판정이 ${num(count)}장 있습니다: ${names}${count > 3 ? ` 외 ${num(count - 3)}장` : ''}`,
+  readAgain: (name: string) => `${name} 저장 여부 확인`,
+  unknownOne: '판정이 저장되었는지 확인하지 못했습니다. ‘저장 여부 확인’을 누르십시오.',
+  storedEarlier:
+    '앞서 보낸 판정은 저장되었고, 나중에 보낸 판정은 저장하지 못했습니다. 사진을 다시 확인하십시오.',
+  refusedLater: (reason: string) =>
+    `나중에 보낸 판정은 거절되었습니다. ${reason} 앞서 보낸 판정이 저장되었는지는 확인하지 못했습니다. ‘저장 여부 확인’을 누르십시오.`,
   disconnected: '연결이 끊겨 판정을 저장할 수 없습니다. 연결되면 이어서 확인하십시오.',
   toList: '검사 목록',
   /** 오류 문장 뒤에 붙인다. 읽어 둔 화면은 그대로 있다. */

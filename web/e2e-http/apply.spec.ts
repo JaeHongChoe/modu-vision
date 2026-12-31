@@ -604,8 +604,13 @@ test('영역 분할: LabelMe를 올려 마스크를 고치고, 다른 곳에서 
   } else {
     await expect(workload).toContainText('불량 비율이 평가 사진과 같을 때');
     const ev = forecast.evaluation!;
+    // 전체는 제 이름으로, 재검은 모델이 확신하지 못한 사진만 말한다
+    const people =
+      ev.heldPasses === 0
+        ? `재검 ${ev.review}장`
+        : `사람이 확인할 사진 ${ev.review}장(재검 ${ev.modelReview} + 보류한 합격 후보 ${ev.heldPasses})`;
     await expect(workload).toContainText(
-      `${ev.photos}장 중 재검 ${ev.review}장 + 표본 약 ${ev.rejectSample}장`,
+      `${ev.photos}장 중 ${people} + 표본 약 ${ev.rejectSample}장`,
     );
     if (forecast.auditPercent > 0)
       await expect(workload).toContainText(

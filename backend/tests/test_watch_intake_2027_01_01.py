@@ -1,20 +1,26 @@
 """What the repairs after the third reading of folder intake hold to, beside the reader's own cases. The two guards stand in
 ``test_one_hand_for_judged_photos_2027_01_01.py``."""
+import ast
 from contextlib import closing, nullcontext
 import json
+import os
 from pathlib import Path
 import sqlite3
+import subprocess
 from types import SimpleNamespace
 
 import pytest
 
-from backend.api.v2 import decision_records, image_cache, inspection, pass_stops, photo_tiles, watch, watch_journal
+from backend.api.v2 import (
+    carried, decision_records, image_cache, inspection, live_copies, pass_stops, photo_tiles, stored_values, watch, watch_journal,
+)
 from backend.api.v2.errors import ApiV2Error
 from backend.engine import project_archive
 from backend.tests.test_crosscheck_paths import watching  # noqa: F401  (fixture)
 from backend.tests.test_crosscheck_verdict import stored_evaluation_pass  # noqa: F401  (autouse fixture)
 from backend.tests.test_crosscheck_verdict import terminal, upload
 from backend.tests.test_crosscheck_watchintake_second_2026_12_31 import camera, digest, picture, refusal  # noqa: F401  (fixture)
+from backend.tests.test_published_receipts import FIRST, SECOND, writers
 
 
 def admitted(c, number=1):
@@ -86,6 +92,129 @@ def test_a_photo_without_any_digest_is_shown_only_where_the_inspection_is_known_
         db.execute("update mes.decisions set body=json_remove(body,'$.photoHash')")
         db.commit()
     assert refusal(lambda: image_cache.judged_bytes(root, 1)) == ((200, None) if older else (409, "photo_changed"))
+
+
+def settings_written(revision):
+    """The names that the inspection of a published version writes into its settings, by its source."""
+    source = subprocess.run(["git", "show", f"{revision}:backend/api/v2/inspection.py"], capture_output=True,
+                            cwd=Path(__file__).resolve().parents[2])
+    if source.returncode:
+        pytest.skip("This source snapshot does not include the published commits")
+    names = set()
+    for node in ast.walk(ast.parse(source.stdout)):
+        if isinstance(node, ast.FunctionDef) and node.name == "freeze_policy":
+            names |= {key.arg for made in ast.walk(node) if isinstance(made, ast.Return) and isinstance(made.value, ast.Call)
+                      for key in made.value.keywords}
+        elif isinstance(node, ast.Assign):
+            names |= {to.slice.value for to in node.targets if isinstance(to, ast.Subscript) and isinstance(to.slice, ast.Constant)
+                      and isinstance(to.value, ast.Name) and to.value.id == "spec"}
+        elif (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "update"
+              and isinstance(node.func.value, ast.Name) and node.func.value.id in ("spec", "next_recipe", "recipe")):
+            names |= {key.arg for key in node.keywords}
+    return names
+
+
+@pytest.mark.parametrize("left", ["its record", "no record of it", "no ledger"])
+@pytest.mark.parametrize("revision", [FIRST, SECOND], ids=["December 4", "December 17"])
+def test_every_photo_of_a_published_version_is_shown_after_the_upgrade(watching, revision, left):  # noqa: F811
+    """Neither published version wrote a digest into the result. Its own writer makes the record here."""
+    written = settings_written(revision)
+    assert {"modelId", "createdAt", "policyPending", "displayName"} <= written
+    assert not written & {*photo_tiles._SINCE, photo_tiles.RECORDS}
+    api, run, root, project = finished_upload(watching, ["a.png", "b.png"])
+    directory = root.parent.parent
+    with inspection.connection(root) as db:
+        spec = json.loads(db.execute("select spec from run").fetchone()[0])
+        spec = {name: value for name, value in spec.items() if name in written}
+        if "designationRevision" in written:
+            spec.setdefault("designationRevision", 0)
+        db.execute("update run set spec=?", (json.dumps(spec),))
+        db.execute("update photos set result=json_remove(result,'$.photoDigest')")
+        db.commit()
+        old = writers(revision, directory)
+        old.attach(db, directory)
+        db.execute("delete from mes.decisions")
+        if left == "its record":
+            for pid in (1, 2):
+                old.run_record(db, root, project["id"], spec, pid)
+        db.commit()
+        if left == "its record":
+            assert db.execute("select count(*) from mes.decisions where json_extract(body,'$.photoHash') is not null").fetchone()[0] == 2
+    if left == "no ledger":
+        photo_tiles._records_file(root).rename(directory / "away.sqlite")
+    for pid in (1, 2):
+        assert image_cache.judged_bytes(root, pid) == (root / str(pid)).read_bytes()
+    if left == "its record":   # what the record names is compared all the same
+        (root / "1").write_bytes(b"other")
+        assert refusal(lambda: image_cache.judged_bytes(root, 1)) == (409, "photo_changed")
+
+
+def test_a_copy_refused_whole_names_the_changed_and_the_unreadable_ones(watching):  # noqa: F811
+    api, run, root, _ = finished_upload(watching, ["changed.png", "unreadable.png"])
+    (root / "1").write_bytes(b"other")
+    with inspection.connection(root) as db:
+        db.execute("update photos set result=json_set(result,'$.photoDigest','no digest') where id=2")
+        db.commit()
+    refused = api.post(run + "/copy", json={"folder": "sorted"})
+    assert (refused.status_code, refused.json()["code"]) == (409, "photo_changed")
+    said = refused.json()["message"]
+    assert inspection.COPY_CHANGED in said and stored_values.MESSAGE in said and "changed.png" in said and "unreadable.png" in said
+    assert {row["name"]: row["message"] for row in refused.json()["details"]["notCopied"]} == {
+        "changed.png": inspection.COPY_CHANGED, "unreadable.png": stored_values.MESSAGE}
+
+
+def test_a_comparison_that_became_due_again_is_not_told_as_a_failed_one(watching, monkeypatch):  # noqa: F811
+    """Z64. The comparison a request waited for ended well, and another change asked for the next one."""
+    api, base, project, *_ = watching
+    api.get(base).raise_for_status()
+    monkeypatch.setattr(carried, "compare", lambda *args, **kwargs: None)
+    carried.ask_again(carried._key(project), "again")
+    with pytest.raises(ApiV2Error) as answer:
+        carried.require_ready(project, named=True)
+    refused = answer.value
+    assert (refused.status, refused.code, refused.message) == (503, carried.CHECK_RUNNING, carried.DUE_MESSAGE)
+    assert refused.details == dict(done=0, total=0, project=project["id"])
+    # One that did fail is told as failed.
+    monkeypatch.setitem(carried._failed, carried._key(project), (0., OSError("disk")))
+    with pytest.raises(ApiV2Error) as answer:
+        carried.require_ready(project)
+    assert (answer.value.code, answer.value.message) == (carried.CHECK_FAILED, carried.CHECK_FAILED_MESSAGE)
+
+
+def test_only_judged_photos_without_a_copy_are_named_and_never_a_lost_one(camera):  # noqa: F811
+    """Z62. A photo that was lost before it was judged has an empty folder name on record as well; it is told as lost."""
+    db = camera.db
+    assert camera.progress().get("uncopied") is None
+    live_copies.run_columns(db)
+    results = dict(copied=dict(verdict="OK"), missing=dict(verdict="REVIEW"), broken=None, lost=dict(verdict="REVIEW", reason=watch.REPLACED),
+                   stopped=dict(verdict="REVIEW", reason=watch.STOPPED_WITHOUT_COPY), waiting=dict(verdict="OK"))
+    for pid, (name, result) in enumerate(results.items(), 1):
+        db.execute("insert into photos values(?,?,?)", (pid, name, json.dumps(result) if result else "{damaged"))
+        db.execute("insert into snapshots(pid,copied,copiedLabel) values(?,?,?)",
+                   (pid, name != "waiting", None if name == "waiting" else "합격" if name == "copied" else ""))
+        if name == "lost":
+            watch.give_up(db, pid, name, 1., 2.)
+    db.commit()
+    assert camera.progress()["uncopied"] == dict(count=2, recent=[dict(id=3, name="broken"), dict(id=2, name="missing")])
+
+
+@pytest.mark.parametrize("kept", ["digest", "no digest", ["a", "list"]])
+def test_a_copy_of_a_photo_whose_stored_digest_is_none_does_not_move_into_the_pass_folder(camera, tmp_path, monkeypatch, kept):  # noqa: F811
+    """Reading passes over a stored value that is no digest and knows the photo by its present file (``live_copies._digests``).
+    A person's pass does not carry that file into the pass folder: nobody can say that it is the judged one (``_unproven``)."""
+    admitted(camera)
+    data = (camera.root / "1").read_bytes()
+    camera.db.execute("update photos set result=?", (json.dumps(dict(verdict="REVIEW", photoDigest=digest(data) if kept == "digest" else kept)),))
+    camera.db.commit()
+    (tmp_path / "review").mkdir()
+    (tmp_path / "review" / "copy.bmp").write_bytes(data)
+    monkeypatch.setattr(inspection, "home", lambda _: camera.root.parent)
+    fd = os.open(tmp_path, os.O_DIRECTORY)
+    try:
+        refused = live_copies._unfit({}, dict(run=camera.root.name, pid=1), fd, "review", "copy.bmp")
+    finally:
+        os.close(fd)
+    assert (refused is None) is (kept == "digest")
 
 
 # ------------------------------------------------------------------ B: the way of intake is asked, not a new field

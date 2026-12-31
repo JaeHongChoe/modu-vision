@@ -1,5 +1,5 @@
 import { onlyPeer } from '../../domain/unseen';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery } from '../../api/cacheWrite';
 import {
   useApi,
   useModels,

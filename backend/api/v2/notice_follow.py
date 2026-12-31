@@ -121,14 +121,9 @@ def _create(db):
     # The other names are for a ledger that an earlier version with these tables left: opened here too, they would count
     # what is judged from now on as changed by the upgrade.
     _open(db, CHANGES[0])
-    # Before delivery receipts existed a withdrawn pass could already have
-    # reached the receiver. Unknown is not a confirmed re-check. These are
-    # not changes made by this upgrade, so do not include them in its count.
-    # No known verdict: do not invent an offer to a newly registered address.
-    db.execute("""insert or ignore into mes.notice_told(id,verdict,sure)
-        select id,'',0
-        from (select id,case when json_valid(body) then body end as body from mes.decisions)
-        where coalesce(json_extract(body,'$.sorting'),0)=0""")
+    # Earlier withdrawals do not belong to the total of this upgrade.
+    from . import legacy_notices
+    legacy_notices.seed(db)
     for table, row, pixels in (
             ("photo_decisions", "new", "new.pixels"), ("photo_decisions", "old", "old.pixels"),
             ("line_words", "new", "new.pixels"), ("line_words", "old", "old.pixels"),
@@ -138,6 +133,17 @@ def _create(db):
             db.execute(f"""create trigger if not exists mes.notice_{table}_{event}_{row} after {event} on {table} begin
                 insert or ignore into notice_look select pixels from notice_told where pixels={pixels} limit 1; end""")
     _line_records(db)
+
+
+def decided(db, identifiers):
+    """A person acted after the upgrade opened its list. Only the individual
+    notice can now speak for this record. Remove it from the pending comparison
+    in the same transaction as that notice, before first_start can count it
+    and mark it known. Keep completed items and settings comparisons intact.
+    """
+    db.executemany("""delete from mes.notice_change_items where id=? and verdict is null
+                      and change in (select change from mes.notice_changes where kind=? and done=0)""",
+                   ((identifier, UPGRADE) for identifier in identifiers))
 
 
 def queued(db, identifier, oid):
@@ -596,8 +602,6 @@ def _differing(directory, db, rows):
     stops, modes, found, waits = pass_stops.Stops(project, state, db), {}, {}, set()
     with stops.originals():
         for identifier, verdict, sure, oid, body in rows:
-            if verdict == "" and not sure and oid is None:
-                continue   # no delivery history: keep the warning, do not replay the ledger
             if oid is not None and db.execute("select 1 from mes.outbox where id=?", (oid,)).fetchone():
                 continue   # the newest notice is on its way and will say what stands then
             item = record_recovery.readable(body)

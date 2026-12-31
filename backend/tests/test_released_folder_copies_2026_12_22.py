@@ -225,7 +225,16 @@ def test_a_pass_withdrawn_after_the_release_is_shown_until_a_person_records_the_
     api, _, base, project, copies, run, reject = released
     reject()
     assert copies() == {"합격": ["a.png"]}
+
+    def warnings():
+        photo, = api.get(run + "/photos").raise_for_status().json()["items"]
+        return [answer.get("passCopyWarning") for answer in (
+            photo, api.get(run).raise_for_status().json(), api.get(base + "/operations-status").raise_for_status().json())]
+
+    assert warnings() == [live_copies.REMOVE_WARNING] * 3
     shown = notice(api, base)
+    assert shown["warnsPhoto"] == shown["inPassFolder"] == 1
+    assert shown["items"][0]["warnsPhoto"] is shown["items"][0]["inPassFolder"] is True
     assert (shown["released"], shown["waiting"], shown["missing"]) == (1, 0, 0), shown
     item, = shown["items"]
     assert (item["state"], item["name"], item["folder"], item["path"]) == (
@@ -237,8 +246,10 @@ def test_a_pass_withdrawn_after_the_release_is_shown_until_a_person_records_the_
     refused = acknowledge(api, base, run)
     assert refused.status_code == 422 and refused.json()["code"] == "copy_removal_required", refused.text
     assert notice(api, base) == shown
+    assert warnings() == [live_copies.REMOVE_WARNING] * 3
     done = acknowledge(api, base, run, removed=True)
     assert done.status_code == 200, done.text
+    assert warnings() == [None] * 3
     assert notice(api, base) is None
     live_copies.settle(project, retry=True, wait=None)
     assert notice(api, base) is None

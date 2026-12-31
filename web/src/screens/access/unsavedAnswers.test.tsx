@@ -2,6 +2,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { QueueItem } from '../../api/projectAccess';
+import { readError } from '../../messages.sfRun';
 import { UnsavedAnswers } from '../inspection/UnsavedNotice';
 import { dropUnsaved, keepUnsaved } from './unsavedAnswers';
 
@@ -38,6 +39,15 @@ describe('두 사람 확인에서 저장하지 못한 답', () => {
     keepUnsaved({ ...place(7), item, closed: false });
     dropUnsaved(place(7), opened);
     expect(shown()).toContain('No. 7');
+  });
+  it('답을 잃은 사진은 저장되지 않았다고 하지 않고 따로 세며, 나중 답이 거절되어도 모르는 채로 남는다', () => {
+    keepUnsaved({ ...place(7), item, closed: false, unknown: true });
+    keepUnsaved({ ...place(7), item, closed: false });
+    expect(shown()).toContain(readError.unknown(1, '브래킷 No. 7'));
+    expect(shown()).not.toContain('저장되지 않은');
+    keepUnsaved({ ...place(8), item, closed: false });
+    expect(shown()).toContain(readError.unknown(1, '브래킷 No. 7'));
+    expect(shown()).toContain(readError.unsaved(1, '브래킷 No. 8'));
   });
   it('다른 계정에는 보이지 않는다', () => {
     keepUnsaved({ ...place(7), item, closed: false });

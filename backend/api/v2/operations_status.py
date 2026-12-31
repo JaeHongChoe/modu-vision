@@ -184,6 +184,8 @@ class PassCopyIssue(BaseModel):
     path: str | None = Field(None, description="where the folder a person has to look into is on the server; "
                              "managers and administrators")
     folderChanged: bool = Field(False, description="waiting: the connected folder is not the one the copy was put in")
+    warnsPhoto: bool = Field(description="This copy is a reason for a warning on the photo and its inspection.")
+    inPassFolder: bool = Field(False, description="This copy is included in the inPassFolder count.")
     # Of a copy that waits: the verdict folder it lies in now (absent: not known) and the one it belongs in. Of one that was
     # ``found``: the folder it was moved to (the pass folder: not yet; absent: it was gone). Of one that was
     # ``replaced``: the folder the file was moved to. Of one that lies ``elsewhere``:
@@ -214,18 +216,21 @@ class CopiesNotCompared(BaseModel):
 
 
 class PassCopyIssues(BaseModel):
-    """Copies that are not confirmed in the folder of their verdict. Those that need a person come first.
+    """Copies that are not confirmed in the folder of their verdict. Those that may still be in the pass folder
+    come first, followed by other copies that warn a photo, then all other copies. Within each group, those that
+    need a person precede the waiting copies.
 
-    ``missing``: the copy of a pass that was taken back was no longer in the pass folder (something downstream took
-    it). ``waiting``: it lies in another folder than its verdict says, because the output folder could not be written
-    yet, or another folder is connected in its place (``folderChanged``); the server tries again, and nobody can record
+    ``missing``: the server could not find the copy in the pass folder, or the folder itself was missing.
+    ``waiting``: it lies in another folder than its verdict says, because the output folder could not be written
+    yet, or another folder is connected in its place (``folderChanged``). The server tries again, and nobody can record
     such a copy as dealt with. ``released``: the folder's registration was released, so only a person can take the copy out
     of its pass folder. ``unconfirmed``: an earlier version recorded too little to say whether the connected folder is the
     one the copy was put in, so a person has to look. ``unclear``: the photo is a pass, and a disturbance left neither its
     staged file nor its copy: it may have reached the pass folder and been taken from there. The server does not copy it
-    again. A start asks the folders themselves. ``found``: a file was in the pass folder without a pass on record, and was
-    moved out at that time; the next process may have taken the part before. ``elsewhere``: the photo is a pass and its file
-    lies in another folder. The server does not move that one by itself, only after a person confirmed the photo again.
+    again. A start asks the folders themselves. ``found``: a file was in the pass folder without a pass on record and
+    may still be there (see ``place``). The next process may have taken the part already.
+    ``elsewhere``: the photo is a pass and its file lies in another folder. The server only moves it after a person
+    confirmed the photo again.
     ``foreign``: another folder is connected in the place of the output folder, and in its pass folder lies a file that has
     the name of a copy and is not the photo; it was left there. ``replaced``: the photo is no pass, and the file that had the
     name of its copy in the pass folder does not hold the photo that was judged. It was moved out (``place``) and never goes
@@ -243,8 +248,9 @@ class PassCopyIssues(BaseModel):
     unlisted: int = 0
     noted: int = 0
     folderChanged: int = Field(0, description="how many of the waiting ones have another folder in the place of theirs")
-    inPassFolder: int = Field(0, description="how many of the waiting ones belong to a photo that is no pass now and still lie "
-                              "in the pass folder")
+    warnsPhoto: int = Field(description="Number of copies that warn on their photo, across all pages.")
+    inPassFolder: int = Field(0, description="Number of copies of withdrawn passes that may still be in the pass folder, "
+                              "including those requiring manual removal.")
     moved: int = 0
     # Copies that were gone, or removed from a released folder by hand, as a manager or administrator recorded.
     acknowledged: int = 0
@@ -757,13 +763,16 @@ def save_watch_limit(project_id: str, request: Request, body: watch_progress.Wat
     return watch_progress.WatchLimit(seconds=body.seconds)
 
 
-def _copies_of_stopped(project, *, offset=0):
+def _copies_of_stopped(project, *, offset=0, summary=None):
     from . import live_copies
 
     if unstarted.ledger_lost(project):
-        return live_copies.left_by_receipts(project, offset=offset)
+        issues = live_copies.left_by_receipts(project, offset=offset)
+        if issues and summary is not None:
+            summary["passCopyWarning"] = live_copies.WITHDRAW_WARNING
+        return issues
     try:
-        return live_copies.issues(project, offset=offset)
+        return live_copies.issues(project, offset=offset, summary=summary)
     except (OSError, sqlite3.Error, ValueError, KeyError, TypeError, ApiV2Error):
         return None   # the ledger is damaged as well: the reason of the project says what to do
 
@@ -773,11 +782,11 @@ def operations_status(project_id: str, request: Request) -> OperationsStatus:
     from . import live_copies
 
     if stopped := getattr(request.state, "project_stopped", None):
-        issues = _copies_of_stopped(request.state.scoped_project) if stopped.projectId else None
+        warnings = {}
+        issues = _copies_of_stopped(request.state.scoped_project, summary=warnings) if stopped.projectId else None
         return OperationsStatus(activeModelId=None, watches=[], lineKeys=[], stopped=stopped,
                                 backgroundFailures=unstarted.background_failures(request.state.scoped_project) if stopped.projectId else [],
-                                passCopyIssues=issues, passCopyWarning=(
-                                    live_copies.WITHDRAW_WARNING if issues and issues.get("inPassFolder") else None))
+                                passCopyIssues=issues, **warnings)
     project = routes._project(request)
     state = catalog_state(project)
     result = status(project, state=state)
@@ -846,9 +855,7 @@ def operations_status(project_id: str, request: Request) -> OperationsStatus:
         result["unmatchedPasses"] = decision_records.unmatched_passes(project, state)
         # A server path is for those who can go and take the copy out.
         responsible = access.role(state, getattr(request.state, "team_actor", None)) in ("admin", "manager")
-        result["passCopyIssues"] = live_copies.issues(project, paths=responsible)
-        if (result["passCopyIssues"] or {}).get("inPassFolder"):
-            result["passCopyWarning"] = live_copies.WITHDRAW_WARNING
+        result["passCopyIssues"] = live_copies.issues(project, paths=responsible, summary=result)
         result["upgradedPassCopies"] = live_copies.upgraded(project)
         with decision_records.connection(directory) as db:
             db.execute("begin")

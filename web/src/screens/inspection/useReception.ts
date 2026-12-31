@@ -1,5 +1,5 @@
 import { useEffect } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery } from '../../api/cacheWrite';
 import { statusQuery } from '../../api/statusReads';
 import { useApi } from '../../api';
 import type { InspectionRun } from '../../api';

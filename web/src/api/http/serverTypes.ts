@@ -83,6 +83,8 @@ export interface ServerProject {
   inspectionRefusal?: InspectionRefusal | null;
   activeModelId?: string | null;
   modelFilesChangedAt?: string | null;
+  /** 검사가 파일을 쓰고 있어 조금 전에 읽은 내용이면 그 시각 */
+  readAt?: string | null;
   blockedModelIds?: string[] | null;
   latestSearchId?: string | null;
   latestPrelabelJobId?: string | null;

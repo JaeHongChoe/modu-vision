@@ -97,6 +97,29 @@ describe('멈춘 감시가 가진 사진', () => {
     expect(run('running', { keptCopies: 0 })).not.toContain('data-watch-kept');
   });
 
+  it('판정했으나 결과 폴더에 넣지 못한 사진을 두 화면에서 이름과 결과로 가는 길과 함께 알린다', () => {
+    const missing = { uncopied: { count: 21, recent: [{ id: 7, name: 'a.png' }] } };
+    const all = render([{ state: 'running', watchProgress: progress(missing) }]);
+    expect(all).toContain(M.uncopied(21));
+    expect(all).toContain(M.uncopiedNames(1, 21));
+    expect(all).toMatch(/href="\/p\/p1\/operate\/inspect\/w0"[^>]*>a\.png</);
+    const own = renderToStaticMarkup(
+      <StaticRouter location="/p/p1/operate/inspect/w0">
+        <RunWatchProgress
+          run={
+            {
+              state: 'cancelled',
+              watch: {},
+              watchProgress: progress(missing),
+            } as unknown as InspectionRun
+          }
+        />
+      </StaticRouter>,
+    );
+    expect(own).toMatch(/href="\/p\/p1\/operate\/inspect\/w0"[^>]*>a\.png</);
+    expect(run('running', { uncopied: null })).not.toContain('data-watch-uncopied');
+  });
+
   it('기다리는 사진이 합격했다고 읽히지 않는다', () => {
     expect(M.stoppedTitle + M.stoppedWaiting(4) + M.summary(1, 3, 4)).not.toMatch(
       /합격|정상|양품|이상 없/,

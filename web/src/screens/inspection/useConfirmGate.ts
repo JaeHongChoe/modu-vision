@@ -106,6 +106,8 @@ export function useConfirmGate(photo: string | null, dwellMs?: number | null, re
   const [early, setEarly] = useState(false);
   /** 다 그려진 사진의 일부가 화면 밖에 있거나 다른 창에 가려져 합격을 받지 않는다 (안내 한 줄) */
   const [covered, setCovered] = useState(false);
+  /** 너무 일러 받지 않은 누름의 수. 안내가 이미 떠 있어도 누름마다 다시 말할 수 있게 센다. */
+  const [earlyPresses, setEarlyPresses] = useState(0);
   /** 방금 기록한 자리에서 다른 단추를 눌러 받지 않았다: 누른 포인터의 종류 (안내 한 줄, PlaceNote) */
   const [refused, setRefused] = useState<'mouse' | 'touch' | null>(null);
   /** 0.4초(정한 시간)를 채워 합격을 받을 수 있는 사진. 합격 단추는 이때부터 켜진다. */
@@ -216,8 +218,11 @@ export function useConfirmGate(photo: string | null, dwellMs?: number | null, re
         (result.reason === 'part' &&
           viewport.current !== null &&
           photoInView(viewport.current) === 'whole'));
-    if (early) setEarly(true);
-    else if (result.ok) setEarly(false);
+    if (early) {
+      setEarly(true);
+      setEarlyPresses((n) => n + 1);
+    }
+    if (result.ok) setEarly(false);
     return result.ok ? result.token : null;
   }, []);
   /**
@@ -253,7 +258,10 @@ export function useConfirmGate(photo: string | null, dwellMs?: number | null, re
     [g, note, takes],
   );
   /** 사진이 나온 직후라 아직 꺼져 있는 확정 단추를 눌렀다. 꺼진 단추는 click을 보내지 않으므로 단추 묶음이 알린다. */
-  const tooSoon = useCallback(() => setEarly(true), []);
+  const tooSoon = useCallback(() => {
+    setEarly(true);
+    setEarlyPresses((n) => n + 1);
+  }, []);
   /** 지금 사진이 합격을 받을 수 있게 되었다 (사진 칸 전체가 보인 지 정한 시간이 지났다) */
   const open = photo !== null && ready === photo;
   /** 지금 사진이 불합격을 받을 수 있게 되었다 */
@@ -263,6 +271,7 @@ export function useConfirmGate(photo: string | null, dwellMs?: number | null, re
       gate: g,
       viewport,
       early,
+      earlyPresses,
       covered,
       refused,
       open,
@@ -273,7 +282,7 @@ export function useConfirmGate(photo: string | null, dwellMs?: number | null, re
       tooSoon,
       pointed,
     }),
-    [g, early, covered, refused, open, rejectOpen, press, point, takes, tooSoon],
+    [g, early, earlyPresses, covered, refused, open, rejectOpen, press, point, takes, tooSoon],
   );
 }
 

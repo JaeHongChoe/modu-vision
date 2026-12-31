@@ -196,6 +196,14 @@ def require_stopped(root):
                           "디스크의 마운트 상태를 확인한 뒤 이 경로에 새로 복원할 때만 --new-installation을 지정하십시오.")
 
 
+def _returned(root, facts):
+    """Did the return come to its end? An earlier release does not write it down: there everything it kept has left the copy."""
+    if "finished" in facts:
+        return facts["finished"] is True
+    names = facts.get("entries") or []
+    return bool(names) and not any(os.path.lexists(root / ".before-upgrade/data" / name) for name in names)
+
+
 def _unfinished(root, starting, restore, resume_return):
     """The earlier installation may be between two moves. Only a matching sealed return can continue."""
     marker = (root / ".team-restore-incomplete").exists()
@@ -203,14 +211,24 @@ def _unfinished(root, starting, restore, resume_return):
         return True
     if marker or starting:
         try:
-            phase = json.loads((root / ".before-upgrade/return.json").read_bytes())["phase"]
+            facts = json.loads((root / ".before-upgrade/return.json").read_bytes())
+            phase, earlier, over = facts["phase"], "installing" not in facts and not facts.get("openedAt"), _returned(root, facts)
         except (OSError, ValueError, TypeError, KeyError):
             phase = None
-        if (starting and phase == "switching") or (marker and phase == "returning" and (starting or _returning(root))):
-            checkout = shlex.quote(str(Path.cwd()))
-            command = f"{checkout}/.team-previous/tools/upgrade --return {checkout} {checkout}/deploy/teamctl"
-            raise ValueError("끝나지 않은 업그레이드 또는 되돌리기가 있습니다. 다음 명령으로 deploy/upgrade --return을 실행하십시오.\n"
-                             f"  MV_DATA={shlex.quote(str(root))} {command}")
+        # P2: no service starts while the record says that a return is under way, whether the marker is there or not.
+        if (starting and phase == "switching") or (phase == "returning" and (
+                starting and (marker or not over) or marker and _returning(root))):
+            checkout, said = shlex.quote(str(Path.cwd())), ""
+            tool = f"{checkout}/.team-previous/tools/upgrade"
+            if earlier:   # the kept tool is of an earlier form (upgrade_return.begun_earlier): the one that runs, or that of this file's release
+                kept = Path.cwd() / ".team-previous/running/upgrade"   # the tool that began to return, with its programs
+                tool = str(kept) if phase == "returning" and kept.is_file() else (
+                    os.environ.get("MV_RETURN_TOOL") or f"{Path.cwd()}/deploy/upgrade")
+                tool = shlex.join([tool] if os.access(tool, os.X_OK) else ["bash", tool])
+                said = ("이 업그레이드는 앞선 버전의 도구로 시작했습니다. 설치 폴더에 보관된 그 도구는 사본을 만든 뒤에 남은 기록을 보여 주지 않고 "
+                        "되돌리므로 실행하지 마십시오. ")
+            raise ValueError(f"끝나지 않은 업그레이드 또는 되돌리기가 있습니다. {said}다음 명령으로 deploy/upgrade --return을 실행하십시오.\n"
+                             f"  MV_DATA={shlex.quote(str(root))} {tool} --return {checkout} {checkout}/deploy/teamctl")
     if marker and not restore:
         raise DataFolderError(f"데이터 폴더 ‘{root}’의 복원이 끝나지 않았습니다. 같은 백업과 경로로 복원을 다시 실행하십시오.")
     return marker   # begin_restore validates an interrupted restore's marker before resuming.

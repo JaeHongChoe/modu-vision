@@ -27,3 +27,34 @@ export async function within<T>(
     clearTimeout(timer);
   }
 }
+
+/**
+ * `within`과 같되, work가 heard를 부를 때마다 처음부터 다시 센다. 보낸 바이트가 나아가거나 서버가 진행 중이라고 답하는 동안은
+ * 답이 없는 것이 아니다. work는 기다림이 끝났으면(late) 새 요청을 보내지 않아야 한다.
+ */
+export async function whileHeard<T>(
+  ms: number,
+  work: (heard: () => void, late: () => boolean) => Promise<T>,
+): Promise<T | undefined> {
+  let over = false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let end!: () => void;
+  const limit = new Promise<undefined>((resolve) => {
+    end = () => {
+      over = true;
+      resolve(undefined);
+    };
+  });
+  const heard = () => {
+    if (over) return;
+    clearTimeout(timer);
+    timer = setTimeout(end, ms);
+  };
+  heard();
+  try {
+    return await Promise.race([work(heard, () => over), limit]);
+  } finally {
+    over = true;
+    clearTimeout(timer);
+  }
+}

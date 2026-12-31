@@ -73,6 +73,7 @@ const issue = {
   target: '재검',
   state: 'waiting',
   folderChanged: false,
+  inPassFolder: true,
 };
 const image = partImage(201, true);
 
@@ -144,7 +145,6 @@ test('W26 먼저 물은 프로젝트 답이 늦게 오면 그사이 다시 확�
   await visibility(page, 'hidden');
   await visibility(page, 'visible');
   await expect(page.getByText(W.project(2))).toBeVisible();
-  test.fail(true, 'W26 다시 확인된 사진의 첫 경고 시각만 비교해 지난 수를 보여 줍니다.');
   expect(title).not.toBe(W.project(1));
 });
 
@@ -158,7 +158,6 @@ test('W27 한 답에서 합격 폴더의 두 행을 한 개라고 하면 그 합
   await page.goto(path(p) + 'records');
   await expect(page.getByText(COPY)).toBeVisible();
   const title = await page.locator('.project-warnings b').innerText();
-  test.fail(true, 'W27 합계와 행이 맞지 않는데도 더 작은 합계를 그대로 보여 줍니다.');
   expect(title).not.toBe(W.project(1));
 });
 
@@ -244,9 +243,5 @@ test('W28 다른 사진에 취소가 남아도 새 합격의 게시 여부만 �
   await expect(mark(1)).toBeVisible();
   const marked = await mark(2).count();
   hold.release();
-  test.fail(
-    true,
-    'W28 게시 여부가 불명인 새 합격과 다른 사진의 취소가 함께 있으면 이전 취소 표시가 남습니다.',
-  );
   expect(marked).toBe(0);
 });

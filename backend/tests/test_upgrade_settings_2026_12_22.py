@@ -147,15 +147,17 @@ def test_the_installer_is_told_the_installed_composition(upgrade, tmp_path):
 
 
 @linux
-def test_an_unfinished_upgrade_does_not_start_with_the_machine(tmp_path):
+@pytest.mark.parametrize("record,tool", [({"installing": True}, "/.team-previous/tools/upgrade"), ({}, "/deploy/upgrade")],
+                         ids=["", "begun by an earlier release"])
+def test_an_unfinished_upgrade_does_not_start_with_the_machine(tmp_path, record, tool):
     """Power failed between the switch and the comparison: the enabled service must not judge with the new release."""
     kept = tmp_path / ".before-upgrade"
     kept.mkdir()
-    upgrade_return.write_json(kept / "return.json", {"phase": "switching"})
+    upgrade_return.write_json(kept / "return.json", {"phase": "switching", **record})
     done = subprocess.run([REPO / "deploy" / "run"], env={**os.environ, "MV_DATA": str(tmp_path)}, capture_output=True,
                           text=True, timeout=60)
     assert done.returncode == 1 and "끝나지 않은 업그레이드" in done.stderr
-    assert "/.team-previous/tools/upgrade --return" in done.stderr
+    assert f"{tool} --return" in done.stderr
 
 
 @linux
@@ -213,7 +215,8 @@ def test_a_return_on_a_data_folder_that_is_a_mount_point(upgrade, site, tmp_path
         return {path.relative_to(folder).as_posix(): path.read_bytes() for path in folder.rglob("*")
                 if path.is_file() and "backups" not in path.parts
                 # Two stores of every used installation: the program that makes the backup starts them where there are none.
-                and path.name not in (".context.sqlite3", "resource_leases.sqlite3")}
+                and path.name not in {store + end for store in (".context.sqlite3", "resource_leases.sqlite3")
+                                      for end in ("", "-wal", "-shm", "-journal")}}
     assert files(result) == files(seed)
     assert (result / "lost+found").is_dir()
     assert not list((result / "backups").glob(".after-upgrade-*")) and not (result / ".before-upgrade").exists()

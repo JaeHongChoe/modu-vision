@@ -7,12 +7,13 @@ import {
 } from './recordPreparation';
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { storeWrite, useMutation } from '../../api/cacheWrite';
+import { useQueryClient } from '@tanstack/react-query';
+import { beginRequest, storeWrite, useMutation, useQuery } from '../../api/cacheWrite';
 import { useApi } from '../../api';
 import { settleDecision } from '../../api/hooks';
 import { usePrefetchReviewPhoto } from '../../api/photoViewHooks';
 import { ApiError } from '../../api/types';
+import { isUnknownOutcome } from '../../api/unknownOutcome';
 import type { QueueItem } from '../../api/projectAccess';
 import { Button, LinkButton } from '../../components/Button';
 import { FormError } from '../../components/FormError';
@@ -254,11 +255,13 @@ export function SecondInspectionCheck({
         predicate: (one) => one.queryKey.at(-1) !== item.id,
       });
       // 처음 읽은 목록을 다 써도 그사이 새 확정이나 재확정이 들어올 수 있습니다.
+      let since = beginRequest();
       let list = await others();
       let next = nextCheck(list.items, item.id);
       if (!next && rejects) {
         // 마쳤다고 하기 전에 보낸 답을 모두 기다린다. 거절된 답의 사진은 목록에 남아 있어 다시 열린다.
         await allAnswered();
+        since = beginRequest();
         list = await loadChecks();
         next = nextCheck(list.items, '');
       }
@@ -271,13 +274,14 @@ export function SecondInspectionCheck({
             !['claimed', 'not_found', 'invalid_review'].includes(error.code)
           )
             throw error;
+          since = beginRequest();
           list = await others();
           next = nextCheck(list.items, item.id);
           if (next && !next.claimedBy)
             await access!.act(projectId, { item: next.id, action: 'claim' });
         }
       }
-      storeWrite(cache, key, list, { reread: false });
+      storeWrite(cache, key, list, { since, reread: false });
       return { next, choice };
     },
     onSuccess: ({ next, choice }) => {
@@ -341,7 +345,7 @@ export function SecondInspectionCheck({
         ['not_found', 'invalid_review', 'claimed'].includes(error.code);
       withdrawn.current = closed;
       // 오늘로 돌아가도 어느 사진의 답이 저장되지 않았는지 남긴다.
-      if (place) keepUnsaved({ ...place, item, closed });
+      if (place) keepUnsaved({ ...place, item, closed, unknown: isUnknownOutcome(error) });
       // 다음 사진이 이미 열렸으면 그 화면을 두고, 저장하지 못한 사진은 이름으로 알린다.
       if (rejects) void cache.invalidateQueries({ queryKey: ['review-queue'] });
       if (!closed || rejects) return;

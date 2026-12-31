@@ -12,7 +12,9 @@ from types import SimpleNamespace
 import pytest
 
 from backend import release_gate
-from backend.api.v2 import decision_records, designation, held_now, operation_trends, pass_stops, store, verdicts
+from backend.api.v2 import (
+    decision_records, designation, field_evidence, held_now, inspection, inspection_region, operation_trends, pass_stops, store, verdicts, watch,
+)
 from backend.assistant import runtime
 from backend.tests import test_crosscheck_verdict as stand
 from backend.tests import test_one_verdict_at_every_exit as exits
@@ -148,6 +150,27 @@ def test_the_lock_is_the_last_condition_and_is_about_the_models_own_pass_only():
     assert [condition.name for condition in pass_stops.CONDITIONS].count("release") == 1
     given = pass_stops.Pass(pass_stops.PHOTO, pass_stops.OWN)
     assert last.ask(None, given) == CODE == last.ask(None, replace(given, source=pass_stops.LINE))
+
+
+@pytest.mark.parametrize("closed", [True, False])
+@pytest.mark.parametrize("way,reason", [("settled", watch.NO_SIGNAL), ("rename", None)])
+def test_a_fresh_judgment_asks_for_the_completion_signal_before_the_lock(closed, way, reason, monkeypatch):
+    """The exit of a fresh judgment (Z63): a candidate that nothing but the lock holds names what the watch lacks. ``route`` is what
+    a project with a learned pass rule puts on it first."""
+    monkeypatch.setattr(release_gate, "AUTOMATIC_PASS", not closed)
+    monkeypatch.setattr(designation, "stored_pass_facts", lambda *args: None)
+    monkeypatch.setattr(designation, "model_criterion", lambda *args: dict(rule="stored_evaluation", reason=None))
+    monkeypatch.setattr(inspection_region, "run_held", lambda *args: False)
+    gate = field_evidence.hold_for_release(dict(reason=None, reviewAllNormal=False))
+    result = dict(verdict="OK")
+    if closed:
+        assignment = dict(stream="held", suspended=True, wouldPass=True, reason=gate["reason"])
+        result.update(field_evidence.route("OK", assignment), fieldAssignment=assignment)
+        assert result["reason"] == "pass_candidate_held"
+    recipe = dict(modelId="m", policy={}, watch=dict(publication=way))
+    inspection.hold_pass(result, {}, recipe, dict(activeModelId="m"), {}, SimpleNamespace(digest="d"))
+    assert (result["verdict"], result.get("reason")) == (("REVIEW", reason) if reason else
+                                                         ("REVIEW", "pass_candidate_held") if closed else ("OK", None))
 
 
 # ---------------------------------------------------------------- a photo inspected by this release: the places a pass

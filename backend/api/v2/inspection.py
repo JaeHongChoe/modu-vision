@@ -55,7 +55,7 @@ from backend.engine.getitune_runtime import classifier
 from backend.engine.getitune_detection import Detector
 from backend.engine.checkpoint_paths import trusted_job_dir
 from backend.api.routes_evaluation import _evaluation_class_semantics
-from . import folder_facts, model_description, release_answers
+from . import first_figures, folder_facts, model_description, release_answers
 from .verdict import one_good_class, own_good_class, project_normal_classes
 from . import display_names, restored_passes
 from . import inspection_region, leaving, line_stops, seen_values, smallest_defect, stored_values
@@ -870,12 +870,14 @@ def recover_watches(app):
     unstarted.forget(app)
     app.state.opening_projects = set()
     app.state.opened_projects = 0
-    waiting = []
+    waiting, figures = [], first_figures.begin(app)
     for directory in Path(app.state.project_dir).glob("*"):
         if directory.is_symlink() or not store.is_v2_project(directory) or (directory / "v2" / "inspections").is_symlink():
             continue
         app.state.opening_projects.add(directory)
         start_project(app, directory, waiting)
+        figures.add(directory)
+    figures.end()
     if waiting:
         resume_after(app, waiting)
 
@@ -2476,8 +2478,10 @@ def watch_control(project_id: str, jid: str, action: Literal["pause", "resume"],
             book.transition(jid, book.get(jid).revision, "resume", watch_folders=identity)
         if action == "resume":
             launch(request, project, root)
-    return _status_for_reader(status(root, project=project, check_state=getattr(request.state, "inspection_check_state", None),
-                                     tell_waiting=getattr(request.state, "tell_waiting", True), reader=actor(request)), display_names.display_zone(request))
+    summary = status(root, project=project, check_state=getattr(request.state, "inspection_check_state", None),
+                     tell_waiting=getattr(request.state, "tell_waiting", True), reader=actor(request))
+    live_copies.inspection_warnings(project, [summary])
+    return _status_for_reader(summary, display_names.display_zone(request))
 
 
 def context(request, jid):
@@ -3099,6 +3103,7 @@ def _inspection_page(project, request, state, archive, modelId, limit, offset, m
             summary = _status_for_reader(summary, zone, state)
             items.append(dict(summary, archivedAt=info.get("at"), deletedAt=info.get("deletedAt"),
                               cleanupPending=category == "deleted" and deleted_run_files_remain(project, jid)))
+    live_copies.inspection_warnings(project, items)
     candidates = {row["id"] for row in items if row["archivedAt"] and not row["deletedAt"] and row["reviewCount"]}
     if candidates:
         from . import field_evidence
@@ -4307,7 +4312,8 @@ def shown_photo(db, project, request, root, project_id, pid):
     current_verdicts(db, project, root.name, [result], ledger=db, reader=actor(request), request=request)
     held_now.name_words(db, project, root.name, [result], getattr(request.state, "blind_reader", None), ledger=db)
     hide_samples(db, project, request, root.name, [result])
-    if warning := getattr(db, "withdraw_warning", None) or getattr(request.state, "withdraw_warning", None):
+    also = getattr(db, "withdraw_warning", None) or getattr(request.state, "withdraw_warning", None)
+    if warning := live_copies.copy_warning(db, root.name, pid, also=also):
         result["passCopyWarning"] = warning
     if warning := getattr(db, "correction_warning", None) or getattr(request.state, "correction_warning", None):
         result["correctionWarning"] = warning
@@ -4519,7 +4525,8 @@ def _answered_region(db, request, project, root, project_id, jid, pid):
     current_verdicts(db, project, jid, [result], ledger=db, reader=actor(request), request=request)
     held_now.name_words(db, project, jid, [result], getattr(request.state, "blind_reader", None), ledger=db)
     hide_samples(db, project, request, jid, [result])
-    if warning := getattr(db, "withdraw_warning", None) or getattr(request.state, "withdraw_warning", None):
+    also = getattr(db, "withdraw_warning", None) or getattr(request.state, "withdraw_warning", None)
+    if warning := live_copies.copy_warning(db, root.name, pid, also=also):
         result["passCopyWarning"] = warning
     if warning := getattr(db, "correction_warning", None) or getattr(request.state, "correction_warning", None):
         result["correctionWarning"] = warning

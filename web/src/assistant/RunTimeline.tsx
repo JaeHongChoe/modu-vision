@@ -1,9 +1,11 @@
+import { CorrectionList } from '../components/CorrectionList';
 import { PlaceNote } from '../screens/inspection/PlaceNote';
 import { acted, confirmButtonHandlers, useConfirmGate } from '../screens/inspection/useConfirmGate';
 import { shownFor } from '../api/inspection';
 import { lowWindow as LW } from '../messages.lowwindow';
 import { usePersonName } from '../screens/TeamSession';
 import {
+  useEffect,
   useId,
   useLayoutEffect,
   useRef,
@@ -712,6 +714,8 @@ function WriteValues({ values, admin }: { values: CardValues; admin: boolean }) 
 }
 
 /** 사진 한 장의 판정을 기록하거나 되돌리는 작업 */
+/** 이른 누름을 받지 않은 까닭을 읽는 시간 */
+const EARLY_NOTE_MS = 3000;
 const RECORDS = ['review_inspection', 'undo_inspection', 'review_region', 'confirm_line'];
 /** 그 작업에서 어느 사진의 몇 번째 기록인지만 말하는 값. 무엇을 기록하는지는 바꾸지 않는다. */
 const WHICH_RECORD = [
@@ -899,12 +903,28 @@ function Approval({
   // 끝을 재기 전의 아주 이른 누름도 까닭을 말하게, 재기 전에도 문에 묻는다. 문은 끝을 본 뒤에만 받는다.
   const asked = end.read
     ? shown
-    : pending && !picture && !warning && !end.docked
-      ? item.requestId
+    : pending && !warning && !end.docked
+      ? (picture ?? item.requestId)
       : null;
-  // 안내는 단추 아래에 두고 다음 누름에도 지우지 않는다. 누르는 동안 단추가 움직이면 그 누름을 잃는다.
-  const [tooEarly, setTooEarly] = useState(false);
-  if (!picture && guard.early && !tooEarly) setTooEarly(true);
+  // 사진이 있든 없든 이른 누름에는 까닭을 말한다 (V39). 시간이 차고 읽을 만큼 보였으면 글을 거두되 자리는 남긴다:
+  // 누르는 동안 단추가 움직이면 그 누름을 잃는다.
+  const [tooEarly, setTooEarly] = useState<'said' | 'gone' | null>(null);
+  const presses = guard.earlyPresses;
+  const [heard, setHeard] = useState(presses);
+  if (presses !== heard) {
+    setHeard(presses);
+    setTooEarly('said');
+  }
+  const saidAt = useRef(0);
+  useEffect(() => {
+    saidAt.current = performance.now();
+  }, [presses]);
+  useEffect(() => {
+    if (tooEarly !== 'said' || !guard.open) return;
+    const left = EARLY_NOTE_MS - (performance.now() - saidAt.current);
+    const timer = window.setTimeout(() => setTooEarly('gone'), Math.max(0, left));
+    return () => window.clearTimeout(timer);
+  }, [tooEarly, guard.open, presses]);
   // 같은 자리의 누름을 받지 않았다는 안내도 다음 누름을 받을 때까지 둔다. 누르는 순간에 지우면 카드가 줄어
   // 단추가 포인터 아래에서 벗어날 수 있고, 그러면 포인터를 옮겨 다시 누른 승인이나 거절이 사라진다.
   const [samePlace, setSamePlace] = useState(guard.refused);
@@ -914,13 +934,14 @@ function Approval({
     !props.unavailable &&
     !warning &&
     (!drawing || loaded) &&
-    (!verification || checked) &&
-    (!picture || guard.open || !end.read);
+    (!verification || checked);
   const decide = async (approve: boolean, visibleMs?: number) => {
     if (!pending || busy || checking || checkingDecision || (approve && !(canApprove && end.read)))
       return;
     acted(approvalAct(item, approve));
     setSamePlace(null);
+    // 받은 누름과 받지 않았다는 말이 한 카드에 함께 서지 않는다
+    setTooEarly((note) => note && 'gone');
     setBusy(true);
     setFailed(await props.onDecide(item.requestId, approve, visibleMs));
     setBusy(false);
@@ -971,6 +992,7 @@ function Approval({
               ))}
             </ul>
           )}
+          {item.tool === 'delete_project' && <CorrectionList removal={removal} />}
           {pending && attachments && (
             <FoldedValues
               kind="files"
@@ -1010,6 +1032,7 @@ function Approval({
       ))}
     </>
   );
+  const gone = tooEarly === 'gone';
   const unread = end.docked && !end.read && !warning;
   // 창 아래에 둔 줄은 아래 끝이 정해져 있어 안내를 단추 위에, 글 아래의 줄은 단추 아래에 둔다: 어느 쪽도 단추를 옮기지 않는다.
   const notes = (
@@ -1024,11 +1047,14 @@ function Approval({
           <PlaceNote by={samePlace} approval />
         </p>
       )}
-      {tooEarly && !samePlace && (
-        <p className="tl-note" role="status">
-          {L.approvalTooEarly}
-        </p>
-      )}
+      {/* 읽어 주는 칸은 처음부터 두고, 받지 않은 누름마다 글을 새로 넣어 한 번씩 읽힌다 */}
+      <div role="status" data-early>
+        {tooEarly && !samePlace && !warning && (
+          <p key={presses} className="tl-note" style={gone ? { visibility: 'hidden' } : undefined}>
+            {L.approvalTooEarly}
+          </p>
+        )}
+      </div>
       {checkingDecision || (busy && !checking) ? (
         <p className="tl-note" role="status">
           {M.approval.checking}

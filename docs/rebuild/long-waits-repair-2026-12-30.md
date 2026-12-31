@@ -268,3 +268,104 @@ H의 20분 측정에서는 CPU 3개를 사용했습니다. 부하 20.92에서 �
 - 회차 사이에 표를 바꾼 `test_overlap[False]`는 네 번 모두 통과했습니다. 임시 대조는 위 표의 합계에서 제외했습니다. 일반 시험에서 실패한 세 번의 정확한 스레드 순서는 기록하지 않아 같은 원인으로 단정할 수 없습니다. 서비스 중단 없이 표를 바꾸는 동안의 중복은 합류 전에도 재현됐습니다. 실제로 서비스를 중단하고 업데이트할 때의 중복은 입증되지 않았습니다. 기존 시험은 변경하지 않았습니다. 준비 단계의 통보 표 교체 동안 발송 잠금을 잡아 이전 회차가 끝난 뒤에만 교체하도록 제안합니다.
 
 이번 차수에서는 백엔드 전체, 웹, 브라우저, 실제 라인과 외부 수신 장치는 실행하지 않았습니다. W13 뒤에는 관련 12개 파일을 다시 실행했습니다. 개발 서버에서 시작한 시험은 모두 종료됐고 작업 폴더의 프로세스 목록에는 확인용 셸만 남았습니다. `mvr --drop`으로 작업 폴더와 임시 폴더를 정리했습니다.
+
+## R799
+
+### 업데이트와 복귀
+
+개발 서버에서 `test_upgrade_receipt_history.py`의 A(불합격과 그 취소), B(수신처 없는 재검 8건), C(장부를 연 뒤 시작 실패와 자동 복귀)를 대조했습니다. `a0a14abe4e`는 3건 통과, `d3600af3a7`는 3건 실패였습니다. `ab96d8108f`만 되돌리면 A와 B만 통과했고 `127f7d69e3`의 첫 쓰기 예약과 이동 복구 또는 `607c3bec81`만 각각 되돌려도 세 건 모두 실패했습니다. `waiting_records.schema`에서 변경 번호를 만들지 않으면 C만 통과했습니다. `a2fabe8867`이 추가한 파생 표 `trend_waiting_changes`를 복귀 도구가 몰랐습니다. `c60d7b84dc`에서 장부 목록에 넣었습니다. 사람이 남긴 기록은 계속 복귀를 막습니다.
+
+### 첫 통보를 확인하는 근거
+
+`notice_follow._create`는 업데이트 집계 대상을 먼저 정합니다. 수신 이력이 없던 장부에서 `legacy_notices.seed`는 아래 근거로 과거 합격을 배제할 수 있을 때만 미확인 목록에서 뺍니다. `decision_records.correction_warnings`는 현재 합격이 아닌 건을 사진·검사·운영 현황에 표시합니다. 이전에 측정한 재검 100만 건 전부에 경고가 생기던 결과는 수정 전 수치입니다. 대용량 시간은 다시 재지 않았습니다.
+
+| 확인 대상 | 12월 4일판과 17일판의 근거 및 처리 |
+|---|---|
+| LL21 수신처 | 두 판의 주소·등록자(`hook_actor`)·발송 시도·대기열과 17일판의 주소 변경 번호를 봅니다. **한계**로 4일판에서 주소를 지운 뒤 백업을 복원하면 마지막 등록자까지 사라져 처음부터 수신처가 없던 경우와 구분할 수 없습니다. |
+| 사람과 라인의 판정 | 두 판 모두 모든 `overrideHistory`의 `previous`와 `decision`, 현재·승계된 판정을 봅니다. 라인은 첫 수정 전에 판정을 따로 둡니다(`line_inference.py` 296/527행). 수정 전에는 저장한 라인 응답이 첫 통보입니다. 1차 불합격과 2차 취소까지 불합격·재검뿐인 사진에는 경고가 없습니다. |
+| LL19·20 모델 판정 | 4일판은 `initialVerdict`가 없어 `modelVerdict`를 봅니다. 17일판도 취소가 첫 판정을 바꿀 수 있어 둘 다 봅니다. 17일판 `decision_records.py` 139~171행은 통보 없이 예측을 철회합니다. 검사 파일의 `withdrawn_records` 원문과 이후 사람의 판정을 모두 확인합니다. 원문을 기다리지 않고 읽지 못한 경우, 두 판정이 모두 없는 경우, 모르는 형식은 미확인입니다. 손상 본문은 `damaged_decisions`로도 셉니다. |
+| LL22 승계된 불합격 | 두 판 `inspection.py` 357~377/711~740행이 먼저 이전 불합격을 적용합니다. `decision_records.py` 98/251행이 그 말을 모델보다 먼저 택합니다. 출처가 남고 이력이 비어 있으며 지금도 승계된 불합격이면 첫 통보부터 불합격입니다. |
+| LL23 확인과 재전송 | 두 판 `decision_records.py` 75/124행은 수신처가 있으면 저장할 때 통보를 넣습니다. 332~335/827~836행의 주소 변경은 대기열과 시도를 지웁니다. 374~381/952~974행에서 판정은 2xx 때만 빠집니다. 17일판의 횟수·기한 만료는 경보에만 적용됩니다. 시도 또는 발송 예약이 남은 합격도 확인합니다. |
+
+대기열이 비어도 주소가 바뀌거나 늦게 도착한 합격이 있을 수 있습니다. 주소·등록자가 있고 복원·무통보 철회가 없으며 사람의 수정 이력이 있는 건에서, 발송 번호 1부터 순서대로 첫 시도에 전부 2xx를 받은 기록이 적어도 두 건 있고 마지막 번호와도 맞아야 정정을 확인한 것으로 봅니다. 시도는 20건만 남습니다. 증거가 부족하면 `_differing`이 현재 판정을 다시 제안하고 수신 확인 뒤 경고를 지웁니다. 주소가 없으면 다시 등록해야 보낼 수 있습니다.
+
+LL12는 업데이트 대조 중 사람의 새 판정까지 집계해 발송 전에 확인된 것으로 표시했습니다. `a907586cb1`에서도 두 경우 모두 재현됐습니다. 라벨을 바꾸면 수신처에는 합격만 남고, 불합격은 전달돼도 집계와 중복됐습니다. `5c99a4038a`에서 사진·영역·라인의 실제 판정과 같은 트랜잭션으로 미완료 대조에서 해당 건만 뺍니다. `test_a_withdrawal_while_the_upgrade_count_waits_has_its_own_receipt`는 대조 목록을 연 뒤 멈춰 503 거절과 204 확인의 실제 수신 내용, 세 화면의 경고, 집계 제외를 확인합니다.
+
+### 확인 범위
+
+- 네 번째 교차 확인은 `4e02d5ba43`에서 예상 실패 처리를 끄면 통과 26건, 실패 10건이었습니다. LL19~23의 예상 실패 표시만 뺐습니다. `test_published_receipts`는 두 공개 커밋의 실제 저장·통보 함수를 읽고 최초 통보부터 대조합니다. 모델과 주변 색인은 대역이며 공개 커밋이 없는 스냅숏에서는 건너뜁니다.
+- `test_notice_follow_2026_12_23.forget`에서 현장 평가용 불합격 97건에 공개판이 남기는 출처와 판정을 채웠습니다. 원래는 둘 다 없어 97건을 다시 전송했습니다. 전체 통과 172건·실패 7건, 플러그인을 빼도 같은 7건 실패였습니다. 단언은 그대로입니다. 새 `test_an_unknown_first_verdict_is_not_proof_of_a_reject`도 미확인 경고를 확인합니다.
+- 고객 운영 재현 `mvg workflow customer-life.yml`은 52908786123, 52920286349, 52953807054, 최종 **52968619112**(`331089d420`, 제품 `9ee3d4da4f`) 모두 5/5 성공했습니다. 네 실행 모두 A 22.04, A 24.04, B 22.04, C 22.04, C 24.04 순서로 전체 로그의 `FAILED`는 **0 / 0 / 0 / 0 / 0**줄입니다. 임시 실행 조건은 되돌렸습니다.
+- 개발 서버 `mvr` 최종 `c4527def71`에서 부하 31.72→35.19, 네 프로세스 동시 실행으로 **통과 542, 실패 0, 예상 실패 4, 건너뜀 0**입니다. 교차 확인 네 파일과 통보·업데이트 이력·공개판·업데이트 목록·사본 영수증 5개 파일 외에 LL12 세 경우를 각각 20회 더 실행해 모두 통과했습니다. 아래 표는 반복 60건을 빼고 이전 전체 실행도 파일별로 한 번만 더했습니다. 나머지 파일은 `5d78de3798`, `76a286e48b`, `30beada152`에서 실행했습니다.
+
+| 개발 서버 mvr 파일 | 통과 | 실패 | 예상 실패 | 건너뜀 |
+|---|---:|---:|---:|---:|
+| `test_copy_waiting_receipt` | 26 | 0 | 0 | 0 |
+| `test_crosscheck_join_recheck_3_2026_12_23` | 33 | 0 | 0 | 0 |
+| `test_crosscheck_longlocks_2026_12_30` | 48 | 0 | 0 | 0 |
+| `test_crosscheck_longlocks_fourth_2026_12_31` | 36 | 0 | 0 | 0 |
+| `test_crosscheck_longlocks_second_2026_12_30` | 38 | 0 | 0 | 0 |
+| `test_crosscheck_longlocks_third_2026_12_31` | 42 | 0 | 4 | 0 |
+| `test_notice_follow_2026_12_23` | 179 | 0 | 0 | 0 |
+| `test_opened_server` | 4 | 0 | 0 | 0 |
+| `test_pass_releases_2026_12_25` | 79 | 0 | 0 | 0 |
+| `test_published_receipts` | 2 | 0 | 0 | 0 |
+| `test_release_gate` | 59 | 0 | 0 | 0 |
+| `test_release_lock_exits` | 110 | 1 | 1 | 0 |
+| `test_service_text_encoding` | 5 | 0 | 0 | 0 |
+| `test_site_time_guard` | 71 | 0 | 0 | 0 |
+| `test_upgrade_changes_2026_12_23` | 101 | 0 | 0 | 0 |
+| `test_upgrade_receipt_history` | 10 | 0 | 0 | 0 |
+| `test_upgrade_return_2026_12_22` | 34 | 0 | 0 | 0 |
+| 합계 | 877 | 1 | 5 | 0 |
+
+`backend/tests/test_release_lock_exits.py::test_the_lock_is_the_last_condition_and_is_about_the_models_own_pass_only`는 플러그인을 빼도 실패했습니다. `5f9e3ed23a`가 `release` 다음에 `completion_signal`을 넣어 뒤에서 두 번째라는 가정이 맞지 않습니다. 잠금과 시험은 건드리지 않았습니다. 세 번째 교차 확인의 예상 실패 4건은 LL16~18로 다음 차수입니다.
+
+<details>
+<summary>이전 실패와 대조 내역</summary>
+
+- LL12의 `backend/tests/test_crosscheck_longlocks_third_2026_12_31.py::test_a_pass_from_before_the_history_is_withdrawn_later`는 앞선 반복에서 20/20, 20/20, 19/20이었습니다. 마지막 한 번은 합격 영수증과 세 경고가 그대로 남았습니다. 거짓 수신 확인과 달리 왜 20회 안에 발송되지 않았는지는 확인하지 못했습니다. 플러그인을 뺀 재실행 1회와 최종 20회는 통과했습니다. 직접 만든 두 경우는 실행 중 표를 삭제하던 준비에서 40회 중 1회, 이어 8회 대조가 끝나지 않았습니다. 실제 대조 목록을 연 직후에 멈추도록 바꾼 뒤 두 묶음 모두 각 20/20입니다.
+- 1차 수정의 개발 서버 141개 파일(`0447782535`, `5ad02ae158`)은 통과 5,320, 실패 6, 예상 실패 48, 건너뜀 0이었습니다. 아래 처음 세 건은 재실행에서 통과했습니다. 뒤 세 건은 플러그인을 빼거나 전면에서 다시 실행해도 실패했습니다. `baaf91fb25` 이후 백업이 직접 `systemctl`로 중지해 시험의 `teamctl` 기록에는 작업과 시작만 남았습니다. 백업 절차는 바꾸지 않았습니다.
+
+- `backend/tests/test_copy_folders_follow_2026_12_23.py::test_a_copy_made_for_a_download_is_found_by_its_receipt[an older one is put back-taken back]`
+- `backend/tests/test_unreadable_files_2026_12_24.py::test_a_locked_inspection_file_is_no_damaged_project`
+- `backend/tests/test_lock_order_2026_12_29.py::test_a_commit_changes_no_answer`
+- `backend/tests/test_rollback_set_aside_2026_12_22.py::test_a_backup_that_is_cut_starts_the_service_again[INT]`
+- `backend/tests/test_rollback_set_aside_2026_12_22.py::test_a_backup_that_is_cut_starts_the_service_again[HUP]`
+- `backend/tests/test_rollback_set_aside_2026_12_22.py::test_a_backup_that_is_cut_starts_the_service_again[TERM]`
+
+수정 전 대조에서 실패한 경우
+
+- `backend/tests/test_crosscheck_longlocks_fourth_2026_12_31.py::test_a_receiver_that_the_first_release_removed`
+- `backend/tests/test_crosscheck_longlocks_fourth_2026_12_31.py::test_what_never_was_a_pass_gets_no_warning[a repeated reject of a photo the model would pass]`
+- `backend/tests/test_crosscheck_longlocks_fourth_2026_12_31.py::test_a_model_pass_of_the_first_release[rejected]`
+- `backend/tests/test_crosscheck_longlocks_fourth_2026_12_31.py::test_a_model_pass_of_the_first_release[and undone]`
+- `backend/tests/test_crosscheck_longlocks_fourth_2026_12_31.py::test_a_correction_that_was_confirmed_before_the_update`
+- `backend/tests/test_crosscheck_longlocks_fourth_2026_12_31.py::test_a_person_hears_of_a_pass_that_the_receiver_still_holds[rejected in the first release]`
+- `backend/tests/test_crosscheck_longlocks_fourth_2026_12_31.py::test_a_pass_that_the_published_version_withdrew_by_itself[model of old inputs]`
+- `backend/tests/test_crosscheck_longlocks_fourth_2026_12_31.py::test_a_person_hears_of_a_pass_that_the_receiver_still_holds[withdrawn by the published version]`
+- `backend/tests/test_crosscheck_longlocks_fourth_2026_12_31.py::test_a_pass_that_the_published_version_withdrew_by_itself[model of old inputs, rejected]`
+- `backend/tests/test_crosscheck_longlocks_fourth_2026_12_31.py::test_a_pass_that_the_published_version_withdrew_by_itself[unreadable photo]`
+- `backend/tests/test_upgrade_receipt_history.py::test_a_withdrawal_while_the_upgrade_count_waits_has_its_own_receipt[a label changes]`
+- `backend/tests/test_upgrade_receipt_history.py::test_a_withdrawal_while_the_upgrade_count_waits_has_its_own_receipt[a person rejects]`
+- `backend/tests/test_upgrade_receipt_history.py::test_offline_update_does_not_invent_a_receiver_for_eight_reviews`
+- `backend/tests/test_upgrade_receipt_history.py::test_a_start_that_cannot_listen_can_return_after_opening_the_ledger`
+- `backend/tests/test_upgrade_receipt_history.py::test_upgrade_does_not_warn_for_a_reject_or_its_withdrawal`
+- `backend/tests/test_published_receipts.py::test_each_published_first_notice[December 17]`
+- `backend/tests/test_published_receipts.py::test_each_published_first_notice[December 4]`
+
+현장 평가용 준비 자료를 보완하기 전에 실패한 경우
+
+- `backend/tests/test_notice_follow_2026_12_23.py::test_after_the_number_each_record_is_told_again`
+- `backend/tests/test_notice_follow_2026_12_23.py::test_what_an_upgrade_changes_is_told_with_one_number[as it was left-False]`
+- `backend/tests/test_notice_follow_2026_12_23.py::test_what_an_upgrade_changes_is_told_with_one_number[as it was left-True]`
+- `backend/tests/test_notice_follow_2026_12_23.py::test_what_an_upgrade_changes_is_told_with_one_number[with every record compared again-False]`
+- `backend/tests/test_notice_follow_2026_12_23.py::test_a_number_counts_each_record_that_it_covers_once`
+- `backend/tests/test_notice_follow_2026_12_23.py::test_three_model_passes_wait_for_orientation_at_upgrade`
+- `backend/tests/test_notice_follow_2026_12_23.py::test_what_an_upgrade_changes_is_told_with_one_number[with every record compared again-True]`
+
+초기 준비에서 `backend/tests/test_upgrade_receipt_history.py::test_an_old_receiver_may_still_hold_only_the_passes`는 실제 시작과 같은 손상 분리 절차를 넣은 뒤, `backend/tests/test_upgrade_receipt_history.py::test_an_overruled_automatic_pass_waits_for_the_receivers_confirmation`은 다른 경보와 구분해 해당 판정의 전송을 기다린 뒤 통과했습니다. `backend/tests/test_copy_waiting_receipt.py::test_correction_on_each_page_at_change_and_upgrade[no history-True]`는 한 번 실패하고 기본 설정과 플러그인을 뺀 재실행에서 각각 통과했습니다.
+
+</details>
+
+백엔드 전체와 별도 웹·브라우저 시험, 실제 고객 장비는 실행하지 않았습니다. 서버에서 시작한 시험은 모두 끝났고 작업 폴더에서 확인용 셸 외에 남은 프로세스는 없었습니다. `mvr --drop`으로 정리했습니다.

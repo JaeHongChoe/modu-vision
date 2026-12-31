@@ -18,8 +18,8 @@ from uuid import uuid4
 import numpy as np
 
 from backend import release_gate
-from . import record_wait
-from .paging import Limit, Offset, visible_projects
+from . import at_rest, record_wait, shared_cards
+from .paging import Limit, Offset, listed, visible_projects
 from fastapi import APIRouter, Query, Request
 from pydantic import BaseModel, Field
 from pydantic.json_schema import SkipJsonSchema
@@ -28,7 +28,7 @@ from backend.assistant.catalogue import policy
 from . import field_reviews, field_settings as policy_controls
 from .field_settings import FieldSettings, FieldSettingsChange
 from . import access, carried, decision_records, display_names, held_now, history_entries, inspection, label_quality, label_requests, line_inference, line_originals, line_stops, moves, opinions, pass_stops, photo_pages, prelabel, review_claims, routes, shown, store, verdicts
-from . import live_copies, model_binding, pass_releases, second_check_raise, seen_values, shared_cards, stored_values, unstarted, waiting_order, waiting_records, who_can_end
+from . import live_copies, model_binding, pass_releases, second_check_raise, seen_values, stored_values, unstarted, waiting_order, waiting_records, who_can_end
 from .decision_reasons import LINE_SAMPLE_UNREADABLE, SAMPLE_UNREADABLE, SOURCE_WAITING, reason_message
 from .errors import ApiV2Error
 from .inspection_contract import SettlementState
@@ -166,6 +166,8 @@ class ReviewQueueView(BaseModel):
     otherProjects: dict[str, list[ReviewItem]] = Field(default_factory=dict)
     unavailable: dict[str, Literal["review_origin_missing", "upgrade_check_running", "records_preparing", "unavailable"]] = Field(
         default_factory=dict)
+    # In a Today summary, by project: when its items were read, if that is not now (its files are busy). Absent: all of now.
+    readAt: dict[str, str] | None = None
     # On a summary, by project: the inspections that cannot be read now, and how many photos of them wait and are in no list
     # and no number of this answer. The operation status names these inspections. Absent: none.
     leftOut: dict[str, LeftOut] = Field(default_factory=dict)
@@ -333,7 +335,10 @@ def _line_heads(db, state, actor, observed_at):
 
     Whether a photo can be decoded is asked of the ones that are shown (``_line_items``). ``broken``: it was asked before,
     and cannot. That moves no record: a page would lose the ones that take the place of what the page before it found."""
-    waiting = [row for row in waiting_records.lines(db) if row[2] is None or row[2] != actor]   # not their own pass again
+    waiting = list(waiting_records.lines(db))
+    if any(row[2] is not None for row in waiting):
+        shared_cards.personal()
+        waiting = [row for row in waiting if row[2] is None or row[2] != actor]   # not their own pass again
     gone, broken = line_inference.photos_gone(db, {digest for _, basis, _, digest in waiting if basis == "photo"})
     heads = [dict(id=f"line/{did}", kind="line", photoAvailable=basis == "photo" and digest not in gone, digest=digest,
                   broken=digest in broken, place=place, claimedBy=review_claims.active_claim(state, f"line/{did}", observed_at).get("owner"))
@@ -727,12 +732,18 @@ def entries(project, state, request, *, photos=None, catalog=None, only_line=Fal
     observed_at = review_claims.utc_now()
     role = access.role(state, getattr(request.state,"team_actor",None))
     percent = review_claims.percent(state)
-    somebody_else = cache(lambda: access.others_may(request, state, actor, "inspect"))   # asked only where a row needs it
+    @cache
+    def somebody_else():   # asked only where a row needs it
+        shared_cards.not_kept()   # an account is changed without a file of the project
+        return access.others_may(request, state, actor, "inspect")
     def row(kind, identifier, **fields):
         return dict(id=f"{kind}/{identifier}",kind=kind,**fields)
     def second(kind, identifier, first, value, revision, at=None, **fields):
         # With the check on every person's decision waits for a second person (review_claims.percent).
-        if not percent or not review_claims.may_confirm(first, actor):
+        if not percent:
+            return
+        shared_cards.personal()
+        if not review_claims.may_confirm(first, actor):
             return
         key = review_claims.second_key(kind, identifier, revision, percent)
         if key is None:
@@ -847,6 +858,17 @@ def entries(project, state, request, *, photos=None, catalog=None, only_line=Fal
             names.update(_photo_names(db, some))
         return dict(item, photoName=names.get(did))
 
+    def there(did):
+        return present(*_run_photo(did), many=True)
+
+    @contextmanager
+    def once_more():
+        """The ledger for one reading of a moment."""
+        with _ledger(project) as db:
+            if db is not None:
+                db.execute("begin")
+            yield db
+
     heads = None      # the line records at the moment of which the inspected photos are told
     many = {}         # part of ``waiting_order`` -> ``_Many``, where the list goes by it
 
@@ -890,6 +912,8 @@ def entries(project, state, request, *, photos=None, catalog=None, only_line=Fal
     def moment(db, order):
         """Everything the answer says of the ledger, in one transaction. False: let go of it and begin again."""
         nonlocal models, deep, heads
+        mark = at_rest.store_mark(store.v2_dir(project) / decision_records.FILE)   # before anything is read of it
+        asked = None
         many.clear()
         for found in (passes, *(() if model_stops is None else (model_stops,)), *(() if model_warnings is None else (model_warnings,))):
             found.clear()
@@ -922,6 +946,7 @@ def entries(project, state, request, *, photos=None, catalog=None, only_line=Fal
                             if hold.reason == verdicts.DELETED_REJECT})
         if models.persons:   # which of these passes are asked of somebody depends on who asks
             shared_cards.personal()
+            shared_cards.not_kept()   # what a manager is told of them depends on the accounts and on the page
         own_rejects.clear()
         own_rejects.update({did: hold for did, hold in models.persons.items() if actor in hold.people or left_behind.get(did)
                             or role in ("admin", "manager") and hold.reason != verdicts.DELETED_REJECT})
@@ -937,8 +962,9 @@ def entries(project, state, request, *, photos=None, catalog=None, only_line=Fal
                 chosen = rows_of(waiting_order.PASSES, models.rejected) & order.of_bases(waiting_order.PASSES, bases)
                 numbers = np.bincount(order.parts[waiting_order.PASSES].basis[chosen], minlength=1)
                 return {order.bases.all[basis]: int(numbers[basis]) for basis in np.flatnonzero(numbers)}
-            model_stops.extend(held_now.model_stops(models, db, state, lambda did: present(*_run_photo(did), many=True),
-                                                    model_warnings, count_rows if order is not None else None))
+            model_stops.extend(held_now.model_stops(models, db, state, there, count_rows if order is not None else None))
+            if model_warnings is not None:
+                asked = held_now.judged_files(models, db, there)
         # An answer kept about a photo names it among the candidates (``photo_candidates``): it is not looked up a second time.
         whole.update(own_rejects)
         if held == "grouped" or order is not None or not bulk:
@@ -1006,6 +1032,8 @@ def entries(project, state, request, *, photos=None, catalog=None, only_line=Fal
             _keep_names(db, ids)
         db.commit()  # the ledger cannot be detached inside a transaction
         db.execute("DETACH DATABASE mes")
+        if asked and any(asked) and held_now.files_unconfirmed(models, state, asked, mark, there, once_more):
+            model_warnings[project["id"]] = model_binding.UNCONFIRMED
         if many:
             names.update(_photo_names(db, ids))
         elif pass_ids:
@@ -1029,9 +1057,10 @@ def entries(project, state, request, *, photos=None, catalog=None, only_line=Fal
                     raise shared_cards.Gone
                 order = ordered(db)
                 designated = project.get("models_dir") and state.get("activeModelId")
-                if model_stops is not None and designated and waiting_records.ready(db) and db.execute(
+                if release_gate.automatic_pass() and model_stops is not None and designated and waiting_records.ready(db) and db.execute(
                         f"select 1 from mes.trend_waiting where kind={waiting_records.PASSED} limit 1").fetchone():
-                    # The first question reads every file of the model. Asked again below, it only looks whether one changed.
+                    # The first question reads every file of the model. Asked again below, it only looks whether one changed. While
+                    # this release holds every pass they are asked about after the ledger was let go of.
                     model_binding.fingerprint(project, designated)
                 if again == 0 and deadline is not None:
                     _read_ahead(db, state, {*review_claims.answered_photos(state), *(alone if held == "grouped" or order or not bulk else ())}, deadline)
@@ -1139,6 +1168,7 @@ def entries(project, state, request, *, photos=None, catalog=None, only_line=Fal
                 if whole and not percent and d["verdict"] != "재검":
                     # A second person's answer holds this pass (``held_by_answer``): it waits for them, or for one more good.
                     # Not of somebody whose good counts toward that already, unless nobody else can give one.
+                    shared_cards.personal()
                     reason, read = decision_records.held_by_answer(record, state), dict(record, decisionId=did)
                     if reason and (actor not in (said := who_can_end.said(read, state, reason)) or ending.nobody_else(said)):
                         yield row("inspection", did, **fields, reason=reason,
@@ -1147,6 +1177,7 @@ def entries(project, state, request, *, photos=None, catalog=None, only_line=Fal
                 if d["verdict"] != "재검" and whole:
                     # J5: a settled pass that fewer than two people stand behind waits for a person's own decision;
                     # not of one whose good already stands on it, unless nobody else can give one.
+                    shared_cards.personal()
                     if decision_records.settled_check(record, state) in review_claims.UNCONFIRMED:
                         said = decision_records.settled_goods(record, state)
                         if actor not in said:
@@ -1172,6 +1203,7 @@ def entries(project, state, request, *, photos=None, catalog=None, only_line=Fal
                         fields.update(reason=why, reasonText=reason_message(why))
                     if why == verdicts.DISPUTED:
                         fields["disputed"] = True
+                        shared_cards.personal()
                         if disagrees and signed_in and disagrees.get("actor") == actor:
                             # Somebody else's word is asked for. Where nobody else can give it, the photo stays with its author.
                             fields.update({RAISED: True} if somebody_else() else dict(nobodyElse=True, reasonText=NOBODY_ELSE))
@@ -1355,12 +1387,14 @@ def review_queue(project_id:str, request:Request, limit: Limit = 100, offset: Of
         if (not summary or includeClaimed or claimedOnly or kind or source or focus is not None or rejects is not None or without
                 or offset or limit != 100):
             raise ApiV2Error(422, "invalid_request", "오늘의 확인 목록은 개인별 전체 요약으로만 조회할 수 있습니다.")
-        return _today(project, request)
+        return shared_cards.one_answer(request, ("today", project["id"]), WAIT_SECONDS, lambda: _today(project, request),
+                                       shared_cards.today_walk)
     return _read_queue(project, request, limit=limit, offset=offset, includeClaimed=includeClaimed,
                        claimedOnly=claimedOnly, summary=summary, kind=kind, focus=focus, source=source, rejects=rejects,
                        without=frozenset(without))
 
 
+COMPUTE_SECONDS, WAIT_SECONDS = 3., 3.5   # 오늘 waits so long for ledgers that are prepared, and for another page (``home_summary``)
 _silent = {}   # project store -> the state of its catalogue in which nothing waited for anybody (``_says_nothing``)
 
 
@@ -1375,21 +1409,41 @@ def _has_ledger(project):
     return os.path.lexists(store.v2_dir(project) / decision_records.FILE)
 
 
+def today_card(request, project, deadline=None):
+    """What waits in this project for whoever asks, computed now. None: they do not review here."""
+    seen = unstarted.catalogue_state(project)
+    if seen and _silent.get(str(store.v2_dir(project))) == seen and not _has_ledger(project):
+        allowed = access.allowed_actions(access.role(unstarted.roles(project), getattr(request.state, "team_actor", None)))
+        return dict(items=[], counts={}) if "review" in allowed else None
+    return _read_queue(project, request, summary=True, today=True, seen=seen, deadline=deadline)
+
+
 def _today(primary, request):
-    """Keep the primary project's normal summary and add one item per other group."""
+    """Keep the primary project's normal summary and add one item per other group. A page whose client left ends at the next
+    project (``shared_cards.check``)."""
     from .operation_trends import FILL_SECONDS
-    deadline = time.monotonic() + FILL_SECONDS
-    unavailable = {}
+    deadline = min(time.monotonic() + FILL_SECONDS, record_wait.began() + COMPUTE_SECONDS)
+    page = shared_cards.Page(request, "today", COMPUTE_SECONDS, WAIT_SECONDS)
+    unavailable, read_at = {}, {}
+
+    def groups(project, deadline=deadline):
+        if project is primary:
+            shared_cards.not_kept()   # its manifest could not be read once more (``listed``)
+        return today_card(request, project, deadline)
 
     def read(project):
         try:
             # A project whose inspections are being read again after an upgrade answers no queue either.
             carried.require_ready(project)
-            seen = unstarted.catalogue_state(project)
-            if seen and _silent.get(str(store.v2_dir(project))) == seen and not _has_ledger(project):
-                allowed = access.allowed_actions(access.role(unstarted.roles(project), getattr(request.state, "team_actor", None)))
-                return dict(items=[], counts={}) if "review" in allowed else None
-            return _read_queue(project, request, summary=True, today=True, seen=seen, deadline=deadline)
+            found, _, at = page.figures(project, lambda again: groups(again) if again is project else groups(
+                again, time.monotonic() + FILL_SECONDS))
+            if at:
+                read_at[project["id"]] = at
+            return found
+        except shared_cards.Gone:
+            raise
+        except shared_cards.NotInTime:
+            code = "records_preparing"   # what is counted is kept, so the next page goes on from there
         except ApiV2Error as exc:
             # The Today response names this project as unknown, even when
             # it is the primary one. A single-project list still propagates 503.
@@ -1402,9 +1456,10 @@ def _today(primary, request):
         unavailable[project["id"]] = code
         return dict(items=[], counts={})
 
-    result = read(primary)
+    result = read(listed(primary))
     if result is None:
         raise ApiV2Error(403, "forbidden", access.ACTION_DENIAL["review"])
+    result = dict(result)   # the answer of the project is kept, and other pages take it
     others, left_out = {}, dict(result.get("leftOut") or {})
     warnings = dict(result.get("modelWarnings", {}))
     stops = list(result.get("modelStops", ()))
@@ -1424,7 +1479,8 @@ def _today(primary, request):
         result["modelWarnings"] = warnings
     if stops:
         result["modelStops"] = stops
-    return dict(result, otherProjects=others, unavailable=unavailable, **({"leftOut": left_out} if left_out else {}))
+    return dict(result, otherProjects=others, unavailable=unavailable, **({"readAt": read_at} if read_at else {}),
+                **({"leftOut": left_out} if left_out else {}))
 
 
 def _read_queue(project, request, *, limit=100, offset=0, includeClaimed=False, claimedOnly=False,
@@ -1446,6 +1502,8 @@ def _read_queue(project, request, *, limit=100, offset=0, includeClaimed=False, 
                     yield pid, json.loads(body)
 
         blind = blind_second_check(state)
+        if review_claims.checking(state):
+            shared_cards.personal()   # who holds a second check is told less
         reader = access.blind_reader(project, state, getattr(request.state, "team_actor", None))
         ordinary = blind_role(state, role)   # a person's own work: which photos somebody passed before them is not told
 

@@ -350,6 +350,8 @@ def stop_reason(records, target, at):
         # Apply this to the operating rule and all earlier rules of the same model.
         since = source.get("pendingSince")
         if deadline is not None and (at >= deadline or (since is not None and since > at + CLOCK_SLACK)):
+            if at < deadline:
+                shared_cards.until(since - CLOCK_SLACK)   # from then on the clock agrees with the draw
             return "overdue_audit"
         if deadline is not None:
             shared_cards.until(deadline)   # a page that is kept says no longer than this that the sample is in time

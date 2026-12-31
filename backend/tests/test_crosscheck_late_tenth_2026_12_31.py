@@ -57,12 +57,17 @@ Path.write_text = fixed
 
 def failure(tmp_path, use_record):
     source = tmp_path / "test_state.py"
+    # The sample ends as the training waits of the anomaly lane do.
     source.write_text("""
+import pytest
+pytest.register_assert_rewrite("backend.tests.training_end")
+from backend.tests.training_end import require_done
+
 def test_job():
     done = dict(cancel=dict(exitConfirmed=True, requested=False, reservationReleased=True),
                 createdAt='synthetic', createdBy='fixture', device='cpu', error='synthetic cause',
                 id='example', model='example', state='failed', steps=1)
-    assert done["state"] == "done", done
+    require_done(done)
 """, encoding="utf-8")
     command = [sys.executable, "-m", "pytest", "-q", "-rfEs", "--tb=short", "-p", "no:cacheprovider"]
     if use_record:
@@ -79,7 +84,6 @@ def test_filter_leaves_the_failure_summary_alone(tmp_path):
     assert "<path>" not in plain
 
 
-@pytest.mark.xfail(strict=True, raises=Unnoticed, reason="Q77 A dictionary assertion does not show the training error")
 def test_training_error_visible_in_quiet_output(tmp_path):
     line = failure(tmp_path, True)
     if "synthetic cause" not in line:

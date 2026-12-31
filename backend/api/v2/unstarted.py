@@ -28,7 +28,7 @@ from typing import Literal
 
 from pydantic import BaseModel
 
-from . import record_wait
+from . import at_rest, record_wait
 from . import pass_stops, store
 from .errors import ApiV2Error, record_in_use
 
@@ -122,7 +122,7 @@ def _now():
 
 
 def _key(project):
-    return str(store.v2_dir(project))
+    return store.v2_key(project)
 
 
 def passing(exc):
@@ -147,12 +147,8 @@ SETTLED = 2 * 10**9   # so long (ns) after its last change the state of a file n
 
 def catalogue_state(project):
     """What tells one content of the project's catalogue from another, asked before it is read. None: it changed just now, or is not there."""
-    try:
-        file = os.stat(store.v2_dir(project) / "catalog.sqlite")
-    except OSError:
-        return None
-    changed = max(file.st_mtime_ns, file.st_ctime_ns)
-    return (file.st_dev, file.st_ino, file.st_size, file.st_mtime_ns, file.st_ctime_ns) if time.time_ns() - changed > SETTLED else None
+    at, found = time.time_ns(), at_rest.store_mark(_key(project) + "/catalog.sqlite")
+    return found if found and at_rest.settled(found, at, SETTLED) else None
 
 
 def roles(project):
@@ -162,7 +158,9 @@ def roles(project):
     with _guard:
         if now and _read.get(key) == now and key in _roles:
             return _roles[key]
-    return settings(project)
+    state = settings(project)
+    with _guard:
+        return _roles.get(key, state)   # the few settings alone: who keeps them keeps no list of photos
 
 
 def settings(project):
@@ -352,6 +350,7 @@ def started(project):
 _STEPS = {
     "Alert mail ledger unavailable": "메일 통보 기록",
     "Drift watch unavailable": "운영 변화 감지",
+    "Decision index not filled": "이전 결정 기록 정리",
     "Drift evidence unavailable": "운영 변화 집계",
     "Decision delivery ledger unavailable": "판정 통보 기록",
     "Inspection input status unavailable": "검사 입력 확인",
@@ -424,6 +423,12 @@ def say(directory, what, exc):
     if tell:
         logging.getLogger(__name__).error("%s (%s), since %s", what, Path(directory).parent.name.rsplit("-", 1)[-1],
                                           since, exc_info=exc)
+
+
+def step_failed(directory, what):
+    """Did this step raise when it was made last?"""
+    with _guard:
+        return any((name, what) in _failing for name in {str(directory), str(Path(directory).resolve())})
 
 
 def held(directory, *, include_busy=True):
@@ -557,14 +562,7 @@ def look_at_ledger(directory):
 
 def _stamp(file):
     """The ledger and what belongs to it, as they lie there. (A change of the rights changes only the time of the entry.)"""
-    out = []
-    for one in (file, *(file.with_name(file.name + end) for end in ("-wal", "-journal"))):
-        try:
-            found = one.stat()
-            out.append((found.st_ino, found.st_size, found.st_mtime_ns, found.st_ctime_ns))
-        except OSError:
-            out.append(None)
-    return out
+    return at_rest.store_mark(file), at_rest.mark(f"{file}-journal")
 
 
 def _told(directory):
@@ -855,8 +853,8 @@ def _reads_again(root, *, closed_before):
     file = root / "run.sqlite"
     try:
         if root.is_dir():
-            found = file.stat()
-            now = (found.st_mtime_ns, found.st_ctime_ns, found.st_size, found.st_ino)
+            file.stat()
+            now = at_rest.store_mark(file)
             if (not (os.access(file, os.R_OK | os.W_OK) and os.access(root, os.W_OK | os.X_OK))
                     or _looked.get(str(root)) == now and not closed_before):
                 return False

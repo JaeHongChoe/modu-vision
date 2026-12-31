@@ -423,7 +423,8 @@ def _thumbnail_url(project: dict, photo_id: str) -> str:
 
 # ---------------------------------------------------------------- projects
 
-LIST_COMPUTE_SECONDS, LIST_WAIT_SECONDS = 1.5, 1.8   # as in ``home_summary``
+LIST_COMPUTE_SECONDS, LIST_WAIT_SECONDS = 1.2, 1.5   # as in ``home_summary``
+LATE_SECONDS = 4.   # the same for a project without what its model may pass (``_late_card``)
 PARTITIONS_WAIT = .25
 
 
@@ -481,20 +482,34 @@ def _list_card(request, project, actor, *, brief=False):
 @router.get("/projects", responses=output.json_response(output.ProjectListResponse), openapi_extra=policy('read'))
 def list_projects(request: Request, limit: Limit = 100, offset: Offset = 0):
     return shared_cards.one_answer(request, ("projects", limit, offset), LIST_WAIT_SECONDS,
-                                   lambda: _listed_projects(request, limit, offset))
+                                   lambda: _listed_projects(request, limit, offset), ahead=True)
+
+
+def _late_card(page, request, project, actor):
+    """The project without what its model may pass, for a page that has no time left. Kept as every other answer of a project is,
+    so that the pages which come while the projects are computed for the first time do not open all of them again and again."""
+    read = lambda: _list_card(request, project, actor, brief=True)
+    try:
+        return page.ask(project, read)[0]
+    except shared_cards.NotInTime:
+        return read()
 
 
 def _listed_projects(request, limit, offset):
     from . import unstarted
     rows, seen = [], []
     actor = getattr(request.state, "team_actor", None)
-    page = shared_cards.Page(request, "projects", LIST_COMPUTE_SECONDS, LIST_WAIT_SECONDS)
+    page, late = shared_cards.Page(request, "projects", LIST_COMPUTE_SECONDS, LIST_WAIT_SECONDS), None
     for project in islice(visible_projects(request), offset, None):
         try:
             try:
-                view, _ = page.ask(project, lambda project=project: _list_card(request, project, actor))
+                view, _, at = page.figures(project, lambda project: _list_card(request, project, actor))
+                if at:
+                    view = dict(view, readAt=at)
             except shared_cards.NotInTime:
-                view = _list_card(request, project, actor, brief=True)
+                late = late or shared_cards.Page(request, "projects without their models", LATE_SECONDS, LATE_SECONDS)
+                late.patient = True   # it does not stand behind the projects that are computed in full
+                view = _late_card(late, request, project, actor)
             if view:
                 rows.append(view)
                 seen.append(project)
@@ -1086,7 +1101,7 @@ def delete_project(project_id: str, request: Request, expectedName: str | None =
         # Read without storing anything: the project is refused or deleted, never changed first.
         state = store.preview_state(project)
         _check_approval_revision(request, state)
-        from .project_removal import accepts_statements, check_summary, inventory, reviewed_removal, summary
+        from .project_removal import accepts_counts, check_summary, inventory, reviewed_removal, summary
         from .decision_records import corrections_on_removal, settle_removal
         corrections = corrections_on_removal(project, state)
         shown = summary(project, state, corrections)
@@ -1113,16 +1128,20 @@ def delete_project(project_id: str, request: Request, expectedName: str | None =
         tombstone = root / f".deleted-{project['id']}-{uuid.uuid4().hex[:8]}"
         from .inspection import actor
         from .project_removal import guard_removal, write_record
-        settle_removal(project, removed, corrections, state=state)
+        covered = settle_removal(project, removed, corrections, state=state)
         with guard_removal(project) as review:
             current = review.corrections if review else corrections_on_removal(project, state)
             final = summary(project, state, current, review=review)
-            if not accepts_statements(shown, final):
+            # The sender can acknowledge named corrections after the approval.
+            # No new decision or revision may be lost during this step.
+            if not set(current.revisions) <= covered or not accepts_counts(shown, final):
                 raise ApiV2Error(409, "project_removal_changed", "삭제할 자료가 바뀌었습니다. 수량을 다시 확인하십시오.", details=final)
             work = final["secondChecks"], final["undecided"]
             holds = final["holds"]
             if holds:
-                holds = {key: value for key, value in holds.items() if key not in ("secondChecks", "undecided")}
+                holds = {key: value for key, value in holds.items() if key not in ("secondChecks", "undecided", "correctionSet")}
+                if holds["pictures"] is None:
+                    holds = None
             parts = list(current.unreadable)
             if None in work:
                 parts.append("두 번째 확인 대기 및 판정하지 않은 재검")

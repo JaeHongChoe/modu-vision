@@ -765,7 +765,10 @@ for (const mask of [false, true]) {
     await page.route('**/photos/counts', (r) => r.abort('connectionreset'), { times: 1 });
     if (mask) await button(page, '저장').click();
     await lost(200);
-    if (mask) await expect(page.getByText(/마스크 저장 여부를 확인하지 못했습니다/)).toBeVisible();
+    if (mask)
+      await expect(
+        page.locator('.save-line').getByText('마스크 저장 여부를 확인하지 못했습니다'),
+      ).toBeVisible();
     else await expect(button(page, '다시 저장')).toBeVisible();
     await stroke(page, mask, 0.65);
     if (mask) await button(page, '저장').click();

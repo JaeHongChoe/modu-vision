@@ -1,6 +1,6 @@
 import { preparingRecords, waitForRecords } from './recordPreparation';
 import { useEffect, useRef } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery } from '../../api/cacheWrite';
 import { useLocation } from 'react-router-dom';
 import { useApi } from '../../api';
 import type { QueueItem } from '../../api/projectAccess';

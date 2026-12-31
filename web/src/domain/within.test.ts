@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { within } from './within';
+import { whileHeard, within } from './within';
 
 beforeEach(() => void vi.useFakeTimers());
 afterEach(() => void vi.useRealTimers());
@@ -51,4 +51,24 @@ it('늦게 거절된 답은 처리되지 않은 오류를 남기지 않는다', 
   await vi.advanceTimersByTimeAsync(1000);
   expect(await asked).toBeUndefined();
   await vi.advanceTimersByTimeAsync(4000);
+});
+
+it('소식이 있을 때마다 처음부터 다시 세고, 조용한 시간이 한도에 이르면 끝낸다', async () => {
+  let heard!: () => void;
+  let late!: () => boolean;
+  let ended = false;
+  void whileHeard(1000, (tell, over) => {
+    [heard, late] = [tell, over];
+    return new Promise<never>(() => undefined);
+  }).then(() => (ended = true));
+  for (let i = 0; i < 5; i++) {
+    await vi.advanceTimersByTimeAsync(999);
+    heard();
+  }
+  await vi.advanceTimersByTimeAsync(999);
+  expect([ended, late()]).toEqual([false, false]);
+  await vi.advanceTimersByTimeAsync(1);
+  expect([ended, late()]).toEqual([true, true]);
+  heard();
+  expect(vi.getTimerCount()).toBe(0);
 });

@@ -1,5 +1,5 @@
 import { Link } from 'react-router-dom';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery } from '../../api/cacheWrite';
 import type { ServerCertificate } from '../../api/generated';
 import { WarningBox } from '../../components/Warning';
 import { certificate as M } from '../../messages.certificate';

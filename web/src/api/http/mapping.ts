@@ -234,6 +234,7 @@ export function summaryFromServer(
     cover,
     ...(p.sample ? { sample: true } : {}),
     ...(p.lastTraining ? { lastTraining: p.lastTraining } : {}),
+    ...(p.readAt ? { readAt: p.readAt } : {}),
   };
 }
 

@@ -2248,6 +2248,7 @@ WAYS_OUT = {
     # Every sum, filter and list of photos: the same question once for all the photos that came in alike.
     "held_now._Watch": (search,),
     "held_now.model_stops": (to_confirm,),
+    "held_now.files_unconfirmed": (to_confirm,),   # a warning above that list: it takes no photo out of it
     "decision_preview._from_inspection": (approval_card,),
     "decision_preview._from_line": (line_card,),
     # It hands nothing out: would a change of the settings bring a pass of the line back? The assistant asks before a card.

@@ -346,8 +346,10 @@ def snapshot(project, state, assigned=None):
     rows = []
     sources = []
     part_ids = {pid: min(ids) for ids in part_groups(photos, state) for pid in ids}
-    for pid, split in sorted((assigned or partitions(photos, splits.record(state), state=state)).items()):
-        photo = photos[pid]
+    assigned = assigned or partitions(photos, splits.record(state), state=state)
+    # What the photos hold orders the input, not their ids: those are new with every upload (R795).
+    for pid in store.draw_order(photos, assigned):
+        photo, split = photos[pid], assigned[pid]
         photo["split"] = split
         source = preserve(project, photo)
         relative = f"{split}/{photo['label']}/{pid}{Path(photo['file']).suffix}"

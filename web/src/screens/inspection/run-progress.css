@@ -16,3 +16,8 @@
 .run-progress-kept .prog {
   margin-top: 0;
 }
+/* 복사하지 못한 사진의 전체 목록. 길어도 아래 내용을 밀어내지 않는다. */
+.not-copied {
+  max-height: 16rem;
+  overflow-y: auto;
+}

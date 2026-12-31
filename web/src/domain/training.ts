@@ -707,6 +707,7 @@ export function listedFigures(item: ModelListItem) {
       falseRejects: use.cells?.goodRejected ?? null,
       falseOf: use.good,
       review: use.review,
+      people: null,
       wrong: null,
       missedLocations: null,
       earlierMissed: null,
@@ -720,6 +721,7 @@ export function listedFigures(item: ModelListItem) {
     use.good != null &&
     use.defects != null &&
     use.good + use.defects === m.total;
+  const own = (same ? use.review : null) ?? ownReviews(m) ?? (again ? null : (m.review ?? null));
   return {
     split: again ? ('again' as const) : shown,
     total: m.total,
@@ -727,8 +729,10 @@ export function listedFigures(item: ModelListItem) {
     missedOf: same ? use.defects : null,
     falseRejects: m.falseRejects ?? (same ? use.cells?.goodRejected : null) ?? null,
     falseOf: same ? use.good : null,
-    // 자동 합격 보류로 사람에게 보낸 사진은 빼고 센다. 다시 평가한 기록의 review에는 그 사진이 들어 있다.
-    review: (same ? use.review : null) ?? ownReviews(m) ?? m.review ?? null,
+    // 재검은 모델이 확신하지 못한 사진이다. 다시 평가한 기록의 review는 보류한 합격 후보까지 넣은 전체이므로 재검으로
+    // 대신하지 않고, 나눈 수가 없으면 전체를 그 이름으로 보인다 (V40).
+    review: own,
+    people: own === null ? (m.review ?? null) : null,
     wrong,
     missedLocations: m.missedLocations ?? null,
     earlierMissed: m.earlierMissed ?? null,

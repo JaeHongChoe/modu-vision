@@ -88,6 +88,7 @@ const box = (id: string, x: number): Box => ({ id, cls: '긁힘', x, y: 10, w: 2
 const mine = [box('mine', 10)];
 const others = [box('other', 50)];
 const lost = () => new ApiError('unreachable', '연결 끊김');
+const FULL = '공간 부족';
 
 /** 사진 두 장(a, b)이 있는 서버. 리비전이 다르면 저장을 거절한다. */
 function site() {
@@ -107,7 +108,15 @@ function site() {
     /** 서버가 받아들인 저장의 수 */
     writes: 0,
     /** 다음 저장들이 겪을 일. 비면 그대로 저장한다. */
-    fate: [] as ('lost' | 'arrived, answer lost' | 'invalid_box' | Promise<void>)[],
+    fate: [] as (
+      | 'lost'
+      | 'arrived, answer lost'
+      | 'invalid_box'
+      | 'full'
+      | Promise<void>
+      /** 붙잡혀 있다가 저장하고, 저장되었다고 답한다 */
+      | { answeredAfter: Promise<void> }
+    )[],
     /** 읽기를 붙잡는다. 답의 내용은 요청한 때의 것이다. */
     holding: false,
     held: [] as (() => void)[],
@@ -124,14 +133,17 @@ function site() {
       server.puts.push(`${photo.id}${sent.revision}`);
       const fate = server.fate.shift();
       if (fate === 'lost') throw lost();
+      if (fate === 'full') throw new ApiError('disk_nearly_full', FULL);
       if (fate === 'invalid_box') throw new ApiError('invalid_box', '종류를 확인하십시오.');
       if (fate instanceof Promise) await fate;
+      const answers = typeof fate === 'object' && 'answeredAfter' in fate;
+      if (answers) await fate.answeredAfter;
       if (server.saved[photo.id]!.revision !== sent.revision)
         throw new ApiError('revision_conflict', '다른 편집자');
       const annotation = structuredClone({ ...sent, revision: sent.revision! + 1 });
       server.saved[photo.id] = annotation;
       server.writes++;
-      if (fate) throw lost();
+      if (fate && !answers) throw lost();
       return { annotation: structuredClone(annotation) };
     },
     async getDataset() {
@@ -460,4 +472,130 @@ it('종류를 거절한 뒤의 읽기도 같은 시간만 기다리고, 늦은 �
   expect(await page.edits.flush('a')).toBe(true);
   await soon();
   savedOnce(page);
+});
+
+describe('답을 잃은 뒤 다시 보낸 저장', () => {
+  /** 답을 잃었고, 다시 저장한 요청의 답은 go를 부를 때까지 오지 않는다. */
+  async function resent(none = false) {
+    const page = open();
+    let go!: () => void;
+    const answer = new Promise<void>((done) => (go = done));
+    page.server.fate = ['lost', { answeredAfter: answer }];
+    page.server.holding = true;
+    if (none) void page.edits.confirm('a', 'none');
+    else {
+      page.edits.change('a', mine);
+      await vi.advanceTimersByTimeAsync(SAVE_DELAY_MS);
+    }
+    await limit();
+    expect(page.status()).toMatchObject({ ...unconfirmed, unconfirmed: true });
+    expect(page.edits.unconfirmed).toBe(true);
+    void page.edits.flush('a');
+    await vi.advanceTimersByTimeAsync(REREAD_LIMIT_MS - 1);
+    expect(page.status().kind).toBe('saving');
+    expect(page.server.puts).toEqual(['a0', 'a0']);
+    // 보내기가 한도에 끝난 뒤의 읽기는 남은 시간(0)만 기다린다. 가짜 시계는 그것을 다음 1ms에 부른다.
+    await vi.advanceTimersByTimeAsync(2);
+    return { page, go };
+  }
+
+  it.each([false, true])(
+    '정한 시간에 끝나 다시 확인하지 못했다고 말하고, 또 누를 수 있다 (불량 없음: %s)',
+    async (none) => {
+      const { page } = await resent(none);
+      expect(page.status()).toMatchObject({ ...unconfirmed, unconfirmed: true });
+      expect(page.edits.reviewedOf('a')).toBe(false);
+      void page.edits.flush('a');
+      await limit();
+      expect(page.server.puts).toEqual(['a0', 'a0', 'a0']);
+      expect(page.edits.boxesOf('a')).toEqual(none ? [] : mine);
+    },
+  );
+
+  it('늦게 저장되었다고 답하면 저장됨이 되고, 그 사이의 변경과 되돌리기는 남는다', async () => {
+    const { page, go } = await resent();
+    go();
+    await soon();
+    savedOnce(page);
+    expect(page.edits.unconfirmed).toBe(false);
+    expect(page.edits.canUndo('a')).toBe(true);
+  });
+
+  it('늦은 답이 온 때에 더 그린 박스는 새 리비전 위에 그대로 있고 이어서 저장된다', async () => {
+    const { page, go } = await resent();
+    page.edits.change('a', [...mine, box('more', 40)]);
+    page.edits.undo('a');
+    go();
+    await soon();
+    expect(page.edits.boxesOf('a')).toEqual(mine);
+    expect(page.edits.canRedo('a')).toBe(true);
+    expect(page.edits.redo('a')).toBe(true);
+    await vi.advanceTimersByTimeAsync(SAVE_DELAY_MS);
+    expect(page.server.saved.a).toMatchObject({ boxes: [...mine, box('more', 40)] });
+  });
+
+  it('늦은 답은 그 뒤에 저장한 새 박스를 덮지 않는다', async () => {
+    const { page, go } = await resent();
+    void page.edits.flush('a');
+    await soon();
+    savedOnce(page);
+    const newer = [...mine, box('more', 40)];
+    page.edits.change('a', newer);
+    await vi.advanceTimersByTimeAsync(SAVE_DELAY_MS);
+    expect(page.status()).toMatchObject({ kind: 'saved', revision: 2 });
+    go();
+    await soon();
+    expect(page.edits.boxesOf('a')).toEqual(newer);
+    expect(page.onScreen()).toMatchObject({ revision: 2 });
+  });
+});
+
+describe('답을 잃은 뒤 다시 보낸 저장이 거절될 때', () => {
+  /** 첫 저장의 답과 그 뒤의 읽기를 잃었고, 다시 보낸 저장은 거절되었다. */
+  async function refused(first: 'lost' | 'arrived, answer lost', readable: boolean) {
+    const page = open();
+    page.server.fate = [first, 'full'];
+    page.server.readFails = true;
+    page.edits.change('a', mine);
+    await vi.advanceTimersByTimeAsync(SAVE_DELAY_MS);
+    expect(page.status()).toMatchObject(unconfirmed);
+    page.server.readFails = !readable;
+    await page.edits.flush('a');
+    await soon();
+    expect(page.server.puts).toEqual(['a0', 'a0']);
+    return page;
+  }
+
+  it('다시 읽어 첫 저장이 있으면 저장됨으로 끝난다', async () => {
+    savedOnce(await refused('arrived, answer lost', true));
+  });
+
+  it('다시 읽어 첫 저장이 없으면 거절된 까닭만 말한다', async () => {
+    const page = await refused('lost', true);
+    expect(page.status()).toMatchObject({ kind: 'error', message: FULL });
+    expect(page.edits.unconfirmed).toBe(false);
+    unsaved(page);
+  });
+
+  it.each(['arrived, answer lost', 'lost'] as const)(
+    '읽지 못하면 거절된 것은 나중 저장이고 첫 저장은 모른다고 말하며, 읽은 뒤에 정한다 (첫 저장: %s)',
+    async (first) => {
+      const page = await refused(first, false);
+      const asks = { message: S.refusedUnknown(FULL), refusal: FULL, unconfirmed: true };
+      expect(page.status()).toMatchObject(asks);
+      expect(page.edits.unread).toBe(true);
+      unsaved(page);
+      await page.edits.settle('a');
+      expect(page.status()).toMatchObject(asks);
+      page.server.readFails = false;
+      await page.edits.settle('a');
+      await soon();
+      expect(page.server.puts).toEqual(['a0', 'a0']);
+      if (first === 'lost') {
+        expect(page.status()).toMatchObject({ kind: 'error', message: FULL });
+        expect(page.edits.unconfirmed).toBe(false);
+        unsaved(page);
+      } else savedOnce(page);
+    },
+  );
 });

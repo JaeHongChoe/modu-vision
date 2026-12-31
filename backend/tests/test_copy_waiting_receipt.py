@@ -341,3 +341,347 @@ def test_correction_on_each_page_at_change_and_upgrade(floor, monkeypatch, cause
                 break
         assert told.told() == (REVIEW, 1)
         assert not _read_warning(floor, part, "correctionWarning")
+
+
+def test_copy_totals_and_page_observe_one_commit_without_delaying_a_writer(tmp_path, monkeypatch):
+    project = {"project_dir": str(tmp_path)}
+    directory = store.v2_dir(project)
+    directory.mkdir()
+    with decision_records.connection(directory) as db:
+        assert db.execute("pragma mes.journal_mode").fetchone()[0] == "delete"
+
+    def add(pid):
+        with closing(sqlite3.connect(directory / decision_records.FILE, timeout=0)) as other, other:
+            other.execute("""insert into copy_files(run,pid,snapshot,folder,name,photo,label,published,at)
+                             values('run',?,'','out','a.png','a.png',?,1,'2026-01-01T00:00:00Z')""", (pid, PASS))
+            other.execute("""insert into live_copy_returns(run,pid,name,photo,folder,state,target,at)
+                             values('run',?,'a.png','a.png','out',?,?,'2026-01-01T00:00:00Z')""",
+                          (pid, live_copies.FAILED, REVIEW))
+
+    add(1)
+    execute = record_wait.Ledger.execute
+    committed = []
+
+    def between(db, sql, *args):
+        if "limit ? offset ?" in sql and "mes.live_copy_returns" in sql and not committed:
+            # Immediately before fetching the list, even a zero-timeout writer can commit.
+            add(2)
+            committed.append(2)
+        return execute(db, sql, *args)
+
+    monkeypatch.setattr(record_wait.Ledger, "execute", between)
+    issues = live_copies.issues(project)
+    assert committed == [2]
+    assert issues["waiting"] == issues["inPassFolder"] == issues["warnsPhoto"] == len(issues["items"]) == 2, issues
+    assert {item["photoId"] for item in issues["items"]} == {1, 2}
+    assert issues["next"] is None
+
+
+def test_the_list_names_each_copy_counted_in_the_pass_folder(tmp_path, monkeypatch):
+    from typing import get_args
+    from backend.api.v2.operations_status import PassCopyIssue, PassCopyIssues
+
+    project = {"project_dir": str(tmp_path)}
+    directory = store.v2_dir(project)
+    directory.mkdir()
+    at = "2026-01-01T00:00:00Z"
+    with decision_records.connection(directory) as db:
+        # The last confirmed label is still review. The rename into pass was not flushed,
+        # and a withdrawal changed the target before that move could be confirmed.
+        def queue(pid, state, detail=None, *, label=PASS, entering=0, target=REVIEW, left=None):
+            db.execute("""insert into mes.copy_files(run,pid,snapshot,folder,name,photo,label,published,at,entering)
+                          values('run',?,'','out','a.png','a.png',?,1,?,?)""", (pid, label, at, entering))
+            db.execute("""insert into mes.live_copy_returns(run,pid,name,photo,folder,state,target,at,detail,leftAt)
+                          values('run',?,'a.png','a.png','out',?,?,?,?,?)""", (pid, state, target, at, detail, left))
+
+        queue(1, live_copies.FAILED, live_copies.NOT_FLUSHED + PASS, label=REVIEW, entering=1)
+        queue(2, live_copies.PENDING, live_copies.NOT_FLUSHED + PASS, label=REVIEW, entering=1)
+        queue(3, live_copies.FAILED, "folder_missing", label=REVIEW, entering=1)
+        queue(4, live_copies.FAILED, live_copies.PLACE_CHANGED)
+        queue(5, live_copies.PENDING)
+        queue(6, live_copies.FAILED, "folder_missing", label=None)
+        queue(7, live_copies.FAILED, live_copies.NOT_FLUSHED + PASS, label=REVIEW, entering=1, target=PASS)
+        queue(8, live_copies.FAILED, left=at)
+        queue(9, live_copies.FAILED, label=REVIEW)
+        queue(10, live_copies.MISSING)
+        queue(11, live_copies.UNCLEAR)
+        queue(12, live_copies.FAILED, live_copies.RELEASED)
+        queue(13, live_copies.FAILED, live_copies.PLACE_UNKNOWN)
+        for pid, kind in enumerate((live_copies.FOUND, live_copies.ELSEWHERE, live_copies.FOREIGN, live_copies.REPLACED,
+                                    live_copies.UNLISTED, live_copies.NOTED), 14):
+            db.execute("""insert into mes.copy_findings(run,pid,publication,kind,name,folder,went,foundAt)
+                          values('run',?,'',?,'a.png','out',?,?)""", (pid, kind, REVIEW, at))
+        db.execute("""insert into mes.copy_files(run,pid,snapshot,folder,name,photo,label,published,at)
+                      values('run',20,'','out','a.png','a.png',?,0,?)""", (PASS, at))
+
+    issues = PassCopyIssues(**live_copies.issues(project))
+    assert issues.next is None and len(issues.items) == 20
+    assert {row.state for row in issues.items} == set(get_args(PassCopyIssue.model_fields["state"].annotation))
+    assert next(row.place for row in issues.items if row.photoId == 1) == PASS
+    assert issues.inPassFolder == 8
+    assert {row.photoId for row in issues.items if row.inPassFolder} == {1, 2, 3, 4, 5, 6, 12, 13}
+    assert all(row.warnsPhoto for row in issues.items if row.inPassFolder)
+    assert [row.photoId for row in issues.items[:9]] == [12, 13, 1, 2, 3, 4, 5, 6, 10]
+    with decision_records.connection(directory) as db:
+        photos = [dict(id=row.photoId) for row in issues.items]
+        live_copies.withdrawal_warnings(db, "run", items=photos)
+        warned = {row["id"] for row in photos if row.get("passCopyWarning")}
+        assert warned == {1, 2, 3, 4, 5, 6, 10, 12, 13}
+        assert issues.warnsPhoto == len(warned) == sum(row.warnsPhoto for row in issues.items)
+        assert {row.photoId for row in issues.items if row.warnsPhoto} == warned
+        assert all(row.place in (None, PASS) for row in issues.items if row.inPassFolder)
+
+    monkeypatch.setattr(live_copies, "SHOWN", 11)
+    first = live_copies.issues(project)
+    second = live_copies.issues(project, offset=first["next"])
+    assert first["next"] == 11 and second["next"] is None
+    assert first["inPassFolder"] == second["inPassFolder"] == sum(
+        row["inPassFolder"] for row in first["items"] + second["items"])
+
+
+def test_a_waiting_receipt_says_that_the_pass_copy_still_needs_checking(tmp_path, monkeypatch):
+    project = {"project_dir": str(tmp_path)}
+    left = [dict(run="run", pid=pid, snapshot="", photo="a.png", name="a.png", folder="out", at="now", detail=detail)
+            for pid, detail in enumerate(("folder_missing", live_copies.PLACE_CHANGED), 1)]
+    monkeypatch.setitem(live_copies._left, str(store.v2_dir(project)), left)
+    issues = live_copies.left_by_receipts(project)
+    assert issues["inPassFolder"] == 2 == sum(item["inPassFolder"] for item in issues["items"])
+    assert issues["warnsPhoto"] == 2 == sum(item["warnsPhoto"] for item in issues["items"])
+
+
+@pytest.mark.parametrize("beside", [False, True])
+def test_unconfirmed_pass_is_counted_before_and_after_the_withdrawal_times_out(floor, monkeypatch, beside):  # noqa: F811
+    """W31. The rename succeeded, its directory sync did not. Neither withdrawal can move the file."""
+    from threading import Event
+
+    part = floor.copied("watch")
+    others = []
+    if beside:
+        other = floor.copied("watch", "other.png", 180)
+        floor.say(other, "OK")
+        live_copies.settle(floor.project, wait=None, join=True)
+        assert floor.files(other.run) == [(other.pid, PASS)]
+        others.append(other)
+
+    def no_sync(*args):
+        raise OSError(5, "the drive did not confirm")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(live_copies, "_flush", no_sync)
+        floor.say(part, "OK")
+        live_copies.settle(floor.project, wait=None, join=True)
+    assert floor.files(part.run) == [(part.pid, PASS)]
+
+    def status(place):
+        answer = floor.api.get(floor.base + "/operations-status").raise_for_status().json()
+        issues = answer["passCopyIssues"]
+        rows = {row["run"]: row for row in issues["items"]}
+        assert rows[part.id]["place"] == place and rows[part.id]["target"] == live_copies.REJECT, rows
+        for inspection_run in [part, *others]:
+            assert floor.files(inspection_run.run) == [(inspection_run.pid, PASS)]
+            assert rows[inspection_run.id]["inPassFolder"] is rows[inspection_run.id]["warnsPhoto"] is True
+        assert issues["inPassFolder"] == issues["warnsPhoto"] == len(rows) == 1 + len(others)
+        assert answer["passCopyWarning"] == live_copies.WITHDRAW_WARNING
+
+    release, reached = Event(), Event()
+
+    def held(*args, **kwargs):
+        reached.set()
+        release.wait(60)
+        raise PermissionError("drive unavailable")
+
+    monkeypatch.setattr(live_copies, "_rename", held)
+    try:
+        floor.say(part, "NG")
+        assert reached.wait(5)
+        if beside:
+            floor.say(other, "NG")
+        status(PASS)
+        live_copies.settle(floor.project, wait=None, join=True)
+        status(None)  # entering=1: the old review receipt cannot locate the file after the timeout.
+    finally:
+        release.set()
+        live_copies.settle(floor.project, wait=None, join=True)
+
+
+def _queue_copy(db, pid, state, target, label, detail=None):
+    # The first two withdrawals tie. Only one of the person rows warns its photo.
+    at = f"2026-01-01T00:00:{max(pid, 2):02d}Z"
+    db.execute("""insert into mes.copy_files(run,pid,snapshot,folder,name,photo,label,published,at)
+                  values('run',?,'','out','a.png','a.png',?,?,?)""", (pid, label, int(state is not None), at))
+    if state is not None:
+        db.execute("""insert into mes.live_copy_returns(run,pid,name,photo,folder,state,target,at,detail)
+                      values('run',?,'a.png','a.png','out',?,?,?,?)""", (pid, state, target, at, detail))
+
+
+@pytest.mark.parametrize("writer", [False, True])
+@pytest.mark.parametrize("non_pass_targets,unfinished", [(3, False), (3, True), (22, False)])
+def test_waiting_withdrawals_precede_newer_incoming_copies(tmp_path, non_pass_targets, unfinished, writer):
+    project = {"project_dir": str(tmp_path)}
+    directory = store.v2_dir(project)
+    directory.mkdir()
+    with decision_records.connection(directory) as db:
+        _queue_copy(db, 0, live_copies.MISSING, REVIEW, PASS)
+        _queue_copy(db, 26, live_copies.UNCLEAR, PASS, REVIEW)
+        _queue_copy(db, 1, live_copies.FAILED, live_copies.REJECT, PASS)
+        _queue_copy(db, 2, live_copies.FAILED, REVIEW, PASS, live_copies.PLACE_CHANGED)
+        _queue_copy(db, 3, live_copies.PENDING, live_copies.REJECT, REVIEW)
+        for pid in range(4, 26):
+            if pid <= non_pass_targets:
+                _queue_copy(db, pid, live_copies.PENDING, REVIEW, PASS)
+            elif unfinished and pid == 25:
+                _queue_copy(db, pid, None, None, PASS)
+            else:
+                _queue_copy(db, pid, live_copies.PENDING, PASS, REVIEW)
+
+    expected = [*range(non_pass_targets, 3, -1), 1, 2, 0, 26, 3, *range(25, non_pass_targets, -1)]
+    page = live_copies.issues(project)
+    assert page["next"] == live_copies.SHOWN == 20
+    assert [item["photoId"] for item in page["items"]] == expected[:20]
+    if non_pass_targets > live_copies.SHOWN:
+        assert all(row["inPassFolder"] for row in page["items"])
+    if writer:
+        # A genuine commit between requests that leaves the sort keys and membership intact.
+        with closing(sqlite3.connect(directory / decision_records.FILE, timeout=0)) as other, other:
+            other.execute("update live_copy_returns set photo='updated.png' where pid=?", (expected[-1],))
+    rows = []
+    while True:
+        assert (page["unclear"], page["missing"], page["waiting"]) == (1, 1, 25)
+        assert (page["inPassFolder"], page["folderChanged"]) == (non_pass_targets - 1, 1)
+        assert page["warnsPhoto"] == non_pass_targets
+        rows.extend(page["items"])
+        if page["next"] is None:
+            break
+        assert page["next"] == len(rows) < len(expected)
+        page = live_copies.issues(project, offset=page["next"])
+    assert [row["photoId"] for row in rows] == expected
+    assert rows[-1]["name"] == ("updated.png" if writer else "a.png")
+    assert [row["warnsPhoto"] for row in rows] == [i < non_pass_targets for i in range(len(rows))]
+    assert [(row["state"], row["place"], row["target"], row["inPassFolder"], row["folderChanged"])
+            for row in rows[non_pass_targets - 3:non_pass_targets + 2] if row["state"] == "waiting"] == [
+        ("waiting", PASS, live_copies.REJECT, True, False),
+        ("waiting", None, REVIEW, True, True),
+        ("waiting", REVIEW, live_copies.REJECT, False, False),
+    ]
+    if unfinished:
+        assert rows[non_pass_targets + 2]["target"] is None
+
+
+def test_files_still_in_pass_precede_newer_moves_from_review_to_reject(tmp_path):
+    project = {"project_dir": str(tmp_path)}
+    directory = store.v2_dir(project)
+    directory.mkdir()
+    with decision_records.connection(directory) as db:
+        _queue_copy(db, 0, live_copies.MISSING, REVIEW, PASS)
+        _queue_copy(db, 29, live_copies.UNCLEAR, PASS, REVIEW)
+        for pid in range(1, 29):
+            _queue_copy(db, pid, live_copies.FAILED, live_copies.REJECT, PASS if pid <= 3 else REVIEW)
+
+    first = live_copies.issues(project)
+    assert (first["waiting"], first["inPassFolder"], first["next"]) == (28, 3, 20)
+    rows = first["items"]
+    assert [row["photoId"] for row in rows if row["inPassFolder"]] == [3, 1, 2]
+    assert [row["photoId"] for row in rows] == [3, 1, 2, 0, 29, *range(28, 13, -1)]
+    assert all(row["place"] == REVIEW and row["target"] == live_copies.REJECT for row in rows[5:])
+
+
+@pytest.mark.parametrize("state,detail,warning", [
+    (live_copies.FAILED, live_copies.PLACE_UNKNOWN, live_copies.REMOVE_WARNING),
+    (live_copies.MISSING, live_copies.NO_PASS_FOLDER, live_copies.REMOVE_WARNING),
+    *[(live_copies.MISSING, detail, live_copies.MISSING_WARNING)
+      for detail in ("not_in_pass_folder", "not_in_any_folder", "copy_folder_gone", live_copies.REPLACED)],
+    (live_copies.FOUND, "removed", live_copies.REMOVE_WARNING),
+    (live_copies.FOUND, "moved", live_copies.REMOVE_WARNING),
+])
+def test_an_open_copy_warns_on_the_photo_and_inspection_until_settled(floor, state, detail, warning):  # noqa: F811
+    # A real inspection and a withdrawn pass. Supply the last observation of the drive in its ledger.
+    part = floor.copied("watch")
+    floor.say(part, "OK")
+    floor.check(part, PASS)
+    floor.say(part, "NG")
+    floor.check(part, live_copies.REJECT)
+    directory = store.v2_dir(floor.project)
+    with decision_records.connection(directory) as db:
+        if state == live_copies.FOUND:
+            db.execute("""insert into mes.copy_findings(run,pid,publication,kind,name,photo,folder,went,foundAt)
+                          select run,pid,snapshot,?,name,photo,folder,?,at from mes.copy_files""", (state, PASS))
+        else:
+            db.execute("update mes.copy_files set label=?", (PASS,))
+            db.execute("update mes.live_copy_returns set state=?,detail=?,leftAt=null,leaves=null", (state, detail))
+
+    def status():
+        return floor.api.get(floor.base + "/operations-status").raise_for_status().json()["passCopyIssues"]
+
+    assert _read_warning(floor, part, "passCopyWarning") == warning
+    runs = floor.api.get(floor.base + "/inspections").raise_for_status().json()["items"]
+    assert next(run for run in runs if run["id"] == part.id)["passCopyWarning"] == warning
+    issues = status()
+    row, = issues["items"]
+    assert row["warnsPhoto"] and issues["warnsPhoto"] == 1
+    assert row["inPassFolder"] is (state != live_copies.MISSING)
+    assert issues["inPassFolder"] == int(row["inPassFolder"])
+    if state == live_copies.FAILED:
+        assert row["place"] is None
+    if detail == "moved":
+        with decision_records.connection(directory) as db:
+            live_copies._went(db, row["finding"], REVIEW, row["name"])
+        after = status()
+        assert after["warnsPhoto"] == 0 and not after["items"][0]["warnsPhoto"]
+    else:
+        ref = {key: row[key] for key in ("run", "photoId", "publication", "finding")}
+        floor.api.post(floor.base + "/operations-status/pass-copies/acknowledge", json=dict(
+            items=[ref], removed=state != live_copies.MISSING, note="부품을 확인하고 따로 보관했습니다.")).raise_for_status()
+        assert status() is None
+    assert _read_warning(floor, part, "passCopyWarning") is None
+
+
+def test_warning_priority_across_publications_and_pages(tmp_path, monkeypatch):
+    project = {"project_dir": str(tmp_path)}
+    directory = store.v2_dir(project)
+    directory.mkdir()
+    monkeypatch.setattr(live_copies, "SHOWN", 1)
+    with decision_records.connection(directory) as db:
+        _queue_copy(db, 1, live_copies.FAILED, REVIEW, PASS)
+        for publication, state, detail in (("old", live_copies.MISSING, live_copies.NO_PASS_FOLDER),
+                                            ("new", live_copies.MISSING, "not_in_pass_folder")):
+            db.execute("""insert into mes.live_copy_returns(run,pid,publication,name,photo,folder,state,target,at,detail)
+                          values('run',1,?,'a.png','a.png','out',?,?,?,?)""",
+                       (publication, state, REVIEW, "2026-01-01" if publication == "old" else "2026-01-02", detail))
+    for count, expected in [(3, live_copies.REMOVE_WARNING), (2, live_copies.MISSING_WARNING), (1, live_copies.WITHDRAW_WARNING)]:
+        status, run, photo = {}, {}, {"id": 1}
+        page = live_copies.issues(project, summary=status)
+        assert page["warnsPhoto"] == count and page["inPassFolder"] == 1
+        if count == 3:
+            assert page["items"][0]["publication"] == ""  # Both manual warnings are on later pages.
+        with decision_records.connection(directory) as db:
+            live_copies.withdrawal_warnings(db, "run", summary=run)
+            live_copies.withdrawal_warnings(db, "run", items=[photo])
+            assert status["passCopyWarning"] == run["passCopyWarning"] == photo["passCopyWarning"] == expected
+            db.execute("update mes.live_copy_returns set ackAt='done' where publication=?", ("old" if count == 3 else "new",))
+
+
+def test_findings_warn_only_for_an_open_pass_file_and_missing_only_for_a_possible_pass(tmp_path):
+    project = {"project_dir": str(tmp_path)}
+    directory = store.v2_dir(project)
+    directory.mkdir()
+    with decision_records.connection(directory) as db:
+        for pid, kind in enumerate((live_copies.FOUND, live_copies.ELSEWHERE, live_copies.FOREIGN, live_copies.REPLACED,
+                                    live_copies.UNLISTED, live_copies.NOTED), 1):
+            for went in (PASS, REVIEW, "", None):
+                db.execute("""insert into mes.copy_findings(run,pid,publication,kind,name,folder,went,foundAt)
+                              values('run',?,'',?,'a.png','out',?,'now')""", (pid, kind, went))
+        for pid, label in enumerate((None, PASS, REVIEW, REVIEW, PASS, PASS), 7):
+            _queue_copy(db, pid, live_copies.MISSING, REVIEW, label, "not_in_any_folder")
+        db.execute("update mes.copy_files set entering=1 where pid=9")
+        db.execute("update mes.live_copy_returns set ackAt='done' where pid=11")
+        db.execute("update mes.live_copy_returns set leftAt='done' where pid=12")
+    first = live_copies.issues(project)
+    second = live_copies.issues(project, offset=first["next"])
+    rows = first["items"] + second["items"]
+    assert len(rows) == 23 and second["next"] is None
+    assert first["inPassFolder"] == second["inPassFolder"] == 1
+    assert rows[0]["inPassFolder"] and rows[0]["state"] == live_copies.FOUND and rows[0]["place"] == PASS
+    assert first["warnsPhoto"] == second["warnsPhoto"] == sum(row["warnsPhoto"] for row in rows) == 4
+    assert {row["photoId"] for row in rows if row["warnsPhoto"]} == {1, 7, 8, 9}
+    assert all(row["warnsPhoto"] == (i < 4) for i, row in enumerate(rows))
+    assert not any(row["photoId"] == 11 for row in rows)

@@ -4,10 +4,12 @@ import { Link } from 'react-router-dom';
 import { ApiError, useApi, useInspectionFolders, type Project } from '../../api';
 import type { PassCopyIssue, PassCopyIssues } from '../../api/generated';
 import { useOperationDay } from '../../api/operationDay';
+import { usePassFolderCopies } from '../../api/withdrawalHooks';
 import { Button } from '../../components/Button';
 import { useToast } from '../../components/Toast';
 import { formatShortId } from '../../domain/format';
 import { operationStamp } from '../../domain/operationTime';
+import { withdrawal } from '../../messages';
 import { field } from '../../messages.field';
 import { overview } from '../../messages.operation';
 import { outputFolderLabel } from '../inspection/folderNames';
@@ -86,6 +88,21 @@ export const passCopyCount = (issues: PassCopyIssues) =>
   (issues.replaced ?? 0) +
   (issues.unlisted ?? 0) +
   (issues.noted ?? 0);
+
+/**
+ * 합격 폴더에 남아 있을 수 있는 사본의 수. 화면 위의 틀이 그 수를 제목에 적으면 되풀이하지 않는다. 제목에 적지 않는 때에는 알림을
+ * 접어도 보이도록 NoticeGroup이 접힌 줄 아래에 둔다. 답이 말한 수라도 그대로 적어도 되는지는 틀과 같은 곳에 묻고, 수를 받지
+ * 못해도 말없이 지나가지 않는다.
+ */
+export function PassFolderLine({ project, issues }: { project: Project; issues: PassCopyIssues }) {
+  const { copies, inTitle, firstListOnly } = usePassFolderCopies(useApi(), project.id);
+  if (inTitle || !issues.inPassFolder) return null;
+  return (
+    <p className="op-notice-lead">
+      {copies ? M.inPassFolder(copies) : firstListOnly ? withdrawal.firstList : withdrawal.counting}
+    </p>
+  );
+}
 
 /** 판정별 복사로 만든 파일. 복사할 때마다 합격 폴더가 따로 있어 어느 폴더인지 함께 보여야 한다. */
 const ofExport = (item: PassCopyIssue) => !!item.file?.includes('/');
@@ -202,9 +219,13 @@ export function PassCopyNotice({
   const unread = issues.settingsUnreadSince;
   const title = passCopyTitle(issues);
   return (
-    <div className="warn" role="group" aria-label={title}>
-      {!hideTitle && <b>{title}</b>}
-      {(issues.inPassFolder ?? 0) > 0 && <p>{M.inPassFolder(issues.inPassFolder ?? 0)}</p>}
+    <div className="warn pass-copies" role="group" aria-label={title}>
+      {!hideTitle && (
+        <>
+          <b>{title}</b>
+          <PassFolderLine project={project} issues={issues} />
+        </>
+      )}
       {unread && <p>{M.unread(operationStamp(unread, clock?.timeZone ?? 'UTC'))}</p>}
       {released > 0 && <p>{M.released(released)}</p>}
       {unsure > 0 && <p>{M.unconfirmed(unsure)}</p>}
@@ -302,9 +323,11 @@ export function PassCopyNotice({
       </ul>
       {shown > items.length && <p className="small">{M.more(shown - items.length)}</p>}
       {next !== null && !target && (
-        <Button size="sm" disabled={nextPage.isPending} onClick={() => nextPage.mutate(next)}>
-          {M.next}
-        </Button>
+        <div className="op-notice-next">
+          <Button size="sm" disabled={nextPage.isPending} onClick={() => nextPage.mutate(next)}>
+            {M.next}
+          </Button>
+        </div>
       )}
       {nextPage.isError && (
         <p role="alert" className="form-error">

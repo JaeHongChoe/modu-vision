@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery } from './cacheWrite';
 import { operationBound, operationStamp } from '../domain/operationTime';
 import { siteZone } from '../domain/siteTime';
 import type { ServerClock } from './generated';

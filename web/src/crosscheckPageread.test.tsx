@@ -13,14 +13,21 @@ import { MemoryRouter } from 'react-router-dom';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import {
   ApiProvider,
+  keys,
   type Api,
   type Project,
   type ModelList,
   type ModelListItem,
   type InspectionRun,
 } from './api';
-import { useWaitingQuery } from './api/cacheWrite';
-import { useReevaluate } from './api/hooks';
+import { openPage, useWaitingQuery } from './api/cacheWrite';
+import { evalCharts } from './messages.evalcharts';
+import { countOutcomes } from './domain/thresholdPreview';
+import { useRunRows } from './screens/inspection/useRunRows';
+import { ConfirmGate } from './screens/inspection/confirmGate';
+import { LabelChecksWaiting } from './screens/access/LabelChecksWaiting';
+import { ModelStanding } from './components/ModelStanding';
+import { useSaveAnnotation, useReevaluate } from './api/hooks';
 import { askRoutingForecast, routingForecastKey, useRoutingForecast } from './api/routingForecast';
 import type { CandidateValidation } from './api/training';
 import { comparisonSummary } from './assistant/modelSummary';
@@ -361,6 +368,7 @@ it('V3 서버가 허용하는 null 재검은 1장보다 적다고 표시하지 �
 const probe = vi.hoisted(() => ({
   result: null as unknown,
   history: null as unknown,
+  effects: null as React.EffectCallback[] | null,
   refs: [] as { current: unknown }[],
   index: 0,
 }));
@@ -368,6 +376,11 @@ vi.mock('react', async (load) => {
   const react = await load<typeof React>();
   return {
     ...react,
+    useEffect(fn: React.EffectCallback, deps?: React.DependencyList) {
+      if (probe.effects && deps?.length === 5 && deps[1] === 'p' && deps[2] === 'm')
+        probe.effects.push(fn);
+      return react.useEffect(fn, deps);
+    },
     useRef(initial: unknown) {
       if (probe.result && initial === undefined)
         return (probe.refs[probe.index++] ??= { current: initial });
@@ -380,7 +393,11 @@ vi.mock('@tanstack/react-query', async (load) => {
   return {
     ...query,
     useQuery(options: Query.UseQueryOptions) {
-      if (probe.history && options.queryKey[0] === 'inspections') return probe.history;
+      if (
+        probe.history &&
+        (options.queryKey[0] === 'inspections' || options.queryKey[2] === 'label-checks-waiting')
+      )
+        return probe.history;
       if (probe.result && options.queryKey[2] === 'routing-forecast') return probe.result;
       return query.useQuery(options);
     },
@@ -1051,6 +1068,140 @@ it('V24 N1의 보류 장수 검사가 보류 60장도 6장으로 받아들이지
 });
 
 // 세 독립 문서와 실제 HTTP 서버를 사용한다. 응답의 순서만 제어하고 본문과 번호는 바꾸지 않는다.
+// 모의 어댑터를 쓰는 두 사례는 아래 HTTP 준비가 VITE_API를 바꾸기 전에 실행한다.
+if (process.env.PAGE_READ_PORT) {
+  describe('저장 직전 재조회와 설정 반영 사이의 변경', () => {
+    let saved = -1;
+    beforeAll(async () => {
+      const { createServer } = await import('vite');
+      const { chromium } = await import('playwright');
+      const server = await createServer({
+        server: { port: Number(process.env.PAGE_READ_PORT), strictPort: true },
+        logLevel: 'error',
+      });
+      try {
+        await server.listen();
+        const browser = await chromium.launch();
+        try {
+          const page = await browser.newPage();
+          page.setDefaultTimeout(15000);
+          // 화면은 그대로 두고 모의 어댑터의 저장 순서만 바꾼다.
+          await page.route('**/src/main.tsx*', async (route) => {
+            const response = await route.fetch();
+            await route.fulfill({
+              response,
+              body:
+                (await response.text()) +
+                `
+            const controls=api.projectAccess;
+            const save=controls.secondCheck.bind(controls);
+            controls.secondCheck=async (id,input)=>{
+              if(input.secondCheckBlind===false){
+                await save(id,{secondCheckPercent:100});
+                document.body.dataset.before=String((await controls.checkSettings(id)).secondCheckPercent);
+              }
+              const result=await save(id,input);
+              document.body.dataset.after=String((await controls.checkSettings(id)).secondCheckPercent);
+              return result;
+            };
+            `,
+            });
+          });
+          await page.goto(
+            server.resolvedUrls!.local[0] + 'p/recent-screw/settings?fake=fast&role=manager',
+          );
+          await page.locator('summary', { hasText: '두 사람 확인' }).click();
+          const blind = page.getByRole('checkbox', {
+            name: '첫 확인자의 이름과 의견을 표시하지 않고 확인',
+          });
+          await blind.uncheck();
+          await page.waitForFunction(() => document.body.dataset.after !== undefined);
+          expect(await page.locator('body').getAttribute('data-before')).toBe('100');
+          saved = Number(await page.locator('body').getAttribute('data-after'));
+          console.log('switch percent', saved);
+        } finally {
+          await browser.close();
+        }
+      } finally {
+        await server.close();
+      }
+    }, 60000);
+    it.fails('V53 의견 표시만 바꾸어도 다른 창이 방금 켠 두 사람 확인이 꺼지지 않는다', () =>
+      expect(saved).toBe(100),
+    );
+  });
+}
+
+if (process.env.PAGE_READ_PORT) {
+  describe('같은 사진을 다시 열어 이미 거절한 제안', () => {
+    let returned = -1;
+    beforeAll(async () => {
+      const { createServer } = await import('vite');
+      const { chromium } = await import('playwright');
+      const server = await createServer({
+        server: { port: Number(process.env.PAGE_READ_PORT), strictPort: true },
+        logLevel: 'error',
+      });
+      try {
+        await server.listen();
+        const browser = await chromium.launch();
+        try {
+          const page = await browser.newPage();
+          page.setDefaultTimeout(12000);
+          await page.route('**/src/main.tsx*', async (route) => {
+            const response = await route.fetch();
+            await route.fulfill({
+              response,
+              body:
+                (await response.text()) +
+                `
+            const smart=api.smart;
+            const promptOriginal=smart.prompt.bind(smart);
+            smart.prompt=async (...args)=>{
+              const value=await promptOriginal(...args);
+              document.body.dataset.waiting='yes';
+              await new Promise(resolve=>window.addEventListener('releaseAnswer',resolve,{once:true}));
+              document.body.dataset.empty=String((await smart.read(args[0],args[1]))===null);
+              return value;
+            };
+            `,
+            });
+          });
+          await page.goto(server.resolvedUrls!.local[0] + 'p/recent-bracket/data?fake=fast');
+          const tool = page.getByRole('button', { name: '보조 도구' });
+          const stage = page.getByRole('group', { name: '불량 제안 영역' });
+          await tool.click();
+          await page.locator('.stage[aria-busy="false"]').first().waitFor();
+          await stage.click();
+          await page.waitForFunction(() => document.body.dataset.waiting === 'yes');
+          await tool.click();
+          await tool.click();
+          const box = stage.locator('.proposal');
+          await box.waitFor();
+          await stage.press('r');
+          await box.waitFor({ state: 'detached' });
+          await page.evaluate(() => window.dispatchEvent(new Event('releaseAnswer')));
+          await page.waitForFunction(() => document.body.dataset.empty !== undefined);
+          expect(await page.locator('body').getAttribute('data-empty')).toBe('true');
+          await page.evaluate(
+            () =>
+              new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
+          );
+          returned = await box.count();
+          console.log('proposal after reject', returned);
+        } finally {
+          await browser.close();
+        }
+      } finally {
+        await server.close();
+      }
+    }, 60000);
+    it.fails('V56 제안의 답이 거절보다 늦게 도착해도 거절한 박스가 다시 생기지 않는다', () =>
+      expect(returned).toBe(0),
+    );
+  });
+}
+
 if (process.env.PAGE_READ_HTTP) {
   describe('실제 HTTP 결과 화면', () => {
     let afterOld = -1;
@@ -1517,33 +1668,27 @@ it('V29 늦은 첫 답보다 새 프로젝트 번호가 있으면 새 설정의 
   w.send.finish();
   expect((await received).settingsRevision).toBe('2');
 });
-it.fails(
-  'V33 첫 답이 오는 동안 다른 창이 평가를 마치면 전의 평가를 현재로 보이지 않는다',
-  async () => {
-    const w = windowRead();
-    const received = w.ask();
-    await w.start.promise;
-    w.evaluate();
-    w.send.finish();
-    const answer = await received.catch(() => null);
-    expect(answer && answer.evaluationId !== 'again').toBeFalsy();
-  },
-);
-it.fails(
-  'V34 다른 창이 저장한 뒤 현재 설정 확인이 실패하면 이전 답을 확정하지 않는다',
-  async () => {
-    const w = windowRead();
-    const received = w.ask();
-    await w.start.promise;
-    w.save();
-    w.remote.getProject = async () => {
-      throw new Error('연결 실패');
-    };
-    w.send.finish();
-    const answer = await received.catch(() => null);
-    expect(answer?.settingsRevision).not.toBe('1');
-  },
-);
+it('V33 첫 답이 오는 동안 다른 창이 평가를 마치면 전의 평가를 현재로 보이지 않는다', async () => {
+  const w = windowRead();
+  const received = w.ask();
+  await w.start.promise;
+  w.evaluate();
+  w.send.finish();
+  const answer = await received.catch(() => null);
+  expect(answer && answer.evaluationId !== 'again').toBeFalsy();
+});
+it('V34 다른 창이 저장한 뒤 현재 설정 확인이 실패하면 이전 답을 확정하지 않는다', async () => {
+  const w = windowRead();
+  const received = w.ask();
+  await w.start.promise;
+  w.save();
+  w.remote.getProject = async () => {
+    throw new Error('연결 실패');
+  };
+  w.send.finish();
+  const answer = await received.catch(() => null);
+  expect(answer?.settingsRevision).not.toBe('1');
+});
 async function twoReads() {
   const w = windowRead();
   const original = w.remote.getProject;
@@ -1566,12 +1711,9 @@ async function twoReads() {
   return [recent.settingsRevision, w.client.getQueryData<Project>(w.key)?.settingsRevision];
 }
 it('새 예상량이 설정 2를 먼저 읽는다', async () => expect((await twoReads())[0]).toBe('2'));
-it.fails(
-  'V35 먼저 시작한 예상량의 설정 확인이 늦게 와도 프로젝트 번호가 되돌아가지 않는다',
-  async () => {
-    expect((await twoReads())[1]).toBe('2');
-  },
-);
+it('V35 먼저 시작한 예상량의 설정 확인이 늦게 와도 프로젝트 번호가 되돌아가지 않는다', async () => {
+  expect((await twoReads())[1]).toBe('2');
+});
 
 async function delayedEvaluation() {
   const client = cache();
@@ -1613,12 +1755,9 @@ async function delayedEvaluation() {
 it('재평가 응답 전 목록은 최근 평가부터 읽는다', async () => {
   expect((await delayedEvaluation())[0]).toEqual(['later', 'again']);
 });
-it.fails(
-  'V36 더 새 평가까지 읽은 뒤 먼저 끝난 재평가의 응답이 늦게 와도 첫 줄은 최신 평가다',
-  async () => {
-    expect((await delayedEvaluation())[1]).toEqual(['later', 'again']);
-  },
-);
+it('V36 더 새 평가까지 읽은 뒤 먼저 끝난 재평가의 응답이 늦게 와도 첫 줄은 최신 평가다', async () => {
+  expect((await delayedEvaluation())[1]).toEqual(['later', 'again']);
+});
 
 function workload() {
   const query = {
@@ -1639,7 +1778,7 @@ function workload() {
 }
 it('현재 기준으로 사람이 확인할 장수를 1,000장당 875장으로 읽는다', () =>
   expect(workload()).toContain('875'));
-it.fails('V37 보류를 포함한 예상량도 합계 7장을 모델의 재검이라고 부르지 않는다', () => {
+it('V37 보류를 포함한 예상량도 합계 7장을 모델의 재검이라고 부르지 않는다', () => {
   expect(workload()).not.toContain('재검 7장');
 });
 function titleWithBan() {
@@ -1732,13 +1871,12 @@ if (process.env.PAGE_READ_PORT) {
         await browser.close();
       }
     }, 60000);
-    it.fails('V39 사진이 있는 승인도 400ms 안에 누르면 받지 않은 이유를 말한다', () =>
-      expect(reason).toBe(true),
-    );
+    it('V39 사진이 있는 승인도 400ms 안에 누르면 받지 않은 이유를 말한다', () =>
+      expect(reason).toBe(true));
   });
 }
 
-it.fails('V40 재평가에서 합계만 받은 모델을 목록의 재검 열에 전체 장수로 싣지 않는다', () => {
+it('V40 재평가에서 합계만 받은 모델을 목록의 재검 열에 전체 장수로 싣지 않는다', () => {
   const partial = {
     ...revisited,
     modelUse: null,
@@ -1828,12 +1966,9 @@ async function openedAfterRequest() {
 it('먼저 시작한 조회도 새 화면에서는 연 뒤에 받은 것으로 친다', async () => {
   expect((await openedAfterRequest()).after).toBe(true);
 });
-it.fails(
-  'V43 연 뒤 새 검사가 있는 목록을 읽을 때까지 열기 전 조회의 빈 답을 쓰지 않는다',
-  async () => {
-    expect((await openedAfterRequest()).shown).not.toEqual({ items: [], unreadable: [] });
-  },
-);
+it('V43 연 뒤 새 검사가 있는 목록을 읽을 때까지 열기 전 조회의 빈 답을 쓰지 않는다', async () => {
+  expect((await openedAfterRequest()).shown).not.toEqual({ items: [], unreadable: [] });
+});
 
 function twoStandings() {
   const client = cache();
@@ -1857,7 +1992,7 @@ it('양품 이름표 필요를 아는 제목은 운영 중 옆에 확인 필요�
   expect(title).toContain('운영 중 · 확인 필요');
   expect(note).toContain('운영 중');
 });
-it.fails('V44 같은 프로젝트의 모델 안내도 이름표 보류 옆에 초록을 남기지 않는다', () => {
+it('V44 같은 프로젝트의 모델 안내도 이름표 보류 옆에 초록을 남기지 않는다', () => {
   expect(twoStandings()[1]).not.toContain('pill ok');
 });
 
@@ -1899,8 +2034,300 @@ print(json.dumps(rows))
       );
     }, 15000);
     it('보고서가 재평가 8장을 읽는다', () => expect(rows).toContainEqual(['시험 사진', 8]));
-    it.fails('V38 보고서에서 보류한 합격 후보를 더한 전체의 이름이 재검은 아니다', () =>
-      expect(rows).not.toContainEqual(['재검', 7]),
+    it('V38 보고서에서 보류한 합격 후보를 더한 전체의 이름이 재검은 아니다', () =>
+      expect(rows).not.toContainEqual(['재검', 7]));
+  });
+}
+
+// 다섯 번째 검토. 먼저 저장한 한 장의 응답에 목록 전체의 집계도 실린다.
+async function twoPhotos() {
+  const client = cache();
+  const key = ['dataset', 'p'];
+  const annotation = { reviewed: true, revision: 1, boxes: [] };
+  const data = {
+    kind: 'detection',
+    annotations: { a: annotation, b: annotation },
+    readiness: { reviewed: 2 },
+  };
+  const sent = until<void>(),
+    release = until<void>();
+  const local = {
+    ...api,
+    saveAnnotation: async () => {
+      sent.finish();
+      await release.promise;
+      return { annotation, readiness: { reviewed: 1 } };
+    },
+  } as unknown as Api;
+  let save!: ReturnType<typeof useSaveAnnotation>;
+  function Reader() {
+    save = useSaveAnnotation('p');
+    return null;
+  }
+  html(
+    client,
+    <ApiProvider api={local}>
+      <Reader />
+    </ApiProvider>,
+  );
+  const saving = save.mutateAsync({
+    photo: { id: 'a', file: 'a', url: '' },
+    annotation: { ...annotation, revision: 0 },
+    onLate: () => {},
+  });
+  await sent.promise;
+  // 다른 창에서 b도 저장한 뒤 새로 읽었다. a의 번호는 그대로다.
+  await client.fetchQuery({ queryKey: key, queryFn: async () => data });
+  release.finish();
+  await saving;
+  return {
+    data: client.getQueryData<typeof data>(key),
+    invalidated: client.getQueryState(key)?.isInvalidated,
+  };
+}
+it('확인된 두 장은 모두 목록에 남는다', async () =>
+  expect(Object.keys((await twoPhotos()).data!.annotations)).toEqual(['a', 'b']));
+it.fails('V45 먼저 보낸 박스 저장의 응답이 뒤에 확인한 다른 사진의 수를 빼지 않는다', async () => {
+  const { data, invalidated } = await twoPhotos();
+  expect(invalidated || data?.readiness.reviewed === 2).toBe(true);
+});
+
+function candidate() {
+  const client = cache();
+  const model = {
+    ...item,
+    modelUse: oldAnswer.modelUse,
+    evaluationRequired: null,
+  } as unknown as ModelListItem;
+  const p = { ...project(), activeModelId: 'another' };
+  client.setQueryData(routingForecastKey('p', 'm'), {
+    ...oldAnswer,
+    held: true,
+    regionHold: 'inspection_region_hidden',
+  });
+  const at = (where: Project) =>
+    html(client, <ModelStanding project={where} modelId="m" item={model} operating={false} />);
+  return [at(p), at({ ...p, activeModelId: null })];
+}
+it('같은 후보의 개별 결과에 가림 보류가 있다', () => expect(candidate()[1]).toContain('확인 필요'));
+it.fails('V46 같은 모델의 가림 보류를 이미 읽었으면 후보 행에 초록 통과가 없다', () =>
+  expect(candidate()[0]).not.toContain('pill ok'),
+);
+
+const samplePreview = {
+  task: 'classification',
+  normalLabels: ['양품'],
+  defectThreshold: null,
+  currentDefectThreshold: null,
+  currentThreshold: 1,
+  photos: [
+    { predicted: '양품', score: 1, defective: false },
+    { predicted: '불량', score: 1, defective: true },
+    { predicted: '불량', score: 0.9, defective: true },
+  ],
+} as unknown as Parameters<typeof countOutcomes>[0];
+it('분류 기준 1에서 확신도 1의 양품은 보류하고 불량은 모델이 거른다', () => {
+  expect(countOutcomes(samplePreview, 1, false)).toMatchObject({ reviewGood: 0, reviewDefect: 1 });
+  expect(countOutcomes(samplePreview, 1, true)).toMatchObject({ reviewGood: 1, reviewDefect: 1 });
+});
+it.fails('V47 기준 미리 보기는 보류한 양품까지 더한 수를 재검이라고 부르지 않는다', () => {
+  const counts = countOutcomes(samplePreview, 1, true);
+  expect(evalCharts.lockNote(counts.review, counts.total)).not.toContain('재검은 2장');
+});
+
+async function beforeSwitch() {
+  const client = cache();
+  const key = ['access', 'p', 'label-checks-waiting', true];
+  const before = until<{ labels: number; imported: number }>();
+  openPage(client, 'before');
+  const earlier = client.fetchQuery({ queryKey: key, queryFn: () => before.promise });
+  openPage(client, 'settings');
+  const observer = new QueryObserver(client, {
+    queryKey: key,
+    queryFn: async () => ({ labels: 2, imported: 0 }),
+  });
+  const stop = observer.subscribe(() => {});
+  before.finish({ labels: 0, imported: 0 });
+  await earlier;
+  const local = {
+    ...api,
+    labelQuality: { checksWaiting: async () => ({ labels: 2, imported: 0 }) },
+  } as unknown as Api;
+  probe.history = observer.getCurrentResult();
+  try {
+    return html(
+      client,
+      <ApiProvider api={local}>
+        <LabelChecksWaiting id="p" on open />
+      </ApiProvider>,
+    );
+  } finally {
+    probe.history = null;
+    stop();
+    client.clear();
+  }
+}
+it.fails(
+  'V48 열기 전 0개라는 답으로 두 사람 확인을 끌 때 기다리는 이름표가 없다고 하지 않는다',
+  async () => {
+    expect(await beforeSwitch()).not.toContain('기다리는 이름표가 없습니다');
+  },
+);
+
+// 화면과 같은 effect만 실행한다. 결과를 다시 읽는 중에 다른 창에서 최신 평가를 읽은 경우다.
+async function resultsInFlight() {
+  const client = cache();
+  const key = ['results', 'p'];
+  client.setQueryData(key, 'cached');
+  const older = until<string>();
+  let count = 0;
+  const obs = new QueryObserver(client, {
+    queryKey: key,
+    staleTime: 0,
+    queryFn: () => (++count === 1 ? older.promise : Promise.resolve('new')),
+  });
+  const stop = obs.subscribe(() => {});
+  const first = client.getQueryCache().find({ queryKey: key })!.promise;
+  const draw = (id: string) => {
+    client.setQueryData(['project', 'p'], { ...project(), settingsRevision: '1' });
+    client.setQueryData(['reevaluations', 'p', 'm'], [{ id }]);
+    probe.effects = [];
+    try {
+      html(client, <OperatingState project={project()} modelId="m" item={item} />);
+      for (const effect of probe.effects) effect();
+    } finally {
+      probe.effects = null;
+    }
+  };
+  try {
+    draw('prior');
+    draw('latest');
+    const invalidated = client.getQueryState(key)?.isInvalidated;
+    older.finish('old');
+    await first?.catch(() => undefined);
+    await client
+      .getQueryCache()
+      .find({ queryKey: key })
+      ?.promise?.catch(() => undefined);
+    return { invalidated, count, value: client.getQueryData(key) };
+  } finally {
+    stop();
+    client.clear();
+  }
+}
+it('새 평가를 알면 결과를 무효로 표시한다', async () =>
+  expect((await resultsInFlight()).invalidated).toBe(true));
+it.fails(
+  'V49 앞선 결과 조회가 진행 중에 다른 창의 최신 평가를 알아도 이전 결과로 끝나지 않는다',
+  async () => {
+    expect((await resultsInFlight()).value).not.toBe('old');
+  },
+);
+
+it.fails('V50 합계만 있는 비교 행을 모델이 확신하지 못한 수의 최솟값으로 쓰지 않는다', () => {
+  const rows = orderComparison([row('known', 7, { modelReview: 4, heldPasses: 3 }), b], none);
+  expect(comparisonConclusion(rows, none, (id) => id, null)).not.toContain(
+    '확신하지 못한 사진은 ‘b’에서 3장',
+  );
+});
+it.fails('V51 분류 판정 기준의 안내가 같은 확신도의 불합격도 설명한다', () => {
+  const guide = [evalCharts.direction.higher, evalCharts.lockNote(2, 3)].join(' ');
+  expect(guide).toMatch(/불합격/);
+});
+
+it.fails('V52 두 사람 확인 때 모든 불합격이 표본이라는 문장에 비운영 검사 예외가 있다', () => {
+  const manual = readFileSync(
+    resolve(import.meta.dirname, '../../docs/manual/auto-pass.md'),
+    'utf8',
+  );
+  const note = manual.split('### 보류 중의 판정 경로')[1]!.split('\n##')[0]!;
+  expect(note.split('\n').find((line) => line.startsWith('| 불합격 후보 중 확인 표본'))).toMatch(
+    /비운영 검사|운영 검사에서만|운영 모델로 검사/,
+  );
+});
+it('두 창의 승인 시계가 독립적이고 399ms의 키·포인터는 모두 거절된다', () => {
+  let t = 0;
+  const first = new ConfirmGate(400, () => t);
+  const next = new ConfirmGate(400, () => t);
+  first.show('same');
+  t = 399;
+  expect(first.press('Enter', false, 'same').ok).toBe(false);
+  first.release('Enter');
+  expect(first.point('same').ok).toBe(false);
+  expect(first.point('same').ok).toBe(false);
+  t = 400;
+  next.show('same');
+  expect(first.point('same').ok).toBe(true);
+  expect(next.press('Space', false, 'same').ok).toBe(false);
+  next.release('Space');
+  next.hide();
+  t = 1000;
+  next.show('same');
+  expect(next.point('same').ok).toBe(false);
+});
+
+if (process.env.PAGE_READ_HTTP) {
+  describe('합성 모델 보고서의 표지 안에서 이름을 대조한다', () => {
+    let chart: number;
+    beforeAll(async () => {
+      const { execFileSync } = await import('node:child_process');
+      const [detail, total] = JSON.parse(
+        execFileSync(
+          (process.env.MV_E2E_PYTHON ?? process.env.VISION_AI_PYTHON)!,
+          [
+            '-c',
+            `
+import json
+from backend.api.v2.report_sample import model_tables
+cover=model_tables().cover
+print(json.dumps([cover.kpis[1].detail,sum(n for bar in cover.charts[0].bars for word,n,_ in bar.segments if word=="재검")]))
+`,
+          ],
+          { cwd: resolve('..'), encoding: 'utf8' },
+        ),
+      ) as [string, number];
+      expect(detail).toContain('재검 8 + 보류한 합격 후보 53');
+      chart = total;
+      console.log('chart named', chart);
+    }, 15000);
+    it.fails('V54 평가 표지 막대의 재검이 합계 61장을 뜻하지 않는다', () =>
+      expect(chart).not.toBe(61),
     );
   });
 }
+
+it('검사 목록에서 열기 전 빈 합격 쪽과 함께 읽은 불합격 행은 보인다', async () => {
+  const client = cache();
+  openPage(client, 'before');
+  for (const verdict of ['REVIEW', 'NG', 'OK']) {
+    const items = verdict === 'NG' ? [{ id: 3, verdict, decision: null }] : [];
+    await client.fetchQuery({
+      queryKey: [...keys.inspectionRows('p', 'r', verdict), 'id', true],
+      queryFn: async () => ({
+        pages: [{ items, total: items.length, nextCursor: null }],
+        pageParams: [0],
+      }),
+    });
+  }
+  openPage(client, 'run');
+  function Rows() {
+    const result = useRunRows(
+      'p',
+      {
+        id: 'r',
+        mode: 'inspection',
+        processed: 1,
+        handledCount: 0,
+        reviewCount: 0,
+      } as InspectionRun,
+      'all',
+    );
+    return <b>{result.loading ? '읽는 중' : result.rows.map((r) => r.id).join(',')}</b>;
+  }
+  expect(html(client, <Rows />)).toBe('<b>3</b>');
+});
+
+it.fails('V55 도우미의 비교도 기록한 재검 2장과 보류한 합격 후보 5장을 모두 말한다', () => {
+  const old = row('a', 7, { recordedReview: 2, heldPasses: 5 });
+  expect(comparison([compact(old), compact(b)])[1]).toContain('재검 2 + 보류한 합격 후보 5');
+});

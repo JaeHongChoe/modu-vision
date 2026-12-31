@@ -1518,7 +1518,7 @@ function CopyResult({ project, run }: { project: Project; run: InspectionRun }) 
 export function NotCopied({ photos }: { photos: readonly string[] }) {
   return (
     <Fold summary={CR.notCopiedAll(photos.length)}>
-      <ul className="small" style={{ maxHeight: '16rem', overflowY: 'auto' }}>
+      <ul className="small not-copied">
         {photos.map((photo, at) => (
           <li key={at}>{photo}</li>
         ))}

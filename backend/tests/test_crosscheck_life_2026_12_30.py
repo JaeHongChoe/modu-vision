@@ -2061,3 +2061,321 @@ def test_eighth_sorting_repeat(life_journal, monkeypatch):
     assert not life.receiver(events)[1]
     events[1]["verdict"] = "분류 · 다름"
     assert life.receiver(events)[1]
+
+
+# R808. The upgrade keeps the target release's own return program. Exercise the two
+# commands against the same generations of genuine tools, in independent installations.
+@pytest.mark.parametrize("command", ["printed", "changed"])
+def test_r808_earlier_copy(tmp_path, monkeypatch, command):
+    import os
+    import shutil
+    import socket
+    import sys
+    import threading
+    import time
+    from contextlib import closing
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+    from tempfile import TemporaryDirectory
+
+    from backend.tests import test_acceptance_rollback_2026_12_22 as roll
+    from backend.tests import test_upgrade_return_2026_12_22 as upgrades
+
+    installed, first, current = "d7cd1b7ff6", "2ab0b5103d", "HEAD"
+    if sys.platform != "linux" or not shutil.which("ss"):
+        pytest.skip("The installation fixture runs on Linux with ss")
+    for commit in (installed, first, current):
+        if subprocess.run(["git", "cat-file", "-e", commit + "^{commit}"], cwd=roll.REPO, capture_output=True).returncode:
+            pytest.skip("The three historical releases are needed")
+    notices = []
+
+    class Listener(BaseHTTPRequestHandler):
+        def do_POST(self):
+            body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            notices.append(dict(body, delivery=self.headers["X-Modu-Delivery-Id"], place=len(notices)))
+            self.send_response(204)
+            self.end_headers()
+
+        def log_message(self, *args):
+            pass
+
+    def port():
+        with socket.socket() as sock:
+            sock.bind(("localhost", 0))
+            number = sock.getsockname()[1]
+        assert not subprocess.check_output(["ss", "-Hltn", "sport", "=", str(number)])
+        return number
+
+    with TemporaryDirectory(dir=tmp_path) as scratch, HTTPServer(("localhost", port()), Listener) as listener:
+        root = Path(scratch)
+        site = upgrades.Installation.__new__(upgrades.Installation)
+        site.checkout, site.data = root / "checkout", root / "data"
+        site.pid, site.log, site.port = root / "pid", root / "log", port()
+        tools, home = root / "bin", root / "home"
+        for name in ("npm", "uv", "systemctl", "node"):
+            roll.script(tools / name, "#!/bin/sh\necho 24\n" if name == "node" else "#!/bin/sh\nexit 0\n")
+        site.env = dict(PATH=os.pathsep.join([str(tools), os.defpath]), HOME=str(home), LANG="C.UTF-8",
+                        MV_DATA=str(site.data), MV_DEVICE="cpu", CUDA_VISIBLE_DEVICES="", MV_UPGRADE_START_WAIT="90",
+                        GIT_CONFIG_GLOBAL=os.devnull, OMP_NUM_THREADS="1", OPENBLAS_NUM_THREADS="1",
+                        SERVICE_LOG=str(site.log), SERVICE_PID=str(site.pid), SERVICE_PORT=str(site.port),
+                        TEST_PORT=str(listener.server_port), TMPDIR=str(root))
+        for key in ("VISION_AI_STUDIO_USER_DATA_DIR", "MODU_FLOW_TEMPLATE_DIR", "MODU_SPLIT_MANIFEST_DIR", "MODU_THUMBNAIL_CACHE_DIR"):
+            site.env[key] = str(root / key)
+        if "LD_LIBRARY_PATH" in os.environ:
+            site.env["LD_LIBRARY_PATH"] = os.environ["LD_LIBRARY_PATH"]
+        subprocess.run(["git", "clone", "-q", "--shared", "--no-checkout", str(roll.REPO), str(site.checkout)],
+                       env=site.env, check=True)
+        site.run("git", "checkout", "-q", "--detach", installed)
+        assert site.head().startswith(installed)
+        current = subprocess.check_output(["git", "rev-parse", current], cwd=roll.REPO, text=True).strip()
+        # As in the installation tests, use the existing interpreter, a service controller
+        # and a synthetic model. Substitute only the network leg of the notice with local HTTP.
+        python = site.checkout / ".team-backend/bin/python"
+        controller = root / "control"
+        entry = root / "serve.py"
+        entry.write_text("""
+import http.client, os
+from backend import team_server, webhook_transport
+def local(url, data, headers):
+    c = http.client.HTTPConnection("localhost", int(os.environ["TEST_PORT"]), timeout=5)
+    try:
+        c.request("POST", "/", body=data, headers=headers)
+        return c.getresponse().status
+    finally:
+        c.close()
+webhook_transport.post = local
+team_server.main()
+""")
+        roll.script(python, f"""#!/bin/sh
+if [ "$1 $2 $3" = "-m backend.team_server serve" ]; then
+    shift 2
+    PYTHONPATH="$PWD" exec "{sys.executable}" "{entry}" "$@"
+fi
+exec "{sys.executable}" "$@"
+""")
+        roll.script(controller, roll.TEAMCTL.replace(".team-backend/bin/python -m backend.team_server serve", "deploy/run"))
+        (site.checkout / "web/dist/assets").mkdir(parents=True, exist_ok=True)
+        (site.checkout / "web/dist/index.html").write_text("frontend")
+        site.data.mkdir()
+        site.run(python, "-m", "backend.team_server", "init", "--data", site.data, "--admin", "admin",
+                 input=roll.PASSWORD + "\n")
+        (site.data / "projects").mkdir(exist_ok=True)
+        site.run("deploy/self-signed-cert", "--name", "localhost")
+        site.certificate = (site.data / "tls/server.crt").read_bytes()
+        settings = home / ".config/modu-team/env"
+        settings.parent.mkdir(parents=True, exist_ok=True)
+        settings.write_text(f"MV_DATA={site.data}\n")
+        seed = site.run(python, "backend/tests/upgrade_site.py", site.data, PYTHONPATH=str(site.checkout))
+        seeded = json.loads(seed.stdout.splitlines()[-1])
+        run = f"/api/v2/projects/{seeded['project']}/inspections/{seeded['run']}"
+        ledger, = site.data.glob("projects/*/v2/line-decisions.sqlite")
+        with closing(sqlite3.connect(ledger)) as db, db:
+            db.execute("insert or replace into hook(id,url,secret) values(1,?,?)",
+                       (f"https://localhost:{listener.server_port}/", "synthetic"))
+        previous, today = root / "first", root / "today"
+        for dest, rev in ((previous, first), (today, current)):
+            roll.script(dest, site.run("git", "show", rev + ":deploy/upgrade").stdout)
+
+        def screen(what, result):
+            print(what, result.returncode, (result.stdout + result.stderr).replace(str(root), "SCRATCH"), flush=True)
+
+        def state(ledger, key):
+            with closing(sqlite3.connect(ledger)) as db:
+                return json.loads(db.execute("select body from decisions where id=?", (key,)).fetchone()[0])
+
+        thread = threading.Thread(target=listener.serve_forever)
+        thread.start()
+        try:
+            site.run(controller, "start")
+            assert site.health() == 200
+            # Intercept the first checkout before git runs. Kill only the upgrade PID we spawned.
+            roll.script(tools / "git", """#!/bin/sh
+if [ "$1 $2" = "checkout --detach" ] && [ -n "$CUT_PID" ]; then
+    [ "$PPID" = "$UPGRADE_PID" ] || exit 2
+    echo "$PPID" > "$CUT_PID"
+    kill -KILL "$PPID"
+    exit 1
+fi
+exec /usr/bin/git "$@"
+""")
+            cut = root / "cut"
+            with subprocess.Popen(["bash", "-c", 'export UPGRADE_PID=$$; exec "$@"', "upgrade",
+                                   previous, site.checkout, controller, first], cwd=site.checkout,
+                                  env=dict(site.env, CUT_PID=str(cut)), stdout=subprocess.PIPE,
+                                  stderr=subprocess.PIPE, text=True) as proc:
+                out, err = proc.communicate(timeout=240)
+                screen("first", subprocess.CompletedProcess([], proc.returncode, out, err))
+                assert proc.returncode == -9 and int(cut.read_text()) == proc.pid
+            facts = json.loads((site.data / ".before-upgrade/return.json").read_text())
+            assert facts["phase"] == "switching" and "installing" not in facts and site.head().startswith(installed)
+            kept = site.checkout / ".team-previous/tools/upgrade_return.py"
+            assert kept.read_text() == site.run("git", "show", first + ":backend/upgrade_return.py").stdout
+            site.run(controller, "start")
+            assert site.health() == 200
+            monkeypatch.setattr(life, "root", root, raising=False)
+            monkeypatch.setattr(life, "step", "continue", raising=False)
+            (root / "base").write_text(f"/projects/{seeded['project']}")
+
+            def reject_photo():
+                with site.browser() as client:
+                    rows = client.get(run + "/photos").raise_for_status().json()["items"]
+                    row = next(r for r in rows if not r["decision"] and r["verdict"] != "NG")
+                    key = f"{seeded['run']}-{row['id']}"
+                    before = state(ledger, key)
+                    policy = client.get(run).raise_for_status().json()["policyRevision"]
+                    decision = client.post(run + f"/photos/{row['id']}/decision", json=dict(
+                        decision="NG", override=True, revision=row["decisionRevision"], policyRevision=policy))
+                    assert decision.status_code == 200, decision.text
+                    assert decision.json()["decision"] == "NG"
+                for _ in range(200):
+                    if any(e.get("decisionId") == key and e.get("verdict") == "불합격" for e in notices):
+                        break
+                    time.sleep(.1)
+                assert life.receiver(notices)[0][key]["verdict"] == "불합격"
+                assert state(ledger, key)["humanVerdict"] == "NG"
+                print("after restart", before["verdict"], "->", state(ledger, key)["verdict"], flush=True)
+                return row, before, key
+
+            row, before, key = reject_photo()
+            refused = site.run(today, site.checkout, controller, current, check=False)
+            screen("second", refused)
+            assert refused.returncode == 1 and "끝나지 않은 업그레이드" in refused.stderr
+            printed, = [line.strip() for line in refused.stderr.splitlines() if line.startswith("  MV_DATA=")]
+            assert " --return " in printed and str(site.checkout) in printed
+            preview = site.run(today, "--return", site.checkout, controller, check=False)
+            screen("same record, current preview", preview)
+            assert preview.returncode == 3 and "사람이 불합격으로 판정한 기록 1건" in preview.stdout
+            assert "전체 목록:" in preview.stdout and "--accept-loss" in preview.stdout
+            assert json.loads((site.data / ".before-upgrade/return.json").read_text()) == facts
+            assert site.head().startswith(installed) and state(ledger, key)["humanVerdict"] == "NG"
+            assert site.health() == 200 and life.receiver(notices)[0][key]["verdict"] == "불합격"
+            if command == "changed":
+                # Consent names the list for one photo. A second rejection came in meanwhile.
+                printed, = [line.strip() for line in preview.stdout.splitlines() if line.startswith("  MV_DATA=")]
+                assert "--accept-loss" in printed
+                first_key = key
+                summary, = (site.data / "backups/upgrades/records").glob("*.json")
+                consent = json.loads(summary.read_text())["records"]
+                listed_ids = {item.get("id") for item in consent if item["kind"] == "decision"}
+                row, before, key = reject_photo()
+                assert first_key in listed_ids and key not in listed_ids
+                print("second rejection outside the consent list", flush=True)
+            back = site.run("env", "-u", "MV_DATA", "bash", "-c", printed, check=False)
+            screen(command, back)
+            listed = "전체 목록:" in back.stdout + back.stderr and "--accept-loss" in back.stdout + back.stderr
+            assert back.returncode in (0, 3)
+            if listed and back.returncode == 3:
+                assert state(ledger, key)["humanVerdict"] == "NG"
+                return
+            assert site.health() == 200
+            with site.browser() as client:
+                rows = client.get(run + "/photos").raise_for_status().json()["items"]
+            after = next(r for r in rows if r["id"] == row["id"])
+            held = life.receiver(notices)[0][key]["verdict"]
+            aside = list(root.glob("data.after-upgrade-*/projects/*/v2/line-decisions.sqlite"))
+            print("list", listed, "live", state(ledger, key)["verdict"], "human", after["decision"], "receiver", held,
+                  "aside", [state(path, key)["verdict"] for path in aside], flush=True)
+            if not listed and after["decision"] is None and state(ledger, key)["verdict"] == before["verdict"]:
+                assert held == "불합격"
+                assert len(aside) == 1 and state(aside[0], key)["humanVerdict"] == "NG"
+                raise Silent("the rejection left live data without a list")
+            assert listed or after["decision"] == "NG"
+        finally:
+            site.run(controller, "stop", check=False)
+            listener.shutdown()
+            thread.join()
+
+
+def test_r808_return_record_before_startup_marker(tmp_path, monkeypatch):
+    """A service can start between publishing the return record and publishing the startup barrier."""
+    from backend import upgrade_return as undo
+    from backend.tests import test_return_before_switch_2026_12_31 as window
+    from backend.tests.prepared_installation import prepare
+    from deploy import prepared
+
+    checkout, data = tmp_path / "checkout", tmp_path / "data"
+    checkout.mkdir()
+    data.mkdir()
+    prepare(data)
+    window.copies.ledger(data, {1: (window.live.REVIEW, None)})
+    monkeypatch.chdir(checkout)
+    monkeypatch.setattr(undo.os, "sync", lambda: None)
+    for role in ("AUTHOR", "COMMITTER"):
+        for field in ("NAME", "EMAIL"):
+            monkeypatch.setenv(f"GIT_{role}_{field}", "test")
+
+    def git(*args):
+        return undo._git(checkout, *args)
+
+    git("init", "-q")
+    git("commit", "--allow-empty", "-qm", "previous")
+    old = git("rev-parse", "HEAD")
+    git("commit", "--allow-empty", "-qm", "installed")
+    current = git("rev-parse", "HEAD")
+    git("checkout", "-q", "--detach", old)
+    undo.keep(data, checkout, old, current, tmp_path / "archive")
+    git("checkout", "-q", "--detach", current)
+    undo.mark(data, checkout, installing=True, phase="opened", openedAt=undo.now())
+    assert not undo.losses(data)
+
+    class Cut(Exception):
+        pass
+
+    def interrupt(_):
+        raise Cut
+
+    with monkeypatch.context() as m:
+        m.setattr(undo, "_mark", interrupt)
+        with pytest.raises(Cut):
+            undo.put_back(data, checkout)
+
+    if undo.verify(data, checkout)["phase"] != "returning":
+        return  # no sealed instruction to skip a fresh comparison
+    assert git("rev-parse", "HEAD") == current
+    try:
+        prepared.require_prepared(data, starting=True, remember=True)
+    except ValueError:
+        return  # the startup barrier covers the cut
+    assert not (data / undo.MARKER_FILE).exists()
+    print("returning, no marker, start allowed")
+    relative = window.copies.LEDGER.format("sample")
+    new = f"{window.copies.RUN}-2"
+    window.record(data / relative, new, window.live.REJECT)
+    assert new in window.recorded(data / relative)
+    assert any(row.get("id") == new and row["kind"] == "verdict" for row in undo.losses(data))
+    print("new rejection in live ledger and visible to a fresh comparison")
+    undo.ready(data, checkout)
+    try:
+        aside, notes = undo.put_back(data, checkout)
+    except undo.LossNotAccepted:
+        return
+    assert git("rev-parse", "HEAD") == old
+    if new not in window.recorded(data / relative):
+        assert new in window.recorded(aside / relative)
+        assert not any(line.startswith("again ") for line in notes)
+        print("resumed without consent, rejection only in aside")
+        raise Silent("resumed return moved a new rejection out of live data")
+
+
+def test_r808_meanwhile_rechecks_the_record(tmp_path, monkeypatch):
+    """The decision call answers NG but the following photo page and CSV are still at review."""
+    errors, posts = [], []
+    (tmp_path / "base").write_text(P)
+    (tmp_path / "copy").write_bytes(blob([R, "copy"]))
+    monkeypatch.setattr(life, "root", tmp_path, raising=False)
+    monkeypatch.setattr(life, "step", "before-switch", raising=False)
+    monkeypatch.setattr(life, "fail", errors.append)
+    pages = {"/projects": dict(items=[dict(id="p", name="sample")]), P + "/models": dict(activeModelId="m"),
+             R: dict(policyRevision=1), R + "/results.csv": b"REVIEW",
+             R + "/photos": dict(items=[dict(id=1, decision=None, decisionRevision=0, verdict="REVIEW")])}
+    monkeypatch.setattr(life, "get", pages.__getitem__)
+
+    def reply(method, path, json):
+        posts.append((method, path, json["decision"]))
+        return dict(decision="NG", decisionRevision=1)
+
+    monkeypatch.setattr(life, "api", SimpleNamespace(v2=reply), raising=False)
+    life.records(True)
+    life.attempt("meanwhile", life.decide_meanwhile)
+    assert posts == [("POST", R + "/photos/1/decision", "NG")]
+    life.attempt("records", lambda: life.records(False))
+    reject(errors)

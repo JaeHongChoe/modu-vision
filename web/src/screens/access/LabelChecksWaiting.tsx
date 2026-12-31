@@ -1,4 +1,4 @@
-import { useQuery } from '@tanstack/react-query';
+import { useQuery } from '../../api/cacheWrite';
 import { useApi } from '../../api';
 import { checksWaiting as M } from '../../messages.secondlabel';
 

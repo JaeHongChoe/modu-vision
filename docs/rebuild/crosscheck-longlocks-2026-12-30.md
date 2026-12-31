@@ -299,3 +299,87 @@ Development server, at most 4 processes at a time, load 20 to 39.
 | `test_join_copy_folders`, 15 cases of 66 | 15 passed |
 
 No case was skipped. Some of my own cases failed in earlier runs because they were set up wrongly; they were corrected, and the table has the last run of each. The author's total of 93 files was not repeated. **Not run:** the whole backend suite, the web tests, a browser, native Windows, the hosted lane. A complete restore was not run: the LL11 and LL15 cases call the step of the restore that marks the notices. The older ledgers are ledgers of today with tables removed; no ledger of an old installation was used.
+
+---
+
+# Fourth reading, part 1: the repair of R799
+
+Read at `c2e4aaea4b`, which holds the author's branch at `5ad02ae158`. The author had not handed in, so there was no report to read. No product file was changed. New cases: `backend/tests/test_crosscheck_longlocks_fourth_2026_12_31.py`. The author's round on LL15 to LL18 was not read.
+
+**Verdict: the joint branch may not take this repair yet. LL19 and LL20 hold it, and so does the red LL12 case that the coordinator reported.** In LL19 and LL20 the receiver holds a pass that was withdrawn, and no page says so. The old condition warned in both.
+
+| No. | Severity | What happens | Repair, as I see it |
+|---|---|---|---|
+| LL19 | **major** | The release of 2026-12-17 withdraws the model's pass by itself when the photo or the model's inputs turn out unusable (`withdraw_prediction`). It sends no notice. It also sets `initialVerdict` to 재검, `modelVerdict` to REVIEW, and clears `carriedDecision`. A pass without a person's OK in its history keeps none of the marks. | The ledger keeps only the reason. The text from before is in `withdrawn_records` of the inspection. Either read it there, or treat these reasons as uncertain. The second also warns of some that never were a pass. |
+| LL20 | **major** | Records of the release of 2026-12-04 have no `initialVerdict`. When a person rejected the model's pass there, the history holds only NG. If the receiver has not taken the correction, nothing warns. | Where `initialVerdict` is missing, `modelVerdict` OK is the mark. |
+| LL21 | medium | The release of 2026-12-04 removed a receiver together with its queue and its attempts, and had no `hook_revision`. Only `hook_actor` stays, and the guard does not ask it. | Ask `hook_actor` too. |
+| LL22 | medium | The `initialVerdict` of an inspection is the model's answer. A photo whose earlier reject was repeated, and which the model would pass, was 불합격 from its first notice on. It gets a warning. This breaks rule 1. | Do not count `initialVerdict` where the history is empty and the repeated decision is NG. |
+| LL23 | medium | A correction that the receiver confirmed before the update is warned of. Nothing sends it again (`_differing` skips a row without a delivery history), so only a new verdict ends the warning. | See section 3. |
+
+LL21 goes in the same direction as LL19 and LL20. I call it medium because someone removed that receiver on purpose and it needs the first release. The coordinator may rank it higher.
+
+## 1. The ways a pass left, and the marks
+
+| Way | Is this table about it? | Mark | Result |
+|---|---|---|---|
+| Notice to the receiver's address: a person's pass | yes | `overrideHistory`, both `decision` and `previous`, also at an earlier revision | warned |
+| the same: the model's pass of an inspection, 2026-12-17 | yes | `initialVerdict` | warned; **missing after LL19** |
+| the same: the model's pass of an inspection, 2026-12-04 | yes | none | **LL20** |
+| the same: a line answer that a person changed | yes | `initialVerdict`, written by both releases at the first word | warned |
+| the same: a repeated pass | yes | `humanVerdict`, `carriedDecision`; after a person's word, the first row of the history | warned |
+| the same: a notice still in the queue after an attempt | yes | `attempts` or `due` | warned, also when the record is gone |
+| The answer to the line's own request | no | - | Only a transport to an address writes `notice_told`, in this version too. The line's answers have their own record. |
+| Mail | no | - | Mail carries alerts, no verdict of one photo. |
+| Files: copies in 합격 and exports | no | - | The copies have their own list (`copy_files`). A table that somebody downloaded is followed by nobody. |
+
+The three leads:
+
+- *Sorting:* a class leaves as "분류 · name", so it is no 합격, also when the class has that name. The old condition left sorting out as well. By reading only: a record that the first release told as 합격 for a class named OK, and that the second wrote again as sorting, is left out by both conditions.
+- *A pass at an earlier revision:* found, through the history. LL19 and LL20 are the two forms where the present record shows none.
+- *A record removed or written anew:* neither published release deletes a decision or gives it another number. A damaged record is found through `damaged_decisions`.
+
+By reading only: the release of 2026-12-04 did not move `due` before it sent. A stop in the middle of a send leaves a queue row that looks untouched. The record itself still has its marks.
+
+## 2. Can all four tables be empty?
+
+| Installation | What stays | Result |
+|---|---|---|
+| receiver removed under 2026-12-17 | `hook_revision` | warned; a pass that still stands is warned of when it ends later |
+| backup restored | the attempts; the address and `hook_actor` are deleted | warned |
+| receiver removed under 2026-12-04 | only `hook_actor` | **LL21** |
+
+If a backup of the third installation is restored, `hook_actor` is gone too, and nobody can know. The clean-up of the attempts keeps the last 20, so it never empties the table.
+
+## 3. The end of a warning
+
+- *Not confirmed:* the warning stayed through a restart, a refused attempt, a list made anew as at a second update, and the restore step that marks the notices.
+- *Confirmed after the update:* it ended on all three pages, and it did not come back when the list was made anew.
+- *After a return and another update:* the older ledger gives the same warning again. This was tested with a copy of the ledger file, not with a complete return.
+- *Confirmed before the update:* it does not end (LL23). Both releases delete a decision's notice only when the receiver took it, or when the address changes. An empty queue at an address that was never changed therefore means that the receiver has the correction. Where the address was changed, it stays unknown and the warning is right.
+
+## 4. What never was a pass
+
+A reject at revision 1 and a re-check at revision 2 give no warning. The same holds for a person's reject, a held reject, a held candidate, a repeated reject, sorting and two forms of the first release. LL22 is the one exception I found.
+
+## 5. `trend_waiting_changes`
+
+It holds a number, a record's name and a random mark, and only triggers on `trend_waiting` write it. That table is made from the decisions, so the work itself is always in a table that the return compares. After the first opening alone the return went through. With a person's reject recorded, `trend_waiting_changes` had one more row and the return was refused.
+
+## 6. Runs
+
+Development server, load 23 to 39.
+
+| Run | Result |
+|---|---|
+| fourth file, 36 cases | 26 passed, 10 expected failures, 0 failed, 0 skipped |
+| author's new file | 6 passed |
+| second file, with LL11 and LL12 | 38 passed |
+| third file, 46 cases, first run | 41 passed, 1 failed, 4 expected failures (LL16 two, LL17, LL18) |
+| that failed case after its correction | passed |
+| the 8 cases of LL19 to LL21 with the condition of `a907586cb1` | 8 passed: the repair opens these gaps |
+| the cases of rule 1 and LL23 with that condition | 10 failed, 1 passed: the repair closes 8 of them, LL22 and LL23 stay |
+
+- *The failed case* was `test_a_first_fill_that_cannot_read_the_settings`. It gave the comparison only five rounds, which were too few under load. It drops only the list of corrections, so the repaired lines do not run in it. It passed unchanged when repeated. It now waits up to 40 rounds.
+- *The LL12 case* `test_a_pass_from_before_the_history_is_withdrawn_later` failed in the coordinator's run on the same commit. Here it passed in 5 of 5 runs, so its result is not stable. I did not look for the cause, as asked. It holds until it is explained.
+- No other case of mine changed its result. The repair does not close LL16, LL17 or LL18.
+- **Not run:** the whole backend suite, web, browser, native Windows, the hosted lane, a complete restore, an upgrade of a real old installation. The ledgers of the published releases are built from their code in this repository. Two cases of LL19 and LL20 go through a real inspection, a receiver and the three pages.

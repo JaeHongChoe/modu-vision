@@ -163,8 +163,9 @@ _digests: OrderedDict[tuple, str | None] = OrderedDict()
 
 # No file is known to be the photo.
 NONE_MATCHES = ""
-# Every release since the first one with digests has also written these into the settings of an inspection.
-_SINCE = ("receivedAt", "designationRevision")
+# Every release since the first one with digests has also written this into the settings of an inspection. Neither published
+# version did (2026-12-04, 2026-12-17). The second one wrote ``designationRevision``, which therefore says nothing here.
+_SINCE = ("receivedAt",)
 
 
 def _records_file(root):

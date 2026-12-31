@@ -15,6 +15,8 @@ export interface UnsavedAnswer {
   item: QueueItem;
   /** 이 항목은 더 답할 수 없다: 판정이 바뀌었거나 맡기가 끝났다 */
   closed: boolean;
+  /** 저장하지 못한 것이 아니라, 답을 받지 못해 저장되었는지 모른다 */
+  unknown?: boolean;
   at: number;
 }
 
@@ -32,8 +34,12 @@ type Place = Pick<UnsavedAnswer, 'who' | 'projectId' | 'run' | 'photo'>;
 const same = (a: Place, b: Place) =>
   a.who === b.who && a.projectId === b.projectId && a.run === b.run && a.photo === b.photo;
 
-export const keepUnsaved = (answer: Omit<UnsavedAnswer, 'at'>) =>
-  set([...kept.filter((one) => !same(one, answer)), { ...answer, at: performance.now() }]);
+/** 앞서 답을 잃은 사진이면, 나중에 보낸 답이 거절되어도 앞의 것은 모르는 채로 남는다. */
+export const keepUnsaved = (answer: Omit<UnsavedAnswer, 'at'>) => {
+  const unknown = answer.unknown || kept.some((one) => same(one, answer) && one.unknown);
+  const others = kept.filter((one) => !same(one, answer));
+  set([...others, { ...answer, ...(unknown ? { unknown } : {}), at: performance.now() }]);
+};
 
 /** before를 주면 그 전에 저장하지 못한 것만 뺀다. */
 export const dropUnsaved = (place: Place, before = Infinity) => {

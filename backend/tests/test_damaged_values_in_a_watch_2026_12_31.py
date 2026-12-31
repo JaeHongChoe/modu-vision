@@ -201,6 +201,17 @@ def test_the_copy_round_takes_no_damaged_record_for_a_pass_and_copies_its_neighb
         if field == "photoDigest" and kind != "null":
             assert not any(name in files for files in copies().values())   # nobody knows which bytes were judged
     assert api.get(run).raise_for_status().json()["state"] == "running"
+    # The person at the folder is told: which photos are in none of them, and where each one is found (Z62).
+    without = {f"photoDigest-{kind}.png" for kind in KINDS if kind != "null"}
+    def told():
+        own = api.get(run).raise_for_status().json()["watchProgress"]["uncopied"]
+        return own if own and own["count"] == len(without) else None
+    missing = until(told)
+    assert {row["name"] for row in missing["recent"]} == without
+    ids = {row["name"]: row["id"] for row in api.get(run + "/photos").raise_for_status().json()["items"]}
+    assert all(ids[row["name"]] == row["id"] for row in missing["recent"])
+    watch_row, = api.get(base + "/operations-status").raise_for_status().json()["watches"]
+    assert watch_row["watchProgress"]["uncopied"] == missing
     api.post(run + "/cancel").raise_for_status()   # a copy into one folder is made of an inspection that ended
     until(lambda: api.get(run).raise_for_status().json()["state"] in ("aborted", "completed"))
     answer = api.post(run + "/copy", json={"folder": "sorted"}).raise_for_status().json()

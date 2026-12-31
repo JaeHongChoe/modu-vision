@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { expect, it } from 'vitest';
 import { projectRemovalWork, removalStatement } from '../messages.lifecycle';
 import { removalPreview } from './removal';
@@ -62,4 +64,32 @@ it.each([
     expect(said).toContain(page);
     expect(said).toContain(message);
   }
+});
+
+// 일곱째 검토. 첫 화면은 단위 시험에서 눌러 볼 수 없어 삭제 뒤의 창과 진행 표시를 원문에서 확인한다.
+const start = readFileSync(resolve(import.meta.dirname, '../screens/StartScreen.tsx'), 'utf8');
+const panel = readFileSync(resolve(import.meta.dirname, 'AssistantPanel.tsx'), 'utf8');
+
+it.fails.each([
+  ['화면', start.split('open={!!receipt}')[1]?.split('</Drawer>')[0]],
+  ['도우미', panel.split('{run.removal && (')[1]?.split('{!view && !run.removal')[0]],
+])('W42: 삭제한 뒤에도 직접 알릴 판정 번호를 모두 볼 수 있다 (%s)', (_, receipt) => {
+  if (!receipt) return; // 자리가 옮겨지면 이 시험이 실패한다
+  const ids = Array.from({ length: 200 }, (_, n) => `inspection-${n + 1}`);
+  const said = removalStatement({
+    secondChecks: 0,
+    undecided: 0,
+    undeliveredCorrections: 200,
+    correctionIds: ids,
+    correctionMessage: `정정 통보가 200건 있습니다. 판정 번호 ${ids.slice(0, 5).join(', ')} 외 195건.`,
+  });
+  expect(said.includes('inspection-200') || /CorrectionList|correctionIds/i.test(receipt)).toBe(
+    true,
+  );
+});
+
+it.fails('W43: 승인한 프로젝트를 삭제하는 동안 그 사실을 화면에 표시한다', () => {
+  const mutation = /const (\w+) = useDeleteProject\(\)/.exec(start)?.[1];
+  if (!mutation) return; // 이름이 바뀌면 이 시험이 실패한다
+  expect(start).toMatch(new RegExp(`\\b${mutation}\\.(isPending|status|isIdle)\\b`));
 });

@@ -105,7 +105,11 @@ class RejectHolds(BaseModel):
     pictures: int
 
 
-class ProjectHolds(RejectHolds):
+class ProjectHolds(BaseModel):
+    unidentified: int | None
+    fileNames: int | None
+    pictures: int | None
+    correctionSet: str | None = None
     secondChecks: int | None = None
     undecided: int | None = None
 
@@ -122,6 +126,8 @@ class RemovalSummary(BaseModel):
     operating: bool | None = None
     undeliveredCorrections: int | None = None
     correctionIds: list[str] = []
+    allCorrectionIds: list[str] = []
+    correctionSet: str | None = None
     correctionMessage: str = ""
 
 
@@ -153,6 +159,8 @@ class DiskReport(BaseModel):
     totalBytes: int
     freeBytes: int
     minimumFreeBytes: int
+    # Projects of which a file or a folder could not be asked, so that its size is missing in the sums.
+    unavailableProjects: int = 0
 
 
 class BackupStatus(BaseModel):
@@ -163,7 +171,6 @@ class BackupStatus(BaseModel):
 class ServerDiskReport(DiskReport):
     afterUpgrade: str | None = None
     backup: BackupStatus
-    unavailableProjects: int = 0
 
 
 def backup_finished_at(root):
@@ -239,14 +246,19 @@ def event(request, action, **details):
     return dict(action=action, actor=inspection.actor(request), at=timestamp(), **details)
 
 
-def file_bytes(path, seen):
+def file_bytes(path, seen, unread=None):
+    """``unread``: takes the paths that are there and cannot be asked, whose size is missing in the sum."""
     try:
         st = path.lstat()
         children = list(path.iterdir()) if stat.S_ISDIR(st.st_mode) else None
-    except (FileNotFoundError, PermissionError):
-        return 0   # gone, or in a folder nobody may enter: what cannot be asked is not counted
+    except FileNotFoundError:
+        return 0
+    except PermissionError:
+        if unread is not None:
+            unread.append(path)
+        return 0
     if children is not None:
-        return sum(file_bytes(child, seen) for child in children)
+        return sum(file_bytes(child, seen, unread) for child in children)
     identity = st.st_dev, st.st_ino
     if not stat.S_ISREG(st.st_mode) or identity in seen:
         return 0
@@ -320,32 +332,39 @@ def pending_model_cleanup(project, jobs):
     return {mid: at for mid, at in deleted.items() if mid in pending}
 
 
-def project_bytes(project, seen, *, include_shared):
+def project_bytes(project, seen, *, include_shared, unread=None):
     """Measured on the files themselves. Only the caches that projects share are found by the settings (``include_shared``): the
     page of the whole server asks no project for them, so it waits for nobody who holds the lock of one (OM10)."""
     root, caches = store.v2_dir(project), ()
     if include_shared:
         state = store.read_state(project)
         caches = model_cache_files(project, (mid for mid, job in state["jobs"].items() if job["kind"] == "training"))
+
+    def total(*paths):
+        return sum(file_bytes(path, seen, unread) for path in paths)
+
     return dict(
-        photos=sum(file_bytes(path, seen) for path in (store.photos_dir(project),store.unlabeled_dir(project),root / "originals")),
-        models=sum(file_bytes(path, seen) for path in (Path(project["models_dir"]), root / "manifests", root / "upright", root / "family-inputs",
-                                                       *root.glob("model-input-segmentation-*"))),
-        runs=sum(file_bytes(path, seen) for path in (inspection.home(project),root / "reports")),
-        linePhotos=file_bytes(root / "line-originals", seen) + file_bytes(root / "line-passes", seen),
-        caches=sum(file_bytes(path, seen) for path in (root / "training", root / ".uploads", root / "label-staging", *caches)),
+        photos=total(store.photos_dir(project), store.unlabeled_dir(project), root / "originals"),
+        models=total(Path(project["models_dir"]), root / "manifests", root / "upright", root / "family-inputs",
+                     *root.glob("model-input-segmentation-*")),
+        runs=total(inspection.home(project), root / "reports"),
+        linePhotos=total(root / "line-originals", root / "line-passes"),
+        caches=total(root / "training", root / ".uploads", root / "label-staging", *caches),
     )
 
 
-def disk_report(path, categories):
+def disk_report(path, categories, unavailable=0):
     total, free, minimum = capacity(path)
-    return DiskReport(bytes=DiskCategories(**categories), totalBytes=total, freeBytes=free, minimumFreeBytes=minimum)
+    return DiskReport(bytes=DiskCategories(**categories), totalBytes=total, freeBytes=free, minimumFreeBytes=minimum,
+                      unavailableProjects=unavailable)
 
 
 @router.get(PROJECT + "/disk-usage", openapi_extra=policy("read"))
 def project_disk_usage(project_id: str, request: Request) -> DiskReport:
     project = routes._project(request)
-    return disk_report(project["project_dir"], project_bytes(project,set(),include_shared=True))
+    unread = []
+    sizes = project_bytes(project, set(), include_shared=True, unread=unread)
+    return disk_report(project["project_dir"], sizes, int(bool(unread)))
 
 
 @router.get("/server/disk-usage", openapi_extra=policy("read", role="admin"))
@@ -362,14 +381,15 @@ def server_disk_usage(request: Request) -> ServerDiskReport:
         except (OSError, ValueError, HTTPException):
             unavailable += 1
             continue
-        for category, size in project_bytes(project, seen, include_shared=False).items():
+        unread = []
+        for category, size in project_bytes(project, seen, include_shared=False, unread=unread).items():
             totals[category] += size
+        unavailable += bool(unread)   # part of it is missing in the sums
     totals["caches"] += file_bytes(image_cache.THUMBNAIL_CACHE_DIR,seen)
     from . import upgrade_space
-    report = disk_report(root, totals)
+    report = disk_report(root, totals, unavailable)
     kept = upgrade_space.notice(root.parent) if report.freeBytes < report.minimumFreeBytes else None
-    return ServerDiskReport(**report.model_dump(), backup=backup_status(root.parent), afterUpgrade=kept,
-                            unavailableProjects=unavailable)
+    return ServerDiskReport(**report.model_dump(), backup=backup_status(root.parent), afterUpgrade=kept)
 
 
 @router.get("/server/original-transfers", openapi_extra=policy("direct", role="admin"))

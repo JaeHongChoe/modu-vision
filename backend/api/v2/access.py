@@ -49,7 +49,8 @@ def team_default(state):
 
 def visible(project, actor):
     from . import unstarted
-    if not store.is_v2_project(Path(project["project_dir"])):
+    # Who lists the projects has looked at the folder already.
+    if not isinstance(project, store.ListedProject) and not store.is_v2_project(Path(project["project_dir"])):
         return False
     return bool(role(unstarted.roles(project), actor))
 
