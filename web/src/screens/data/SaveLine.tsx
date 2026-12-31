@@ -24,7 +24,7 @@ export function boxBeforeTrain(
     status.code === 'revision_conflict'
   )
     return null;
-  if (status.unconfirmed) return S.unknownBeforeTrain;
+  if (status.unconfirmed) return status.refusal ? S.refusedBeforeTrain : S.unknownBeforeTrain;
   return edits.onlyEmpty ? S.retryEmptyBeforeTrain : S.retryBeforeTrain;
 }
 
@@ -33,16 +33,24 @@ export function maskProblem(error: Error, step: boolean) {
   const code = error instanceof ApiError ? error.code : null;
   const unknown = code === 'mask_unknown';
   const reloadFailed = code === 'mask_reload_failed';
+  /** 나중에 보낸 저장만 거절되었다. 앞의 저장은 다시 읽어야 안다. */
+  const refusedLater = code === 'mask_refused_unknown';
+  const whole = reloadFailed || unknown || refusedLater || code === 'mask_stored_before';
   return {
-    text: reloadFailed || unknown ? error.message : `${segmentation.saveFailed} ${error.message}`,
-    act: unknown && !step ? 'resend' : reloadFailed || unknown ? 'reload' : null,
-    beforeTrain: !unknown ? null : step ? segmentation.unknownStepNext : segmentation.unknownNext,
+    text: whole ? error.message : `${segmentation.saveFailed} ${error.message}`,
+    act: unknown && !step ? 'resend' : reloadFailed || unknown || refusedLater ? 'reload' : null,
+    beforeTrain:
+      refusedLater || (unknown && step)
+        ? segmentation.unknownStepNext
+        : unknown
+          ? segmentation.unknownNext
+          : null,
   } as const;
 }
 
 /**
  * 저장 상태 한 줄. 높이가 고정되어 있어 상태가 바뀌어도 편집기가 움직이지 않는다(검토 4장 8번).
- * 실패하면 이유와 `다시 저장`(다시 읽기 실패면 `다시 불러오기`)을 보인다.
+ * 실패하면 이유와 `다시 저장`(다시 읽기 실패이거나, 앞의 저장을 모르는 채 나중 것이 거절되었으면 `다시 불러오기`)을 보인다.
  */
 export function SaveLine({
   status,
@@ -63,9 +71,9 @@ export function SaveLine({
       <div className="save-line error" role="alert">
         <span>{S.failed(status.file, status.message)}</span>
         {(status.code !== KIND_GONE || kindAction) && (
-          <Button size="sm" disabled={pending} onClick={onRetry}>
+          <Button size="sm" disabled={pending || status.checking} onClick={onRetry}>
             {kindAction ??
-              (status.code === 'annotation_reload_failed'
+              (status.code === 'annotation_reload_failed' || status.refusal
                 ? M.retryLoad
                 : status.code === 'revision_conflict'
                   ? currentId === status.photoId

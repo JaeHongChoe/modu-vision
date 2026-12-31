@@ -176,6 +176,8 @@ def sweep_answers(sweep, source=None):
         small = healthy.lay(stage, part) if snapshot else root
         i = part.index(url) if snapshot else None
         for where, kind, word, place, value in changes(body, sweep.known):
+            if place == ("items",) and url.endswith(("format=csv", ".csv", "format=jsonl")):
+                continue   # the rows of a file have no name of their own
             other = write(with_change(body, place, value))
             if source:
                 file = small / source / str(i)
@@ -200,6 +202,11 @@ def sweep_answers(sweep, source=None):
                     return snapshot and healthy.judge(stage, healthy.lay(stage), None, {url: other}, published=published())
             sweep.ask(group, where, kind, word, judge, whole)
             (small / "reported").unlink(missing_ok=True)
+        head = told[url][-1][2]
+        for name, value in head.items() if snapshot and not source else ():   # the number of the settings that the project answers with
+            for one in others(value)[1]:
+                sweep.ask(group, name, "revision", "", lambda: healthy.judge(stage, small, part, published=published(), heads={url: head | {name: one}}),
+                          lambda: healthy.judge(stage, healthy.lay(stage), None, published=published(), heads={url: head | {name: one}}))
 
 
 def saved(healthy, root):
@@ -270,6 +277,45 @@ def every_change(healthy, capsys, stage, source=None):
         pytest.fail(f"{len(unexplained)} fields can change without an objection, and the table does not name them:\n" + "\n".join(" ".join(map(str, key)) for key in sorted(unexplained)))
     unused = [entry for entry in table if not any(entry_of(entry, key) for key in sweep.silent)]
     assert not unused, unused
+
+
+NAMED = re.compile(r'"?([0-9a-f]{8,64}|[a-z]+_[0-9a-f]{16,32})"?|[0-9]{7,}|\d{4}-\d\d-\d\dT.*')
+
+
+def named_alike(healthy, stage):
+    """[the places in different answers of a stage that name the same thing]: a revision, an id, a number of a delivery, a moment. A
+    count is not looked for, since small numbers are equal by chance: what counts have to be equal is the matter of the rules."""
+    places = {}
+    for url in healthy.urls(stage):
+        status, text, head = healthy.answers[stage][url][-1]
+        body = read(url, text)[0] if status == 200 else None
+        group = re.sub(r"/(snapshots|evaluation-sheets|jobs|trainings|report-jobs)/[^/?]+", r"/\1/*", life.grouped(url))
+        for where, value in (*leaves(body), *((name, value.strip('"')) for name, value in head.items())):
+            if type(value) is int and value >= 10 ** 6 or isinstance(value, str) and NAMED.fullmatch(value):
+                places.setdefault(value, set()).add((group, where))
+    return {frozenset(found) for found in places.values() if len({group for group, _ in found}) > 1}
+
+
+def leaves(body, path=""):
+    for key, value in body.items() if isinstance(body, dict) else enumerate(body) if isinstance(body, list) else ():
+        where = path + ("[]" if isinstance(body, list) else "." + life.named(key))
+        yield from leaves(value, where) if isinstance(value, (dict, list)) else [(where, value)]
+
+
+@pytest.mark.parametrize("stage", [one for one in life_replay.JUDGED if one not in ("continue", "inspect-last")])
+def test_what_two_answers_name_together(healthy, stage, capsys):
+    """Every such place is changed alone by the sweep of its stage. Here they are listed, so that a pair that nobody thought of is seen."""
+    alike = named_alike(healthy, stage)
+    pairs = {(one, other) for found in alike for one in found for other in found if one < other and one[0] != other[0]}
+    with capsys.disabled():
+        print(f"\nPAIRS {stage}: {len(alike)} sets of places that name one thing, {len(pairs)} pairs of places in two answers")
+    if folder := os.environ.get("LIFE_SWEEP_OUT"):
+        with open(os.path.join(folder, f"pairs-{stage}.json"), "w", encoding="utf-8") as stream:
+            json.dump(sorted(sorted(map(list, found)) for found in alike), stream, ensure_ascii=False, indent=0)
+    forecast = life.MODEL + "/routing-forecast"
+    known = [((life.PROJECT, "etag"), (forecast, ".settingsRevision")), ((life.MODEL + "/evaluations", "[].id"), (forecast, ".evaluationId"))]
+    for one, other in known:
+        assert any({one, other} <= found for found in alike), (one, other)
 
 
 def entry_of(entry, key):

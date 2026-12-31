@@ -88,6 +88,7 @@ const box = (id: string, x: number): Box => ({ id, cls: '긁힘', x, y: 10, w: 2
 const mine = [box('mine', 10)];
 const others = [box('other', 50)];
 const lost = () => new ApiError('unreachable', '연결 끊김');
+const FULL = '공간 부족';
 
 /** 사진 두 장(a, b)이 있는 서버. 리비전이 다르면 저장을 거절한다. */
 function site() {
@@ -111,6 +112,7 @@ function site() {
       | 'lost'
       | 'arrived, answer lost'
       | 'invalid_box'
+      | 'full'
       | Promise<void>
       /** 붙잡혀 있다가 저장하고, 저장되었다고 답한다 */
       | { answeredAfter: Promise<void> }
@@ -131,6 +133,7 @@ function site() {
       server.puts.push(`${photo.id}${sent.revision}`);
       const fate = server.fate.shift();
       if (fate === 'lost') throw lost();
+      if (fate === 'full') throw new ApiError('disk_nearly_full', FULL);
       if (fate === 'invalid_box') throw new ApiError('invalid_box', '종류를 확인하십시오.');
       if (fate instanceof Promise) await fate;
       const answers = typeof fate === 'object' && 'answeredAfter' in fate;
@@ -545,4 +548,54 @@ describe('답을 잃은 뒤 다시 보낸 저장', () => {
     expect(page.edits.boxesOf('a')).toEqual(newer);
     expect(page.onScreen()).toMatchObject({ revision: 2 });
   });
+});
+
+describe('답을 잃은 뒤 다시 보낸 저장이 거절될 때', () => {
+  /** 첫 저장의 답과 그 뒤의 읽기를 잃었고, 다시 보낸 저장은 거절되었다. */
+  async function refused(first: 'lost' | 'arrived, answer lost', readable: boolean) {
+    const page = open();
+    page.server.fate = [first, 'full'];
+    page.server.readFails = true;
+    page.edits.change('a', mine);
+    await vi.advanceTimersByTimeAsync(SAVE_DELAY_MS);
+    expect(page.status()).toMatchObject(unconfirmed);
+    page.server.readFails = !readable;
+    await page.edits.flush('a');
+    await soon();
+    expect(page.server.puts).toEqual(['a0', 'a0']);
+    return page;
+  }
+
+  it('다시 읽어 첫 저장이 있으면 저장됨으로 끝난다', async () => {
+    savedOnce(await refused('arrived, answer lost', true));
+  });
+
+  it('다시 읽어 첫 저장이 없으면 거절된 까닭만 말한다', async () => {
+    const page = await refused('lost', true);
+    expect(page.status()).toMatchObject({ kind: 'error', message: FULL });
+    expect(page.edits.unconfirmed).toBe(false);
+    unsaved(page);
+  });
+
+  it.each(['arrived, answer lost', 'lost'] as const)(
+    '읽지 못하면 거절된 것은 나중 저장이고 첫 저장은 모른다고 말하며, 읽은 뒤에 정한다 (첫 저장: %s)',
+    async (first) => {
+      const page = await refused(first, false);
+      const asks = { message: S.refusedUnknown(FULL), refusal: FULL, unconfirmed: true };
+      expect(page.status()).toMatchObject(asks);
+      expect(page.edits.unread).toBe(true);
+      unsaved(page);
+      await page.edits.settle('a');
+      expect(page.status()).toMatchObject(asks);
+      page.server.readFails = false;
+      await page.edits.settle('a');
+      await soon();
+      expect(page.server.puts).toEqual(['a0', 'a0']);
+      if (first === 'lost') {
+        expect(page.status()).toMatchObject({ kind: 'error', message: FULL });
+        expect(page.edits.unconfirmed).toBe(false);
+        unsaved(page);
+      } else savedOnce(page);
+    },
+  );
 });

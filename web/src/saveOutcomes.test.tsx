@@ -1,14 +1,20 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { renderToStaticMarkup } from 'react-dom/server';
 import type { ReactElement } from 'react';
-import { expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { ApiError, usePhotoWrite, type ImportResult } from './api';
 import { ApiProvider } from './api/context';
 import { createFakeApi } from './api/fake';
 import { createHttpApi } from './api/http';
 import { creationRequests } from './api/useOnePress';
 import { KIND_GONE } from './domain/boxKinds';
-import { board, common, onePress, segmentation, upload } from './messages';
+import {
+  MaskRefusedLater,
+  MaskStoredBefore,
+  type MaskAttempt,
+  type SavedMask,
+} from './api/maskOutcome';
+import { board, common, detection as M, onePress, segmentation, upload } from './messages';
 import { saveState as S } from './messages.editor';
 import { PhotoOutcomeNotice } from './screens/data/PhotoOutcomeNotice';
 import { boxBeforeTrain, maskProblem, SaveLine } from './screens/data/SaveLine';
@@ -309,6 +315,40 @@ for (const [place, { row, want }] of Object.entries(TABLE))
     expect(rest).not.toMatch(denies);
     expect(rest).not.toMatch(affirms);
   });
+
+/** 앞의 저장은 답을 잃었고 다시 읽지 못했으며, 나중에 보낸 저장만 거절되었다. */
+describe('나중에 보낸 것만 거절되면 앞의 것은 모른다고 하고, 다시 읽는 단추를 보인다', () => {
+  const later: SaveStatus = {
+    ...error,
+    code: 'label_request_open',
+    message: S.refusedUnknown(REFUSED),
+    unconfirmed: true,
+    refusal: REFUSED,
+  };
+  const maskLater = new MaskRefusedLater(maskRefused);
+  const uploadLater = { failed, interrupted: true, retryOriginal: true, refused: REFUSED };
+  it.each([
+    ['박스 저장 줄', line(later), [M.retryLoad]],
+    ['학습 앞의 줄: 박스', beforeTrain(later, false), []],
+    ['학습 앞의 줄: 불량 없음', beforeTrain(later, true), []],
+    ['마스크 저장 줄', mask(maskLater), [segmentation.retryLoad]],
+    ['학습 앞의 줄: 마스크', maskBeforeTrain(maskLater), []],
+    ['올리기 칸', finished(uploadLater), [board.readList, upload.checkAndRetry, upload.dismiss]],
+  ] as const)('%s', (place, { says, offers }, want) => {
+    expect(offers).toEqual(want);
+    expect(says).toMatch(/확인하지 못했습니다/);
+    expect(says).not.toMatch(affirms);
+    expect(says.replace(upload.noReceivedFiles, '')).not.toMatch(denies);
+    if (!place.startsWith('학습')) expect(says).toContain(REFUSED);
+  });
+  it('앞의 마스크가 저장된 것을 알면 저장되었다고 하고, 나중 것만 저장하지 못했다고 한다', () => {
+    const { text, act } = maskProblem(
+      new MaskStoredBefore({} as MaskAttempt, {} as SavedMask, maskRefused),
+      false,
+    );
+    expect([text, act]).toEqual([segmentation.storedThenRefused(REFUSED), null]);
+  });
+});
 
 it('일부가 저장된 것을 알면 그 수는 안다고 말하고 나머지만 모른다고 한다', () => {
   expect(finished({ added: 3, cancelled: true }, 'unknown').says).toBe(

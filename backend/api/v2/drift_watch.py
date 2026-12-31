@@ -35,6 +35,7 @@ import copy
 import heapq
 import json
 import logging
+import random
 import re
 import secrets
 import sqlite3
@@ -1002,7 +1003,10 @@ def headline(results, state=None):
 # ---------------------------------------------------------------- background actuator
 
 _SEEN = {}
-_REST = {}   # project folder -> (state of its files, number of the look): nothing was found to do for this state (``_still``)
+# project folder -> (state of its files, number of the look, when it was renewed, until when it rests at most): nothing was found
+# to do for this state (``_still``)
+_REST = {}
+LOOK_AGAIN = 60., 120.   # seconds, drawn for each rest, as ``shared_cards.CHECK_AGAIN``: so that they do not all end at once
 _SEEN_LOCK = threading.Lock()
 THROTTLE = 2.  # seconds between two looks at one project from the background loop
 
@@ -1192,16 +1196,17 @@ def _known(directory, model):
 def _still(directory, marks, begun):
     """Is the project as the last look left it, so that this look stands for now as well? Asked of the state of its files
     alone (``at_rest``): no file is opened and nothing is written for a project in which nothing happens. Whatever changes
-    the settings, the ledger or the store of the watch makes the next look a whole one again."""
+    the settings, the ledger or the store of the watch makes the next look a whole one again, and so does the time
+    (``LOOK_AGAIN``): a change that left the state of a file as it was is not overlooked for ever."""
     key = str(directory)
     with _SEEN_LOCK:
         last, rest = _SEEN.get(key), _REST.get(key)
-        if not last or not rest or rest[0] != marks or not 0 <= begun - last[1] <= drift_gate.STALL:
+        if not last or not rest or rest[0] != marks or begun >= rest[3] or not 0 <= begun - last[1] <= drift_gate.STALL:
             return False
         _SEEN[key] = last[0], begun
         renew = begun - rest[2] > drift_gate.STALL / 3
         if renew:
-            _REST[key] = *rest[:2], begun
+            _REST[key] = *rest[:2], begun, rest[3]
     if renew:
         drift_gate.refresh(directory, begun, rest[1])
     return True
@@ -1266,7 +1271,7 @@ def tick(directory, *, force=False, stop=None):
             with _SEEN_LOCK:
                 _SEEN[key] = (signature, begun)
                 if at_rest.settled(marks, asked):
-                    _REST[key] = marks, number_of_look, renewed
+                    _REST[key] = marks, number_of_look, renewed, begun + random.uniform(*LOOK_AGAIN)
                 else:
                     _REST.pop(key, None)
             return None
@@ -1286,6 +1291,7 @@ def tick(directory, *, force=False, stop=None):
     except Exception:
         with _SEEN_LOCK:
             _SEEN.pop(key, None)
+            _REST.pop(key, None)
         try:
             drift_gate.fail(directory, look or drift_gate.number(directory), state.get("activeModelId"))
         except sqlite3.Error:

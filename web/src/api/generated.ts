@@ -1355,6 +1355,7 @@ export type DiskReport = {
   totalBytes: number;
   freeBytes: number;
   minimumFreeBytes: number;
+  unavailableProjects?: number;
 };
 
 export type DisplacedPhoto = {
@@ -2309,6 +2310,7 @@ export type HomeProject = {
   watchBehind?: WatchBehind | null;
   awaitingReviewCount: number;
   trialReviewCount?: number;
+  readAt?: string | null;
   waitsToStore?: boolean | null;
   ledgerLoss?: LedgerLoss | null;
   copyFolderHold?: "unconfirmed" | "missing" | "other" | null;
@@ -4262,6 +4264,7 @@ export type PassCopyIssue = {
   file?: string | null;
   path?: string | null;
   folderChanged?: boolean;
+  warnsPhoto: boolean;
   inPassFolder?: boolean;
   place?: string | null;
   target?: string | null;
@@ -4283,6 +4286,7 @@ export type PassCopyIssues = {
   unlisted?: number;
   noted?: number;
   folderChanged?: number;
+  warnsPhoto: number;
   inPassFolder?: number;
   moved?: number;
   acknowledged?: number;
@@ -5072,6 +5076,7 @@ export type ProjectResponse = {
   validationPolicy?: { [key: string]: unknown } | null;
   automaticPassState?: "unknown" | "held" | null;
   modelCount?: number | null;
+  readAt?: string | null;
   [key: string]: unknown;
 };
 
@@ -5794,6 +5799,9 @@ export type ReviewQueueView = {
   unavailable?: {
     [key: string]: "review_origin_missing" | "upgrade_check_running" | "records_preparing" | "unavailable";
   };
+  readAt?: {
+    [key: string]: string;
+  } | null;
   leftOut?: {
     [key: string]: LeftOut;
   };
@@ -5973,9 +5981,9 @@ export type ServerDiskReport = {
   totalBytes: number;
   freeBytes: number;
   minimumFreeBytes: number;
+  unavailableProjects?: number;
   afterUpgrade?: string | null;
   backup: BackupStatus;
-  unavailableProjects?: number;
 };
 
 export type ServerQueue = {

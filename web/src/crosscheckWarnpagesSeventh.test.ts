@@ -52,8 +52,8 @@ function tab() {
       await api.projectAccess!.confirmLine!('p', 'd', { revision: 1, verdict: null });
       await api.field!.recheckPasses('p', 'h');
     },
-    async read(id = 1) {
-      answer = { items: [{ id, ...warning }] };
+    async read(id = 1, warned = true) {
+      answer = { items: [{ id, ...(warned && warning) }] };
       await api.listInspectionRows('p', 'r');
     },
     marks: () =>
@@ -64,6 +64,7 @@ function tab() {
     count: () => book.copies('p'),
     notice: () => book.inPassFolder('p'),
     unsettled: () => book.unsettled('p'),
+    firstList: () => book.firstListOnly('p'),
   };
 }
 const writes = [photo, run, line, watch].map((p) => [p, 'act']);
@@ -237,4 +238,36 @@ it('첫 쪽이 게시 미확인뿐이면 대기 행의 버전을 판별하지 �
     await d.status({ ...empty, unclear: 20, waiting: 1, inPassFolder: 1, items, next: 20 });
     expect([d.count(), d.notice(), d.unsettled()]).toEqual([1, 1, false]);
   }
+});
+
+it('첫 쪽 한계는 같은 목록을 더 읽어도 남고, 사진 자체의 답으로는 끝날 수 있다', async () => {
+  const d = tab();
+  const items = Array.from({ length: 20 }, (_, i) => waiting(i + 3));
+  const first = { ...empty, waiting: 21, inPassFolder: 21, items, next: 20 };
+  await d.read(1);
+  await d.read(2);
+  await d.status(first);
+  expect([d.count(), d.firstList()]).toEqual([null, false]);
+  await d.status(first);
+  expect([d.count(), d.firstList()]).toEqual([null, true]);
+  await d.status(first);
+  expect([d.count(), d.firstList()]).toEqual([null, true]);
+  await d.read(1, false);
+  expect([d.count(), d.firstList()]).toEqual([21, false]);
+});
+
+it('다른 종류가 있어도 첫 쪽에 다 실리지 않은 합격 폴더 수와 제목의 생략을 구분한다', async () => {
+  const d = tab();
+  const items = [
+    { ...waiting(100), state: 'released', inPassFolder: false },
+    ...Array.from({ length: 19 }, (_, i) => waiting(i + 3)),
+  ];
+  const first = { ...empty, released: 1, waiting: 20, inPassFolder: 20, items, next: 20 };
+  await d.read(1);
+  await d.read(2);
+  await d.status(first);
+  await d.status(first);
+  expect([d.count(), d.notice(), d.firstList()]).toEqual([0, null, true]);
+  await d.status({ ...first, waiting: 21, inPassFolder: 21 });
+  expect([d.count(), d.notice(), d.firstList()]).toEqual([0, 21, false]);
 });

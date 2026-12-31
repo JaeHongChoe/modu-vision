@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 
 from backend.engine.training_recipes import PINNED_WEIGHTS
-from . import field_evidence, missed_evidence, model_binding, store, stored_results
+from . import at_rest, field_evidence, missed_evidence, model_binding, store, stored_results
 from .errors import ApiV2Error, NotKnownYet
 
 
@@ -327,19 +327,14 @@ class InspectionGate:
         catalogue = store.catalogue_mark(project)
         if not catalogue:
             return None
-        marks = []
+        marks = ()
         if project["task"] == "detection":
             folder = Path(project["models_dir"]) / model
-            for path in (folder / stored_results.DETECTION_FILES[1], store.v2_dir(project) / "evaluation-jobs.sqlite"):
-                try:
-                    st = path.stat()
-                except FileNotFoundError:
-                    marks.append(None)
-                except OSError:
-                    return None
-                else:
-                    marks.append((st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns))
-        return model, cutoff, stamp, catalogue, tuple(marks)
+            marks = (at_rest.mark(folder / stored_results.DETECTION_FILES[1]),
+                     *(at_rest.store_mark(store.v2_dir(project) / "evaluation-jobs.sqlite") or ()))
+            if any(not isinstance(mark, tuple) and mark is not None for mark in marks):
+                return None   # a file that cannot be asked
+        return model, cutoff, stamp, catalogue, marks
 
 
 def policy(project, model_id, state, evaluation):

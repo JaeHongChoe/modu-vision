@@ -103,8 +103,6 @@ def test_a_pass_that_left_is_warned_of(tmp_path, body):
                                                (None, dict(needsReview=True, modelInputIssue=True)),
                                                ("NG", dict(needsReview=False, modelInputIssue=True))],
                          ids=["unreadable photo", "model of old inputs", "model of old inputs, rejected"])
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason=(
-    "LL19: the published version withdrew the model's pass without a notice and took every mark of the condition away"))
 def test_a_pass_that_the_published_version_withdrew_by_itself(tmp_path, decision, details):
     before = record(REJECT if decision else PASS, *([decision] if decision else []), model="OK")
     body = withdrawn_by_the_published_version(tmp_path, before, decision, details)
@@ -117,8 +115,6 @@ def test_a_pass_that_the_published_version_withdrew_by_itself(tmp_path, decision
     pytest.param(record(REJECT, "NG", model="OK", first_release=True), id="rejected"),
     pytest.param(record(REVIEW, "NG", None, model="OK", first_release=True, reasons=["changed_evidence"]), id="and undone"),
 ])
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason=(
-    "LL20: a record of the first release has no initialVerdict; only modelVerdict says that the model had passed the photo"))
 def test_a_model_pass_of_the_first_release(tmp_path, body):
     published(tmp_path, body, first_release=True, waiting=[(body, 3, time.time() + 60)], attempts=[(1, 204), (2, 503)])
     assert warned(tmp_path)
@@ -151,8 +147,6 @@ def test_a_pass_that_stands_at_the_update_after_the_receiver_was_removed(tmp_pat
         assert decision_records.correction_due(db, KEY) == decision_records.CORRECTION_WARNING
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason=(
-    "LL21: the first release removed a receiver with its queue and attempts and kept only hook_actor, which is not asked"))
 def test_a_receiver_that_the_first_release_removed(tmp_path):
     published(tmp_path, record(REJECT, "OK", "NG", first_release=True), hook=False, first_release=True)
     assert warned(tmp_path)
@@ -207,8 +201,6 @@ def test_the_same_warnings_after_a_return_and_another_update(tmp_path):
     assert warned(tmp_path)
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason=(
-    "LL23: a correction that the receiver confirmed before the update is warned of, and only a new verdict ends it"))
 def test_a_correction_that_was_confirmed_before_the_update(tmp_path):
     """The published version deletes a notice of a decision only when the receiver took it, or with a change of the address.
     This address was never changed, and nothing waits: the receiver has the reject."""
@@ -229,8 +221,6 @@ def test_a_correction_that_was_confirmed_before_the_update(tmp_path):
     pytest.param(record(REJECT, humanVerdict="NG", carriedDecision=dict(sourceRun="r", decision="NG")), id="a repeated reject"),
     pytest.param(record("분류 · A", sorting=True, humanVerdict="A"), id="sorting"),
     pytest.param(record(REJECT, humanVerdict="NG", model="OK", carriedDecision=dict(sourceRun="r", decision="NG")),
-                 marks=pytest.mark.xfail(strict=True, raises=AssertionError, reason=(
-                     "LL22: the initialVerdict of a run is the model's; the photo was a reject from its first notice on")),
                  id="a repeated reject of a photo the model would pass"),
 ])
 def test_what_never_was_a_pass_gets_no_warning(tmp_path, body):
@@ -263,7 +253,6 @@ def test_a_return_after_the_first_opening(opened_release, site, worked):  # noqa
 # ---------------------------------------------------------------- LL19 and LL20 with a receiver and the pages
 
 @pytest.mark.parametrize("how", ["withdrawn by the published version", "rejected in the first release"])
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="LL19, LL20: the receiver holds the pass and no page says it")
 def test_a_person_hears_of_a_pass_that_the_receiver_still_holds(opened_release, floor, monkeypatch, how):  # noqa: F811
     from backend.tests.test_crosscheck_paths import allow_exception
     from backend.tests.test_crosscheck_verdict import model_pass, stand_in

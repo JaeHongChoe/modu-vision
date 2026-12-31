@@ -134,6 +134,8 @@ class ProjectResponse(Extensible):
     validationPolicy: dict | None = None
     automaticPassState: Literal["unknown", "held"] | None = None
     modelCount: int | None = None
+    # In the list: when all of this was read, if that is not now, because the files of the project are busy (``shared_cards``).
+    readAt: str | None = None
 
 
 class ProjectListResponse(BaseModel):

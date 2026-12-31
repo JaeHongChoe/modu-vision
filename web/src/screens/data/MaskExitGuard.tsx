@@ -12,6 +12,7 @@ export function MaskExitGuard({
   toTraining,
   busy,
   unconfirmed,
+  unread,
   keep,
 }: {
   canvas: RefObject<MaskCanvasHandle>;
@@ -19,6 +20,8 @@ export function MaskExitGuard({
   busy: boolean;
   /** 이 획을 보냈으나 저장되었는지 확인하지 못했다 */
   unconfirmed: boolean;
+  /** 그것을 확인하는 단추가 `다시 저장`이 아니라 `다시 불러오기`다 */
+  unread: boolean;
   keep: () => Promise<boolean>;
 }) {
   const toast = usePageToast();
@@ -43,7 +46,7 @@ export function MaskExitGuard({
     <ConfirmDialog
       open
       title={unconfirmed ? R.unknownLeaving(count) : R.leaving(count)}
-      body={unconfirmed ? R.unknownLeaveBody : R.leaveBody}
+      body={unconfirmed ? (unread ? R.unreadLeaveBody : R.unknownLeaveBody) : R.leaveBody}
       keepLabel={S.keepEditing}
       confirmLabel={R.keepAndLeave}
       onOpenChange={(open) => {

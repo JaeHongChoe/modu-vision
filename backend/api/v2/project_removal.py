@@ -13,7 +13,7 @@ from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import approval_revision, decision_records, drift_gate, ledger_mark, photo_pages, shown, store
+from . import approval_revision, at_rest, decision_records, drift_gate, ledger_mark, photo_pages, shown, store
 from .errors import ApiV2Error, storage_full
 
 _log = logging.getLogger(__name__)
@@ -281,7 +281,7 @@ def _runs(directory):
                 continue
             if not stat.S_ISREG(info.st_mode):
                 raise ValueError
-            rows.append((entry.name, info.st_dev, info.st_ino, info.st_mtime_ns))
+            rows.append((entry.name, at_rest.store_mark(Path(entry.path) / "run.sqlite")))
     return tuple(sorted(rows))
 
 

@@ -174,7 +174,6 @@ def reject_draw(applied, model_state, percent, model_id=None):
 def daily_volume(project, now=None):
     """Mean photos per active inspection day over the same local dates as operation trends."""
     from . import decision_records, operation_trends as trends
-    from .errors import ApiV2Error
 
     directory = store.v2_dir(project)
     if not (directory / decision_records.FILE).is_file():
@@ -187,7 +186,7 @@ def daily_volume(project, now=None):
     with trends.prepared(directory) as (db, progress):
         # Never substitute the example volume or a partial average during a historical backfill.
         if progress:
-            raise ApiV2Error(503, "records_preparing", "이전 결정 기록을 정리하는 중입니다. 잠시 후 다시 시도하십시오.")
+            raise trends.preparing(directory, "이전 결정 기록을 정리하는 중입니다. 잠시 후 다시 시도하십시오.")
         rows = db.execute("""select q, sum(total) from mes.trend_totals
                              where q>=? and q<? group by q having sum(total)>0""",
                           (trends.utc_bound(first, zone), trends.utc_bound(after, zone))).fetchall()

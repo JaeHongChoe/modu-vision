@@ -45,7 +45,9 @@ export function BoxExitGuard({ edits }: { edits: ReturnType<typeof useBoxEdits> 
     <ConfirmDialog
       open
       title={edits.unconfirmed ? S.unknownLeave : edits.onlyEmpty ? S.unsavedEmpty : S.unsavedBoxes}
-      body={edits.unconfirmed ? S.unknownLeaveBody : S.leaveBoxes}
+      body={
+        edits.unread ? S.refusedLeaveBody : edits.unconfirmed ? S.unknownLeaveBody : S.leaveBoxes
+      }
       keepLabel={S.keepEditing}
       confirmLabel={S.discardAndLeave}
       onOpenChange={(open) => {

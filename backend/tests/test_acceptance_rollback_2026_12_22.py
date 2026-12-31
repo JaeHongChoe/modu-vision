@@ -188,7 +188,7 @@ def test_the_command_of_the_document_starts_the_previous_release_with_its_own_da
     assert done.returncode == 0, done.stderr
     assert site.health() == 200
     (site.data / "after the upgrade").write_text("only in the kept folder")
-    backup = Path(re.search(r"Verified pre-upgrade backup: (.+)", done.stdout).group(1)).name
+    backup = Path(re.search(r"업그레이드 전 백업을 확인했습니다: (.+)", done.stdout).group(1)).name
     site.run("deploy/upgrade", "--discard-previous", site.checkout)
 
     runs = follow(site)

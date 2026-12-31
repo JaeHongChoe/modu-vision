@@ -6,6 +6,8 @@ export type Notice = {
   title: string;
   count: number;
   render: (compact: boolean) => ReactNode;
+  /** 접어도 보여야 하는 한 줄. 접는 줄이 없으면 render가 직접 그린다. */
+  lead?: ReactNode;
   action?: ReactNode;
   acknowledge?: boolean;
   /** 합격 중단이나 불합격 유출 위험. 다른 줄을 읽는 중에 들어와도 맨 위에 둔다. */
@@ -54,6 +56,7 @@ function NoticeRow({
           {item.action}
         </div>
       )}
+      {compact && item.lead}
       <div id={id} hidden={compact && !expanded}>
         {item.render(compact)}
       </div>

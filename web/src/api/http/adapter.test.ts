@@ -938,6 +938,47 @@ describe('HTTP 어댑터: 묶음 업로드', () => {
     },
   );
 
+  it.each([undefined, 'failed', 'done'] as const)(
+    '이어서 보내는 예약이 거절되어도 앞의 전송은 그 작업을 읽어서만 정한다 (읽은 상태: %s)',
+    async (state) => {
+      let again = false;
+      const s = fakeServer((key) => {
+        if (key.includes('/imports/reserve')) return { id: 'r1' };
+        if (key.includes('/jobs/r1') && again && state)
+          return { ...job(1), id: 'r1', state, receivedPaths: ['a.png'] };
+        if (key.includes('/imports?') || key.includes('/jobs/')) throw new TypeError('network');
+        return emptyPage;
+      });
+      const full = { code: 'disk_nearly_full', message: '공간 부족' };
+      const refusing = (async (input: RequestInfo | URL, init?: RequestInit) =>
+        again && String(input).includes('/reserve')
+          ? Response.json(full, { status: 507 })
+          : s.fetchImpl(input, init)) as typeof fetch;
+      const api = createHttpApi({ fetch: refusing, pollMs: 1 });
+      const receipts: unknown[] = [];
+      const input = {
+        files: [file('a.png')],
+        idempotencyKey: 'drop',
+        onReceipt: (_: number, value: unknown) => void receipts.push(value),
+      };
+      expect(await api.importPhotos('p1', input)).toMatchObject({ retryOriginal: true });
+      const sent = s.calls.filter(isUpload).length;
+      again = true;
+      const next = api.importPhotos('p1', input);
+      if (state === 'failed') {
+        await expect(next).rejects.toMatchObject({ code: 'disk_nearly_full' });
+        expect(receipts.at(-1)).toEqual([]);
+      } else {
+        const result = await next;
+        const unknown = state === undefined;
+        expect(result.added).toBe(unknown ? 0 : 1);
+        expect(result.retryOriginal ?? false).toBe(unknown);
+        expect(!!result.refused).toBe(unknown);
+      }
+      expect(s.calls.filter(isUpload)).toHaveLength(sent);
+    },
+  );
+
   it('이어서 보낸 묶음을 서버가 처리하고 있다고 답하는 동안은 한도를 넘겨도 끊지 않는다', async () => {
     vi.useFakeTimers();
     try {

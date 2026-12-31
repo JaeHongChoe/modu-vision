@@ -77,7 +77,7 @@ import { operation as O, overview } from '../messages.operation';
 import { home as H } from '../messages.home';
 import { TASKS, defaultProjectName } from '../domain/tasks';
 import { matchingProjects, operatingFirst, resumeRows, shownAbove } from '../domain/resumeRows';
-import { formatDateTime, formatShortId } from '../domain/format';
+import { formatDateTime, formatSecondOfDay, formatShortId } from '../domain/format';
 import { trainingState as TS } from '../messages.trainingState';
 import { synthetic as SY } from '../messages.synthetic';
 import {
@@ -308,6 +308,7 @@ export function StartScreen() {
           passAuthority={queue.passAuthority}
           passReasons={queue.passReasons}
           waiting={queue.waiting}
+          readAt={queue.readAt}
           listed={listed}
           above={shownAbove(!!access, reviewQueue.rows, queue.entries)}
           passShown={new Set([...named, ...passRows.map((p) => p.id)])}
@@ -686,6 +687,7 @@ function ResumeBlock({
   passAuthority,
   passReasons,
   waiting,
+  readAt,
   listed,
   above,
   passShown,
@@ -704,6 +706,7 @@ function ResumeBlock({
   passAuthority: HomeState['passAuthority'];
   passReasons: HomeState['passReasons'];
   waiting: HomeState['waiting'];
+  readAt: HomeState['readAt'];
   /** 재검이 남은 프로젝트 */
   listed: ReadonlySet<string>;
   /** 위 확인 목록에 이름이 나온 프로젝트 (모두 보기 전에는 빼 둔다) */
@@ -801,6 +804,12 @@ function ResumeBlock({
         {H.resume.lastResult}
       </Link>
     );
+  };
+  // 이 줄은 목록과 요약을 함께 쓴다. 둘 중 먼저 읽은 시각을 적는다.
+  const earlier = (p: ProjectSummary) => {
+    const times = [p.readAt, summaryFailed ? undefined : readAt.get(p.id)].filter((at) => !!at);
+    const time = formatSecondOfDay(times.sort()[0]);
+    return time ? H.readAt(time) : null;
   };
   const fewPhotos = (p: ProjectSummary) =>
     p.photoCount &&
@@ -926,6 +935,7 @@ function ResumeBlock({
                         (unconfirmed(r) || held.get(r.id) === null) && H.passUnknown,
                         !summaryFailed && waiting.has(r.id) && inspection.waitingState,
                         action(r),
+                        earlier(r),
                         fewPhotos(r),
                       ]
                         .filter(Boolean)
@@ -969,6 +979,11 @@ function ResumeBlock({
                         <span className="small">
                           <br />
                           {record.currentEvaluation(next.get(r.id)!.currentEvaluation!)}
+                        </span>
+                      )}
+                      {earlier(r) && (
+                        <span className="small muted" data-read-at={r.id}>
+                          {earlier(r)}
                         </span>
                       )}
                       {fewPhotos(r) && <span className="small warn-text">{fewPhotos(r)}</span>}

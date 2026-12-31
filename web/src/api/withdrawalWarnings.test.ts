@@ -177,6 +177,7 @@ describe('사본의 목록', () => {
       line: async () => book.acted(place.line('p', 'd'), { passCopyWarning: TEXT }),
       recount: () => book.recount('p'),
       unsettled: () => book.unsettled('p'),
+      firstListOnly: () => book.firstListOnly('p'),
       /** 물은 뒤 답을 손으로 보내는 사진 목록 */
       lateRows: (...ids: number[]) => {
         let send = () => {};
@@ -536,11 +537,22 @@ describe('사본의 목록', () => {
     await d.status({ waiting: 21, inPassFolder: 21, items, next: 20 });
     const why = d.recount();
     expect([d.count(), d.marks().length, d.unsettled()]).toEqual([null, 22, false]);
+    // 처음 의심한 뒤에는 바로 다시 묻는다. 그 답도 같으면 다시 물어 알 것이 없다.
+    expect(d.firstListOnly()).toBe(false);
     await d.status({ waiting: 21, inPassFolder: 21, items, next: 20 });
-    expect([d.count(), d.recount()]).toEqual([null, why]);
+    expect([d.count(), d.recount(), d.firstListOnly()]).toEqual([null, why, true]);
+    // 그 뒤에 새로 취소한 사진은 다음 답이 센다. 그때까지는 실제로 다시 확인하는 중이다.
+    await d.decide(3);
+    expect([d.count(), d.firstListOnly()]).toEqual([null, false]);
+    await d.status({ waiting: 21, inPassFolder: 21, items, next: 20 });
+    expect(d.firstListOnly()).toBe(true);
+    // 맞지 않는 답은 첫 목록의 탓이 아니다.
+    await d.status({ waiting: 21, inPassFolder: 19, items, next: 20 });
+    expect([d.count(), d.firstListOnly()]).toEqual([null, false]);
     // 20건이 되면 모두 실리므로 끝난다.
     await d.status({ waiting: 20, inPassFolder: 20, items });
     expect([d.count(), d.recount(), d.marks().length]).toEqual([20, 0, 20]);
+    expect(d.firstListOnly()).toBe(false);
   });
 
   it('먼저 물은 답이 늦게 와도 나중에 물은 답의 수를 바꾸지 않는다', async () => {

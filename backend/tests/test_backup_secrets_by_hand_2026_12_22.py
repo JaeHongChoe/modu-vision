@@ -222,6 +222,6 @@ def fail_the_backup(data):
 def test_a_failed_backup_leaves_nothing_behind_and_starts_the_service_again(upgrade, site):
     fail_the_backup(site[0])
     done, service, archives = upgrade(OLDEST_BACKUP)
-    assert done.returncode == 1 and "The backup before the upgrade failed" in done.stderr
+    assert done.returncode == 1 and "업그레이드 전 백업에 실패했습니다" in done.stderr
     assert service == ["stop", "start"] and not archives
     assert not [path for path in (site[0] / "backups").iterdir() if path.name.startswith(".backup-")]

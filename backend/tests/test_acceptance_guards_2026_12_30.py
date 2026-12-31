@@ -729,11 +729,11 @@ def test_the_copy_that_no_record_names_is_told_once(tmp_path, monkeypatch):
     (tmp_path / "base").write_text(P)
     (tmp_path / "copy").write_text(json.dumps(["run", "copies"]))
     monkeypatch.setattr(life, "root", tmp_path, raising=False)
-    item = dict(state="unlisted", run="", publication="", photoId=0, folderChanged=False, inPassFolder=False, finding=1,
+    item = dict(state="unlisted", run="", publication="", photoId=0, folderChanged=False, inPassFolder=False, warnsPhoto=False, finding=1,
                 at="2026-12-30T01:00:00Z", file="copies/합격", folder="검사", place="합격", cause=None, name=None,
                 other=None, path=None, reason=None, target=None)
     numbers = dict.fromkeys(("missing", "waiting", "released", "unconfirmed", "unclear", "found", "elsewhere", "foreign", "replaced", "noted",
-                             "folderChanged", "inPassFolder", "moved", "acknowledged"), 0)
+                             "folderChanged", "inPassFolder", "warnsPhoto", "moved", "acknowledged"), 0)
     told = dict(numbers, unlisted=1, settingsUnreadSince=None, notCompared=None, next=None, items=[item])
 
     def right(value, project=P):
@@ -741,6 +741,8 @@ def test_the_copy_that_no_record_names_is_told_once(tmp_path, monkeypatch):
     monkeypatch.setattr(life, "step", "compare", raising=False)
     assert right(told) and right(None, "/projects/q") and not right(None) and not right(told, "/projects/q")
     assert not right(told | dict(items=[item | dict(inPassFolder=True)]))
+    assert not right(told | dict(items=[item | dict(warnsPhoto=True)]))
+    assert not right(told | dict(warnsPhoto=1))
     for wrong in (dict(unlisted=2), dict(missing=1), dict(items=[]), dict(items=[item, item]), dict(items=[item | dict(file="other/합격")])):
         assert not right(told | wrong), wrong
     monkeypatch.setattr(life, "step", "restore-1", raising=False)

@@ -117,7 +117,7 @@ def test_a_new_pass_blocks_the_switch_and_only_its_own_approval_lets_it_through(
     release = lenient(site)
     done = site.upgrade(release)
     assert done.returncode == upgrade_comparison.BLOCKED, (done.stdout, done.stderr)
-    assert "Team service started at" not in done.stdout
+    assert "새 버전으로 팀 서비스를 시작했습니다" not in done.stdout
     assert "새로 합격 3장" in done.stdout and "불합격 → 재검(모델은 합격 후보)" in done.stdout
     assert f"이전 버전으로 되돌리고 서비스를 시작했습니다: {site.previous}" in done.stdout
     site.returned()
@@ -231,7 +231,7 @@ if sys.argv[1:2] == ["backup"]:
 def test_a_backup_that_fails_starts_the_untouched_service_again(site, name, failing):
     source = site.source(name)
     done = site.upgrade(site.release(name, source + failing if name.endswith("space.py") else failing + source))
-    assert done.returncode == 1 and "The backup before the upgrade failed" in done.stderr, (done.stdout, done.stderr)
+    assert done.returncode == 1 and "업그레이드 전 백업에 실패했습니다" in done.stderr, (done.stdout, done.stderr)
     assert ("디스크" in done.stderr) == name.endswith("space.py"), done.stderr
     assert f"이전 버전이 실행 중입니다: {site.previous}" in done.stdout
     assert site.calls() == ["start", "stop", "start"]
@@ -281,7 +281,7 @@ def test_a_server_that_does_not_name_the_new_revision_has_not_started(site, said
     assert text.count(REVISION) == 1
     done = site.upgrade(site.release("backend/team_server.py", text.replace(REVISION, f"revision = {said}")))
     assert done.returncode == 1, (done.stdout, done.stderr)
-    assert "Team service started at" not in done.stdout and "시작한 버전이 아닌 서버가 응답합니다" in done.stderr
+    assert "새 버전으로 팀 서비스를 시작했습니다" not in done.stdout and "시작한 버전이 아닌 서버가 응답합니다" in done.stderr
     assert f"이전 버전으로 되돌리고 서비스를 시작했습니다: {site.previous}" in done.stdout
     site.returned()
 
@@ -328,7 +328,7 @@ def test_an_upgrade_asks_nothing_uses_the_settings_of_the_service_and_survives_t
         str(cache), "cpu", "cpu", "1")
     assert (tmp_path / "receivers").read_text() == "192.0.2.19/32"
     assert "판정 통보 주소를 확인하지 못했습니다" in done.stderr and "no such table: hook" in done.stderr
-    assert f"Team service started at {release}" in done.stdout
+    assert f"새 버전으로 팀 서비스를 시작했습니다: {release}" in done.stdout
     assert site.head() == release and site.health() == 200
 
 
@@ -609,7 +609,7 @@ def test_an_upgrade_that_stops_before_the_switch_without_a_version_says_what_the
         broken.write_text(broken.read_text().replace("exec '", "if [[ $1 == stop ]]; then '" + str(site.checkout) + "/deploy/teamctl' stop; exit 1; fi\nexec '"))
     done = site.run(REPO / "deploy" / "upgrade", site.checkout, broken, tool, check=False, MV_UPGRADE_START_WAIT="5")
     assert done.returncode == 1 and site.head() == site.previous and site.health() is None, (done.stdout, done.stderr)
-    assert ("The backup before the upgrade failed" in done.stderr) == (fails == "the backup")
+    assert ("업그레이드 전 백업에 실패했습니다" in done.stderr) == (fails == "the backup")
     assert "코드와 데이터를 바꾸기 전이므로" in done.stderr and "이전 버전의 시작을 확인하지 못했습니다" in done.stderr
     assert done.stderr.splitlines()[-1] == "이전 버전이 실행 중인지 확인하지 못했습니다. 확인할 때까지 라인은 모든 부품을 재검으로 보내십시오."
 

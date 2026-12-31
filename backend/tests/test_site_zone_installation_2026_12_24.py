@@ -431,7 +431,7 @@ def test_an_upgrade_at_a_terminal_asks_before_the_service_stops(old):
     command = ["/bin/bash", str(REPO / "deploy/upgrade"), str(old.checkout), str(old.checkout / "deploy/teamctl"), old.next]
     status, shown = at_terminal(command, old.checkout, old.env, ["Asia/Seul", ""])
     assert status == 0, shown
-    assert shown.count(QUESTION.format("Asia/Seoul")) == 2 and shown.index("입력하십시오") < shown.index("Stopping team service")
+    assert shown.count(QUESTION.format("Asia/Seoul")) == 2 and shown.index("입력하십시오") < shown.index("팀 서비스를 멈춥니다")
     assert zone_of(old.environment) == "Asia/Seoul" and calendar(old.timer) == "*-*-* 03:00:00 Asia/Seoul"
     assert AT_THREE in shown and "정해지지 않아" not in shown
 

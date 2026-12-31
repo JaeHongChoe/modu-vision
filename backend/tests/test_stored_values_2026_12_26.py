@@ -222,7 +222,19 @@ def test_a_non_number_cannot_open_a_rule_or_supply_progress():
         assert designation.pass_criterion(state, "m", dict(defects=100, missed=x))["rule"] == "held"
 
 
+def compared(project):
+    """The comparison that a reader or the follow-up loop asked for has ended."""
+    from backend.api.v2 import carried
+    from backend.tests.test_crosscheck_paths import until
+
+    if not carried.ready(project):
+        carried.compare(project)
+        until(lambda: carried.ready(project), 60)
+    assert carried.idle(60)
+
+
 def test_a_confirmed_pass_requires_both_originals(reviewers, monkeypatch):
+    from backend.api.v2 import carried
     from backend.tests.test_one_verdict_at_every_exit import Case
 
     case = Case(reviewers, monkeypatch).by_person()
@@ -245,24 +257,35 @@ def test_a_confirmed_pass_requires_both_originals(reviewers, monkeypatch):
         original, = db.execute("select result from photos where id=1").fetchone()
         raw = json.dumps(dict(json.loads(original), reason={"name": "OK"}))
         db.execute("update photos set result=? where id=1", (raw,))
-    assert ledger()["verdict"] == "재검"
-    # An out-of-band change does not invalidate existing counts. Each
-    # handout, including the body of a search hit, still reads the original.
-    assert counts() == (1, 1, 1, 1)
+    # R796, by the coordinator's ruling of 2026-12-31. Until then the four counts stayed (1, 1, 1, 1) after the list had met the
+    # damaged result, and the search kept its hit. Each handout, including the body of a search hit, reads the original at once;
+    # the sums follow once the comparison that the first of them began has ended.
     hit = case.api.get(case.base + "/decision-search", params={"verdict": "합격"}).raise_for_status().json()
     assert hit["items"][0]["verdict"] == "재검"
+    assert ledger()["verdict"] == "재검"
+    compared(case.project)
+    assert counts() == (0, 0, 0, 0)
     with sqlite3.connect(case.root / "run.sqlite") as db:
         assert db.execute("select result from photos where id=1").fetchone()[0] == raw
         db.execute("update photos set result=? where id=1", (original,))
+    carried.look_at_inspections(case.project)
+    compared(case.project)
+    assert counts() == (1, 1, 1, 1)
+    with sqlite3.connect(case.root / "run.sqlite") as db:
         spec, = db.execute("select spec from run").fetchone()
         db.execute("update run set spec=json_set(spec,'$.policyState.labels',7)")
     assert counts() == (1, 1, 1, 0)
     assert ledger()["verdict"] == "재검"
+    carried.look_at_inspections(case.project)
+    compared(case.project)
+    assert counts() == (0, 0, 0, 0)   # R796 again: the settings are damaged instead of the result
     for word, number in (("OK", 0), ("REVIEW", 1)):
         rows = case.api.get(case.run + "/photos", params=dict(current=True, verdict=word)).raise_for_status().json()
         assert rows["total"] == len(rows["items"]) == number
     with sqlite3.connect(case.root / "run.sqlite") as db:
         db.execute("update run set spec=?", (spec,))
+    carried.look_at_inspections(case.project)   # the settings can be read again: the pass comes back with the next comparison
+    compared(case.project)
     case.record(lambda r: r.update(reasons=["OK", False]))
     _older_fill(case.root.parent.parent)
     assert counts() == (0, 0, 0, 1)

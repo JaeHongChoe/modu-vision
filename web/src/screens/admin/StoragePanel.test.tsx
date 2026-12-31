@@ -60,3 +60,40 @@ describe('저장 공간을 읽지 못한 화면', () => {
     },
   );
 });
+
+describe('프로젝트 하나의 저장 공간', () => {
+  const folderMissing = '프로젝트 1개의 정보를 읽지 못해 파일 집계에서 제외했습니다.';
+  function card(unavailableProjects?: number) {
+    const client = new QueryClient({ defaultOptions: { queries: { retryOnMount: false } } });
+    const project = { id: 'p', name: '검사', task: 'goodbad' };
+    client.setQueryData(keys.projects, [project]);
+    client.setQueryData(keys.project('p'), project);
+    client.setQueryData(['disk', 'p'], {
+      bytes: { photos: 2048, models: 0, runs: 0, caches: 0, linePhotos: 0 },
+      totalBytes: 2 ** 40,
+      freeBytes: 2 ** 39,
+      minimumFreeBytes: 2 ** 30,
+      ...(unavailableProjects === undefined ? {} : { unavailableProjects }),
+    });
+    return renderToStaticMarkup(
+      <MemoryRouter initialEntries={['/admin/storage?project=p']}>
+        <ApiProvider api={{ capabilities: {}, site: {} } as unknown as Api}>
+          <QueryClientProvider client={client}>
+            <StoragePanel />
+          </QueryClientProvider>
+        </ApiProvider>
+      </MemoryRouter>,
+    );
+  }
+  it('읽지 못한 폴더가 있으면 합계가 전부가 아니라고 적는다', () => {
+    const html = card(1);
+    expect(html).toContain(folderMissing);
+    expect(html).toContain('확인한 파일 합계');
+  });
+  it.each([0, undefined])('모두 읽었으면 적지 않는다 (%s)', (unavailable) => {
+    const html = card(unavailable);
+    expect(html).toContain('파일 합계');
+    expect(html).not.toContain(folderMissing);
+    expect(html).not.toContain('확인한 파일 합계');
+  });
+});

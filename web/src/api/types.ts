@@ -274,6 +274,8 @@ export interface ProjectSummary {
   sample?: boolean;
   /** 사람이 시작한 가장 최근 학습. 실패·중지했으면 오늘 화면이 알린다 */
   lastTraining?: TrainingRun | null;
+  /** 이 내용을 읽은 시각. 검사가 파일을 쓰고 있어 지금 읽지 못한 때만 있다 */
+  readAt?: string;
 }
 
 /** 서버에서 받은 파일과 서버가 정한 이름 */
@@ -430,6 +432,8 @@ export type ImportReceipt = string[] | (() => Promise<string[] | null>);
 
 export interface ImportInput {
   onReceipt?: (batch: number, receipt: ImportReceipt) => void;
+  /** 이 파일들을 이제 보낸다 (묶음마다, 다시 보낼 때마다) */
+  onSending?: (files: File[]) => void;
   expectedNormalLabel?: string;
   /** 이름표는 별도 미리보기에서 처리한다. 사진 올리기가 JSON을 자동으로 확인하지 않는다. */
   photosOnly?: boolean;
@@ -488,7 +492,10 @@ export interface ImportResult {
   failed?: FailedFile[];
   interrupted?: boolean;
   receivedPaths?: string[];
+  /** 보낸 것 가운데 저장되었는지 모르는 것이 있다. 다시 보낼 때에는 처음 것을 같은 번호로 보내야 한다. */
   retryOriginal?: boolean;
+  /** 앞서 보낸 것의 결과는 모르고, 그 뒤에 이어서 보낸 것은 서버가 이 이유로 받지 않았다 */
+  refused?: string;
   /** 사용자가 취소했다. added는 취소 전에 서버에 들어간 사진 수 */
   cancelled?: boolean;
   /** 취소했고, added 말고도 서버에 들어간 사진이 있는지 확인하지 못했다 */

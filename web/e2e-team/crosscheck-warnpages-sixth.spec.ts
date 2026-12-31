@@ -282,7 +282,11 @@ test('W32 수가 확인되지 않았다는 틀 아래 운영 현황도 같은 �
   const group = page.getByRole('group', { name: /현재 판정의 폴더로 옮기지 못한 사본/ });
   await expect(group).toBeVisible();
   const text = await group.innerText();
-  expect(text).not.toContain('사본 1개가 아직 합격 폴더에 있습니다.');
+  expect(text).not.toContain('합격이 아니게 된 사진의 사본');
+  // 세 종류부터는 첫 줄이 본문 그룹 밖에 있다.
+  await expect(
+    page.getByText(/합격이 아니게 된 사진의 사본|사본 1개가 아직 합격 폴더에 있습니다/),
+  ).toHaveCount(0);
 });
 
 async function copiesNotice(page: Page, body: object) {
@@ -317,7 +321,7 @@ test('WP6 한 사진에 속한 두 사본을 사진 두 장으로 단정하지 �
   await expect(title(page)).toHaveText(W.project(2));
   await expect(notice.getByRole('listitem').filter({ hasText: 'sample-1.png' })).toHaveCount(2);
   const text = await notice.innerText();
-  test.fail(true, 'WP6 대기 사본 수를 사진 수로 말합니다.');
+  expect(text).toContain('사본 2개를 현재 판정의 폴더로 아직 옮기지 못했습니다.');
   expect(text).not.toContain('사진 2장의 사본');
 });
 
@@ -335,8 +339,12 @@ test('WP9 다른 폴더가 연결되어 위치를 확인하지 못한 사본을 
   });
   await expect(notice).toContainText('사본이 있는지 확인하지 못했습니다');
   const text = await notice.innerText();
-  test.fail(true, 'WP9 위치를 모르는 사본도 합격 폴더에 있다고 단정합니다.');
-  expect(text).not.toContain('사본 1개가 아직 합격 폴더에 있습니다.');
+  expect(text).not.toContain('합격 폴더에 있습니다');
+  expect(
+    text.split(
+      '합격이 아니게 된 사진의 사본 1개는 옮긴 것이 확인되지 않아 합격 폴더에 남아 있을 수 있습니다.',
+    ),
+  ).toHaveLength(2);
 });
 
 test('WP10 제목에 수가 없고 알림이 세 종류여도 합격 폴더의 수는 펼치기 전에 보인다', async ({
@@ -357,13 +365,12 @@ test('WP10 제목에 수가 없고 알림이 세 종류여도 합격 폴더의 �
   );
   await page.goto('/p/' + p + '/operate');
   await expect(title(page)).toHaveText(W.project(0));
-  const number = page.getByText('사본 1개가 아직 합격 폴더에 있습니다.', { exact: false });
+  const number = page.getByText('합격이 아니게 된 사진의 사본 1개는', { exact: false });
   await expect(number).toHaveCount(1);
   const visible = await number.isVisible();
   if (!visible) {
     await page.getByRole('button', { name: /합격을 거둔 사진의 사본/ }).click();
     await expect(number).toBeVisible();
   }
-  test.fail(true, 'WP10 제목에서 뺀 유일한 사본 수가 접힌 알림 안에 있습니다.');
   expect(visible).toBe(true);
 });

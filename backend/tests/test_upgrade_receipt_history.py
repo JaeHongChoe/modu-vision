@@ -4,6 +4,8 @@ import json
 import sqlite3
 import time
 
+import pytest
+
 from backend import upgrade_return
 from backend.api.v2 import decision_records, record_recovery
 from backend.tests.test_copy_folders_follow_2026_12_23 import floor, stored_evaluation_pass, team  # noqa: F401
@@ -40,6 +42,13 @@ def test_upgrade_does_not_warn_for_a_reject_or_its_withdrawal(tmp_path):
 def test_offline_update_does_not_invent_a_receiver_for_eight_reviews(tmp_path):
     earlier(tmp_path, [("재검", [])] * 8, receiver=False)
     assert warnings(tmp_path) == []
+
+
+def test_an_unknown_first_verdict_is_not_proof_of_a_reject(tmp_path):
+    earlier(tmp_path, [("불합격", ["NG"])], receiver=True)
+    with closing(sqlite3.connect(tmp_path / decision_records.FILE)) as db, db:
+        db.execute("update decisions set body=json_remove(body,'$.initialVerdict','$.modelVerdict')")
+    assert warnings(tmp_path) == ["run-1"]
 
 
 def test_a_start_that_cannot_listen_can_return_after_opening_the_ledger(opened_release, site):  # noqa: F811
@@ -131,3 +140,74 @@ def test_only_offered_pass_notices_are_evidence_in_the_published_queue(tmp_path)
             db.execute("insert into outbox(body,attempts,due) values (?,?,?)",
                        (json.dumps(dict(decisionId=f"run-{pid}", verdict="합격")), attempts, due))
     assert warnings(tmp_path) == ["run-2", "run-3"]
+
+
+@pytest.mark.parametrize("word, verdict", [
+    pytest.param("NG", "불합격", id="a person rejects"),
+    pytest.param(None, "재검", id="a label changes"),
+])
+def test_a_withdrawal_while_the_upgrade_count_waits_has_its_own_receipt(floor, monkeypatch, word, verdict):  # noqa: F811
+    """The comparison is still pending when the person acts. Its total cannot acknowledge their correction."""
+    from backend.api.v2 import notice_follow
+    from backend.tests.test_crosscheck_longlocks_second_2026_12_30 import Told
+
+    told = Told(floor, monkeypatch)
+    # Open a new upgrade exactly as first_start does. Dropping live tables
+    # here can start a separate ledger recovery before the person can act.
+    change = "compare-the-standing-pass"
+    monkeypatch.setattr(notice_follow, "CHANGES", (*notice_follow.CHANGES, change))
+    with monkeypatch.context() as hold:
+        hold.setattr(notice_follow, "first_start", lambda directory, change: False)
+        with decision_records.connection(told.directory) as db:
+            db.execute("begin immediate")
+            notice_follow._open(db, change)
+            assert db.execute("""select 1 from mes.notice_change_items
+                where change=? and id=? and before='합격' and verdict is null""", (change, told.key)).fetchone()
+            db.commit()
+        assert told.told() == ("합격", 1)
+        floor.say(told.part, word)
+        assert told.warned() == [True] * 3
+    told.receiver.status = 503
+    assert notice_follow.first_start(told.directory, change)
+    told.send(verdict)
+    assert told.receiver.verdicts(told.part.run) == ["합격", verdict]
+    assert told.told() == (verdict, 0)
+    assert told.warned() == [True] * 3
+    told.receiver.status = 204
+    told.send()
+    assert told.receiver.verdicts(told.part.run) == ["합격", verdict, verdict]
+    assert told.told() == (verdict, 1)
+    assert told.warned() == [False] * 3
+    with decision_records.connection(told.directory) as db:
+        assert not [item for item in notice_follow.changes(db) if item["kind"] == "upgrade"]
+
+
+def test_an_uncertain_withdrawal_without_a_queue_is_offered_again(floor, monkeypatch):  # noqa: F811
+    """An address change discarded both the receipts and the queue. No new human action is needed."""
+    from backend.api.v2 import notice_follow
+    from backend.tests.test_crosscheck_longlocks_second_2026_12_30 import Told
+
+    told = Told(floor, monkeypatch)
+    floor.say(told.part, None)
+    with decision_records.connection(told.directory) as db:
+        db.execute("delete from mes.outbox")
+        db.execute("delete from mes.delivery_attempts")
+        db.execute("insert or replace into mes.hook_revision values(1,'changed')")
+        for kind in ("trigger", "table"):
+            for name, in db.execute("select name from mes.sqlite_master where type=? and name glob 'notice_*'", (kind,)).fetchall():
+                db.execute(f'drop {kind} mes."{name}"')
+    told.first_opening()
+    assert told.warned() == [True] * 3
+    told.receiver.status = 503
+    for _ in range(30):
+        notice_follow._seen.pop(str(told.directory), None)
+        told.send()
+        if told.receiver.verdicts(told.part.run)[-1] == "재검":
+            break
+        time.sleep(.1)
+    assert told.receiver.verdicts(told.part.run) == ["합격", "재검"]
+    assert told.warned() == [True] * 3
+    told.receiver.status = 204
+    told.send()
+    assert told.receiver.verdicts(told.part.run) == ["합격", "재검", "재검"]
+    assert told.warned() == [False] * 3

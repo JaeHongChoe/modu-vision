@@ -314,3 +314,60 @@ it('이어서 보내다 답이 없으면 실패했다고 하지 않고 앞의 �
   expect(render().state).toMatchObject({ phase: 'finished', result: before });
   expect(new Set(keysSent()).size).toBe(1);
 });
+
+/** 이름과 크기, 시각은 같고 내용은 다를 수 있는 사진 */
+const shot = (body: string) => new File([body], 'part.png', { lastModified: 1 });
+
+it('이름과 크기, 시각이 같아도 내용이 다른 사진은 저장되었다고 하지 않고 새로 보낸다', async () => {
+  h.importPhotos.mockImplementationOnce((_, input) => {
+    input.onReceipt(0, async () => ['part.png']);
+    return interrupted();
+  });
+  h.importPhotos.mockResolvedValueOnce({ added: 1 });
+  const other = shot('two');
+  render().start([shot('one')], 'ng');
+  await settled();
+  render().start([other], 'ng');
+  await vi.waitFor(() => expect(render().choice).toMatchObject({ checking: false }));
+  expect(h.importPhotos).toHaveBeenCalledTimes(1);
+  expect(h.toast).not.toHaveBeenCalledWith(upload.continuing);
+  expect(render().choice?.next.files).toEqual([other]);
+  render().replace();
+  await settled();
+  expect(h.importPhotos.mock.calls[1]?.[1].files).toEqual([other]);
+});
+
+it('같은 내용을 다시 고르면 묻지 않고 처음 번호로 이어서 보낸다', async () => {
+  h.importPhotos.mockImplementationOnce(interrupted).mockResolvedValue({ added: 1 });
+  render().start([shot('one')], 'ng');
+  await settled();
+  render().start([shot('one')], 'ng');
+  await vi.waitFor(() => expect(h.importPhotos).toHaveBeenCalledTimes(2));
+  expect(h.toast).toHaveBeenCalledWith(upload.continuing);
+  expect(new Set(keysSent()).size).toBe(1);
+});
+
+it('답을 듣지 못한 전송이 있으면 이어서 보내기가 거절되어도 처음 번호를 지키고, 거절된 것은 나중 전송이라고 말한다', async () => {
+  const before = {
+    added: 0,
+    failed: [{ file: photos[1] }],
+    interrupted: true,
+    retryOriginal: true,
+  };
+  h.importPhotos
+    .mockResolvedValueOnce(before)
+    .mockRejectedValueOnce(new ApiError('disk_nearly_full', '공간 부족'))
+    .mockResolvedValueOnce({ added: 2 });
+  render().start(photos, 'ng');
+  await settled();
+  render().retryFailed();
+  await settled();
+  expect(render().state).toMatchObject({
+    phase: 'finished',
+    result: { ...before, refused: '공간 부족' },
+  });
+  render().retryFailed();
+  await settled();
+  expect(new Set(keysSent()).size).toBe(1);
+  expect(h.importPhotos.mock.calls[2]?.[1].files).toEqual(photos);
+});

@@ -101,7 +101,7 @@ def read(directory, db=None):
     if look and not (type(look["number"]) is int and type(look["at"]) in (int, float) and type(look["seq"]) is int):
         raise sqlite3.DatabaseError("The last look is not one of the watch")
     if look and look["run"] == RUN and not look["failed"]:
-        shared_cards.watched()
+        shared_cards.watched(directory, look["number"], look["at"])
         number, at = _spoken.get(str(directory), (None, 0.))
         if number == look["number"]:
             look["at"] = max(look["at"], at)
@@ -217,6 +217,12 @@ def restored(projects, at):
     for folder in sorted(projects.glob("*/v2")):
         if not folder.is_symlink() and not folder.parent.is_symlink() and (folder / "catalog.sqlite").is_file():
             lose(folder, "restored", at)
+
+
+def vouches(directory, number, at):
+    """Does the look ``number``, stored at ``at``, speak for this moment, by itself or renewed since (``refresh``)?"""
+    kept, lent = _spoken.get(str(directory), (None, 0.))
+    return time.monotonic() - (max(at, lent) if kept == number else at) <= STALL
 
 
 def looking(facts):

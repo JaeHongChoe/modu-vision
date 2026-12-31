@@ -547,3 +547,18 @@ def test_a_file_somebody_changed_is_no_unfinished_upgrade(site):
     install.write_text(install.read_text(encoding="utf-8") + "# mine\n", encoding="utf-8")
     refused = site.upgrade(release)
     assert refused.returncode == 1 and "직접 고친 파일" in refused.stderr and "--return" not in refused.stderr
+
+
+def test_the_tools_of_an_installation_speak_korean():
+    """A sentence in English that is added to one of them is noticed here (K120, K122)."""
+    said = re.compile(r"""\b(?:echo|printf|usage)\b[^"'#]*(["'])(.*?)\1|:\?([^}]*)\}""")
+    found = []
+    for name in ("install", "backup", "restore", "upgrade"):
+        for number, line in enumerate((upgrades.REPO / "deploy" / name).read_text(encoding="utf-8").splitlines(), 1):
+            for quoted in said.finditer(line.partition("  # ")[0]):
+                words = quoted[2] or quoted[3] or ""
+                if re.search(r"(?<![\w/=])[A-Za-z]{2,} [A-Za-z][A-Za-z_-]+(?![\w/])", re.sub(r"\$\([^)]*\)|\$\{[^}]*\}|\$\w+", "", words)) and not re.search("[가-힣]", words):
+                    found.append(f"deploy/{name}:{number}: {words}")
+    assert not found, found
+    shell = (upgrades.REPO / "deploy/upgrade").read_text(encoding="utf-8")
+    assert re.findall(r"^\s*git checkout .*", shell, re.M) == ['git checkout -q --detach "$next"  # both versions are named above, where the service stops']

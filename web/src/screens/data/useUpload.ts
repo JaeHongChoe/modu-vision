@@ -11,9 +11,18 @@ import {
   type ImportResult,
   type ImportReceipt,
 } from '../../api';
+import { noteSent } from '../../domain/fileContent';
 import { newIdempotencyKey } from '../../domain/idempotency';
 import { REREAD_LIMIT_MS, within } from '../../domain/within';
-import { changeOfDrop, sameDrop, sameTarget, type Drop } from './uploadTarget';
+import {
+  allPaired,
+  changeOfDrop,
+  knownPairs,
+  pairFiles,
+  sameDrop,
+  sameTarget,
+  type Drop,
+} from './uploadTarget';
 export { sameDrop } from './uploadTarget';
 
 type Choice = Omit<ReturnType<typeof changeOfDrop>, 'reason'> & {
@@ -79,6 +88,15 @@ function bundleOf(api: object, projectId: string): Bundle {
   kept.set(projectId, bundle);
   return bundle;
 }
+/**
+ * 무엇을 어느 번호로 보낼지 정하는 한 곳. 보낸 것 가운데 답을 듣지 못한 것이 있으면 그 전송을 처음 그대로 같은 번호로
+ * 보낸다. 서버가 같은 번호의 사진을 두 번 넣지 않는다. 새 번호는 답을 모두 알 때, 또는 중복될 수 있다는 안내를 본 사람이
+ * 새로 보내기를 고른 때(chosen)에만 쓴다.
+ */
+function nextSend(bundle: Bundle, fresh?: Drop, chosen = false): Bundle['last'] {
+  if (bundle.last && ((bundle.unsettled && !chosen) || !fresh)) return bundle.last;
+  return fresh && { drop: fresh, key: newIdempotencyKey() };
+}
 /** 접수 내역에서 저장이 확인된 파일 */
 const confirmedIn = (bundle: Bundle) =>
   [...bundle.receipts.values()].flatMap((r) => (Array.isArray(r) ? r : []));
@@ -128,15 +146,16 @@ export function useUpload(
   );
 
   const run = useCallback(
-    (drop: Drop, key: string) => {
-      if (abort.current) return;
+    (send: Bundle['last']) => {
+      if (abort.current || !send) return;
+      const { drop, key } = send;
       asking.current = undefined;
       setChoice(undefined);
       const { labelId } = drop;
       const ctrl = new AbortController();
       abort.current = shown.current = ctrl;
       const before = bundle.result;
-      const uncertain = bundle.unsettled;
+      const uncertainBefore = bundle.unsettled;
       bundle.last = { drop, key };
       bundle.run = ctrl;
       bundle.result = undefined;
@@ -159,6 +178,8 @@ export function useUpload(
           onReceipt: (batch, value) => {
             const id = key + '.' + batch;
             const prior = bundle.receipts.get(id);
+            // 저장이 확인된 묶음은 다시 보낸 것의 답을 잃어도 저장된 것이다.
+            if (typeof value === 'function' && Array.isArray(prior) && prior.length) return;
             if (typeof value === 'function' && prior) {
               if (typeof prior === 'function')
                 bundle.receipts.set(id, async () => {
@@ -169,6 +190,7 @@ export function useUpload(
                 });
             } else bundle.receipts.set(id, value);
           },
+          onSending: noteSent,
           signal: ctrl.signal,
           onProgress: (progress) => {
             if (abort.current === ctrl)
@@ -191,16 +213,27 @@ export function useUpload(
           },
           (error: unknown) => {
             const { aborted } = ctrl.signal;
+            // 거절된 뒤에 앞의 전송을 모두 읽어 저장되지 않은 것을 알았으면, 모르는 것이 아니다.
+            const heard = [...bundle.receipts.values()];
+            const read = !isUnknownOutcome(error) && heard.length > 0 && heard.every(Array.isArray);
+            const uncertain = uncertainBefore && !read;
             settle(before, uncertain || aborted);
             if (shown.current !== ctrl) return;
             if (aborted) return setState(cancelled('unknown', confirmedIn(bundle).length, labelId));
-            // 이어서 보내려다 답을 받지 못했다. 앞의 것이 저장되었는지 모르는 것은 그대로이므로 그 안내로 돌아간다.
-            if (uncertain && isUnknownOutcome(error))
-              return setState(
-                before?.failed?.length
-                  ? { phase: 'finished', result: before, ...(labelId ? { labelId } : {}) }
-                  : cancelled('unknown', confirmedIn(bundle).length, labelId),
-              );
+            // 이어서 보낸 것이 거절되거나 답이 없다. 앞의 것이 저장되었는지 모르는 것은 그대로이므로 그 안내로 돌아가고,
+            // 거절되었으면 이어서 보낸 것이 거절되었다고 따로 말한다.
+            if (uncertain) {
+              const refused =
+                !isUnknownOutcome(error) && error instanceof Error
+                  ? { refused: error.message }
+                  : {};
+              const back: UploadState = before?.failed?.length
+                ? { phase: 'finished', result: before, ...(labelId ? { labelId } : {}) }
+                : cancelled('unknown', confirmedIn(bundle).length, labelId);
+              if (back.phase === 'finished')
+                setState({ ...back, result: { ...back.result, refused: undefined, ...refused } });
+              return;
+            }
             setState({
               phase: 'error',
               error: error instanceof Error ? error : new ApiError('unknown', String(error)),
@@ -222,31 +255,31 @@ export function useUpload(
 
   /** 같은 드롭을 같은 키로 다시 보낸다 (이미 들어간 묶음은 서버가 다시 넣지 않는다). */
   const retry = useCallback(() => {
-    if (bundle.last) run(bundle.last.drop, bundle.last.key);
+    run(nextSend(bundle));
   }, [bundle, run]);
   /** 실패한 파일에는 처음 정한 경로가 붙어 있다. 새 폴더로 판단하지 않는다. */
   const retryFailed = useCallback(() => {
     if (state.phase !== 'finished' || !state.result.failed?.length || !bundle.last) return;
     if (state.result.retryOriginal) return retry();
-    bundle.previousAdded += state.result.added ?? 0;
-    run(
-      {
-        ...bundle.last.drop,
-        files: state.result.failed.map((f) => f.file),
-        loneFolderLabels: undefined,
-        unlabeledPaths: undefined,
-      },
-      newIdempotencyKey(),
-    );
+    const send = nextSend(bundle, {
+      ...bundle.last.drop,
+      files: state.result.failed.map((f) => f.file),
+      loneFolderLabels: undefined,
+      unlabeledPaths: undefined,
+    });
+    if (send !== bundle.last) bundle.previousAdded += state.result.added ?? 0;
+    run(send);
   }, [bundle, run, state, retry]);
   const begin = useCallback(
-    (drop: Drop) => {
+    (drop: Drop, chosen = false) => {
+      const send = nextSend(bundle, drop, chosen);
+      if (send?.drop !== drop) return run(send);
       bundle.original = drop;
       bundle.receipts.clear();
       bundle.previousAdded = 0;
       bundle.unsettled = false;
       bundle.result = undefined;
-      run(drop, newIdempotencyKey());
+      run(send);
     },
     [bundle, run],
   );
@@ -256,13 +289,16 @@ export function useUpload(
     else retry();
   }, [state, retry, retryFailed]);
   const compare = useCallback(
-    async (next: Drop) => {
+    /** continues: 같은 자리에 다시 고른 것이라 내용까지 같으면 묻지 않고 이어서 보낸다 */
+    async (next: Drop, continues = false) => {
       const before = bundle.original;
       if (!before) return;
       /** 취소했거나, 안내를 닫았거나, 화면을 떠났다 돌아왔다. 답을 기다리는 올리기가 아직 있을 수 있다. */
       const left = bundle.unsettled && !(state.phase === 'finished' && state.result.failed?.length);
-      const again =
-        left && sameDrop(before.files ?? [], next.files ?? []) && sameTarget(before, next);
+      let pairs = knownPairs(before.files ?? [], next.files ?? []);
+      const alike = sameDrop(before.files ?? [], next.files ?? []);
+      /** 이름과 크기, 시각은 같으나 내용은 아직 견주지 않은 사진이 있다 */
+      const unlike = alike && !allPaired(before, next, pairs);
       const unread = () => [...bundle.receipts].filter(([, r]) => typeof r === 'function');
       const describe = (checking: boolean, uncertain: boolean): Choice => {
         const result = left ? bundle.result : state.phase === 'finished' ? state.result : undefined;
@@ -275,18 +311,23 @@ export function useUpload(
         const total = failed ?? bundle.last?.drop.files?.length ?? 0;
         const remaining = Math.max(0, total - (left ? confirmed : confirmed - added));
         return {
-          ...changeOfDrop(before, next, paths, added),
-          ...(again ? { reason: M.cancelledAgain } : {}),
+          ...changeOfDrop(before, next, paths, added, pairs),
+          ...(checking && unlike
+            ? { reason: M.comparing }
+            : left && allPaired(before, next, pairs) && sameTarget(before, next)
+              ? { reason: M.cancelledAgain }
+              : {}),
           remaining,
           checking,
           uncertain,
         };
       };
-      const initial = describe(left || unread().length > 0, false);
+      const checking = left || unread().length > 0 || unlike;
+      const initial = describe(checking, !checking && bundle.unsettled);
       asking.current = initial;
       setChoice(initial);
       if (!initial.checking) return;
-      const known = await within(REREAD_LIMIT_MS, async () => {
+      const asked = within(REREAD_LIMIT_MS, async () => {
         if (left) await bundle.ended;
         if (left && !bundle.unsettled) return true;
         const read = await Promise.all(
@@ -297,19 +338,28 @@ export function useUpload(
             return paths;
           }),
         );
-        const heard = left ? read.length > 0 && !read.includes(null) : !read.includes(null);
-        if (left && heard) bundle.unsettled = false;
+        const heard = read.length > 0 ? !read.includes(null) : !bundle.unsettled;
+        if (heard) bundle.unsettled = false;
         return heard;
       });
+      if (unlike) pairs = await pairFiles(before.files ?? [], next.files ?? []);
+      const known = await asked;
       if (asking.current !== initial) return;
       // 하나도 들어가지 않은 것을 알았다. 묻지 않고 새로 고른 것을 보낸다.
       if (left && known && !confirmedIn(bundle).length && !bundle.result?.added) {
         begin(next);
         return;
       }
+      if (continues && allPaired(before, next, pairs)) {
+        asking.current = undefined;
+        setChoice(undefined);
+        toast(M.continuing);
+        resume();
+        return;
+      }
       setChoice(describe(false, !known));
     },
-    [bundle, state, begin],
+    [bundle, state, begin, resume, toast],
   );
   const start = useCallback(
     (files: File[] | undefined, labelId?: string, unlabeledPaths?: ReadonlySet<string>) => {
@@ -335,6 +385,11 @@ export function useUpload(
       const cancelledOrLeft = bundle.unsettled && !interrupted && state.phase !== 'error';
       if (cancelledOrLeft || !sameDrop(before.files, files) || !sameTarget(before, next)) {
         void compare(next);
+        return;
+      }
+      // 이름과 크기, 시각이 같아도 다른 사진일 수 있다. 내용이 다르면 앞의 사진을 이어서 보내고 이것도 보냈다고 하지 않는다.
+      if (!allPaired(before, next, knownPairs(before.files, files))) {
+        void compare(next, true);
         return;
       }
       toast(M.continuing);
@@ -399,7 +454,8 @@ export function useUpload(
       resume,
       replace: () => {
         if (!choice || choice.checking) return;
-        if (choice.next.files?.length) begin(choice.next);
+        // 이 단추는 중복될 수 있다는 안내와 함께 나온다.
+        if (choice.next.files?.length) begin(choice.next, true);
         else dismiss();
       },
       start,

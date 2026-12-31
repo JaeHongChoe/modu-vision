@@ -7,6 +7,8 @@
  * 서버가 어차피 건너뛸 파일(숨김, 사진이 아닌 확장자, 50 MiB 초과)은 보내지 않고 바로 건너뜀으로 센다.
  */
 
+import { copiedFrom } from './fileContent';
+
 /** backend/engine/dataset_loaders.py SUPPORTED_IMAGE_EXTENSIONS와 같다. */
 export const IMAGE_EXTENSIONS: ReadonlySet<string> = new Set([
   '.png',
@@ -254,6 +256,7 @@ export function pinPath(f: PlannedFile): File {
   const { file } = f;
   const copy = new File([file], file.name, { type: file.type, lastModified: file.lastModified });
   Object.defineProperty(copy, 'webkitRelativePath', { value: f.path, configurable: true });
+  copiedFrom(copy, file);
   return copy;
 }
 

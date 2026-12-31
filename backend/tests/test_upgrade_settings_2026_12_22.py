@@ -143,7 +143,7 @@ def test_the_installer_is_told_the_installed_composition(upgrade, tmp_path):
     assert {"MV_DEVICE=cuda", "MV_ENABLE_ANOMALY=1", "MV_ENABLE_OCR_SERVER=1", "MV_ENABLE_OCR=0", "MV_YES=1"} <= set(told)
     assert "학습 장치 cuda · 선택 구성 MV_ENABLE_ANOMALY MV_ENABLE_OCR_SERVER" in done.stdout
     # Nobody waited for the answer of the server, so nobody says that it started.
-    assert "Team service started at" not in done.stdout and service == ["stop", "start"]
+    assert "새 버전으로 팀 서비스를 시작했습니다" not in done.stdout and service == ["stop", "start"]
 
 
 @linux

@@ -3359,7 +3359,7 @@ def copies_told(value, was, now, url):
     if step != "compare" or model_of(now, url)[0] != journeyed():
         return value is None
     return holds(**dict.fromkeys(("missing", "waiting", "released", "unconfirmed", "unclear", "found", "elsewhere", "foreign", "replaced",
-                                  "noted", "folderChanged", "inPassFolder", "moved", "acknowledged"), zero),
+                                  "noted", "folderChanged", "inPassFolder", "warnsPhoto", "moved", "acknowledged"), zero),
                  unlisted=exactly(1), settingsUnreadSince=none, notCompared=none, next=none, items=each(UNLISTED))(
         value, was, now, url) and [one["file"] for one in value["items"]] == [
         json.loads((root / "copy").read_text(encoding="utf-8"))[1] + "/합격"]
@@ -3476,7 +3476,7 @@ def lacks_receiver(value, was, now, url):
 RECEIVER_REENTRY = "판정 통보 수신 주소가 복원되지 않았습니다. 주소와 서명 암호를 다시 등록해 주십시오."   # operations_status
 UNCONFIRMED = ("이전 버전에서 등록한 판정별 복사 폴더입니다. 공유 폴더가 연결되어 있는지 확인한 뒤 '복사 폴더 확인'을 누르십시오. "
                "확인하기 전에는 이 폴더에 사본을 새로 넣지 않습니다.")   # inspection_folders.MARK_ISSUES
-UNLISTED = holds(state=exactly("unlisted"), inPassFolder=exactly(False), run=exactly(""), publication=exactly(""), photoId=zero, folderChanged=exactly(False),
+UNLISTED = holds(state=exactly("unlisted"), inPassFolder=exactly(False), warnsPhoto=exactly(False), run=exactly(""), publication=exactly(""), photoId=zero, folderChanged=exactly(False),
                  finding=count, **dict.fromkeys(("at", "file", "folder", "place"), text),
                  **dict.fromkeys(("cause", "name", "other", "path", "reason", "target"), none))
 COUNTS = holds(**dict.fromkeys(("total", "good", "defects", "missed", "rejected", "review", "reviewGood", "reviewDefect"), count))
@@ -3644,6 +3644,7 @@ ADDED = {
     HOME: {".places": listed_once("items"), ".stoppedProjects": quiet, ".uncounted": quiet,
            **dict.fromkeys((".items[]" + name for name in (".automaticPassUnknown", ".copyFolderHold", ".currentEvaluation", ".ledgerLoss",
                                                            ".trainingHold", ".waitsToStore", ".watchBehind")), quiet),
+           ".items[].readAt": either(none, moment),   # figures of a moment ago, while the files of the project are busy
            **within(".items[].passCriterion", {**CRITERION, ".exceptionAvailable": none, ".exceptionNotice": none})},
     "/api/v2/projects": {".stoppedProjects": quiet, **within(".items[]", PROJECT_VIEW)},
     PROJECT: {".defaultReviewThreshold": like("reviewThreshold"), **PROJECT_VIEW},
@@ -3653,7 +3654,7 @@ ADDED = {
     PROJECT + "/decision-summary": {".humanPasses": human_passes, ".quick": zero, ".uncounted": zero, ".uncountedRecords": quiet,
                                     ".unreadable": quiet, ".unreadableFailed": quiet, ".unreadableLines": quiet},
     PROJECT + "/decision-webhook": {".reentryRequired": lacks_receiver},
-    PROJECT + "/disk-usage": {".bytes.linePhotos": zero},
+    PROJECT + "/disk-usage": {".bytes.linePhotos": zero, ".unavailableProjects": zero},
     PROJECT + "/drift": {".generatedAt": moment, ".since": either(none, lambda value, was, *_: value <= str(max(today()))),
                          ".timeZone": lambda value, *_: value == (os.environ.get("MV_TIMEZONE") or "UTC"),
                          ".days[].otherModels": either(none, of_other_models), ".days[].unreadableRecords": zero, ".days[].reviewJudged": flag},
@@ -4213,6 +4214,9 @@ def snapshot(name, save):
                     old_splits = {x["id"]: x.get("split") for x in left["items"]}
                     moved = Counter((old_splits[x["id"]], x.get("split")) for x in right["items"]
                                     if x["id"] in old_splits and old_splits[x["id"]] != x.get("split"))
+                    # The published version drew this proposal by the numbers of the photos, which are random. This release draws by seed and
+                    # digest, and does it once more when the first start after the update has filled the digests of the pixels
+                    # (duplicate_labels.fill_pixel_hashes, photo_pages._finish_anomaly). A division that a training used stays.
                     if moved and step in CLOSED and method == "anomaly" and len(old_splits) == 4 and not get(
                             url.removeprefix("/api/v2").removesuffix("/photos") + "/models")["items"]:
                         result(f"untrained anomaly proposal {dict(moved)}")

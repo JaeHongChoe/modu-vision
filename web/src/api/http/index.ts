@@ -591,8 +591,30 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
   }
 
   /* ---------- 가져오기 ---------- */
-  /** 답을 듣지 못한 묶음의 키. 그 뒤에 같은 키로 보내는 것은 정한 시간까지만 기다린다. */
-  const unheardBatches = new Set<string>();
+  /**
+   * 답을 듣지 못한 묶음의 키와 그 전송들의 작업 번호. 그 뒤에 같은 키로 보내는 것은 정한 시간까지만 기다린다. 뒤의 전송이
+   * 거절되거나 끊겨도 지우지 않는다. 그 작업을 읽어 결과를 알았을 때만 지운다.
+   */
+  const unheardBatches = new Map<string, Set<string>>();
+  /** 저장이 확인된 묶음. 처음부터 이어서 보내다 이 묶음의 답을 잃어도 저장된 것은 그대로다. */
+  const storedBatches = new Map<string, ServerJob>();
+
+  /** 답을 잃은 전송들이 어떻게 끝났는지 읽는다. 하나라도 저장했으면 그 작업, 모두 저장하지 않았으면 'none', 모르면 null */
+  async function readUnheard(
+    projectId: string,
+    ids: Iterable<string>,
+  ): Promise<ServerJob | 'none' | null> {
+    const asked = [...ids];
+    let unknown = asked.length === 0;
+    for (const id of asked) {
+      const receipt = await http
+        .get<ServerJob>(`/projects/${projectId}/jobs/${id}`)
+        .catch(() => null);
+      if (receipt?.state === 'done') return receipt;
+      if (receipt?.state !== 'failed' && receipt?.state !== 'stopped') unknown = true;
+    }
+    return unknown ? null : 'none';
+  }
 
   async function waitForImport(
     projectId: string,
@@ -639,15 +661,17 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
 
   /** 중지를 요청한 가져오기가 어떻게 끝났는지 (끝나지 않으면 잠시 뒤 포기하고 null) */
   async function settleImport(projectId: string, jobId: string): Promise<ServerJob | null> {
-    for (let i = 0; i < 50; i++) {
+    // 취소한 뒤에는 결과만 알면 된다. 물을 때마다 사이를 두 배로 늘려 8초 안에 몇 번만 묻는다.
+    const until = Date.now() + REREAD_LIMIT_MS;
+    for (let wait = Math.min(pollMs, 200); ; wait *= 2) {
       const job = await http
         .get<ServerJob>(`/projects/${projectId}/jobs/${jobId}`)
         .catch(() => null);
       if (!job) return null;
       if (job.state === 'done' || job.state === 'failed' || job.state === 'stopped') return job;
-      await sleep(Math.min(pollMs, 200));
+      if (Date.now() + wait > until) return null;
+      await sleep(wait);
     }
-    return null;
   }
 
   const api: Api = {
@@ -915,8 +939,11 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
       const files = input.files ?? [];
       if (files.length === 0) throw new ApiError('no-files', M.errors.noFiles);
       const key = input.idempotencyKey ?? newIdempotencyKey();
-      const uncertainBefore = () => [...unheardBatches].some((id) => id.startsWith(`${key}.`));
-      const first = uncertainBefore()
+      const uncertainBefore = () =>
+        [...unheardBatches.keys()].some((id) => id.startsWith(`${key}.`));
+      /** 답을 잃은 묶음이 있는 번호로 처음부터 이어서 보낸다. 저장이 확인된 앞 묶음도 정한 시간까지만 기다린다. */
+      const continued = uncertainBefore();
+      const first = continued
         ? await within(REREAD_LIMIT_MS, () => fetchCounts(projectId))
         : await fetchCounts(projectId);
       if (!first) throw new ApiError('unreachable', common.serverUnreachable);
@@ -965,6 +992,8 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
       const receivedPaths: string[] = [];
       let interrupted = false;
       let retryOriginal = false;
+      /** 앞의 전송은 결과를 모르는데 뒤의 전송은 거절된 까닭 */
+      let refused: string | undefined;
       let uncounted = false;
       /** 다시 보낸 묶음이 한도까지 조용했다. 이 가져오기에서는 더 기다리지 않는다. */
       let silent = false;
@@ -973,9 +1002,11 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
       let current: string | null = null;
       /** 보냈고 아직 결과를 듣지 못한 묶음의 키 */
       let pendingBatch: string | null = null;
+      const unheard = (batchKey: string, ids: Iterable<string>) =>
+        unheardBatches.set(batchKey, new Set([...(unheardBatches.get(batchKey) ?? []), ...ids]));
       const cancelCurrent = () => {
         // 결과를 듣기 전에 취소했다. 끝을 다 묻지 못한 동안 다시 보내도 처음 보낸 것이 되지 않는다.
-        if (pendingBatch) unheardBatches.add(pendingBatch);
+        if (pendingBatch) unheard(pendingBatch, current ? [current] : []);
         if (current)
           void http.post(`/projects/${projectId}/jobs/${current}/cancel`).catch(() => undefined);
       };
@@ -1017,18 +1048,18 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
         /**
          * 답을 잃은 묶음의 작업 번호를 나중에 다시 묻는다. 같은 묶음의 예약 번호가 여러 개여도 저장은 같은 키로 한 번뿐이다.
          */
-        const askLater = (ids: string[]) =>
+        const askLater = () => {
+          const ids = [...(unheardBatches.get(batchKey) ?? [])];
+          if (!ids.length) return;
           input.onReceipt?.(b, async () => {
-            let unknown = false;
-            for (const id of ids) {
-              const receipt = await http
-                .get<ServerJob>(`/projects/${projectId}/jobs/${id}`)
-                .catch(() => null);
-              if (receipt?.state === 'done') return receipt.receivedPaths ?? null;
-              if (receipt?.state !== 'failed' && receipt?.state !== 'stopped') unknown = true;
-            }
-            return unknown ? null : [];
+            const receipt = await readUnheard(projectId, ids);
+            if (!receipt) return null;
+            if (receipt === 'none') return [];
+            storedBatches.set(batchKey, receipt);
+            unheardBatches.delete(batchKey);
+            return receipt.receivedPaths ?? null;
           });
+        };
         /** 묶음 하나를 보내고 끝난 작업을 받는다. 기다림이 끝났거나 취소했으면 더 보내지 않고 null */
         const sendBatch = async (
           again: boolean,
@@ -1057,6 +1088,7 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
               ? '&expectedNormalLabel=' + encodeURIComponent(input.expectedNormalLabel)
               : '';
           pendingBatch = batchKey;
+          input.onSending?.(batch.map((f) => f.file));
           const answer = http.postFormWithProgress<ServerJob>(
             `/projects/${projectId}/imports?jobId=${encodeURIComponent(reserved)}${role}`,
             form,
@@ -1071,19 +1103,33 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
             input.signal,
           );
           const sent = again
-            ? await Promise.race([answer, received(projectId, reserved, answer, heard, late)])
+            ? await Promise.race([
+                answer,
+                received(
+                  projectId,
+                  reserved,
+                  answer,
+                  heard,
+                  () => late() || input.signal?.aborted === true,
+                ),
+              ])
             : await answer;
           if (late()) return null;
           heard();
           // 이미 들어간 묶음이면 서버는 처음 작업의 번호로 답한다.
           current = sent.id;
           report(photosIn(batch), batchBytes, undefined, 'checking');
-          return waitForImport(projectId, sent.id, heard, late);
+          return waitForImport(
+            projectId,
+            sent.id,
+            heard,
+            () => late() || input.signal?.aborted === true,
+          );
         };
         for (let attempt = 0; ; attempt++) {
           try {
             current = null;
-            const again = attempt > 0 || unheardBatches.has(batchKey);
+            const again = attempt > 0 || continued;
             if (!again)
               job = await sendBatch(
                 false,
@@ -1115,10 +1161,6 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
               if (read === undefined) silent = true;
               const receipt = read ?? null;
               if (receipt?.state === 'done' || receipt?.code === 'upload_interrupted') {
-                if (receipt.code === 'upload_interrupted' && uncertainBatch) {
-                  retryOriginal = true;
-                  unheardBatches.add(batchKey);
-                }
                 job = receipt;
                 break;
               }
@@ -1131,13 +1173,7 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
               await sleep(Math.min(pollMs, 500) * (attempt + 1));
               continue;
             }
-            // 앞선 가져오기에서 답을 잃은 묶음은 이번에 예약도 받지 못했어도 들어갔을 수 있다.
-            const uncertain = uncertainBatch || (connectionLost && unheardBatches.has(batchKey));
-            if ((connectionLost && current === null) || uncertain) {
-              interrupted = true;
-              retryOriginal = uncertain;
-              if (uncertain) unheardBatches.add(batchKey);
-            }
+            if (connectionLost && current === null) interrupted = true;
             lastError = err;
             break;
           }
@@ -1153,6 +1189,7 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
             const settled = await settleImport(projectId, id);
             if (settled?.state === 'done') {
               added += settled.import?.added ?? 0;
+              storedBatches.set(batchKey, settled);
               if (settled.receivedPaths) input.onReceipt?.(b, settled.receivedPaths);
               unknown = false;
               break;
@@ -1160,14 +1197,34 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
             if (!settled) unknown = true;
           }
           if (unknown) {
-            unheardBatches.add(batchKey);
-            if (ids.length) askLater(ids);
+            unheard(batchKey, ids);
+            if (ids.length) askLater();
           } else unheardBatches.delete(batchKey);
           uncounted = uncertainBefore();
           break;
         }
+        // 답을 잃은 전송은 그 뒤의 전송이 거절되거나 끊겨도 여전히 모르는 것이다. 그 작업을 읽어서만 정한다.
+        if (uncertainBatch) unheard(batchKey, unanswered);
+        if (job?.state !== 'done') {
+          const ids = unheardBatches.get(batchKey);
+          const read =
+            ids && !silent
+              ? await within(REREAD_LIMIT_MS, () => readUnheard(projectId, ids))
+              : undefined;
+          const stored = (read === 'none' ? null : read) ?? storedBatches.get(batchKey);
+          if (read === 'none') {
+            unheardBatches.delete(batchKey);
+            // 읽어서 저장되지 않은 것을 알았다. 화면도 이 묶음을 모르는 것으로 두지 않는다.
+            if (!stored) input.onReceipt?.(b, []);
+          }
+          job = stored ?? job;
+        }
+        if (silent) interrupted = true;
+        const stopReason = lastError?.message ?? M.errors.importNone;
         if (job && job.state === 'done') {
           unheardBatches.delete(batchKey);
+          storedBatches.set(batchKey, job);
+          lastError = null;
           added += job.import?.added ?? 0;
           recordedDefects += job.import?.recordedDefects ?? 0;
           receivedPaths.push(...(job.receivedPaths ?? []));
@@ -1175,6 +1232,7 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
           serverSkipped.push(...originalNames(batch, job.import?.skipped ?? []));
           failedInRow = 0;
         } else if (lastError instanceof SkippedUpload || lastError?.code === 'no_images') {
+          unheardBatches.delete(batchKey);
           // 이 파일들은 그대로 다시 보내도 읽을 수 없다. 다음 묶음의 정상 사진은 계속 가져온다.
           const skipped =
             lastError instanceof SkippedUpload
@@ -1186,9 +1244,16 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
           failedInRow = 0;
           lastError = null;
         } else {
+          const reason = job?.error ?? stopReason;
           if (job?.code === 'upload_interrupted') interrupted = true;
-          if (unanswered.size) askLater([...unanswered]);
-          const reason = job?.error ?? lastError?.message ?? M.errors.importNone;
+          if (unheardBatches.has(batchKey)) {
+            interrupted = true;
+            askLater();
+            const cut = lastError
+              ? isUnknownOutcome(lastError)
+              : job?.code === 'upload_interrupted';
+            if (!cut) refused = reason;
+          }
           failed.push(
             ...batch.map((f) => ({
               file: pinPath(f),
@@ -1206,18 +1271,26 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
         report(0, 0, plan.batches[b + 1]?.[0]?.name);
         // 서버가 연달아 받지 못하면 남은 묶음도 실패할 것이므로 멈추고 다시 보내기를 권한다.
         if (interrupted || failedInRow >= 2 || quota) {
-          for (const rest of plan.batches.slice(b + 1))
+          for (let later = b + 1; later < plan.batches.length; later++) {
+            const kept = storedBatches.get(`${key}.${later}`);
+            if (kept) {
+              added += kept.import?.added ?? 0;
+              receivedPaths.push(...(kept.receivedPaths ?? []));
+              continue;
+            }
             failed.push(
-              ...rest.map((f) => ({
+              ...plan.batches[later]!.map((f) => ({
                 file: pinPath(f),
                 name: interrupted ? f.path : f.name,
-                reason: reasonOf(failed),
+                reason: failed.length ? reasonOf(failed) : stopReason,
               })),
             );
+          }
           break;
         }
       }
       input.signal?.removeEventListener('abort', cancelCurrent);
+      retryOriginal = uncertainBefore();
 
       // 사진은 이미 들어갔거나 들어갔는지 모른다. 뒤의 수를 읽지 못한 것으로 가져오기를 실패했다고 하지 않는다.
       const counted = silent
@@ -1247,6 +1320,7 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
         cancelled,
         ...(cancelled && uncounted ? { uncounted } : {}),
         ...(interrupted ? { interrupted, receivedPaths, retryOriginal } : {}),
+        ...(refused !== undefined ? { refused } : {}),
       };
     },
 

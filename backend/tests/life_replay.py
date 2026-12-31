@@ -128,8 +128,8 @@ class Life:
                 (kept / name).write_text(json.dumps(files), encoding="utf-8")
         return root
 
-    def judge(self, stage, root, urls=None, answers=None, queues=None, received=None, published=None):
-        """The objections of a stage. ``answers``: {address: another content}, in every read of it."""
+    def judge(self, stage, root, urls=None, answers=None, queues=None, received=None, published=None, heads=None):
+        """The objections of a stage. ``answers``: {address: another content}, in every read of it. ``heads``: {address: other headers}."""
         run, told, errors = self.run_of(stage), self.answers[stage], []
         answers, phase = answers or {}, [1 if stage != "inspect-last" else 0]
         listed = urls if urls is not None else self.urls("remove")
@@ -143,7 +143,7 @@ class Life:
             if url not in told:   # a picture, that is not in the recording
                 return SimpleNamespace(status_code=200, content=b"\x89PNG", headers={})
             status, text, headers = told[url][phase[0]]
-            return Answer(status, answers.get(url, text) if status == 200 or url in answers else text, headers)
+            return Answer(status, answers.get(url, text) if status == 200 or url in answers else text, (heads or {}).get(url, headers))
 
         def call(method, path, expect=None, **_):
             if method != "GET":

@@ -587,7 +587,7 @@ def test_a_busy_comparison_leaves_the_old_version_serving(site, action):  # noqa
         at, at + f"        if args.action == {action!r}:\n            raise RecordsBusy('busy for this case')\n"))
     done = site.upgrade(release)
     assert done.returncode == comparison.BUSY, (done.returncode, done.stdout[-2000:], done.stderr[-2000:])
-    assert "busy for this case" in done.stderr and "Team service started at" not in done.stdout
+    assert "busy for this case" in done.stderr and "새 버전으로 팀 서비스를 시작했습니다" not in done.stdout
     assert "--approve-comparison" not in done.stdout + done.stderr
     site.returned()
     assert not comparison.recent(site.data)

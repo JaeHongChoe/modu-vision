@@ -3,7 +3,7 @@ import { LedgerLossNotice } from './LedgerLossNotice';
 import { ModelInputHold } from '../result/ModelInputHold';
 import { useRejectSafetyNotice } from './RejectSafetyNotice';
 import { UnlinkedRejectNotice } from './UnlinkedRejectNotice';
-import { PassCopyNotice, passCopyTitle, passCopyCount } from './PassCopyNotice';
+import { PassCopyNotice, PassFolderLine, passCopyTitle, passCopyCount } from './PassCopyNotice';
 import { useLineOriginalsNotice } from './LineOriginalsNotice';
 import {
   DisplacedRejectNotice,
@@ -243,6 +243,7 @@ export function OperationalNotices({
       key: 'copies',
       title: passCopyTitle(copies),
       count: passCopyCount(copies) || 1,
+      lead: <PassFolderLine project={project} issues={copies} />,
       render: (compact) => (
         <PassCopyNotice
           hideTitle={compact}

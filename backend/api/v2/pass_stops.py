@@ -30,7 +30,10 @@ about one photo looks at the history of that photo and says re-check at once. A 
 ledger and open no inspection. The first reader who meets the photo, on whatever page, in a list, a notice or a copy, names
 it (``carried.unreadable_action``), a comparison of that photo in the background writes its record, and everything says the
 same from then on. If the server stops in between, the comparison of its next start does it. Until somebody has met the
-photo the sums can count it as the pass it was."""
+photo the sums can count it as the pass it was. The same holds for a pass whose stored result, or whose inspection's
+settings, cannot be read (R796). A result
+that was changed through the database has moved the change mark of its inspection: the follow-up loop sees that by itself in its
+next round (``carried.look_at_inspections``)."""
 from __future__ import annotations
 
 import json
@@ -486,7 +489,11 @@ class Stops:
         if run in self.once("deleted", lambda: inspection.deleted_run_ids(self.state)):
             return None
         with self.originals():
-            _, spec, item = self._original(run, pid)
+            db, spec, item = self._original(run, pid)
+            if item is not None and (stored_values.marks(spec) or stored_values.marks(item)):
+                from . import carried
+
+                carried.unreadable_action(db, {pid})
             if stored_values.marks(spec) or stored_values.marks(item) or required and item is None:
                 return stored_values.UNREADABLE
         return None

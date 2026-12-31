@@ -1,6 +1,6 @@
 import { expect, test, type Locator, type Page, type TestInfo } from '@playwright/test';
 import { partImage } from './images';
-import { blobPhoto, photosOf, waitForMarks, waitForSeen } from './label-photos';
+import { blobPhoto, photosOf, waitForMarks, waitForSeen, type ApiPhoto } from './label-photos';
 import {
   api,
   call,
@@ -345,13 +345,50 @@ test('답을 잃은 학습 시작을 다시 눌러도 답이 없으면 정한 �
   }
 });
 
+const part = { name: 'part.png', mimeType: 'image/png', buffer: blobPhoto(7).buffer };
+
+/** 검출의 사진 화면에서 파일을 고른다. */
+async function pickPart(page: Page) {
+  const chooser = page.waitForEvent('filechooser');
+  // 사진이 이미 목록에 나왔으면 단추의 이름이 다르다.
+  await page
+    .getByRole('button', { name: /^사진 (선택|더 넣기)$/ })
+    .first()
+    .click();
+  await (await chooser).setFiles(part);
+}
+
+/** 분류의 양품 칸에 파일을 놓는다. */
+async function dropPart(page: Page) {
+  await page.locator('[id="bin-l:양품"]').evaluate(
+    (el, { name, data }) => {
+      const dataTransfer = new DataTransfer();
+      const bytes = Uint8Array.from(atob(data), (c) => c.charCodeAt(0));
+      dataTransfer.items.add(new File([bytes], name, { type: 'image/png' }));
+      el.dispatchEvent(new DragEvent('drop', { dataTransfer, bubbles: true, cancelable: true }));
+    },
+    { name: part.name, data: part.buffer.toString('base64') },
+  );
+}
+
 /** 사진 하나를 골랐고, 서버가 저장했으나 그 답도 접수 내역도 오지 않는다. */
-async function unheardUpload(page: Page) {
+async function unheardUpload(page: Page, task: 'detection' | 'classification' = 'detection') {
   // 시험이 주는 파일은 고를 때마다 수정 시각이 달라 다른 파일이 된다. 같은 파일처럼 하나로 둔다.
   await page.addInitScript(() =>
     Object.defineProperty(File.prototype, 'lastModified', { get: () => 1_700_000_000_000 }),
   );
-  const { id } = await api<{ id: string }>('/projects', { task: 'detection', name: '묶음 기억' });
+  const { id } = await api<{ id: string }>('/projects', {
+    task,
+    name: '묶음 기억',
+    ...(task === 'classification' && { variant: 'goodbad', normalLabel: '양품' }),
+  });
+  // 분류의 칸은 사진이 있어야 나온다.
+  if (task === 'classification')
+    await upload(id, [
+      { name: 'a.png', path: '양품/a.png', buffer: partImage(12, false) },
+      { name: 'b.png', path: '불량/b.png', buffer: partImage(13, true) },
+    ]);
+  const before = (await photosOf(id)).length;
   await page.goto(`/p/${id}/data`);
   let release!: () => void;
   const held = new Promise<void>((resolve) => {
@@ -364,19 +401,9 @@ async function unheardUpload(page: Page) {
     await held;
     await route.fulfill({ response }).catch(() => undefined);
   });
-  const choose = async () => {
-    const chooser = page.waitForEvent('filechooser');
-    // 사진이 이미 목록에 나왔으면 단추의 이름이 다르다.
-    await page
-      .getByRole('button', { name: /^사진 (선택|더 넣기)$/ })
-      .first()
-      .click();
-    await (
-      await chooser
-    ).setFiles({ name: 'part.png', mimeType: 'image/png', buffer: blobPhoto(7).buffer });
-  };
+  const choose = () => (task === 'classification' ? dropPart(page) : pickPart(page));
   await choose();
-  await expect.poll(async () => (await photosOf(id)).length).toBe(1);
+  await expect.poll(async () => (await photosOf(id)).length).toBe(before + 1);
   return {
     id,
     choose,
@@ -459,22 +486,105 @@ test('이어서 보낸 묶음도 답이 없으면 정한 시간 안에 끝난다
   }
 });
 
-/** 새로 고치면 창이 기억하던 묶음이 사라져 묻지 않고 한 장이 더 들어간다. 고치면 이 표시를 지운다. */
-test('저장되었는지 모르는 묶음은 새로 고친 뒤에도 기억한다', async ({ page }) => {
-  const at = await unheardUpload(page);
+/* ---------- 새로 고치면 묶음을 잊는다. 같은 사진이 두 장이 되고, 그 뒤는 중복 표시가 맡는다 ---------- */
+
+type Marked = ApiPhoto & { label: string | null; duplicateOf?: string | null };
+const listed = (id: string) =>
+  api<{ duplicateCount: number; items: Marked[] }>(`/projects/${id}/photos`);
+
+test('새로 고친 뒤 같은 사진을 다시 넣으면 묻지 않고 두 장이 되며, 중복으로 표시되어 한 장을 지울 수 있다', async ({
+  page,
+}, info) => {
+  const at = await unheardUpload(page, 'classification');
   try {
+    const parts = async () => (await listed(at.id)).items.filter((p) => /^part/.test(p.name));
+    const [first] = await parts();
+    expect(first!.label).toBe('양품');
     at.answering();
     await page.reload();
+    await expect(page.locator('[id="bin-l:양품"] button.thumb')).toHaveCount(2);
     await at.choose();
-    const state = async () =>
-      (await warning(page).isVisible()) ? 'warned' : (await photosOf(at.id)).length;
-    await expect.poll(state).not.toBe(1);
-    // 준비가 잘못된 것을 예상한 실패로 세지 않게 여기서부터만 표시한다.
-    test.fail(true, '묶음의 기억이 창에만 있어 새로 고치면 사라진다');
-    const chosen = await state();
-    console.info('새로 고친 뒤 다시 고른 사진:', chosen);
-    expect(chosen).toBe('warned');
+    await expect.poll(async () => (await parts()).length).toBe(2);
+    await expect(warning(page)).toHaveCount(0);
+    const stored = await listed(at.id);
+    expect(stored.duplicateCount).toBe(1);
+    expect(stored.items.filter((p) => p.duplicateOf).map((p) => p.duplicateOf)).toEqual([
+      first!.id,
+    ]);
+
+    // 아무것도 누르지 않아도 표시가 나온다.
+    await expect(page.getByRole('button', { name: /중복 의심/ })).toHaveCount(1);
+    await expect(page.getByText('중복 사진 1쌍')).toBeVisible();
+    const dock = page.locator('.footdock');
+    await expect(dock).toContainText('중복 1쌍');
+    for (const [width, height] of [
+      [1920, 1080],
+      [1366, 768],
+    ] as const) {
+      await page.setViewportSize({ width, height });
+      await inSight(dock.getByRole('button', { name: '중복 확인' }));
+      await page.screenshot({ path: info.outputPath(`중복 표시-${width}.png`) });
+    }
+    await dock.getByRole('button', { name: '중복 확인' }).click();
+    await page.getByRole('button', { name: '사본 1장 삭제' }).click();
+    await page.getByRole('alertdialog').getByRole('button', { name: '영구 삭제' }).click();
+    await expect(page.getByText('중복 사진 1장을 삭제했습니다.')).toBeVisible();
+    await expect(page.locator('[id="bin-l:양품"] button.thumb')).toHaveCount(2);
+    await expect(page.getByRole('button', { name: /중복 의심/ })).toHaveCount(0);
+
+    // 먼저 넣은 사진이 이름표와 함께 남는다.
+    expect((await parts()).map((p) => [p.id, p.label])).toEqual([[first!.id, '양품']]);
+    expect((await listed(at.id)).duplicateCount).toBe(0);
   } finally {
     await at.done();
   }
 });
+
+/** 두 장이 있는 사진 화면과 학습 화면 가운데 중복을 말하는 곳 */
+async function screensSayingDuplicate(page: Page, id: string) {
+  const said: string[] = [];
+  for (const [where, ready] of [
+    ['data', page.locator('.strip button.thumb').nth(1)],
+    ['train', page.getByRole('button', { name: '학습 시작', exact: true })],
+  ] as const) {
+    await page.goto(`/p/${id}/${where}`);
+    await expect(ready).toBeVisible();
+    await page.waitForTimeout(SETTLED_MS);
+    const text = await page.locator('body').ariaSnapshot();
+    if (text.includes('중복')) said.push(where);
+  }
+  return said;
+}
+
+for (const task of ['detection', 'segmentation'] as const)
+  test(`R816: ${task === 'detection' ? '검출' : '분할'}에서도 두 번 들어간 사진을 화면이 중복이라고 말한다`, async ({
+    page,
+  }) => {
+    let id: string;
+    if (task === 'detection') {
+      const at = await unheardUpload(page);
+      id = at.id;
+      try {
+        at.answering();
+        await page.reload();
+        await at.choose();
+        await expect.poll(async () => (await photosOf(id)).length).toBe(2);
+      } finally {
+        await at.done();
+      }
+    } else {
+      // 분할의 단추는 폴더를 고르게 하므로 API로 같은 파일을 두 번 넣는다.
+      id = (await api<{ id: string }>('/projects', { task, name: '두 번 넣은 사진' })).id;
+      for (let i = 0; i < 2; i++) await upload(id, [{ name: part.name, buffer: part.buffer }]);
+    }
+    const { duplicateCount, items } = await listed(id);
+    expect(items).toHaveLength(2);
+    expect(duplicateCount).toBe(1);
+    const copy = items.find((p) => p.duplicateOf)!;
+    expect(copy.duplicateOf).toBe(items.find((p) => p !== copy)!.id);
+
+    const said = await screensSayingDuplicate(page, id);
+    // 준비가 잘못된 것을 예상한 실패로 세지 않게 여기서부터만 표시한다. 한 화면만 고쳐도 이 표시를 다시 본다.
+    test.fail(true, 'R816: 검출과 분할의 화면은 서버가 세는 중복을 보이지 않는다');
+    expect(said).not.toEqual([]);
+  });

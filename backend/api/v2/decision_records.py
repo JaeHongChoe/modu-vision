@@ -28,7 +28,7 @@ from urllib3.exceptions import HTTPError, TimeoutError as TransportTimeout
 
 from backend.assistant.catalogue import policy
 from backend import line_records, release_gate, webhook_transport
-from . import record_wait, seen_values
+from . import at_rest, record_wait, seen_values
 from . import (
     alert_retries, field_evidence, field_reviews, history_entries, leaving, ledger_mark, notice_body, opinions, read_form,
     record_recovery, release_answers, review_claims, review_pace as pace, routes, store, stored_values, verdicts,
@@ -1595,14 +1595,7 @@ _unmatched_seen = {}   # {project folder: (what the two files were, the answer)}
 
 
 def _files_now(directory):
-    found = []
-    for name in (FILE, FILE + "-wal", "catalog.sqlite", "catalog.sqlite-wal"):
-        try:
-            info = (directory / name).stat()
-            found.append((info.st_ino, info.st_size, info.st_mtime_ns))
-        except FileNotFoundError:
-            found.append(None)
-    return found
+    return [at_rest.store_mark(directory / name) for name in (FILE, "catalog.sqlite")]
 
 
 def unmatched_passes(project, state):
@@ -2100,7 +2093,8 @@ def hidden_review(row, state, reader):
     return _ended_unmatched(row, state, reader)
 
 
-NOT_MATCHED = (record_recovery.UNMATCHED, record_recovery.BEHIND)   # why a comparison ends a pass that it cannot match
+# Why a comparison ends a pass: it cannot be matched, or the stored result it was given on cannot be read.
+NOT_MATCHED = (record_recovery.UNMATCHED, record_recovery.BEHIND, stored_values.UNREADABLE)
 
 
 def _names(row, reasons):
@@ -2161,7 +2155,7 @@ def require_unmasked_document(project, state, reader):
         for (raw,) in db.execute(f"""select body from (select case when json_valid(body) then body end as body from mes.decisions)
                 where body is null or json_extract(body,'$.lineSecondCheck.state')='pending'
                 or (? and (json_extract(body,'$.humanVerdict') is not null or
-                    {stored_values.reason_sql(contains="?,?")}))""",
+                    {stored_values.reason_sql(contains=",".join("?" for _ in NOT_MATCHED))}))""",
                 (review_claims.checking(state), *NOT_MATCHED)):
             if raw is None:
                 raise ApiV2Error(403, "decision_unreadable", "읽을 수 없는 판정 기록이 있어 두 사람 확인을 기다리는 판정이 들어 "
@@ -3795,7 +3789,7 @@ def dispatch(app):
     if not answers_a_line:
         logging.warning("라인 연동이 잠겨 있어 답 복구, 라인 알림, 라인 사진 정리, 응답 시간 기록을 실행하지 않습니다.")
     def loop():
-        from . import at_rest, line_answers, operations_status, unstarted
+        from . import line_answers, operations_status, unstarted
 
         next_input_check = 0.
         inputs, notices = at_rest.Resting(), at_rest.Resting()
@@ -3817,8 +3811,10 @@ def dispatch(app):
                         if not answers_a_line and common is not None:
                             marks = (at_rest.records(folder), at_rest.inspections(folder), jobs.get(str(folder.parent), ()),
                                      at_rest.by_heart(folder))
-                            if inputs.holds(folder, marks, common):
-                                continue
+                        if marks is None:
+                            inputs.drop(folder)
+                        elif inputs.holds(folder, marks, common):
+                            continue
                         manifest = json.loads((folder.parent / "project.json").read_text(encoding="utf-8"))
                         project = dict(id=manifest["id"], task=manifest["task"], project_dir=str(folder.parent))
                         if answers_a_line:

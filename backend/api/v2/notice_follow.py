@@ -121,37 +121,9 @@ def _create(db):
     # The other names are for a ledger that an earlier version with these tables left: opened here too, they would count
     # what is judged from now on as changed by the upgrade.
     _open(db, CHANGES[0])
-    # Before delivery receipts existed, an ended pass may already have reached
-    # a receiver. Neither a model that *would* pass nor an undone reject was
-    # a pass. Keep genuine uncertainty for damaged history. Seed after _open:
-    # these withdrawals are not changes made by this upgrade.
-    if db.execute("""select 1 where exists(select 1 from mes.hook) or exists(select 1 from mes.hook_revision)
-                     or exists(select 1 from mes.outbox) or exists(select 1 from mes.delivery_attempts)""").fetchone():
-        # The published sender advanced due before handing a notice to the
-        # transport and attempts after a refusal. A fresh queue row alone
-        # proves neither delivery nor a failed attempt.
-        db.execute("""insert or ignore into mes.notice_told(id,verdict,sure)
-            select json_extract(body,'$.decisionId'),'',0 from mes.outbox
-            where (attempts>0 or due>0) and case when json_valid(body) then
-                json_extract(body,'$.type') is null and json_type(body,'$.decisionId')='text'
-                and json_extract(body,'$.verdict') in ('합격','OK') end""")
-        db.execute("""insert or ignore into mes.notice_told(id,verdict,sure)
-            select id,'',0 from (select id,case when json_valid(body) then body end as body from mes.decisions) d
-            where coalesce(json_extract(body,'$.sorting'),0)=0 and (
-                json_type(body,'$.verdict') is not 'text'
-                or exists(select 1 from mes.damaged_decisions where id=d.id and restored is null)
-                or json_extract(body,'$.verdict') in ('합격','OK')
-                or json_extract(body,'$.initialVerdict') in ('합격','OK')
-                or json_extract(body,'$.saidPass')=1
-                or json_extract(body,'$.humanVerdict') in ('합격','OK')
-                or json_extract(body,'$.initialCarriedDecision.decision') in ('합격','OK')
-                or json_extract(body,'$.carriedDecision.decision') in ('합격','OK')
-                or json_extract(body,'$.sourceDecisionChanged.carriedDecision.decision') in ('합격','OK')
-                or json_type(body,'$.overrideHistory') not in ('array','null')
-                or json_type(body,'$.overrideHistory')='array' and exists(
-                    select 1 from json_each(body,'$.overrideHistory') h
-                    where case when h.type='object' then json_extract(h.value,'$.decision') in ('OK','합격')
-                        or json_extract(h.value,'$.previous') in ('OK','합격') else 1 end))""")
+    # Earlier withdrawals do not belong to the total of this upgrade.
+    from . import legacy_notices
+    legacy_notices.seed(db)
     for table, row, pixels in (
             ("photo_decisions", "new", "new.pixels"), ("photo_decisions", "old", "old.pixels"),
             ("line_words", "new", "new.pixels"), ("line_words", "old", "old.pixels"),
@@ -161,6 +133,17 @@ def _create(db):
             db.execute(f"""create trigger if not exists mes.notice_{table}_{event}_{row} after {event} on {table} begin
                 insert or ignore into notice_look select pixels from notice_told where pixels={pixels} limit 1; end""")
     _line_records(db)
+
+
+def decided(db, identifiers):
+    """A person acted after the upgrade opened its list. Only the individual
+    notice can now speak for this record. Remove it from the pending comparison
+    in the same transaction as that notice, before first_start can count it
+    and mark it known. Keep completed items and settings comparisons intact.
+    """
+    db.executemany("""delete from mes.notice_change_items where id=? and verdict is null
+                      and change in (select change from mes.notice_changes where kind=? and done=0)""",
+                   ((identifier, UPGRADE) for identifier in identifiers))
 
 
 def queued(db, identifier, oid):
@@ -619,8 +602,6 @@ def _differing(directory, db, rows):
     stops, modes, found, waits = pass_stops.Stops(project, state, db), {}, {}, set()
     with stops.originals():
         for identifier, verdict, sure, oid, body in rows:
-            if verdict == "" and not sure and oid is None:
-                continue   # no delivery history: keep the warning, do not replay the ledger
             if oid is not None and db.execute("select 1 from mes.outbox where id=?", (oid,)).fetchone():
                 continue   # the newest notice is on its way and will say what stands then
             item = record_recovery.readable(body)

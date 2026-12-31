@@ -24,7 +24,7 @@ import logging
 from pathlib import Path
 import sqlite3
 
-from . import doubted_values, verdicts
+from . import doubted_values, stored_values, verdicts
 from .verdicts import CARRIED, DECIDE, DISAGREE, LEGACY, RETURN, SETTLE, UNDO
 
 ACTIONS = """create table if not exists decision_actions(
@@ -385,6 +385,8 @@ class History:
                  if "decision_notes" in tables else set())
         self.metas = metas
         self.damaged = {revision for revision, meta in metas.items() if meta is None}   # ``unreadable``
+        # Its stored result, or the settings it was judged with, cannot be read (``stored_values.photo``, ``recipe``).
+        self.unread_result = row.get("reason") == stored_values.UNREADABLE or bool(stored_values.marks(spec))
         mode, broken = spec.get("mode"), failed(row)
         base = metas.get(0)
         self.base = base if base else (
@@ -476,6 +478,13 @@ class History:
             # Whatever stands beside an action nobody can read is no pass, and waits for a person.
             out.update(decision=None, reviewer=None, reviewedAt=None, needsReview=True, blockOnUndo=True,
                        returnedFor=UNMATCHED, saidPass=out["saidPass"] or out["decision"] == "OK")
+        elif (self.unread_result and self.spec.get("mode") != "sorting" and not out["needsReview"]
+                and (out["decision"] == "OK" or out["decision"] is None and self.row.get("verdict") != "NG")):
+            # Nor is a pass on a stored result or settings that cannot be read (R796): what it was given on is unknown.
+            # A photo that waits already keeps its own reason, which can weigh on the same picture elsewhere (``index_rows``).
+            out.update(decision=None, reviewer=None, reviewedAt=None, needsReview=True, blockOnUndo=True,
+                       returnedFor=out.get("returnedFor") or stored_values.UNREADABLE,
+                       saidPass=out["saidPass"] or out["decision"] == "OK")
         return out
 
     def standing(self, extra=()):

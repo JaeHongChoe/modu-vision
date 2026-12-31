@@ -12,6 +12,10 @@ export const home = {
   summaryCaution:
     '이어하기에는 프로젝트의 진행 상태만 반영합니다. 자동 합격 표시가 없으면 합격 허용으로 판단하지 마십시오.',
   uncounted: '남은 확인 장수와 자동 합격 상태를 확인하지 못했습니다. 자동으로 다시 확인합니다.',
+  /** 검사가 쉬지 않고 저장하는 프로젝트: 이번에 읽지 못해 조금 전에 읽은 내용을 표시한다 */
+  readAt: (time: string) => `${time}에 읽은 내용`,
+  readAtWhy: (time: string) =>
+    `검사 결과를 저장하고 있어 ${time}에 읽은 내용을 표시합니다. 자동으로 다시 확인합니다.`,
   heldLocations: (n: number) => `위치를 찾지 못한 불량 사진 ${num(n)}장`,
   heldMinimum: (n: number, minimum: number) =>
     `저장 평가의 불량 사진 ${num(n)}장 · 기준 ${num(minimum)}장 이상`,

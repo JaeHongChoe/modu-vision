@@ -356,7 +356,7 @@ def test_upgrade_warns_before_first_sweep(site, upgrade):
         stream.write("MODU_INSPECTION_COPY_RETENTION_DAYS=2\n")
     result, calls, _ = upgrade(manual.OLD_BACKUP)
     assert result.returncode == 0 and calls == ["stop", "start"]
-    if "사본" not in result.stdout.partition("Stopping team service")[0] + result.stderr:
+    if "사본" not in result.stdout.partition("팀 서비스를 멈춥니다")[0] + result.stderr:
         raise Mismatch("No retention warning")
 
 
@@ -390,7 +390,7 @@ def test_refusal_starts_previous_https_installation(installation):
     s.run("deploy/teamctl", "start")
     assert s.health() == 200
     refused = rollback.upgrade(s, target, check=False)
-    assert refused.returncode == 1 and "The backup before the upgrade failed" in refused.stderr
+    assert refused.returncode == 1 and "업그레이드 전 백업에 실패했습니다" in refused.stderr
     assert s.calls() == ["start", "stop", "start"] and s.head() == s.previous
     assert not list((s.data / "backups").rglob("*.tar.gz"))
     assert not list((s.data / "backups").glob(".backup-*"))
@@ -662,7 +662,7 @@ def test_upgrade_receipt_matches_real_archive(installation):
     target = s.release("deploy/install", "#!/bin/sh\nexit 0\n")
     # The stand-in installs nothing that serves; how long an upgrade waits for the server is not what is seen here.
     result = rollback.upgrade(s, target, MV_UPGRADE_START_WAIT="0")
-    assert "Verified pre-upgrade backup" in result.stdout
+    assert "업그레이드 전 백업을 확인했습니다" in result.stdout
     status = team_restore.read_backup_metadata(s.data, team_restore.BACKUP_STATUS)
     archive, = (s.data / "backups").glob("*.tar.gz")
     if archive.name != status["archive"]:
@@ -798,7 +798,7 @@ exit 0
     manual.fail_the_backup(site[0])
     done, calls, archives = upgrade(manual.OLDEST_BACKUP)
     assert done.returncode == 1 and calls == ["stop", "start"] and not archives
-    assert "The backup before the upgrade failed" in done.stderr
+    assert "업그레이드 전 백업에 실패했습니다" in done.stderr
     if (site[0] / "seen-at-restart").exists():
         raise Mismatch("A rejected temporary archive survived until restart")
 

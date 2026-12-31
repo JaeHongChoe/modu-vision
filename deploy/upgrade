@@ -38,7 +38,7 @@ case $mode:$# in
 esac
 
 checkout=$(realpath -e "$1")
-data=$(realpath -m "${MV_DATA:?Set MV_DATA to the existing team data folder.}")
+data=$(realpath -m "${MV_DATA:?MV_DATA에 기존 팀 데이터 폴더를 지정하십시오.}")
 check=(--remember)
 if [[ $mode != approve ]]; then  # an approval runs from a pipe (docs/deploy.md)
     self=$(realpath -e "$0")
@@ -70,13 +70,13 @@ if [[ $(stat -c %u -- "$data") != "$EUID" ]]; then
 fi
 cd "$checkout"
 if [[ $(git rev-parse --show-toplevel) != "$checkout" ]]; then
-    echo "Specify the root of the installation checkout and an executable service controller." >&2
+    echo "설치 폴더의 최상위 경로와 실행할 수 있는 서비스 제어 프로그램을 지정하십시오." >&2
     exit 2
 fi
 if [[ $mode == upgrade || $mode == return ]]; then
     controller=$(realpath -e "$2")
     if [[ ! -x $controller ]]; then
-        echo "Specify the root of the installation checkout and an executable service controller." >&2
+        echo "설치 폴더의 최상위 경로와 실행할 수 있는 서비스 제어 프로그램을 지정하십시오." >&2
         exit 2
     fi
 fi
@@ -125,7 +125,7 @@ unpack() {  # COMMIT
     local needed
     for needed in "${tool_files[@]}" team_restore.py team_contents.py key_material.py; do
         if ! git cat-file -e "$1:backend/$needed" 2>/dev/null; then
-            echo "This upgrade tool needs a target release that contains backend/$needed." >&2
+            echo "이 업그레이드 도구로는 backend/$needed 파일이 있는 버전으로만 업그레이드할 수 있습니다." >&2
             exit 1
         fi
     done
@@ -142,7 +142,7 @@ of_release() {
 toolchain() {
     if [[ -n ${MV_INSTALL_ENV:-} ]]; then
         if [[ ! -r $MV_INSTALL_ENV ]]; then
-            echo "Cannot read MV_INSTALL_ENV: $MV_INSTALL_ENV" >&2
+            echo "MV_INSTALL_ENV를 읽을 수 없습니다: $MV_INSTALL_ENV" >&2
             exit 1
         fi
         source "$MV_INSTALL_ENV"
@@ -150,13 +150,13 @@ toolchain() {
     local command
     for command in uv node npm tar mktemp; do
         if ! command -v "$command" >/dev/null; then
-            echo "Missing $command. Set MV_INSTALL_ENV to the server toolchain script before upgrading." >&2
+            echo "$command 명령이 없습니다. 업그레이드하기 전에 MV_INSTALL_ENV를 서버의 도구 환경 스크립트로 지정하십시오." >&2
             exit 1
         fi
     done
     if ! uv --version >/dev/null || [[ $(node -p 'process.versions.node.split(".")[0]') != 24 ]] ||
        ! npm --version >/dev/null; then
-        echo "The upgrade requires working uv, Node.js 24 and npm." >&2
+        echo "업그레이드하려면 정상으로 동작하는 uv, Node.js 24, npm이 필요합니다." >&2
         exit 1
     fi
 }
@@ -172,7 +172,7 @@ fi
 exec 9<>"$data/backups/upgrade.lock"
 if ! flock -n 9; then
     rm -rf -- "$stage"
-    echo "Another team upgrade is in progress." >&2
+    echo "다른 팀 서버 업그레이드가 진행 중입니다." >&2
     exit 1
 fi
 
@@ -394,7 +394,7 @@ finish() {
                 rm -f -- "$unverified"
                 find "$data/backups" -maxdepth 1 -type f -regextype posix-extended \
                     -regex '.*/\.backup-[0-9a-f]{32}-[a-z0-9_]{8}(\.sqlite(-journal|-wal|-shm)?)?' -delete
-                echo "The backup before the upgrade failed." >&2
+                echo "업그레이드 전 백업에 실패했습니다." >&2
             fi
             echo "업그레이드를 멈췄습니다. 코드와 데이터를 바꾸기 전이므로 이전 버전을 다시 시작합니다." >&2
             previous_runs
@@ -615,7 +615,7 @@ precheck
 # command: an older one knows fewer secrets. Everything that could keep it from making the backup is checked here, while
 # the service still runs.
 if ! of_release backend.team_restore check "$data"; then
-    echo "The new release cannot back up this installation. Nothing was changed and the service was not stopped." >&2
+    echo "새 버전이 이 설치를 백업할 수 없습니다. 바꾼 것은 없으며 서비스도 멈추지 않았습니다." >&2
     exit 1
 fi
 alert_notice=$(tool service_environment.py backup-alert "$data")
@@ -648,7 +648,7 @@ comparison capture_failed check "$data" "$next"
 # From here on nothing may wait for an answer: the line stands still. A step that asks reads the end of its input.
 exec < /dev/null
 export MV_YES=1 GIT_TERMINAL_PROMPT=0
-echo "Stopping team service to upgrade $previous to $next."
+echo "업그레이드하기 위해 팀 서비스를 멈춥니다: $previous → $next"
 phase=stopped
 "$controller" stop
 precheck --again  # what it says for everybody was said above
@@ -658,7 +658,7 @@ unverified=$archive
 of_release backend.team_restore backup "$data" "$archive" --kind upgrade
 tar -tzf "$archive" >/dev/null
 unverified=
-echo "Verified pre-upgrade backup: $archive"
+echo "업그레이드 전 백업을 확인했습니다: $archive"
 
 # The old release answers for itself, while it is still installed.
 comparison capture_failed capture "$data" "$next" "$stage/before.json"
@@ -666,7 +666,7 @@ tool upgrade_return.py keep "$data" "$checkout" "$previous" "$next" "$archive" -
 echo "이전 코드와 데이터의 사본을 두었습니다. 여기서부터 실패하면 자동으로 되돌립니다."
 
 phase=switched
-git checkout --detach "$next"
+git checkout -q --detach "$next"  # both versions are named above, where the service stops
 # Git ends well even when it could not replace a file: old and new code would answer together.
 if [[ -n $(git status --porcelain --untracked-files=no) ]]; then
     echo "새 버전의 파일을 모두 바꾸지 못했습니다. 설치 폴더의 권한을 확인하십시오." >&2
@@ -718,7 +718,7 @@ phase=done
 tool upgrade_return.py opened "$data" "$checkout"
 tool_note opened
 if ((confirmed)); then
-    echo "Team service started at $next."
+    echo "새 버전으로 팀 서비스를 시작했습니다: $next"
     report_projects "$next"
 else
     echo "새 버전의 시작을 요청했습니다: $next"

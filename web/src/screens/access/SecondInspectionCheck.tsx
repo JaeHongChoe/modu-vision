@@ -13,6 +13,7 @@ import { useApi } from '../../api';
 import { settleDecision } from '../../api/hooks';
 import { usePrefetchReviewPhoto } from '../../api/photoViewHooks';
 import { ApiError } from '../../api/types';
+import { isUnknownOutcome } from '../../api/unknownOutcome';
 import type { QueueItem } from '../../api/projectAccess';
 import { Button, LinkButton } from '../../components/Button';
 import { FormError } from '../../components/FormError';
@@ -344,7 +345,7 @@ export function SecondInspectionCheck({
         ['not_found', 'invalid_review', 'claimed'].includes(error.code);
       withdrawn.current = closed;
       // 오늘로 돌아가도 어느 사진의 답이 저장되지 않았는지 남긴다.
-      if (place) keepUnsaved({ ...place, item, closed });
+      if (place) keepUnsaved({ ...place, item, closed, unknown: isUnknownOutcome(error) });
       // 다음 사진이 이미 열렸으면 그 화면을 두고, 저장하지 못한 사진은 이름으로 알린다.
       if (rejects) void cache.invalidateQueries({ queryKey: ['review-queue'] });
       if (!closed || rejects) return;

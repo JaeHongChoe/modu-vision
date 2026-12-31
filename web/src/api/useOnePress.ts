@@ -47,13 +47,14 @@ class Unanswered extends ApiError {
 }
 
 /**
- * 다시 보낸 요청은 화면이 보냈든 사람이 다시 눌렀든 정한 시간까지만 기다린다. 처음 요청이 접수되었는지 묻는 것이라 답이
+ * 다시 보낸 요청은 화면이 보냈든 사람이 다시 눌렀든 정한 시간(until)까지만 기다린다. 처음 요청이 접수되었는지 묻는 것이라 답이
  * 없으면 답을 잃은 것과 같고, 같은 번호로 또 보내도 일은 한 번만 만들어진다. 맨 처음 요청은 오래 걸리는 일일 수 있어
  * 끊지 않는다.
  */
-async function answerOf<T>(first: boolean, submit: () => Promise<T>): Promise<T> {
-  if (first) return submit();
-  const answer = await within(REREAD_LIMIT_MS, async () => ({ result: await submit() }));
+async function answerOf<T>(until: number | null, submit: () => Promise<T>): Promise<T> {
+  if (until === null) return submit();
+  const left = Math.max(0, until - performance.now());
+  const answer = await within(left, async () => ({ result: await submit() }));
   if (!answer) throw new Unanswered();
   return answer.result;
 }
@@ -78,11 +79,14 @@ function sender(
     const again = !!act.sent;
     act.sent = true;
     const delays = [1000, 3000, 6000];
+    // 사람이 다시 눌렀으면 그 확인 전체가 한 번의 한도 안에 끝난다. 사이를 두고 다시 보내는 시간도 여기에 든다.
+    const end = again ? performance.now() + REREAD_LIMIT_MS : null;
     try {
       if (again) setChecking(true);
       for (let attempt = 0; ; attempt++) {
         try {
-          const result = await answerOf(!again && attempt === 0, () =>
+          const until = end ?? (attempt ? performance.now() + REREAD_LIMIT_MS : null);
+          const result = await answerOf(until, () =>
             submit({ key: act.key, retry: !!prior || attempt > 0 }),
           );
           if (current.current === act) current.current = null;
@@ -92,10 +96,12 @@ function sender(
             if (current.current === act) current.current = null;
             throw error;
           }
-          if (attempt === delays.length || error instanceof Unanswered)
+          const wait = delays[attempt];
+          const over = end !== null && wait !== undefined && performance.now() + wait >= end;
+          if (wait === undefined || over || error instanceof Unanswered)
             throw new ApiError('outcome_unknown', onePress.unknown(subject));
           setChecking(true);
-          await new Promise((resolve) => setTimeout(resolve, delays[attempt]));
+          await new Promise((resolve) => setTimeout(resolve, wait));
           if (!mounted() || current.current !== act) throw error;
         }
       }

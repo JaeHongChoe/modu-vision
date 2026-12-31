@@ -568,11 +568,24 @@ describe('남아 있는 답은 언제나 더 나중에 시작한 요청의 것�
 it('할 일을 세거나 없다고 말하는 목록은 한 훅으로만 읽는다 (LG1)', () => {
   const outside: Record<string, string> = {};
   const inside: string[] = [];
+  // 다른 파일의 함수가 정한 설정(`useWaitingQuery(todayQuery(...))`)도 그 함수까지 따라간다
+  const makers = new Map(
+    sources().flatMap((path) =>
+      [
+        ...readFileSync(join(SRC, path), 'utf8').matchAll(
+          /^export function (\w+)\([^{]*\{\n {2}return queryOptions\([\s\S]*?^\}/gm,
+        ),
+      ].map(([body, name]) => [name!, body] as const),
+    ),
+  );
+  expect([...makers.keys()].sort()).toEqual(['homeQuery', 'todayQuery']);
   for (const path of sources()) {
     if (path === 'api/cacheWrite.ts') continue;
     const text = readFileSync(join(SRC, path), 'utf8');
     for (const call of text.matchAll(/\b(use\w*Quer(?:y|ies))(?:<[^(]*>)?\(/g)) {
-      const body = text.slice(call.index, call.index + 500);
+      const start = text.slice(call.index, call.index + 500);
+      const maker = makers.get(/^\w+\((\w+)\(/.exec(start)?.[1] ?? '');
+      const body = maker ?? start;
       // 열쇠나 설정을 변수로 적었으면 그 변수가 정한 것까지 따라간다
       const seen = new Set<string>();
       const named = (code: string): string =>

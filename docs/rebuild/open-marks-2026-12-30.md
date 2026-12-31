@@ -787,7 +787,9 @@ backend/tests/test_compare_readings.py::test_a_project_that_cannot_be_opened_end
 |---|---|
 | `operations_status.operations_status`, `list_pass_copies`, `_copies_of_stopped` | 첫 쪽과 이후 쪽에 같은 순서를 적용합니다. 장부를 잃어 인수 기록으로 답하는 `left_by_receipts`는 별도입니다. `server_setup._project_alerts`의 `_copy_notices`는 건수와 미대조 폴더만 읽습니다. |
 | 운영 현황의 `OperationOverview → OperationalNotices → PassCopyNotice` | 서버 순서로 보여 주고 다음 쪽을 이어 붙이면서 중복을 거릅니다. 첫 답이 바뀌면 이어 읽은 부분을 버립니다. `ProjectSettings`의 두 사람 확인 변경은 대기 건수만 읽습니다. |
-| `withdrawalWarnings.ts`와 `statusReads.ts` | 아홉 번째 수정으로 합격 폴더 수에 포함된 사본이 대기 행의 맨 앞에 옵니다. `fe5b89bf74`의 웹은 아직 행의 `inPassFolder` 대신 위치·목적지·폴더 변경 여부로 사진을 찾으므로 위치가 불확실한 사본은 첫 쪽에 나와도 표시가 빠질 수 있습니다. `next`가 있으면 `listed`는 여전히 null입니다. 프로젝트 상단과 관리자 결정 기록(`ProjectWarnings`), 검사·재검·두 번째 확인 화면(`ProjectRoute`, `RunView`, `RunReadError`, `ReviewMode`, `SecondCheckNotice`)이 이 기록을 읽습니다. `LineReview`의 라인 사진 표시는 쓰기 응답에서 옵니다. |
+| 도우미 `backend/assistant/runtime.py`, `tool_help.py` | `operations_status`는 첫 답을, `list_pass_copies`는 요청한 쪽을 전달합니다. 순서를 다시 정하거나 건수를 계산하지 않습니다. |
+| `docs/rebuild/api-v2.md`의 `passCopyIssues` | 열 번째 수정에서 합격 폴더 수·경고 행 수와 페이지 순서를 반영했습니다. |
+| `withdrawalWarnings.ts`와 `statusReads.ts` | 열 번째 수정에서 웹은 `inPassFolder`로 행과 건수를 대조합니다. `FOR_PERSON`은 사람이 확인할 종류를 별도로 보며 `WithdrawalBook.copies`는 그 수가 양수면 제목의 수를 숨깁니다. 두 수를 더하지 않으며, 새 `warnsPhoto`를 읽는 변경은 화면 담당자에게 남았습니다. 프로젝트 상단과 관리자 결정 기록(`ProjectWarnings`), 검사·재검·두 번째 확인 화면(`ProjectRoute`, `RunView`, `RunReadError`, `ReviewMode`, `SecondCheckNotice`)이 이 기록을 읽습니다. `LineReview`의 라인 사진 표시는 쓰기 응답에서 옵니다. |
 | 확인·등록 해제 | `PassCopyNotice`는 대기 행을 확인 대상으로 보내지 않습니다. `acknowledge_pass_copies → live_copies.acknowledge`는 검사·사진·게시·발견 번호로 확인합니다. `inspection_folders._withdrawn_copies`와 `_release`의 `listed`는 별도 조회 `left_in`의 목록을 사용합니다. |
 | 고객 사용 과정 `customer_api.py` | `copies_told`와 `UNLISTED`는 미등록 한 건, `between`은 이동 후 그 한 건이 사라지는 경우를 확인합니다. `set_aside_unlisted_pass`, `verify_passes`는 상태와 경로로 찾습니다. 대기 행의 순서에 의존하지 않습니다. |
 
@@ -815,3 +817,112 @@ backend/tests/test_compare_readings.py::test_a_project_that_cannot_be_opened_end
 수정 전 실패는 `backend/tests/test_copy_waiting_receipt.py`의 `test_waiting_withdrawals_precede_newer_incoming_copies` 여섯 경우(위의 여덟 번째 수정과 같은 여섯 입력)와 `test_files_still_in_pass_precede_newer_moves_from_review_to_reject`입니다. 수정 후에는 1·2번이 3번보다 먼저 나옵니다. 새 사례에서 합계는 전후 모두 3건이고 첫 쪽에 보인 해당 사본은 0건에서 3건으로 늘었습니다. 사람이 확인할 2건, 합격 폴더의 3건, 더 최근에 재검에서 불합격으로 보내려던 25건 중 15건 순입니다.
 
 사본 조회 다섯 파일(`test_copy_waiting_receipt`, `test_crosscheck_allowed_folders_round2_2026_12_22`, `test_interrupted_copies_2026_12_23`, `test_pass_copy_place_2026_12_22`, `test_per_verdict_copy_files_2026_12_23`) 109개, `test_crosscheck_longlocks_third_2026_12_31` 43개(기존 예상 실패 3개 별도), 위 표의 정적·설치 등 여덟 파일 311개가 통과했습니다. 고객 사용 과정 12개 파일, 호스팅 실행, 웹 검사와 백엔드 전체는 제외했습니다. 종료 확인용 셸 외에 남은 프로세스가 없어 셸 종료 뒤 `mvr --drop`으로 정리했습니다.
+
+## 열 번째 수정 · 사진과 검사에 남기는 합격 사본 경고
+
+기준 `7ad7ba327e`에서 `ea15d49c1a`와 `f967d1cb28`로 WP1~WP5의 서버 쪽을 고쳤습니다. 추가 지시를 받고 `976e7f3d98`을 병합한 뒤 `7067cc0bbb`에서 OM44·OM48의 집계와 순서를 반영하고 `ff784d866f`에서 판독 사례를 조정했습니다.
+
+`live_copies._COPY_ROWS`에서 이동 기록과 열린 발견 기록에 경고의 우선순위를 한 번 매깁니다. `warnsPhoto`는 행에서는 경고 여부, 목록에서는 모든 쪽을 합한 해당 **행 수**입니다. 같은 사진의 두 사본도 각각 셉니다. OM44에 따라 `inPassFolder`는 `_STILL_IN_PASS`와 직접 제거 대상(등록 해제·미확인·합격 폴더에 있는 발견 파일)을 셉니다. `warnsPhoto`는 여기에 합격 이력이 가능한 미발견을 더합니다. OM48에 따라 직접 제거 대상, 합격 폴더에서 서버가 옮길 대기 사본, 그 밖의 경고 행, 나머지 행 순이며 각 묶음 안에서는 기존 순서입니다. 좁은 수가 필요한 곳은 없었습니다. 서버가 다시 옮길 행은 `waiting`이면서 `inPassFolder`가 참입니다. 경고가 20건 이상이면 첫 쪽에 경고가 없는 확인 대상이 안 보일 수 있습니다. 합계와 `next`는 전체를 기준으로 하며 장부 버전이 바뀌면 다시 읽습니다.
+
+여러 사본이 있으면 사진·검사·프로젝트별로 아래에서 먼저 나오는 문구 하나를 씁니다. 첫 쪽에 없는 행도 포함합니다.
+
+1. **직접 확인** — 이 사진은 합격이 아닙니다. 사본이 합격 폴더에 남아 있을 수 있으나 서버에서 옮길 수 없습니다. 출하에 사용하지 마십시오. 운영 현황에서 사본을 확인하고 조치 내용을 기록하십시오.
+2. **부품 확인** — 합격 폴더에 사본이 없었습니다. 부품이 다음 공정으로 넘어갔을 수 있습니다. 부품을 확인하고 운영 현황에 조치 내용을 기록하십시오.
+3. **재시도** — 합격 폴더에서 사본을 옮기지 못했습니다. 합격 폴더에 남은 사본을 출하에 사용하지 마십시오. 서버가 다시 시도합니다. 운영 현황에서 확인하십시오.
+
+### 장부에서 읽는 상태
+
+아래 표에서 ‘가능’은 해당 사진의 사본을 뜻합니다. 미발견은 마지막 폴더가 합격 또는 미상인 경우와 합격으로 옮기던 경우(`entering=1`)에만 경고합니다. 복사 기록이 없을 때도 마지막 폴더를 미상으로 봅니다. `leftAt`으로 이탈이 확인되었거나 사람이 조치를 기록한 행은 제외합니다.
+
+| 이동 기록 또는 표시 | 현재 합격 | 합격 폴더에 있을 가능성 | warnsPhoto와 문구 | 경고가 끝나는 때 또는 표시 처리 |
+|---|---|---|---|---|
+| waiting 중 inPassFolder | 아니요 | 있음 | 참 · 재시도 | 이탈 확인, 이동 완료 또는 다시 합격 |
+| waiting 중 이탈 후 대기, 재검과 불합격 사이 이동 | 아니요 | 없음 | 거짓 | 이동·기록 완료 |
+| waiting 중 합격으로 이동, 발행 미완료 | 합격 또는 미정 | 있음 | 거짓 | 이동·발행 결과 확인 |
+| released, unconfirmed | 합격 취소 또는 미확인 | 있음 | 참 · 직접 확인 | 직접 제거 기록 또는 이탈 확인 |
+| missing · not_in_pass_folder | 취소 | 확인 때 없음 | 참 · 부품 확인 | 조치 기록 또는 재확인 후 이동 |
+| missing · not_in_any_folder | 취소 | 확인 때 없음 | 참 · 부품 확인 | 위와 같음 |
+| missing · copy_folder_gone | 취소 | 복사 폴더가 없어 찾지 못함 | 참 · 부품 확인 | 위와 같음 |
+| missing · NO_PASS_FOLDER | 취소 | 다시 연결되면 있을 수 있음 | 참 · 직접 확인 | 위와 같음. 기록 뒤에도 서버는 다시 찾음 |
+| missing · REPLACED | 취소 | 같은 이름의 다른 파일만 확인 | 참 · 부품 확인 | 조치 기록 또는 재확인 후 이동 |
+| missing 중 합격 이력 가능성이 없는 행 | 무관 | 없음 | 거짓 | 조치 기록 |
+| unclear | 합격 | 미상 | 거짓 | 발행 결과 확인 또는 조치 기록 |
+| recording, moved | 무관 | 이탈 확인 또는 목적지 도착 | 거짓 | 목록 밖 |
+| gone | 합격 당시 반출 등 | 없음 | 거짓 | 목록 밖 |
+| acknowledged | 무관 | 조치 기록 있음 | 거짓 | 목록 밖 |
+
+발견 기록은 `settledAt`과 `ackAt`이 모두 없고 `went`가 null이 아닌 행만 열립니다. 아래 세 열은 각각 그 위치에서 해당 사진의 사본이 남아 있을 가능성과 경고를 나타냅니다. 다른 폴더에는 빈 문자열(이미 사라짐)도 포함합니다. 실제로 생성하지 않는 조합도 조회 조건을 확인했습니다.
+
+| 종류 | 현재 합격 | went 합격 | went 다른 폴더 | went null | 끝나는 때 |
+|---|---|---|---|---|---|
+| found | 확인된 합격 없음 | 가능 · 참 · 직접 확인 | 이탈 · 거짓 | 미정 · 목록 밖, 이동 행에서 판단 | 이탈 확인 또는 직접 제거 기록 |
+| elsewhere | 합격 | 해당 없음 · 거짓 | 없음 · 거짓 | 목록 밖 | 재판정·정리 또는 확인 기록 |
+| foreign | 무관 | 다른 내용의 파일 · 거짓 | 없음 · 거짓 | 목록 밖 | 정리 또는 확인 기록 |
+| replaced | 취소 | 다른 내용의 파일 · 거짓 | 다른 파일 이동 · 거짓 | 목록 밖 | 정리 또는 확인 기록 |
+| unlisted | 연결된 사진 없음 | 파일 있음 · 거짓 | 무관 · 거짓 | 목록 밖 | 정리 또는 확인 기록 |
+| noted | 연결된 사진 없음 | 작업 기록 · 거짓 | 작업 기록 · 거짓 | 목록 밖 | 정리 또는 확인 기록 |
+
+`_left_open`은 출력 폴더 등록 해제를 막아야 하는지 묻습니다. `_MAY_HAVE_PASSED`를 이동 재시도·사진 경고와 공유하지만, 등록 해제 전에는 이동 대기와 실패도 보수적으로 확인하고 미발견 중에서는 합격 폴더 자체가 없을 때만 막습니다. 이미 부품이 넘어갔을 가능성이나 별도 발견 기록은 등록 해제 조건이 아닙니다. 사진에서는 그 두 경우도 확인해야 합니다.
+
+### 응답과 확인 사례
+
+- `ea15d49c1a`에서 `withdrawal_warnings`의 사진과 검사 상세, `inspection_warnings`의 검사 목록(삭제 시 저장한 요약 포함)과 감시 제어 응답이 같은 장부를 봅니다. `inspection.shown_photo`와 `_answered_region`도 판정 직후 사진에서 열린 행을 확인합니다. `_before_commit`은 즉시 옮기지 못했을 때 같은 기준으로 해당 사진을 읽고 같은 그림의 다른 사본 경고도 보존합니다. `review_queue`와 `drift_watch`가 전달하고 `line_inference`와 `drift`가 쓰는 문구는 그 쓰기 결과를 따릅니다. 수신처 경고는 그대로입니다.
+- `operations_status`와 `_copies_of_stopped`는 장부 버전을 확인한 목록의 최고 우선순위를 받습니다. 장부를 잃어 `left_by_receipts`만 읽을 때는 사본 기록으로 재시도하는 건만 있으므로 모두 재시도 경고입니다.
+- `test_a_pass_withdrawn_after_the_release_is_shown_until_a_person_records_the_removal`은 실제 파일과 함께 직접 제거 기록 전후의 사진·검사·운영 현황을 봅니다. `test_an_open_copy_warns_on_the_photo_and_inspection_until_settled`는 실제 검사에서 합격을 거둔 뒤 마지막 관찰을 장부에 넣어 미확인, 미발견 다섯 경우, 발견 후 직접 제거와 이동을 확인합니다. 나머지 사례는 여러 쪽·사진 한 장의 여러 사본·동시 쓰기·이탈과 확인 기록을 대조합니다. WP5는 합격 이동 직후 `place=합격`, 철회 시간 초과 뒤 `place=null`입니다. 두 시점 모두 디스크의 파일은 합격 폴더에 있고 두 수에 모두 들어갑니다.
+- `f967d1cb2`에서 웹 대역과 `PassCopyNotice.test.tsx`의 입력에 필수 필드를 채웠습니다. 경고를 읽는 화면과 판독 사례는 그대로입니다.
+
+### 고객 사용 과정 비교
+
+`scripts/acceptance/customer_api.py`의 사용 순서를 코드로 확인했습니다. 아래 모든 단계에서 새로 경고할 사진이나 검사는 없고 `inPassFolder`도 달라지지 않습니다. `copies_told`와 `UNLISTED`는 그 수 0과 행의 거짓도 요구합니다.
+
+| 단계 | 사본 상태와 비교 |
+|---|---|
+| 첫 설치·오프라인 설치, 갱신과 복귀 | `small`, `check_small`은 사진 8장의 판정만 비교하며 판정별 사본을 만들지 않습니다. |
+| 이전 버전 작업·저장·백업, 전환 중단 | `work`에서 판정과 취소가 끝난 뒤 6장을 복사합니다. `sorting`에서는 합격 폴더를 쓰지 않습니다. 중단 시험은 이 작업을 고정합니다. |
+| 갱신·비교 | 이전 버전의 사본과 사진을 연결할 기록이 없어 `unlisted` 한 행입니다. `ADDED`의 `copies_told`와 `UNLISTED`가 해당 폴더와 함께 `warnsPhoto=0`, 행의 `false`를 확인합니다. `copy_warned`는 종전과 같이 실제 파일과 당시 사진을 대조합니다. |
+| 계속 작업·재백업 | `work(again=True)`에서 `set_aside_unlisted_pass`가 먼저 파일을 재검으로 옮깁니다. 그 뒤 같은 그림을 불합격으로 판정합니다. `verify_passes`에서 남은 합격 사본이 없는지 확인합니다. |
+| 이전 버전 복귀·재갱신, 복원 두 번, 제거·재설치 | 복귀는 이전 버전의 응답입니다. 복원은 출력 폴더가 열리지 않은 상태입니다. `between`은 직접 옮긴 파일을 반영합니다. 재설치 때는 보존한 응답을 다시 대조합니다. |
+
+### 추가 지시 전 개발 서버 확인
+
+| 개발 서버 `mvr` 실행 | 통과 | 실패 | 예상 실패 | 건너뜀 |
+|---|---:|---:|---:|---:|
+| `ea15d49c1a` 아홉 번째 수정의 14개 파일과 `test_released_folder_copies_2026_12_22` 전체, 시작 부하 31.68 | 492 | 0 | 3 | 0 |
+| `f967d1cb28`의 `test_acceptance_guards_2026_12_30` 전체, 시작 부하 35.41 | 852 | 0 | 0 | 0 |
+| 합계 | 1,344 | 0 | 3 | 0 |
+
+예상 실패는 `test_crosscheck_longlocks_third_2026_12_31`의 기존 LL16 두 건과 LL17 한 건입니다. 두 쪽 사이에 목록이 바뀌어도 오프셋을 보정하는 기능은 추가하지 않았습니다.
+
+두 타입 파일을 생성해 가져왔습니다. 개발 서버에서 처음에 `python` 명령이 없어 지정된 인터프리터를 사용했습니다. 첫 웹 타입 검사에서 필수 필드가 빠진 대역과 시험 입력 두 파일에 진단 25건이 나왔습니다. 두 파일을 고친 뒤 타입 생성기의 `--check` 두 건과 `web`의 `npm run typecheck`가 통과했습니다.
+
+### 일곱 번째 판독 사례 변경 내역
+
+`backend/tests/test_crosscheck_openmarks_seventh_2026_12_31.py`에서 기존 304·315행의 OM44, 326행의 OM48(두 입력) 예상 실패 표시를 제거했습니다. 그 외에는 조정자가 허용한 아래 세 곳만 고쳤습니다. 행 번호는 `bf93ef6719`에서 `ff784d866f`로 바뀐 위치입니다.
+
+| 사례 | 이전 | 변경 후 |
+|---|---|---|
+| `test_every_state_is_marked_and_counted_alike` | 278행. 경고를 받은 사진 집합이 `set(marked)`와 같다고 했습니다. | 278~282행. `warned = [row["photoId"] for row in rows if row["warnsPhoto"]]`로 모읍니다. 모든 `inPassFolder` 행이 경고 대상이고 이 입력에는 `set(warned) - set(marked)`도 있습니다. `len(warned) == page["warnsPhoto"]`와 경고 사진 집합 `== set(warned)`를 확인합니다. 274행의 기존 집계 확인은 그대로입니다. |
+| `test_a_page_is_of_one_version_or_there_is_none` | 282행. 쓰기를 끼운 위치는 `select count(*) from mes.live_copy_returns q join`, `union all select f.run,f.pid`였습니다. | 286행. 실제로 따로 실행되는 집계 `select shown,count(*),sum(in_pass_folder)`와 목록 `publication, finding limit ? offset ?`로 옮겼습니다. 두 위치 각각 1·2·3·9회 쓰기의 실행 횟수와 결과를 확인하는 여덟 사례의 단언은 그대로입니다. |
+| `test_the_first_answer_names_a_file_in_the_pass_folder` | 335~336행. `first["next"]`가 있으면 둘째 쪽이 `[(99, state)]`여야 했습니다. 마지막 단언과 양립할 수 없었습니다. | 336~337행. 두 쪽의 사진 번호와 상태를 합쳐 정렬한 `both`가 `[(pid, live_copies.MISSING) for pid in range(1, 21)] + [(99, state)]`와 같은지 확인합니다. 두 입력 모두 99번이 첫 쪽에 있어야 한다는 마지막 단언은 그대로입니다. |
+
+`bf93ef6719`의 개발 서버에서 표시를 무시하고 네 건만 실행했을 때 시작 부하는 31.68이었습니다. 통과 0건, 실패 4건, 예상 실패 0건, 건너뜀 0건, 선택 제외 42건입니다. 앞 두 건은 합격 폴더 수에서 빠졌고 뒤 두 건은 99번이 첫 쪽에 없었습니다.
+
+- `backend/tests/test_crosscheck_openmarks_seventh_2026_12_31.py::test_an_unconfirmed_folder_counts`
+- `backend/tests/test_crosscheck_openmarks_seventh_2026_12_31.py::test_a_released_folder_with_the_file_in_it_counts[released]`
+- `backend/tests/test_crosscheck_openmarks_seventh_2026_12_31.py::test_the_first_answer_names_a_file_in_the_pass_folder[waiting]`
+- `backend/tests/test_crosscheck_openmarks_seventh_2026_12_31.py::test_the_first_answer_names_a_file_in_the_pass_folder[released]`
+
+### 추가 지시 후 개발 서버 확인
+
+| 개발 서버 `mvr` 실행, 검사한 커밋 `ff784d866f` | 통과 | 실패 | 예상 실패 | 건너뜀 |
+|---|---:|---:|---:|---:|
+| 아홉 번째 수정의 14개 파일과 일곱 번째 판독 파일 전체, 시작 부하 21.98 | 511 | 1 | 10 | 0 |
+| `test_released_folder_copies_2026_12_22` 19건과 `test_acceptance_guards_2026_12_30` 852건, 시작 부하 20.19 | 871 | 0 | 0 | 0 |
+| 위 17개 파일 합계 | 1,382 | 1 | 10 | 0 |
+| 별도 재실행 `test_every_test_has_a_lane_2026_12_30` 전체, `-p no:mv_free_apps`, 시작 부하 20.58 | 21 | 1 | 0 | 0 |
+
+일곱 번째 판독 파일은 39건이 통과했습니다. OM44와 OM48 네 건, 쓰기를 끼운 여덟 건도 모두 통과했습니다. 99번은 두 경우 모두 첫 쪽에 나오며 두 쪽에 걸쳐 21건이 한 번씩 나옵니다. 남은 예상 실패는 이 파일의 OM41·42·43·45(두 건)·46·47과 기존 LL16(두 건)·LL17입니다. `test_copy_waiting_receipt`는 48건 모두 통과했습니다.
+
+실패한 `backend/tests/test_every_test_has_a_lane_2026_12_30.py::test_every_test_runs_in_some_lane`은 플러그인을 끄고 재실행해도 결과가 같았습니다. 합친 기준 커밋 `976e7f3d98`에 있는 `backend/tests/test_crosscheck_life_2026_12_30.py::test_r808_earlier_copy`의 2123~2124행에서 환경에 있을 때만 복사하는 `LD_LIBRARY_PATH`를 검사 도구가 요구 사항으로 잡았습니다. 조정자에게 알렸으며 이 두 파일은 수정하지 않았습니다.
+
+마지막 개발 서버 실행(시작 부하 18.60)에서 `generate_api_types.py`와 `generate_web_api_types.py`를 다시 실행했습니다. 두 `--check`와 `web`의 `npm run typecheck`가 통과했고 가져온 생성 파일은 커밋과 같았습니다. 백엔드 전체, 호스팅 고객 사용 과정, 웹 단위 시험과 브라우저는 실행하지 않았습니다. 웹 판독 WP1~WP4의 예상 실패 표시와 화면의 표시 유지·해제 처리는 화면 담당자에게 남겼습니다. 개발 서버에서 동시에 실행한 pytest 프로세스는 최대 네 개였습니다. 작업 경로와 임시 경로의 프로세스를 확인했을 때 확인용 셸만 남아 있었습니다. 셸이 끝난 뒤 `mvr --drop`으로 두 경로를 정리했습니다.

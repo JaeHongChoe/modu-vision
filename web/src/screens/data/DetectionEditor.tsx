@@ -1017,6 +1017,7 @@ export function DetectionEditor({
               edits.clearError(status.photoId);
             },
           });
+        else if (status.refusal) void edits.settle(status.photoId);
         else void edits.flush(status.photoId);
       }}
     />

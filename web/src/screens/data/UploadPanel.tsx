@@ -121,11 +121,26 @@ export function UploadPanel({
       {M.dismiss}
     </Button>
   );
+  const readList = (
+    <Button
+      size="sm"
+      variant={result.refused ? 'primary' : undefined}
+      disabled={uploader.reading}
+      onClick={uploader.readList}
+    >
+      {uploader.reading ? B.readingList : B.readList}
+    </Button>
+  );
   return (
     <div
       className={failed.length ? 'upload warn' : 'upload warn info'}
       role={failed.length ? 'alert' : 'status'}
     >
+      {result.refused !== undefined && (
+        <p>
+          <b>{M.continueRefused(result.refused)}</b> {failed.length > 0 && M.earlierUnknown}
+        </p>
+      )}
       {result.cancelled && (
         <p>
           <b>{M.cancelledTitle}</b>{' '}
@@ -145,7 +160,7 @@ export function UploadPanel({
       {failed.length > 0 && (
         <>
           {/* 결과 한 줄 바로 아래에 다시 보내기. 파일마다의 이유는 접어 두고 펼쳐서 본다. */}
-          {result.interrupted && (
+          {result.interrupted && result.refused === undefined && (
             <p>{result.retryOriginal ? M.interruptedUnknown : M.interrupted}</p>
           )}
           <p>
@@ -156,7 +171,13 @@ export function UploadPanel({
             </b>
           </p>
           <div className="acts">
-            <Button size="sm" variant="primary" onClick={uploader.retryFailed}>
+            {/* 답을 잃은 전송이 거절된 뒤에는 다시 보내기보다 확인이 먼저다. */}
+            {result.refused !== undefined && readList}
+            <Button
+              size="sm"
+              variant={result.refused === undefined ? 'primary' : undefined}
+              onClick={uploader.retryFailed}
+            >
               {result.retryOriginal ? M.checkAndRetry : M.retryFailed(failed.length)}
             </Button>
             {close}
@@ -205,11 +226,7 @@ export function UploadPanel({
       )}
       {!failed.length && (
         <div className="acts">
-          {state.count === 'unknown' && (
-            <Button size="sm" disabled={uploader.reading} onClick={uploader.readList}>
-              {uploader.reading ? B.readingList : B.readList}
-            </Button>
-          )}
+          {state.count === 'unknown' && readList}
           {close}
         </div>
       )}

@@ -69,6 +69,7 @@
 }
 .unsaved-decisions:not(:empty) {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--s-2);
   padding: var(--s-2);
