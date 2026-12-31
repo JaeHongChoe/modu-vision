@@ -1,3 +1,6 @@
+import { inputState } from '../../messages.inputState';
+import { ReceptionFailure } from './ReceptionFailure';
+import { useReception } from './useReception';
 import { useState } from 'react';
 import {
   ApiError,
@@ -12,6 +15,7 @@ import { Card } from '../../components/Card';
 import { ConfirmDialog } from '../../components/Dialogs';
 import { Pill } from '../../components/Tag';
 import { useToast } from '../../components/Toast';
+import { runStateText, waitsToStore } from '../../domain/inspection';
 import { line as L } from '../../messages.line';
 import { outputFolderLabel } from './folderNames';
 
@@ -22,28 +26,42 @@ export function WatchPanel({ projectId, run }: { projectId: string; run: Inspect
   const cancel = useCancelInspection(projectId);
   const folders = useInspectionFolders(projectId);
   const [confirm, setConfirm] = useState(false);
+  const input = useReception(projectId, [run]);
+  const reception = input.of(run.id);
   const watch = run.watch;
   if (!watch) return null;
   const paused = run.state === 'paused';
+  const waits = waitsToStore(run);
   const interrupted = isInterruptedWatch(run);
   const resume = interrupted || paused;
   const busy = control.isPending || cancel.isPending || confirm;
   const marker = watch.publication === 'marker';
   const stopping = run.state === 'stopping';
+  const replaced = run.replacedPhotos?.count ?? 0;
   const error = control.error ?? cancel.error;
   return (
     <Card pad className="stack watch-panel" aria-labelledby="watch-title">
       <div className="run-head">
         <h2 id="watch-title" className="h3">
           {L.live.title}{' '}
-          <Pill tone={interrupted ? 'bad' : paused || stopping ? 'warn' : 'ok'}>
+          <Pill
+            tone={
+              interrupted
+                ? 'bad'
+                : paused || stopping || waits || reception !== 'receiving'
+                  ? 'warn'
+                  : 'ok'
+            }
+          >
             {interrupted
               ? L.live.interrupted
               : stopping
                 ? L.live.stopping
                 : paused
                   ? L.live.paused
-                  : L.live.watching}
+                  : waits
+                    ? runStateText(run)
+                    : inputState[reception]}
           </Pill>
         </h2>
         <div className="row">
@@ -51,7 +69,13 @@ export function WatchPanel({ projectId, run }: { projectId: string; run: Inspect
             <Button
               size="sm"
               disabled={busy}
-              onClick={() => control.mutate({ runId: run.id, action: resume ? 'resume' : 'pause' })}
+              onClick={() =>
+                control.mutate({
+                  runId: run.id,
+                  action: resume ? 'resume' : 'pause',
+                  expectedStop: resume ? (run.stopNumber ?? 0) : undefined,
+                })
+              }
             >
               {resume ? L.live.resume : L.live.pause}
             </Button>
@@ -66,25 +90,34 @@ export function WatchPanel({ projectId, run }: { projectId: string; run: Inspect
           </Button>
         </div>
       </div>
-      <div className="run-counts" role="group" aria-label={L.live.title} aria-live="polite">
-        <div className="n">
-          <b>{run.processed}</b>
-          <span>{L.live.processed}</span>
+      <div className="watch-counts small" role="group" aria-label={L.live.title} aria-live="polite">
+        <div>
+          <span>{L.live.processed}</span> <b>{run.processed - replaced}</b>
         </div>
-        <div className="c">
-          <b>{interrupted ? '—' : (run.queueLength ?? '—')}</b>
+        {replaced > 0 && (
+          <div>
+            <span>{L.live.replacedLabel}</span> <b>{replaced}</b>
+          </div>
+        )}
+        {run.duplicateFrames && (
+          <div>
+            <span>{L.live.duplicateLabel}</span> <b>{run.duplicateFrames.skipped}</b>
+          </div>
+        )}
+        <div>
           <span>
             {L.live.queue}
-            {paused && ` · ${L.live.lastScan}`}
-          </span>
+            {resume && ` · ${L.live.lastScan}`}
+          </span>{' '}
+          <b>{run.queueLength ?? '—'}</b>
         </div>
         {marker && (
-          <div className="c">
-            <b>{interrupted ? '—' : (run.waitingForMarker ?? '—')}</b>
+          <div>
             <span>
               {L.live.marker}
               {paused && ` · ${L.live.lastScan}`}
-            </span>
+            </span>{' '}
+            <b>{interrupted ? '—' : (run.waitingForMarker ?? '—')}</b>
           </div>
         )}
       </div>
@@ -106,6 +139,7 @@ export function WatchPanel({ projectId, run }: { projectId: string; run: Inspect
           {L.live.markerUnknown}
         </p>
       )}
+      <ReceptionFailure projectId={projectId} reception={input} />
       {paused && <p role="status">{L.live.pausedBody}</p>}
       {interrupted && <p className="small warn">{L.live.interruptedBody}</p>}
       {!resume && !stopping && <p className="small muted">{L.live.pauseNote}</p>}
@@ -116,7 +150,11 @@ export function WatchPanel({ projectId, run }: { projectId: string; run: Inspect
         open={confirm}
         onOpenChange={setConfirm}
         title={L.live.stopConfirmTitle}
-        body={L.live.stopConfirmBody}
+        body={
+          run.queueLength && run.queueLength > 0
+            ? `${L.live.stopQueued(run.queueLength)} ${L.live.stopConfirmBody}`
+            : L.live.stopConfirmBody
+        }
         keepLabel={resume ? L.live.cancelStop : L.live.stopKeep}
         confirmLabel={L.live.stopYes}
         onConfirm={() => cancel.mutate(run.id, { onSuccess: () => toast(L.live.stopRequested) })}

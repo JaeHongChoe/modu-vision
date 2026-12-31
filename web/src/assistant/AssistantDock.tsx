@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useLocation, useMatch } from 'react-router-dom';
 import { useCancelTraining } from '../api';
 import { useQuery } from '@tanstack/react-query';
@@ -7,41 +7,26 @@ import { AssistantPanel } from './AssistantPanel';
 import { AssistantIcon } from '../components/icons';
 import { providerKnown } from './ProviderNotice';
 import { useAssistantApi } from './context';
+import { DOCK_KEY, dockStartsOpen } from './dockStart';
 import type { Where } from './sync';
 import { pendingRequest } from './timeline';
 import { isActive } from './types';
 import { useAssistantRun } from './useAssistantRun';
 
-const KEY = 'mv-assistant-open';
-/** 이 너비 이상이면 처음부터 열어 둔다. 그보다 좁으면 닫아 두고, 열면 화면 위에 겹쳐 뜬다. */
-const WIDE = 1360;
-/** 이 너비보다 좁으면 패널이 본문 위에 막과 함께 겹친다. 저장한 열림 상태를 따르지 않고 늘 닫힌 채 연다. */
-const OVERLAY = 1180;
-
-function initial(): boolean {
-  if (typeof window !== 'undefined' && window.innerWidth < OVERLAY) return false;
-  try {
-    const v = localStorage.getItem(KEY);
-    if (v === '1') return true;
-    if (v === '0') return false;
-  } catch {
-    /* 저장소를 못 쓰면 너비로 정한다 */
-  }
-  return typeof window !== 'undefined' && window.innerWidth >= WIDE;
-}
-
 /** 패널을 열었는지. 사용자가 정한 값은 기억한다. */
 export function useDockOpen() {
-  const [open, setOpenState] = useState(initial);
+  const [open, setOpenState] = useState(dockStartsOpen);
   const setOpen = useCallback((value: boolean) => {
     setOpenState(value);
     try {
-      localStorage.setItem(KEY, value ? '1' : '0');
+      localStorage.setItem(DOCK_KEY, value ? '1' : '0');
     } catch {
       /* 무시 */
     }
   }, []);
-  return { open, setOpen };
+  /** 화면을 보이려고 접는다. 사용자가 접은 것이 아니므로 큰 창의 선택을 바꾸지 않는다. */
+  const stepAside = useCallback(() => setOpenState(false), []);
+  return { open, setOpen, stepAside };
 }
 
 export type Attention = 'none' | 'running' | 'waiting';
@@ -61,7 +46,10 @@ export function AssistantToggle({
   open: boolean;
   onToggle: () => void;
   attention: Attention;
-  /** 첫 화면에서는 글자 없이 아이콘만 둔다 (새 검사의 시작 단추와 겨루지 않게). */
+  /**
+   * 900px 이하에서 글자 없이 아이콘만 둔다. 도움말 단추가 있는 화면에서는 help.css가 1200px 이하에서 이미 글자를 숨기므로,
+   * 이 값에 따라 글자가 달라지는 곳은 도움말 단추가 없는 사용 설명서뿐이다.
+   */
   compact?: boolean;
 }) {
   const label = open
@@ -82,7 +70,7 @@ export function AssistantToggle({
       onClick={onToggle}
     >
       <AssistantIcon />
-      {!compact && <span>{M.name}</span>}
+      <span>{M.name}</span>
       {!open && attention !== 'none' && <i className={`dot ${attention}`} aria-hidden="true" />}
     </button>
   );
@@ -95,18 +83,48 @@ export function AssistantToggle({
 export function AssistantDock({
   open,
   onClose,
+  onStepAside,
   onAttention,
   isAdmin,
 }: {
   open: boolean;
   onClose: () => void;
+  onStepAside: () => void;
   onAttention: (a: Attention) => void;
   isAdmin: boolean;
 }) {
   const api = useAssistantApi();
   const match = useMatch('/p/:projectId/*');
   const project = match?.params.projectId;
-  const { pathname } = useLocation();
+  const { pathname, key } = useLocation();
+  // 1366 px 이하에서는 패널과 막이 화면을 덮는다. 도우미의 연결로 다른 화면에 가면 접어서 그 화면을 보인다.
+  // 막이 없는 큰 창과, 편집기 아래쪽 반 높이로 열린 때에는 그대로 둔다. 패널에서 이어 할 일이 있는 연결(data-keeps-panel)과
+  // 보내지 않은 글이 있는 때에도 그대로 둔다: 접으면 그 글이 없어진다.
+  const followed = useRef(false);
+  const place = useRef(key);
+  useEffect(() => {
+    if (!open) return;
+    const pressed = (event: MouseEvent) => {
+      followed.current =
+        event.target instanceof Element &&
+        !!event.target.closest('[data-assistant-panel]') &&
+        !event.target.closest('[data-keeps-panel]');
+    };
+    document.addEventListener('click', pressed, true);
+    return () => document.removeEventListener('click', pressed, true);
+  }, [open]);
+  useEffect(() => {
+    if (place.current === key) return;
+    place.current = key;
+    const covered = !!document.querySelector<HTMLElement>('.ap-scrim')?.offsetWidth;
+    const unsent = [
+      ...document.querySelectorAll<HTMLTextAreaElement | HTMLInputElement>(
+        '[data-assistant-panel] :is(textarea, input[type="text"], input:not([type]))',
+      ),
+    ].some((field) => field.value.trim());
+    if (followed.current && covered && !unsent) onStepAside();
+    followed.current = false;
+  }, [key, onStepAside]);
   // 누구나 읽을 수 있는 연결 상태로, 요청을 보내기 전에 도우미를 쓸 수 있는지 알린다.
   const status = useQuery({
     queryKey: ['assistant', 'status'],

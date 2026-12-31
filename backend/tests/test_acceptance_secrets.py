@@ -5,7 +5,11 @@ the team listener mounts is called. The response must not contain the secret.
 """
 import re
 
+import pytest
+
 from backend.tests.test_team_server import login, team  # noqa: F401
+
+pytestmark = pytest.mark.usefixtures("opened_release")
 
 
 def reads(app):

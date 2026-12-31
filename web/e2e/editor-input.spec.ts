@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { openFaultApp } from './fault-app';
 import { chooseTask } from './home';
 
 // 박스 편집기의 입력 모델과 키표 (상호작용 검토 문제 2·3·6·8). 가짜 어댑터 위에서 돈다.
@@ -13,11 +14,14 @@ async function bracket(page: Page, flags = 'fast,slow-save') {
   await expect(stage(page)).toBeVisible();
 }
 
-/** 새 박스를 하나 그리고(키보드 박스) 고른 채로 둔다 */
+/** 새 박스를 하나 추가해 Enter로 저장하고, 클릭해 고른 채로 둔다 (방금 놓은 박스는 키로 바뀌지 않는다) */
 async function addBox(page: Page) {
   await page.getByRole('button', { name: '+ 박스 추가', exact: true }).click();
   const box = stage(page).locator('button.box:not(.proposal)').last();
   await expect(box).toHaveClass(/sel/);
+  await expect(box).toBeFocused();
+  await page.keyboard.press('Enter');
+  await box.click();
   await expect(box).toBeFocused();
   return box;
 }
@@ -104,11 +108,26 @@ test('[ ]로 사진을 넘기고(박스를 고른 채로도), 1–9로 종류를
   await page.keyboard.press(']');
   await expect(position(page)).toHaveText('16 / 24');
   await expect(page.getByRole('button', { name: '불량 없음', exact: true })).toBeEnabled();
+  await page.waitForTimeout(500); // 사진이 나온 뒤 0.4초가 지나 시작한 누름만 센다
+  // 줄여 본 사진이라 한 번 더 눌러야 기록한다.
+  await page.keyboard.press('Shift+N');
+  await expect(page.locator('.reduced-photo')).toContainText('줄여 보고 있습니다');
+  await expect(position(page)).toHaveText('16 / 24');
+  await page.waitForTimeout(1100); // 물음을 읽을 시간이 지난 뒤의 누름만 답이다
   await page.keyboard.press('Shift+N');
   await expect(
     page.getByText('16번 사진을 불량 없음으로 표시했습니다.', { exact: true }),
   ).toBeVisible();
   await expect(position(page)).toHaveText('17 / 24');
+  // 박스를 그리고 떠난 15번 사진은 확인 전이고, 불량 없음으로 확인한 16번 사진만 확인됨이 되었다.
+  await expect(page.locator('.strip').getByRole('button', { name: /, 확인됨$/ })).toHaveCount(15);
+  const open = page.locator('.strip').getByRole('button', { name: /, 박스 1개, 확인 전$/ });
+  await expect(open).toHaveCount(1);
+  await open.click();
+  await expect(position(page)).toHaveText('15 / 24');
+  await expect(stage(page)).toHaveAttribute('aria-busy', 'false');
+  await page.waitForTimeout(500); // 사진이 나온 뒤 0.4초가 지나 시작한 누름만 센다
+  await page.keyboard.press('c');
   await expect(page.locator('.strip').getByRole('button', { name: /, 확인됨$/ })).toHaveCount(16);
 });
 
@@ -354,7 +373,7 @@ test('마스크 편집기: 획을 놓자마자 ]를 눌러도 그 획을 저장�
   await page.getByRole('button', { name: '폴더 선택' }).click();
   const mask = page.getByRole('application', { name: /마스크 편집 영역/ });
   await expect(mask).toHaveAttribute('aria-busy', 'false', { timeout: 15_000 });
-  // 편집기는 첫 미확인 사진에서 열린다. 저장하면 확인한 사진이 하나 는다.
+  // 편집기는 첫 미확인 사진에서 열린다. 획을 저장해도 확인한 사진의 수는 그대로다.
   const reviewed = async () =>
     Number((await page.locator('#main').innerText()).match(/확인한 사진 (\d+) \//)?.[1]);
   const before = await reviewed();
@@ -374,5 +393,59 @@ test('마스크 편집기: 획을 놓자마자 ]를 눌러도 그 획을 저장�
   await page.mouse.up();
   await page.keyboard.press(']');
   await expect(pos).not.toHaveText(first);
+  await expect(page.locator('.toast')).toContainText('영역이 저장되었고 확인 전입니다');
+  expect(await reviewed()).toBe(before);
+  // 그 사진을 다시 열고 C를 눌러야 확인한 사진이 하나 는다.
+  await page.locator('.toast').getByRole('button').click();
+  await expect(pos).toHaveText(first);
+  await expect(mask).toHaveAttribute('aria-busy', 'false');
+  await page.waitForTimeout(500); // 사진이 나온 뒤 0.4초가 지나 시작한 누름만 센다
+  await page.keyboard.press('c');
   await expect.poll(reviewed).toBe(before + 1);
+});
+
+test('원본 크기를 모르는 사진은 배율을 말하지 않고, 읽은 뒤 다시 누르면 불량 없음으로 확인한다', async ({
+  page,
+}) => {
+  // 지금 서버는 모든 검출 사진의 크기를 보낸다. 크기 없이 온 목록은 시험이 만든다.
+  await openFaultApp(page, '/?fake=fast');
+  await page.evaluate(() => {
+    const { api } = window.runFaults;
+    const read = api.getDataset;
+    api.getDataset = async (...args) => {
+      const data = await read(...args);
+      if (data.kind !== 'detection') return data;
+      const photos = data.photos.map((made) => {
+        const photo = { ...made };
+        delete photo.original;
+        return photo;
+      });
+      return { ...data, photos };
+    };
+    history.pushState({ usr: null, key: 'unsized', idx: 9 }, '', '/p/recent-bracket/data');
+    dispatchEvent(new PopStateEvent('popstate', { state: history.state }));
+  });
+  await page
+    .getByRole('button', { name: /IMG_016/ })
+    .first()
+    .click();
+  await expect(position(page)).toHaveText('16 / 24');
+  await expect(stage(page)).toHaveAttribute('aria-busy', 'false');
+  await expect(page.locator('.zs')).toHaveAttribute('data-original-not-seen', 'size-unknown');
+  await page.waitForTimeout(500); // 사진이 나온 뒤 0.4초가 지나 시작한 누름만 센다
+  await page.keyboard.press('Shift+N');
+  const question = page.locator('.reduced-photo');
+  await expect(question).toHaveText(
+    '이 사진의 원본 크기를 알 수 없어, 작은 불량이 보이는 배율인지 확인할 수 없습니다. 그대로 불량 없음으로 확인하려면 한 번 더 누르십시오.',
+  );
+  await expect(question.getByRole('button')).toHaveCount(0);
+  await page.keyboard.press('Shift+N');
+  await page.waitForTimeout(400);
+  await expect(position(page)).toHaveText('16 / 24');
+  await page.waitForTimeout(900);
+  await page.keyboard.press('Shift+N');
+  await expect(
+    page.getByText('16번 사진을 불량 없음으로 표시했습니다.', { exact: true }),
+  ).toBeVisible();
+  await expect(position(page)).toHaveText('17 / 24');
 });

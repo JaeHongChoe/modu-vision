@@ -11,6 +11,7 @@ import { useSettingsAnchor } from './useSettingsAnchor';
 import { ReadFailure } from '../StorageReadNotice';
 import { WarningBox } from '../../components/Warning';
 import { formatEventTime } from '../../domain/format';
+import { siteZone } from '../../domain/siteTime';
 import { attemptTime, hasNewRound, useTestReceipt } from './useTestReceipt';
 import { coverageLines, deliveryHistory, mail as M } from '../../messages.notify';
 import { line } from '../../messages.line';
@@ -41,7 +42,8 @@ export function AlertMail({ projectId, projectName }: { projectId: string; proje
     failed: number;
     queueRevision?: string;
   } | null>(null);
-  const changed = stale && !save.isPending;
+  const saving = save.isPending && !save.isError;
+  const changed = stale && !saving;
   const blocked = state.isError || changed || save.isPending || test.isPending;
   const keepDraft = canKeepDraft(state.error);
   const usable = Boolean(current?.server.configured);
@@ -105,6 +107,7 @@ export function AlertMail({ projectId, projectName }: { projectId: string; proje
       </div>
       <p className="small muted">{line.keys.context(projectName)}</p>
       <p className="small">{M.lead}</p>
+      <p className="small muted">{M.kinds}</p>
       {state.isPending && <p role="status">{M.statusLoading}</p>}
       {state.isError && (
         <ReadFailure
@@ -197,7 +200,7 @@ export function AlertMail({ projectId, projectName }: { projectId: string; proje
                 split(text ?? '').length > 20
               }
             >
-              {save.isPending ? M.saving : M.save}
+              {saving ? M.saving : M.save}
             </Button>
             <Button size="sm" disabled={blocked || !current.enabled} onClick={() => review([])}>
               {M.off}
@@ -392,7 +395,7 @@ function Attempts({ attempts, recipients }: { attempts: MailAttempt[]; recipient
         <table className="data-table delivery-history">
           <thead>
             <tr>
-              <th scope="col">{M.attemptTime(Intl.DateTimeFormat().resolvedOptions().timeZone)}</th>
+              <th scope="col">{M.attemptTime(siteZone())}</th>
               <th scope="col">{M.attemptKind}</th>
               <th scope="col">{M.attemptNo}</th>
               <th scope="col">{M.attemptResult}</th>

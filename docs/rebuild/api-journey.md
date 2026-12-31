@@ -4,6 +4,8 @@
 
 ## 재현
 
+아래 명령에서 서버와 같은 소스의 `journey_smoke.py`에 `--v2`를 붙이면 사진 한 장을 판정할 때 라인 연동과 자동 합격의 허용 여부가 표시됩니다. 자동 합격이 닫힌 버전에서는 양품 예측(`OK`)의 신뢰도가 0.6 이상이어도 판정은 재검(`REVIEW`)이며 사유는 `pass_candidate_held`입니다. 합격 후보는 사람이 확인합니다. 라인 연동의 허용 여부는 이 판정에 영향을 주지 않습니다.
+
 다음은 저장소 루트에서 실행한다. Python 3.13과 백엔드 의존성이 필요하다. Linux CPU 설치 목록은 `build/ci/requirements-ubuntu-py313-cpu.lock`에 있다. 이번에 지정받은 인터프리터는 첫 시작 때 `ModuleNotFoundError: No module named 'opentelemetry'`로 종료했다. 아래 임시 설치로 저장소의 고정 버전을 보충했다. 설치가 완전한 환경에서는 해당 두 줄을 생략할 수 있다.
 
 ```sh
