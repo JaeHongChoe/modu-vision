@@ -1,4 +1,4 @@
-import { useMutation, useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery } from './cacheWrite';
 import { useApi } from './context';
 import { useSiteApi } from './siteHooks';
 import type { SyntheticRequest } from './synthetic';

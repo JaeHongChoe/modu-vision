@@ -270,7 +270,7 @@ export function buildFakeSegmentationResults(
   for (const r of rows) {
     r.verdict = r.verdictAtThreshold === 'OK' && !allow ? 'REVIEW' : r.verdictAtThreshold;
   }
-  const perClass: SegmentationResults['perClass'] = {};
+  const perClass: SegmentationResults['perClass'] = Object.create(null);
   for (const r of independent)
     for (const [c, v] of Object.entries(r.perClass)) {
       const t = (perClass[c] ??= {

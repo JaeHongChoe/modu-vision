@@ -223,3 +223,12 @@ it.each(['val', 'test'] as const)(
     expect(result.detection?.split).toBe(split);
   },
 );
+
+it('이름표마다 센 수를 서버가 읽을 수 없어도 나머지 평가를 보여 줍니다', () => {
+  const shown = detectionResults(
+    { split: 'val', totalPhotos: 36, usedForSelection: true, mistakes: [] },
+    null,
+  );
+  expect(shown.headline.before).toContain('36장');
+  expect(shown.facts).toEqual([]);
+});

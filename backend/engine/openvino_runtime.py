@@ -12,6 +12,7 @@ import time
 import numpy as np
 import torch
 from torch import nn
+from backend.engine.native_threads import allowed_threads
 
 
 def _ov():
@@ -155,7 +156,7 @@ def _compile_properties(core,device,threads):
     if 'NUM_STREAMS' in supported:properties['NUM_STREAMS']='1'
     # CPU FP16 means compressed weights; CPU comparison uses explicit FP32 compute.
     if device=='CPU':
-        properties['INFERENCE_NUM_THREADS']=threads
+        properties['INFERENCE_NUM_THREADS']=allowed_threads(threads)
         if 'INFERENCE_PRECISION_HINT' in supported:properties['INFERENCE_PRECISION_HINT']='f32'
     return properties
 
@@ -253,8 +254,9 @@ def optimize_flow_package(package_dir,*,output_dir,precision='fp32',calibration_
         python=os.environ.get('VISION_OPENVINO_PYTHON',sys.executable)
         code="import sys;sys.modules['pyarrow']=None;from backend.engine.openvino_runtime import optimization_worker;optimization_worker()"
         workspace.started()
+        threads = str(allowed_threads(cpu_threads))
         result=execute_owned_process([python,'-c',code,str(request),str(result_file)],deadline_ms=3600000,
-            env={**os.environ,'PYTHONPATH':str(Path(__file__).resolve().parents[2]),'OMP_NUM_THREADS':str(cpu_threads),'MKL_NUM_THREADS':str(cpu_threads)},cancel_event=cancel_event)
+            env={**os.environ,'PYTHONPATH':str(Path(__file__).resolve().parents[2]),'OMP_NUM_THREADS':threads,'MKL_NUM_THREADS':threads},cancel_event=cancel_event)
         workspace.finished(result)
         if result['status']=='cancelled' or (cancel_event is not None and cancel_event.is_set()):
             raise InterruptedError('OpenVINO optimization cancelled; owned conversion process terminated')
@@ -270,7 +272,7 @@ def optimize_flow_package(package_dir,*,output_dir,precision='fp32',calibration_
 def optimization_worker():
     request,result=map(Path,sys.argv[1:3])
     payload=json.loads(request.read_text(encoding='utf-8'))
-    torch.set_num_threads(payload['cpu_threads'])
+    torch.set_num_threads(allowed_threads(payload['cpu_threads']))
     result.write_text(json.dumps(_optimize_flow_package(**payload)),encoding='utf-8')
 
 
