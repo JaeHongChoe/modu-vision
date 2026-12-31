@@ -311,13 +311,16 @@ export function detectionImage(i: number, defect: boolean, backgroundOffset = 0)
   return { buffer, rect, width: w, height: h };
 }
 
-/** 검출 프로젝트를 만들고 사진 count장(앞의 defects장은 불량 박스)을 올려 확인한 상태로 만든다. */
-export async function seedDetection(name: string, count = 160, defects = 112) {
+/**
+ * 검출 프로젝트를 만들고 사진 count장(앞의 defects장은 불량 박스)을 올려 확인한 상태로 만든다.
+ * 같은 사진은 어느 프로젝트에서나 같은 학습 입력이 된다. 다른 사진이 필요하면 바탕의 밝기 shade를 바꾼다.
+ */
+export async function seedDetection(name: string, count = 160, defects = 112, shade = 0) {
   const { id } = await api<{ id: string }>('/projects', { name, task: 'detection' });
   await api(`/projects/${id}/labels`, { name: '긁힘' });
   const items = Array.from({ length: count }, (_, i) => ({
     name: `part-${String(i).padStart(3, '0')}.png`,
-    ...detectionImage(i, i < defects),
+    ...detectionImage(i, i < defects, shade),
     defect: i < defects,
   }));
   for (let s = 0; s < items.length; s += 40)

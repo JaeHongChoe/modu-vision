@@ -190,7 +190,9 @@ def train(spec, callback, cancelled):
         if manifest.is_file():
             state = json.loads(manifest.read_text(encoding="utf-8"))["state"]
             photos = state["photos"]
-            lookup = {(photos[pid]["label"], photos[pid]["file"]): min(ids)
+            # The trainer draws its folds over these names in their order: named by a picture, not by an id, which is
+            # new with every upload (R795). One picture is never in two groups.
+            lookup = {(photos[pid]["label"], photos[pid]["file"]): photos[ids[0]].get("sha256") or min(ids)
                       for ids in part_groups(photos, state) for pid in ids}
             recipe["groups"] = {p: lookup[(label, Path(p).name)] for p,label,_ in recipe["rows"]}
     model = advanced.get("model")

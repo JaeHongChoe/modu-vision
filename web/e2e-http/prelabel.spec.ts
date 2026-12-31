@@ -29,12 +29,13 @@ test('사전 박스: 예산 계산, 만들기, 편집기에서 채택·제외·�
   let modelId: string;
   let calibration: Calibration;
   // 이 서버는 사전 학습 가중치 없이 CPU에서 10회차만 학습한다. 드물게 아무 흠집도 찾지 못하는 모델이 나오고,
-  // 서버는 그런 학습을 거절하거나(nothing_learned) 사전 박스의 기준값을 비워 둔다. 같은 프로젝트에서 다시
-  // 학습하면 사진 순서와 시드가 같아 똑같은 모델이 나오므로, 시도마다 새 프로젝트를 만들어 서로 독립이 되게 한다.
+  // 서버는 그런 학습을 거절하거나(nothing_learned) 사전 박스의 기준값을 비워 둔다. 같은 사진으로 다시
+  // 학습하면 입력과 시드가 같아 똑같은 모델이 나오므로, 시도마다 바탕이 다른 사진으로 새 프로젝트를 만든다.
   // 네 번 모두 기준을 얻지 못하면 제품이 기준을 내지 못하는 것이므로 시험은 실패한다.
   const unusable: string[] = [];
   for (;;) {
-    ({ id } = await seedDetection(`e2e 사전 박스 ${unusable.length + 1}`));
+    const attempt = unusable.length;
+    ({ id } = await seedDetection(`e2e 사전 박스 ${attempt + 1}`, 160, 112, attempt));
     const ended = await endOfFast(id);
     if (ended.state === 'done') {
       modelId = ended.id;

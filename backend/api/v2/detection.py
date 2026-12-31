@@ -244,13 +244,15 @@ def snapshot(project, state, assigned=None):
     from .prelabel import check_training_reviews
 
     check_training_reviews(project, state)
-    photos = [(pid, p) for pid, p in sorted(state["photos"].items()) if p["reviewed"]]
+    # What the photos hold orders the input, not their ids: those are new with every upload (R795).
+    reviewed = {pid: p for pid, p in state["photos"].items() if p["reviewed"]}
+    photos = [(pid, reviewed[pid]) for pid in store.draw_order(reviewed)]
     classes = sorted({b["cls"] for _, p in photos for b in p["boxes"]})
     assign_state(state, photos, assigned)
     actual = {pid: p["split"] for pid, p in photos}
     inputs = store.v2_dir(project) / "family-inputs"
     inputs.mkdir(exist_ok=True)
-    root = inputs / ("detection-v4-" + signature(state) + "-" + split_signature(actual))
+    root = inputs / ("detection-v5-" + signature(state) + "-" + split_signature(actual))
     if root.is_dir():
         return root
     temp = Path(tempfile.mkdtemp(dir=root.parent))
