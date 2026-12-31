@@ -1,5 +1,6 @@
 import { useEffect, useId, useState, type ReactNode } from 'react';
-import { useMutation, useQuery } from '@tanstack/react-query';
+import { useQuery } from '@tanstack/react-query';
+import { useMutation } from '../../api/cacheWrite';
 import { Link } from 'react-router-dom';
 import { useApi } from '../../api/context';
 import { isRevisionConflict } from '../../api/errors';

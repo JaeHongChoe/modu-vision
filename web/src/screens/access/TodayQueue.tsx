@@ -7,7 +7,8 @@ import {
 } from './recordPreparation';
 import { usePersonName } from '../TeamSession';
 import { useState } from 'react';
-import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQueries, useQueryClient } from '@tanstack/react-query';
+import { useWaitingQuery } from '../../api/cacheWrite';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import {
   useApi,
@@ -227,7 +228,7 @@ export function useQueueRows(projects: ProjectSummary[]): QueueRows {
   const api = useApi().projectAccess;
   const targets = api ? projects.filter((p) => p.access?.actions.includes('review')) : [];
   const ids = targets.map((p) => p.id);
-  const query = useQuery({
+  const query = useWaitingQuery({
     ...waitForRecords,
     queryKey: ['review-queue', 'today', ids],
     queryFn: () => api!.today(ids),
@@ -241,7 +242,7 @@ export function useQueueRows(projects: ProjectSummary[]): QueueRows {
   });
   // 다른 화면에서 마친 확인을 다시 누르지 않도록 새 조회가 끝나야 목록을 엽니다.
   const preparing = preparingRecords(query.failureReason);
-  const pending = ids.length > 0 && (!query.isFetchedAfterMount || query.isPending);
+  const pending = ids.length > 0 && query.isPending;
   const data = !pending && !preparing && query.isSuccess ? query.data : undefined;
   const rows: QueueRows['rows'] = [];
   const missing: QueueRows['missing'] = [];
@@ -452,9 +453,28 @@ interface TodayQueueProps {
   held?: PassHolds | null;
   /** 이번 요약에서 세지 못한 프로젝트. 보류가 아니라고 읽지 않는다 */
   uncounted?: HomeState['uncounted'];
+  /** 오늘 전체의 읽기 실패 안내가 이 목록의 실패까지 말한다. 목록은 그리지 않아도 사람이 고른 것은 지킨다 */
+  covered?: boolean;
 }
 
-export function TodayQueue(props: TodayQueueProps) {
+/** 한 목록에서 사람이 고른 종류와 펼친 상태 */
+interface Chosen {
+  kind: Kind | '';
+  all: boolean;
+}
+const NOTHING_CHOSEN: Chosen = { kind: '', all: false };
+
+/**
+ * 고른 종류와 `모두 보기`는 받은 답이 아니라 사람의 것이다 (LG10). 목록이 사라지는 읽기 실패와 다시 시도를 지나도 남도록
+ * 목록이 아니라 화면이 가진다.
+ */
+export function TodayQueue({ covered = false, ...props }: TodayQueueProps) {
+  const [chosen, setChosen] = useState<Readonly<Record<string, Chosen>>>({});
+  if (covered) return null;
+  const choice = (list: string) => ({
+    chosen: chosen[list] ?? NOTHING_CHOSEN,
+    onChoose: (next: Chosen) => setChosen((before) => ({ ...before, [list]: next })),
+  });
   return (
     <>
       {props.queue.preparingProjects?.map((project) => (
@@ -473,7 +493,7 @@ export function TodayQueue(props: TodayQueueProps) {
       {props.queue.modelStops?.map(({ project, stop }) => (
         <ModelHoldLine key={project.id + '/' + stop.reason} name={project.name} stop={stop} />
       ))}
-      <PhotoQueues {...props} />
+      <PhotoQueues {...props} choice={choice} />
     </>
   );
 }
@@ -484,7 +504,10 @@ function PhotoQueues({
   held,
   uncounted,
   primary = true,
-}: TodayQueueProps) {
+  choice,
+}: Omit<TodayQueueProps, 'covered'> & {
+  choice: (list: string) => { chosen: Chosen; onChoose: (next: Chosen) => void };
+}) {
   const { rows, failed, pending } = queue;
   const { key, state } = useLocation();
   // 맡기·해제가 거절되면 새 목록에서 그 줄이 사라질 수 있다. 까닭은 줄이 아니라 이 화면이 가지고 있다.
@@ -529,6 +552,8 @@ function PhotoQueues({
   const review = rows.filter((r) => isInspection(r.item) && !r.item.confirmsReject);
   const rejects = rows.filter((r) => r.item.confirmsReject);
   const labels = rows.filter((r) => !isInspection(r.item));
+  // 도우미가 질문을 가리켜 온 이동마다 거르기를 풀고 그 줄을 다시 보인다.
+  const labelList = askedQuestion(state) ? key : 'labels';
   return (
     <>
       {queue.preparing && <PreparingRecords />}
@@ -541,6 +566,7 @@ function PhotoQueues({
       )}
       {review.length > 0 && (
         <QueueBlock
+          {...choice('home-review')}
           id="home-review"
           title={M.titleReview}
           queue={queue}
@@ -555,6 +581,7 @@ function PhotoQueues({
       )}
       {rejects.length > 0 && (
         <QueueBlock
+          {...choice('home-rejects')}
           id="home-rejects"
           title={M.titleRejects}
           queue={queue}
@@ -568,8 +595,8 @@ function PhotoQueues({
       )}
       {labels.length > 0 && (
         <QueueBlock
-          // 도우미가 질문을 가리켜 온 이동마다 거르기를 풀고 그 줄을 다시 보인다.
-          key={askedQuestion(state) ? key : 'labels'}
+          {...choice(labelList)}
+          key={labelList}
           id="home-labels"
           title={M.titleLabels}
           queue={queue}
@@ -630,7 +657,11 @@ function QueueBlock({
   note = M.scope,
   held,
   uncounted,
+  chosen,
+  onChoose,
 }: {
+  chosen: Chosen;
+  onChoose: (next: Chosen) => void;
   queue: QueueRows;
   failure: Failure | null;
   onFailure: (failure: Failure | null) => void;
@@ -653,8 +684,7 @@ function QueueBlock({
   const toast = useToast();
   // 로그인 없는 단일 사용자 설치에는 나눠 맡을 사람이 없다: 맡기·맡은 사람·해제 없이 바로 확인한다.
   const shared = Boolean(useCapabilities().teamSettings);
-  const [kind, setKind] = useState<Kind | ''>('');
-  const [all, setAll] = useState(false);
+  const { kind, all } = chosen;
   const mutation = useSaveMutation({
     mutationFn: ({ id, action }: { id: string; action: Action }) => api.act(id, action),
     // 맡기를 마친 사진은 바로 엽니다. 오늘로 돌아오면 새 집계를 읽습니다.
@@ -715,8 +745,7 @@ function QueueBlock({
             label={M.filter}
             value={active}
             onChange={(v) => {
-              setKind(v);
-              setAll(false);
+              onChoose({ kind: v, all: false });
             }}
             options={[
               {
@@ -865,7 +894,7 @@ function QueueBlock({
           </ul>
           {groups.length > SHOWN && (
             <div className="queue-foot">
-              <LinkButton aria-expanded={all} onClick={() => setAll(!all)}>
+              <LinkButton aria-expanded={all} onClick={() => onChoose({ kind, all: !all })}>
                 {all ? M.showFewer(title) : M.showAll(title, groups.length)}
               </LinkButton>
             </div>

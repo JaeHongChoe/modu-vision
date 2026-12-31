@@ -92,12 +92,9 @@ it('열린 21건 중 첫 20건만 받으면 표시가 오래 남고 마지막 �
   expect(t.at()).toEqual([]);
 });
 
-it.fails(
-  'W24 합격 폴더 수만 맞고 대기 수와 목록이 맞지 않는 답은 쓰기 표시를 거두지 않는다',
-  async () => {
-    const t = tab();
-    await t.write();
-    await t.read({ passCopyIssues: { waiting: 1, inPassFolder: 0, items: [], next: null } });
-    expect(t.at()).toEqual([copy]);
-  },
-);
+it('W24 합격 폴더 수만 맞고 대기 수와 목록이 맞지 않는 답은 쓰기 표시를 거두지 않는다', async () => {
+  const t = tab();
+  await t.write();
+  await t.read({ passCopyIssues: { waiting: 1, inPassFolder: 0, items: [], next: null } });
+  expect(t.at()).toEqual([copy]);
+});

@@ -90,7 +90,7 @@ export function storedFirst(
 /** 검출·분할 결과 판단 중 검사 금지를 정하는 부분 (DenseReading의 recall·next) */
 export type ReadingGate =
   | (Pick<DenseReading, 'recall' | 'next'> &
-      Partial<Pick<DenseReading, 'pretrained' | 'photoWeak'>>)
+      Partial<Pick<DenseReading, 'pretrained' | 'photoWeak' | 'incomplete'>>)
   | null
   | undefined;
 
@@ -102,6 +102,8 @@ export type ReadingGate =
  */
 export function inspectionBlock(reading: ReadingGate): 'pretrainedFile' | 'recall' | null {
   if (!reading) return null;
+  // 평가를 마치지 못했으면 다음 할 일이 사전 학습이어도 위치를 확인하지 못한 모델이다.
+  if (reading.incomplete) return 'recall';
   if (reading.next === 'pretrainedFile') return 'pretrainedFile';
   if (
     reading.recall !== null ||
@@ -129,13 +131,15 @@ export const serverTrialOnly = (reading: ReadingGate): boolean =>
 
 /**
  * 결과 화면의 첫 카드에 넘기는 검출·분할 결과의 조건. 개별 결과, 일반 결과, 조회자의 결과가 같은 값을 넘긴다.
- * 비운영 검사만 되는 모델은 언제나 사전 학습 조건에도 해당한다 (V16).
+ * 비운영 검사만 되는 모델은 언제나 사전 학습 조건에도 해당한다 (V16). 카드가 말하는 까닭은 다음 할 일과 같은 순서다 (R792).
  */
 export const decisionLimits = (reading: ReadingGate) => ({
   boxLimit: reading?.next === 'boxLimit',
   trialOnly: serverTrialOnly(reading),
   pretraining: reading?.pretrained,
-  pretrained: pretrainedForbids(reading) && inspectionBlock(reading) !== 'recall',
+  pretrained:
+    pretrainedForbids(reading) &&
+    (inspectionBlock(reading) !== 'recall' || !!reading?.next?.startsWith('pretrained')),
 });
 
 /**

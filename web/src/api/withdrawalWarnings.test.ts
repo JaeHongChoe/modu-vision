@@ -139,3 +139,62 @@ describe('경고를 실을 수 있는 모든 답', () => {
     expect(withWithdrawals(api)).toBe(api);
   });
 });
+
+describe('사본의 목록', () => {
+  const row = { run: 'r', folder: 'out', name: 'a.png', at: '2026-12-31T00:00:00Z' };
+  const withdrawn = { ...row, photoId: 1, state: 'waiting', place: '합격', target: '재검' };
+  const planned = { ...row, photoId: 2, state: 'waiting', place: '합격', target: null };
+  const TEXT = '사본이 남았습니다.';
+
+  /** 답을 하나씩 보내고 사진마다 남은 표시를 본다. */
+  function desk() {
+    let answer: object = {};
+    const api = withWithdrawals(createHttpApi({ fetch: async () => Response.json(answer) }));
+    const book = withdrawalBook(api);
+    return {
+      status: (issues: object, warned = true) => {
+        answer = {
+          ...(warned && { passCopyWarning: TEXT }),
+          passCopyIssues: { missing: 0, next: null, ...issues },
+        };
+        return api.operationsStatus('p');
+      },
+      rows: (...ids: number[]) => {
+        answer = { items: ids.map((id) => ({ id, passCopyWarning: TEXT })), nextCursor: null };
+        return api.listInspectionRows('p', 'r', {});
+      },
+      decide: (photo: number) => {
+        answer = { passCopyWarning: TEXT };
+        return api.decideInspection('p', 'r', photo, 'NG', { revision: 1, policyRevision: 'x' });
+      },
+      marks: () => shownAt(book.snapshot(), 'p/run/r').places.sort(),
+    };
+  }
+
+  it('합격이 취소된 사본에만 표시하고, 넣었는지 확인되지 않은 사본에는 표시하지 않는다', async () => {
+    const d = desk();
+    await d.status({ waiting: 2, inPassFolder: 1, items: [withdrawn, planned] });
+    expect(d.marks()).toEqual(['photo/1']);
+  });
+
+  it('넣었는지 확인되지 않은 사본은 앞서 남은 표시를 붙들지 않는다', async () => {
+    const d = desk();
+    await d.rows(1, 2);
+    await d.decide(2);
+    await d.status({ waiting: 2, inPassFolder: 1, items: [withdrawn, planned] });
+    expect(d.marks()).toEqual(['photo/1']);
+  });
+
+  it.each(['waiting', 'released', 'missing', 'unclear', 'noted'])(
+    '다음 쪽이 없는데 %s의 수보다 목록이 짧으면 표시를 거두지 않는다',
+    async (state) => {
+      const d = desk();
+      await d.rows(1);
+      await d.decide(2);
+      await d.status({ waiting: 0, inPassFolder: 0, items: [], [state]: 1 }, false);
+      expect(d.marks()).toEqual(['photo/1', 'photo/2']);
+      await d.status({ waiting: 0, inPassFolder: 0, items: [] }, false);
+      expect(d.marks()).toEqual([]);
+    },
+  );
+});

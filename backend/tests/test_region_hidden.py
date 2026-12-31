@@ -164,7 +164,8 @@ def inspect(operating, source, name, data, root, monkeypatch):
         listing.write_text(json.dumps({"input": {"camera": str(camera)}}), encoding="utf-8")
         monkeypatch.setenv("MODU_INSPECTION_FOLDERS", str(listing))
         monkeypatch.setenv("MODU_INSPECTION_ROOTS", str(camera))
-        response = api.post(post, json=dict(folder="camera", **({"quietSeconds": .1} if source == "watch" else {})))
+        response = api.post(post, json=dict(folder="camera", **(
+            {"quietSeconds": .1, "publication": "rename"} if source == "watch" else {})))
     assert response.is_success, response.text
     run = f"{base}/inspections/{response.json()['id']}"
     try:

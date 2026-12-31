@@ -381,6 +381,8 @@ vi.mock('@tanstack/react-query', async (load) => {
   };
 });
 const oldAnswer = {
+  settingsRevision: '1',
+  evaluationId: null,
   modelId: 'm',
   modelUse: {
     code: 'usable',
@@ -413,10 +415,10 @@ function pending(changed = true) {
   client.setQueryData(key, oldAnswer);
   const observer = new QueryObserver(client, { queryKey: key, queryFn: async () => oldAnswer });
   const stop = observer.subscribe(() => {});
-  client.setQueryData(['project', 'p'], { ...project(), settingsRevision: 'one' });
+  client.setQueryData(['project', 'p'], { ...project(), settingsRevision: '1' });
   const first = read(observer.getCurrentResult(), 'p', 'm', client);
   if (changed) {
-    client.setQueryData(['project', 'p'], { ...project(), settingsRevision: 'two' });
+    client.setQueryData(['project', 'p'], { ...project(), settingsRevision: '2' });
     void client.invalidateQueries({ queryKey: ['results', 'p'] });
   } else void observer.refetch();
   const during = observer.getCurrentResult();
@@ -741,7 +743,7 @@ function otherWindow(settings: boolean) {
   probe.refs = [];
   const client = cache();
   const key = routingForecastKey('p', 'm');
-  client.setQueryData(['project', 'p'], { ...project(), settingsRevision: 'one' });
+  client.setQueryData(['project', 'p'], { ...project(), settingsRevision: '1' });
   client.setQueryData(key, oldAnswer);
   const observer = new QueryObserver(client, {
     queryKey: key,
@@ -749,7 +751,7 @@ function otherWindow(settings: boolean) {
   });
   const stop = observer.subscribe(() => {});
   read(observer.getCurrentResult(), 'p', 'm', client);
-  if (settings) client.setQueryData(['project', 'p'], { ...project(), settingsRevision: 'two' });
+  if (settings) client.setQueryData(['project', 'p'], { ...project(), settingsRevision: '2' });
   else client.setQueryData(['reevaluations', 'p', 'm'], [{ id: 'new', metrics: { missed: 11 } }]);
   const idle = read(observer.getCurrentResult(), 'p', 'm', client);
   void observer.refetch();
@@ -768,7 +770,7 @@ async function firstRead() {
   probe.refs = [];
   const client = cache();
   const key = routingForecastKey('p', 'm');
-  client.setQueryData(['project', 'p'], { ...project(), settingsRevision: 'one' });
+  client.setQueryData(['project', 'p'], { ...project(), settingsRevision: '1' });
   let finish!: (answer: typeof oldAnswer) => void;
   const delayed = new Promise<typeof oldAnswer>((resolve) => {
     finish = resolve;
@@ -779,7 +781,7 @@ async function firstRead() {
   const stop = observer.subscribe(() => {});
   const show = () => read(observer.getCurrentResult(), 'p', 'm', client);
   const before = show().isFetching;
-  client.setQueryData(['project', 'p'], { ...project(), settingsRevision: 'two' });
+  client.setQueryData(['project', 'p'], { ...project(), settingsRevision: '2' });
   const saving = client.invalidateQueries({ queryKey: ['results', 'p'] });
   finish(oldAnswer);
   await saving;
@@ -1226,13 +1228,10 @@ if (process.env.PAGE_READ_HTTP) {
       }
     }, 150000);
     it('V17 다른 창에서 판정 기준을 저장한 뒤 새 답까지 확인 중이다', () => expect(asks).toBe(1));
-    it.fails(
-      'V29 다른 창의 저장 전 시작한 일반 결과 첫 조회도 같은 모델의 최신 판단을 표시한다',
-      () => expect(stale).toBe(fresh),
-    );
-    it.fails('V25 저장한 이름표의 고친 표시가 앞선 결과 조회 뒤에도 남는다', () =>
-      expect(afterOld).toBe(1),
-    );
+    it('V29 다른 창의 저장 전 시작한 일반 결과 첫 조회도 같은 모델의 최신 판단을 표시한다', () =>
+      expect(stale).toBe(fresh));
+    it('V25 저장한 이름표의 고친 표시가 앞선 결과 조회 뒤에도 남는다', () =>
+      expect(afterOld).toBe(1));
   });
 }
 
@@ -1269,14 +1268,14 @@ const revisited = {
 it('재평가 모델의 목록은 전체 7장 중 모델이 보낸 재검 2장만 센다', () => {
   expect(listedFigures(revisited)?.review).toBe(2);
 });
-it.fails('V26 같은 재평가의 상세와 이력에서 보류를 포함한 7장을 재검이라고 하지 않는다', () => {
+it('V26 같은 재평가의 상세와 이력에서 보류를 포함한 7장을 재검이라고 하지 않는다', () => {
   const details = html(cache(), <Metrics item={revisited} />);
   expect([details, summaryOf(latest(8))].map((text) => text.includes('재검 7장'))).toEqual([
     false,
     false,
   ]);
 });
-it.fails('V27 평가한 사진이 8장이고 총계가 null이면 사진이 남지 않았다고 하지 않는다', () => {
+it('V27 평가한 사진이 8장이고 총계가 null이면 사진이 남지 않았다고 하지 않는다', () => {
   expect(summaryOf(latest(null))).not.toContain('평가할 사진이 남지 않았습니다');
 });
 
@@ -1325,7 +1324,7 @@ it('검사 부적합인 운영 모델의 목록과 비교표를 함께 연다', 
   expect(table).toContain('운영 중 · 교체 필요');
   expect(comparison).toContain('운영 중');
 });
-it.fails('V28 운영 모델이 검사 부적합이면 비교표에도 교체 필요가 남는다', () => {
+it('V28 운영 모델이 검사 부적합이면 비교표에도 교체 필요가 남는다', () => {
   expect(refusedComparison()[1]).toContain('운영 중 · 교체 필요');
 });
 
@@ -1347,12 +1346,9 @@ function labelHoldCard() {
     />,
   );
 }
-it.fails(
-  'V30 양품 이름표 지정 보류가 있으면 저장된 놓침 0장만으로 평가 통과를 표시하지 않는다',
-  () => {
-    expect(labelHoldCard()).not.toContain('평가 통과');
-  },
-);
+it('V30 양품 이름표 지정 보류가 있으면 저장된 놓침 0장만으로 평가 통과를 표시하지 않는다', () => {
+  expect(labelHoldCard()).not.toContain('평가 통과');
+});
 
 async function delayedHistory() {
   const client = cache();
@@ -1385,12 +1381,9 @@ async function delayedHistory() {
 it('실제 재평가 성공 콜백이 이력 첫 행에 새 평가를 넣는다', async () => {
   expect((await delayedHistory())[0]).toBe('again');
 });
-it.fails(
-  'V31 재평가보다 먼저 시작한 이력 조회가 늦게 와도 방금 마친 평가를 지우지 않는다',
-  async () => {
-    expect((await delayedHistory())[1]).toBe('again');
-  },
-);
+it('V31 재평가보다 먼저 시작한 이력 조회가 늦게 와도 방금 마친 평가를 지우지 않는다', async () => {
+  expect((await delayedHistory())[1]).toBe('again');
+});
 it('판단에 관계없는 이름만 바뀌면 같은 설정 번호의 답을 유지하고 다른 번호이면 거둔다', () => {
   probe.refs = [];
   const client = cache();
@@ -1460,6 +1453,6 @@ function unknownSize() {
 it('전체 장수가 미측정인 비교표도 사람에게 보낸 장수는 표시한다', () => {
   expect(unknownSize()).toContain('3장');
 });
-it.fails('V32 모델과 묶음의 전체 장수가 모두 null일 때 3장을 전체의 0%라고 하지 않는다', () => {
+it('V32 모델과 묶음의 전체 장수가 모두 null일 때 3장을 전체의 0%라고 하지 않는다', () => {
   expect(unknownSize()).not.toContain('전체의 0%');
 });

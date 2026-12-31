@@ -5,7 +5,7 @@ import { PassNote } from '../../components/ReleaseNote';
 import { release } from '../../messages.release';
 import { unknownScaleMeaning } from '../../messages.seen';
 import { OperationalNotices } from './OperationalNotices';
-import { OperatingPill } from './FilesChangedNotice';
+import { ModelStanding } from '../../components/ModelStanding';
 import { NoInspectionModel } from './BeforeDesignation';
 import { lastDeletedModel } from '../result/DeletedModel';
 import { trainingInProgress } from '../../domain/tasks';
@@ -37,12 +37,12 @@ import { PretrainedAdminLink, usePretrainedNeedsText } from '../../components/Pr
 import { permission } from '../../messages.access';
 import { common } from '../../messages';
 import {
-  useMutation,
   useQuery,
   useQueryClient,
   type QueryFilters,
   type UseQueryResult,
 } from '@tanstack/react-query';
+import { useMutation } from '../../api/cacheWrite';
 import { statusQuery } from '../../api/statusReads';
 import { useOperationDay } from '../../api/operationDay';
 import { inputAlerts, inputZone, lineKeyNames, type InputClock } from './inputAlerts';
@@ -834,7 +834,7 @@ function Todo({
   const second = useSecondQueue(project);
   const secondPreparing = second.read && preparingRecords(second.query.failureReason);
   const secondError = second.read && second.query.isError;
-  const secondPending = second.read && !secondError && !second.query.isFetchedAfterMount;
+  const secondPending = second.read && !secondError && second.query.isPending;
   const stops = secondPreparing ? [] : second.stops;
   const available = countWaiting(second.photos).total;
   const photo = second.photos[0];
@@ -996,7 +996,7 @@ function Todo({
       {linePreparing || secondPreparing ? (
         <PreparingRecords />
       ) : (
-        (linePending || secondPending) &&
+        (linePending || secondPending || removed.isPending) &&
         !runs.isPending && (
           <p className="small muted" role="status">
             {M.loading}
@@ -1040,7 +1040,7 @@ function Todo({
       {line.open.error && <FormError>{line.open.error.message}</FormError>}
       {secondPreparing ? null : secondError ? (
         <div className="row">
-          <FormError>{second.enabled ? M.todo.secondError : M.runsFailed}</FormError>
+          <FormError>{second.shared ? M.todo.secondError : M.runsFailed}</FormError>
           {!shared?.(second.query.error) && !storageWarning(second.query.error) && (
             <Button
               size="sm"
@@ -1336,7 +1336,7 @@ function Status({
           <dt>{M.state.model}</dt>
           <dd>
             <b>{activeId ? modelName(activeId) : M.state.noModel}</b>{' '}
-            {stopped && <OperatingPill stopped />}{' '}
+            {stopped && <ModelStanding operating stopped />}{' '}
             {entry && (
               <span className="muted">
                 {M.state.designated(

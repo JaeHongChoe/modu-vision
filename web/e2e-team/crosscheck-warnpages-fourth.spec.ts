@@ -66,7 +66,8 @@ test('W22 복귀 직후 다른 화면을 열어도 복귀 조회의 답 한 번 
     },
     path(p) + 'model/package',
   );
-  await expect.poll(() => reads).toBe(3);
+  // 3에서 바꿈: 열린 조회는 둘까지라는 규칙을 따릅니다 (조정자, 2026-12-31).
+  await expect.poll(() => reads).toBe(2);
   await page.clock.fastForward(6000);
   back.release();
   await answered.wait;
@@ -76,7 +77,6 @@ test('W22 복귀 직후 다른 화면을 열어도 복귀 조회의 답 한 번 
   next.release();
   await expect(page.getByText(NOTICE)).toBeVisible();
   old.release();
-  test.fail(true, 'W22 셋째 조회가 복귀 조회를 취소해 경고가 늦게 보입니다.');
   expect(onReturn).toBe(true);
 });
 
@@ -171,7 +171,6 @@ test('W23 합격 취소와 함께 온 게시 미확인 사본을 다른 검사�
   const marked = await photo.getByText(W.mark).count();
   hold = false;
   refresh.release();
-  test.fail(true, 'W23 target이 없는 게시 계획에도 다른 검사의 취소 경고를 붙입니다.');
   expect({ here, marked }).toEqual({ here: [], marked: 0 });
 });
 
@@ -264,7 +263,6 @@ test('W25 한 답에 사본 경고가 두 사진에 있으면 프로젝트 전�
   await visibility(page, 'hidden');
   await visibility(page, 'visible');
   await expect(page.getByText(W.project(3))).toBeVisible();
-  test.fail(true, 'W25 사진 두 장에 사본 경고가 있어도 틀에는 지난 합계 한 개가 남습니다.');
   expect(title).not.toBe(W.project(1));
 });
 
@@ -317,18 +315,19 @@ test('W22 화면을 옮기지 않아도 61초 걸리는 조회 한 번과 30초 
   await page.clock.fastForward(30000);
   await expect.poll(() => reads).toBe(2);
   await page.clock.fastForward(30000);
-  await expect.poll(() => reads).toBe(3);
+  // 3에서 바꿈: 열린 조회는 둘까지라는 규칙을 따릅니다 (조정자, 2026-12-31).
+  await expect.poll(() => reads).toBe(2);
   await page.clock.fastForward(1000);
   old.release();
   await expect(page.getByText(W.waiting)).toHaveCount(0);
   await page.clock.fastForward(30000);
-  await expect.poll(() => reads).toBe(4);
+  // 4에서 바꿈: 열린 조회는 둘까지라는 규칙을 따릅니다 (조정자, 2026-12-31).
+  await expect.poll(() => reads).toBe(3);
   second.release();
   await answered.wait;
   await page.waitForTimeout(500);
   const early = await page.getByText(COPY).isVisible();
   later.release();
   await expect(page.getByText(COPY)).toHaveCount(1);
-  test.fail(true, 'W22 느린 첫 답이 오기 전에 세 번째 조회가 두 번째 조회를 취소합니다.');
   expect(early).toBe(true);
 });

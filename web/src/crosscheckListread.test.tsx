@@ -472,7 +472,7 @@ beforeAll(async () => {
   }
 });
 
-it.fails('Y18 저장 뒤 새 검사 목록을 기다리는 운영 현황에서 이전 한 장을 열지 않는다', () => {
+it('Y18 저장 뒤 새 검사 목록을 기다리는 운영 현황에서 이전 한 장을 열지 않는다', () => {
   expect(duringRefresh).not.toContain('재검 1장 확인 시작');
 });
 

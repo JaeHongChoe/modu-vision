@@ -1246,6 +1246,8 @@ class Runtime:
                 reject(412, KEY_CHANGED)
             if name == "delete_project" and response.status_code in (409, 412):
                 problem = response.json()
+                if problem.get("code") == "corrections_pending":
+                    reject(409, problem["message"])
                 if problem.get("code") in ("project_removal_changed", "revision_changed") and problem.get("details"):
                     reject(412, project_removal.CHANGED + " " + project_removal.statement_text(problem["details"]))
                 if response.status_code == 412:

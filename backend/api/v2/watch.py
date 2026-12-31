@@ -11,8 +11,9 @@ from pathlib import Path
 import stat
 import threading
 import time
+from time import monotonic
 import uuid
-from contextlib import contextmanager, nullcontext
+from contextlib import closing, contextmanager, nullcontext
 from typing import Literal
 
 from PIL import Image
@@ -20,31 +21,70 @@ from pydantic import BaseModel, Field
 
 from . import record_recovery, restored_passes, watch_progress
 from .errors import ApiV2Error
-from .watch_intake import FileChanged, Snapshot, UndecodablePhoto, digest_now, grew, secure, signature, snapshot, whole_digest
+from .watch_intake import FileChanged, Snapshot, UndecodablePhoto, digest_now, grew, is_there, opens, secure, signature, snapshot, whole_digest
 
 
 log = logging.getLogger(__name__)
 
 
 class _Clock:
-    """The wall clock as one inspection met it since the service began. When it goes back, everything that waits is moved
-    back with it, so that a wait keeps its length: ``owed`` says by how much, for each file that was not moved yet."""
+    """The wall clock as one inspection met it since the service began. The wall clock is what the files keep, for the pages
+    and for a restart; how much time has passed since the last look at it is asked of the clock that nobody sets. Where the
+    wall clock is behind that, everything that waits is moved back, so that a wait keeps its length: ``owed`` says by how
+    much, for each file that was not moved yet. A clock put forward makes a wait look longer: it is told too early."""
+
+    LAG = 5.   # the two clocks drift apart by less than this between two looks
 
     def __init__(self):
         self.last, self.owed, self.lock = None, dict(intake=0., run=0.), threading.Lock()
+        self.at = None   # the other clock at ``last``
+        self.moving = dict(intake=0, run=0)   # odd while the times of a file are being moved
+
+    def _expected(self):
+        return self.last + monotonic() - self.at
 
     def now(self):
         with self.lock:
             now = time.time()
-            if self.last is not None and now < self.last:
+            if self.last is not None and (now < self.last or now < self._expected() - self.LAG):
+                back = self._expected() - now
                 for part in self.owed:
-                    self.owed[part] += self.last - now
-            self.last = now
+                    self.owed[part] += back
+            self.last, self.at = now, monotonic()
             return now
 
-    def paid(self, part, amount):
+    def ahead_of(self, now):
+        """The time up to which a wait has lasted when the wall clock says ``now``, also while no look came since it was set."""
         with self.lock:
-            self.owed[part] -= amount
+            if self.last is None:
+                return now
+            expected = self._expected()
+            return expected if expected > now + self.LAG else max(now, self.last)
+
+    @contextmanager
+    def paying(self, part):
+        with self.lock:
+            self.moving[part] += 1
+            amount = self.owed[part]
+        paid = 0.
+        try:
+            yield amount
+            paid = amount
+        finally:
+            with self.lock:
+                self.owed[part] -= paid
+                self.moving[part] += 1
+
+    def debt(self, part):
+        """``(state, seconds)``: by how much the times in this file are too late. Of use only when ``state`` is even and the same
+        before and after the file was read (``still``)."""
+        with self.lock:
+            return self.moving[part], self.owed[part]
+
+    def still(self, part, before):
+        """The seconds of ``debt``, or 0 when the times were moved meanwhile: the next reading knows."""
+        state, seconds = before
+        return seconds if state % 2 == 0 and self.debt(part)[0] == state else 0.
 
 
 _clocks = {}
@@ -56,18 +96,17 @@ def clock(root):
 
 def _move_waits(root, db, part):
     """What waits in this file keeps its age although the clock went back."""
-    back = clock(root).owed[part]
-    if not back:
+    if not clock(root).owed[part]:
         return
-    if part == "intake":
-        db.execute("update arrivals set seen=seen-?1,due=due-?1,unread=unread-?1 where done!=1", (back,))
-        db.execute("update watch_superseded set seen=seen-?1,at=at-?1,unread=unread-?1", (back,))
-    else:
-        db.execute("""update snapshots set receivedAt=receivedAt-? where pid in (select id from photos where result is null)""",
-                   (back,))
-        db.execute("update input_activity set last_photo=last_photo-?1,resumed=resumed-?1", (back,))
-    db.commit()
-    clock(root).paid(part, back)
+    with clock(root).paying(part) as back:
+        if part == "intake":
+            db.execute("update arrivals set seen=seen-?1,due=due-?1,unread=unread-?1 where done!=1", (back,))
+            db.execute("update watch_superseded set seen=seen-?1,at=at-?1,unread=unread-?1", (back,))
+        else:
+            db.execute("""update snapshots set receivedAt=receivedAt-? where pid in (select id from photos where result is null)""",
+                       (back,))
+            db.execute("update input_activity set last_photo=last_photo-?1,resumed=resumed-?1", (back,))
+        db.commit()
 
 
 def no_later_than_now(root, run, journal):
@@ -170,6 +209,17 @@ COPY_WAIT_SECONDS = 60
 # The file that the product secured has other bytes than it had then, or is gone. What lies there now is not the photo.
 CHANGED = "secured_copy_changed"
 WITHOUT_PHOTO = (REPLACED, REMOVED, STOPPED_WITHOUT_COPY, KEPT_UNUSED, CHANGED)
+# Nobody said that the file was complete when it was read: a file that rested for its quiet time can be one whose sender paused.
+# The model's word on it alone is no pass (``inspection.hold_pass``, ``pass_stops``).
+NO_SIGNAL = "no_completion_signal"
+
+
+def without_signal(recipe):
+    """Did this inspection take its photos in by the way without a completion method (``settled``)?"""
+    options = recipe.get("watch")
+    return bool(options) and (options.get("publication") or "settled") == "settled"
+
+
 # Where publication is atomic, every publication is secured here when it is first seen (watch_intake.secure) and read
 # from here. The folder belongs to one run and is deleted with it.
 SPOOL = ".spool"
@@ -190,7 +240,9 @@ LOST = f"spool is null and reason in ('{REPLACED}','{REMOVED}')"
 PUBLICATION_COLUMNS = {"arrivals": {**_COPY, "mark": "text", "returned": "integer", "absent": "integer",
                                     "access": "text", "key": "text", "keeping": "text", "ticket": "text", "whole": "text",
                                     "ends": "text", "unknown": "integer"},
-                       "watch_superseded": {**_COPY, "key": "text", "modified": "integer", "checked": "integer", "failure": "text"}, "watch_replaced": {"cause": "text"}, "watch_skips": {"seen": "real", "total": "integer", "arrival": "text"}}
+                       "watch_superseded": {**_COPY, "key": "text", "modified": "integer", "checked": "integer", "failure": "text"}, "watch_replaced": {"cause": "text"}, "watch_skips": {"seen": "real", "total": "integer", "arrival": "text"},
+                       # of the file of the intake alone (``watch_journal``)
+                       "intake": {"given": "integer not null default 0", "unknown": "integer not null default 0"}}
 
 
 def _ensure_publications(db):
@@ -200,7 +252,7 @@ def _ensure_publications(db):
     ``driftSeen``: what the drift holds were at the look before the one that found the photo (``scan``).
     ``mark``: the completion mark under which the bytes were last compared (``marked``),
     null while there is none. ``returned``: the photo was admitted before, its mark came back and its bytes could not be
-    read then. ``absent``: a complete scan did not find the file any more; it is compared by content when it is there
+    read then; of a finished row: its file differs and was not compared yet (``_scan``). ``absent``: a complete scan did not find the file any more; it is compared by content when it is there
     again. ``keeping``: [name, digest, linked] of the copy that is being made. The row says so before there is a copy, so a
     service that ends in between finds it again (``_take_up``). ``access``: who may read the file (``access_of``), as the bytes were last compared. ``key``: the one its photo had
     in the queue of the intake. ``ticket``: the key that the waiting photo has from its first sight on (``_ticket``).
@@ -211,18 +263,37 @@ def _ensure_publications(db):
     (``watch_journal``) every secured photo that waits to be judged. ``key`` names it there and in ``snapshots.arrival``
     or ``watch_skips.arrival`` once it was taken. ``checked``: its copy was read and decoded when it was secured.
     ``failure``: why it is no picture to judge.
+    A finished row of ``arrivals`` whose name has a NUL and a ticket behind it stands for a photo that was handed over to the
+    inspection and whose name another photo has by now (``handed_over``).
     ``watch_kept``: copies that no row names and that were not removed, because nothing proves that they are not needed
     (``_let_go``).
     ``watch_skips.seen``: the same first sighting, for a publication that was skipped as a repeat. ``total``: how many were
     skipped with this one (``_skipped``).
 
-    Each table, column and index is looked at by itself: another change may have added some of them already."""
-    if not _missing_publications(db):
+    Each table, column and index is looked at by itself: another change may have added some of them already. The photos that
+    an earlier version left waiting in the intake get their tickets in the same transaction: nobody reads the new columns
+    without them."""
+    if not _missing_publications(db) and not _without_ticket(db):
         return
-    db.execute("begin immediate")
+    own = not db.in_transaction
+    if own:
+        db.execute("begin immediate")
     for statement in _missing_publications(db):  # looked at again: another connection may have been first
         db.execute(statement)
-    db.commit()
+    for name in _without_ticket(db):
+        db.execute("update arrivals set ticket=? where name=?", (_ticket(db), name))
+    if own:
+        db.commit()
+
+
+def _without_ticket(db):
+    """The waiting photos of the intake that have no ticket yet. None in any other file."""
+    if not db.execute("select 1 from sqlite_master where name='intake'").fetchone():
+        return []
+    if "ticket" not in {row[1] for row in db.execute("pragma table_info(arrivals)")}:
+        return []
+    return [row[0] for row in db.execute(
+        "select name from arrivals where done!=1 and ticket is null order by coalesce(seen,due),name").fetchall()]
 
 
 def _missing_publications(db):
@@ -262,9 +333,10 @@ def superseded(db):
     return db.execute("select count(*) from watch_superseded").fetchone()[0]
 
 
-def waiting_counts(db, intake=None):
+def waiting_counts(db, intake=None, *, late=0.):
     """What ``watch_progress`` tells: {seen, unsecured, unjudged, lost, lostUnknown, keptCopies, oldest}. ``intake``: ``watch_journal.snapshot``, read
-    before ``db``. Without it (an inspection of an earlier version) everything stands in the file of the inspection."""
+    before ``db``. Without it (an inspection of an earlier version) everything stands in the file of the inspection. ``late``: by
+    how much the times in ``db`` are too late since the clock went back (``_Clock``); ``intake`` says it for its own."""
     names = {row[0] for row in db.execute("select name from sqlite_master where type='table'")}
     if intake is None:
         columns = {row[1] for row in db.execute("pragma table_info(arrivals)")}
@@ -288,11 +360,13 @@ def waiting_counts(db, intake=None):
         recorded = 0
     judged, since = db.execute("""select count(*),min(receivedAt) from photos left join snapshots on pid=id
                                   where result is null""").fetchone()
-    ages = [oldest, since, *(at for _, gone, at in queue if not gone)]
+    own = intake.get("late", 0.)
+    ages = [*(at - own for at in (oldest, *(at for _, gone, at in queue if not gone)) if at is not None),
+            *([] if since is None else [since - late])]
     return dict(seen=None if intake["seen"] is None else intake["seen"] + later, unsecured=unsecured, lost=lost + recorded,
                 lostUnknown=intake["unknown"], keptCopies=intake["kept"],
                 unjudged=secured + len(queue) - lost + judged,
-                oldest=min((at for at in ages if at is not None), default=None))
+                oldest=min(ages, default=None))
 
 
 def _later(db, given):
@@ -386,12 +460,15 @@ def _supersede(db, name, row, reason, now, quiet, **secured):
     db.execute("update arrivals set done=1,signature='',spool=null,returned=null,unread=null where name=?", (name,))
 
 
-def _gone_before_secured(row, sig, quiet):
+def _gone_before_secured(row, sig, quiet, grew):
     """Without a completion method nobody has a copy before the quiet time is over. Is the photo that waited under this name
-    gone, or is it still being written? Another file, or fewer bytes, is another photo. So is a change that came after the
-    first content had been quiet for its whole time. Anything else is one file that grows."""
+    gone, or is it still being written? Another file is another photo. So is a change that came after the first content had
+    been quiet for its whole time, unless the file surely grew (``grew(size, ends)``): the looks can be further apart than the
+    quiet time. Fewer bytes say nothing: a sender that writes its file again from the start empties it first. Whether a whole
+    photo is gone, its bytes say (``_another_photo``); of any other file nobody can tell (``_cannot_tell``)."""
     earlier = json.loads(row["signature"])
-    return (tuple(earlier[:2]) != tuple(sig[:2]) or sig[2] < earlier[2] or sig[3] - earlier[3] >= quiet * 1e9)
+    return tuple(earlier[:2]) != tuple(sig[:2]) or sig[3] - earlier[3] >= quiet * 1e9 and (
+        bool(row["whole"]) or not grew(earlier[2], row["ends"]))
 
 
 def _another_photo(row, sig, digest_now):
@@ -413,8 +490,10 @@ def _cannot_tell(row, sig, grew):
     return not row["whole"] and not _same_photo(earlier, sig) and not grew(earlier[2], row["ends"])
 
 
-def _keep(root, db, name, data, digest):
-    """The bytes of a secured photo under a name of their own. Its row names the copy first (``_take_up``)."""
+def _keep(root, db, name, data, digest, source_there):
+    """The bytes of a secured photo under a name of their own. Its row names the copy first (``_take_up``). After an error the
+    copy is removed only while ``source_there()``: else it can be the last one, whole or in part, and the next look takes it
+    up by its digest or keeps it for a person."""
     kept = uuid.uuid4().hex
     target = root / SPOOL / kept
     db.execute("update arrivals set keeping=? where name=?", (json.dumps([kept, digest, 0]), name))
@@ -424,7 +503,8 @@ def _keep(root, db, name, data, digest):
         target.parent.mkdir(exist_ok=True)
         target.write_bytes(data)
     except OSError:
-        target.unlink(missing_ok=True)
+        if source_there():
+            target.unlink(missing_ok=True)
         raise
     return kept
 
@@ -453,6 +533,7 @@ def _take_up(root, db, options, byte_limit, before_commit, count):
         elif options["publication"] == "settled":
             key = _enqueue(db, row["name"], row, REPLACED, now, options["quietSeconds"], spool=spool, digest=digest, linked=0,
                            checked=int(photo is not None), failure=failure)
+            _name_taken(db, row["name"], row)
             db.execute("""update arrivals set done=1,previous_digest=?,key=?,keeping=null,spool=null,returned=null,unread=null
                           where name=?""", (digest, key, row["name"]))
             replaced = None
@@ -547,6 +628,25 @@ def _let_go(root, db, spool, *, needless):
         _note_kept(root, db, [spool])
 
 
+def _has_other_name(root, spool):
+    try:
+        return (root / SPOOL / spool).lstat().st_nlink > 1
+    except OSError:
+        return False
+
+
+def _held(root, journal, digest):
+    """``_stands``, asked by a look: do these bytes wait in the queue with a copy, or has the inspection them? None: its file is
+    being written, and the look does not wait for it."""
+    if journal.execute("select 1 from watch_superseded where digest=? and spool is not null", (digest,)).fetchone():
+        return True
+    try:
+        with closing(sqlite3.connect((root / "run.sqlite").resolve().as_uri() + "?mode=ro", uri=True, timeout=1)) as db:
+            return _stands(root, db, digest)
+    except sqlite3.OperationalError:
+        return None
+
+
 def _note_kept(root, db, names):
     db.executemany("insert or ignore into watch_kept(name,at) values(?,?)", [(name, time.time()) for name in names])
     db.commit()
@@ -594,9 +694,15 @@ def clean_spool(root, db, journal=None, *, ended=False):
     A folder that cannot be tidied now says nothing about the inspection: it is left as it is."""
     folder, queue = root / SPOOL, db if journal is None else journal
     try:
-        if folder.is_symlink() or not folder.is_dir():
+        try:
+            folder.lstat()
+            exists = True
+        except FileNotFoundError:
+            exists = False   # nothing is kept in it any more
+            root.lstat()     # and not because the inspection cannot be seen now
+        if exists and (folder.is_symlink() or not folder.is_dir()):
             return
-        there = {path.name for path in folder.iterdir()}
+        there = {path.name for path in folder.iterdir()} if exists else set()
         kept, noted = set(), set()
         with _reserved(queue):
             tables = {row[0] for row in queue.execute("select name from sqlite_master")}
@@ -622,7 +728,7 @@ def clean_spool(root, db, journal=None, *, ended=False):
         if gone := noted - there:   # somebody took them away
             queue.executemany("delete from watch_kept where name=?", [(name,) for name in gone])
             queue.commit()
-        if ended and not any(folder.iterdir()):
+        if ended and exists and not any(folder.iterdir()):
             folder.rmdir()
     except (OSError, sqlite3.OperationalError) as exc:
         log.warning("The kept copies of the inspection %s could not be tidied: %s", root.name, type(exc).__name__)
@@ -791,7 +897,7 @@ def _admit_superseded(root, db, now, byte_limit, may_admit, record_skip, before_
                 else:
                     journal.execute("update intake set seen=seen-1")
                     journal.execute("update arrivals set key=null where key=?", (row["key"],))   # no record will name it
-                    _drop(journal, row)
+                    _drop(journal, row, recorded=False)
                 _discard(root, row["spool"])
                 continue
             except FileChanged:
@@ -839,10 +945,37 @@ def _admit_superseded(root, db, now, byte_limit, may_admit, record_skip, before_
     return taken
 
 
-def _drop(queue, row, commit=True):
+def _drop(queue, row, commit=True, *, recorded=True):
+    """``recorded``: the inspection has this photo now. ``commit`` False: the queue stands in the file of the inspection."""
     queue.execute("delete from watch_superseded where id=?", (row["id"],))
     if commit:
+        if recorded:
+            _hand_over(queue, row["name"], row["key"], row["seen"])
         queue.commit()
+
+
+def _hand_over(journal, name, key, seen):
+    """The intake keeps the name, the time and the ticket of every photo that it handed over, also when another photo has its
+    name by now: an inspection that comes back from an older copy does not know it, and it must not disappear
+    (``watch_journal._agree``)."""
+    own = journal.execute("select key from arrivals where name=?", (name,)).fetchone()
+    if key is None or own is not None and own[0] == key:
+        return
+    journal.execute("""insert or ignore into arrivals(name,signature,due,attempts,done,key,seen) values(?,'',?,0,1,?,?)""",
+                    (f"{name}\0{key}", seen, key, seen))
+
+
+def handed_over(name):
+    """The name of the photo that such a row stands for."""
+    return name.split("\0", 1)[0]
+
+
+def _name_taken(journal, name, row):
+    """Another photo has the name of the finished ``row`` now."""
+    if row is not None and row["key"] and not journal.execute(
+            "select 1 from watch_superseded where key=?", (row["key"],)).fetchone():   # else ``_drop`` hands it over
+        journal.execute("update arrivals set key=null where name=? and key=?", (name, row["key"]))
+        _hand_over(journal, name, row["key"], row["due"] if row["seen"] is None else row["seen"])
 
 
 def admit_stopped(root, db, options, byte_limit, record_skip, *, without_copy=False, journal=None):
@@ -1103,6 +1236,8 @@ def scan(root, db, folder, options, suffixes, byte_limit, *, dir_fd=None, may_ad
     - A photo is known by its bytes. Name, size, times and the attributes of a mark only save reading them again while
       nothing happened. When a mark was away, when a complete scan missed the file (``absent``), or when its change time
       moved, the bytes are compared.
+    - That a finished file differs from its row is stored before it is read or compared (``returned`` of a finished row): when
+      the service ends there and the file is gone at the next look, a photo was seen and is lost.
     - Bytes that cannot be read then are not the ones that were admitted: the file gets a waiting row of its own. Only a
       change of its permissions explains a moved change time without another photo.
     - A scan that could not read a folder has seen nothing there and says nothing about what is missing.
@@ -1220,8 +1355,12 @@ def _scan(root, db, folder, options, suffixes, byte_limit, dir_fd, may_admit, re
     # ``floor`` None: no query for a listing without a new arrival
     missing = {r["name"] for r in db.execute("""select name from arrivals where done=0
                                                 union all select name from arrivals where done=2""")}
-    finished = {r["name"]: r["signature"] for r in db.execute("""select name,signature from arrivals
-                                                                 where done=1 and absent is null and signature!=''""")}
+    finished, comparing = {}, set()
+    for r in db.execute("""select name,signature,returned from arrivals
+                           where done=1 and absent is null and signature!=''"""):
+        finished[r["name"]] = r["signature"]
+        if r["returned"]:   # the last look ended before it could say whether this is another photo
+            comparing.add(r["name"])
     present, there = set(finished), {}
     publication = options["publication"]
     uses_markers = publication == "marker"
@@ -1234,38 +1373,46 @@ def _scan(root, db, folder, options, suffixes, byte_limit, dir_fd, may_admit, re
         nonlocal incomplete
         incomplete = True
 
-    def queue(relative, row, data, digest, failure, kept):
+    def queue(relative, row, data, digest, failure, kept, source_there):
         """The photo is secured: it waits with a copy of its own for the worker, whatever happens in the folder."""
         own = kept
         if data is not None:
-            own = row["spool"] if row["spool"] and not row["linked"] and row["digest"] == digest else _keep(root, db, relative, data, digest)
+            own = row["spool"] if row["spool"] and not row["linked"] and row["digest"] == digest else _keep(
+                root, db, relative, data, digest, source_there)
         reason = REPLACED if own else failure
         key = _enqueue(db, relative, row, reason, now, quiet, spool=own, digest=digest,
                        linked=0 if data is not None else row["linked"],
                        checked=int(data is not None), failure=None if kept else failure)
+        _name_taken(db, relative, row)
         db.execute("update arrivals set done=1,previous_digest=?,key=?,keeping=null,spool=null,returned=null,unread=null where name=?",
                    (digest, key, relative))
         _unless_paused(db)   # its row names the copy already: after the pause it is taken up
         db.commit()
         return own != row["spool"]
 
-    def receive(relative, row, read):
-        """Read a photo that is due and admit it. A failed read is tried again after another quiet time."""
+    def receive(relative, row, read, source_there=lambda: True):
+        """Read a photo that is due and admit it. A failed read is tried again after another quiet time. ``source_there``: is
+        what was read still where it was read? The secured copy is: only this function lets go of it."""
         nonlocal held
         if held:
             return
 
-        def discard():
-            if row["spool"] and row["linked"]:
+        def discard(needless=True):
+            """``needless``: the bytes stand in the queue or the inspection, or are no input at all. A link goes also while the
+            file in the folder has its other name."""
+            if row["spool"] and row["linked"] and (needless or _has_other_name(root, row["spool"])):
                 if attributes := _unlink(root, row["spool"]):
                     released.append((attributes, relative))
             else:
-                _discard(root, row["spool"])
+                _let_go(root, db, row["spool"], needless=needless)
 
         def unchanged(photo):
-            """The mark came back over the photo that was admitted before: it is no other one."""
+            """The mark came back over the photo that was admitted before: it is no other one while that one is still there. None:
+            nobody can tell now."""
             if not row["returned"] or photo.digest != row["previous_digest"]:
                 return False
+            if not (held := _held(root, db, photo.digest) if queued else _stands(root, db, photo.digest)):
+                return held
             db.execute("update arrivals set done=1,returned=null,spool=null where name=?", (relative,))
             count(-1)
             stored()
@@ -1275,7 +1422,7 @@ def _scan(root, db, folder, options, suffixes, byte_limit, dir_fd, may_admit, re
         failure = data = digest = kept = None
         try:
             arrived = read()
-            if unchanged(arrived):
+            if unchanged(arrived) is not False:
                 return
             data, digest = arrived.data, arrived.digest
         except ApiV2Error:
@@ -1295,7 +1442,7 @@ def _scan(root, db, folder, options, suffixes, byte_limit, dir_fd, may_admit, re
                 _let_go(root, db, row["spool"], needless=False)
             return
         except (OSError, ValueError, SyntaxError, Image.DecompressionBombError) as exc:
-            if isinstance(exc, UndecodablePhoto) and unchanged(exc.photo):
+            if isinstance(exc, UndecodablePhoto) and unchanged(exc.photo) is not False:
                 return
             if row["spool"] and _says_nothing(exc):
                 if row["unread"] is None:  # the wait for the copy is one failed read, however often it is tried
@@ -1316,8 +1463,8 @@ def _scan(root, db, folder, options, suffixes, byte_limit, dir_fd, may_admit, re
             else:
                 failure = "too_large" if str(exc) == "too_large" else "unreadable"
         if queued:
-            if queue(relative, row, data, digest, failure, kept):
-                discard()
+            if queue(relative, row, data, digest, failure, kept, source_there):
+                discard(needless=data is not None)
             return
         if may_admit is not None and not may_admit():
             held = True
@@ -1331,7 +1478,7 @@ def _scan(root, db, folder, options, suffixes, byte_limit, dir_fd, may_admit, re
         if kept:
             _log_kept(root, relative, kept)
         else:
-            discard()
+            discard(needless=data is not None)
 
     if not queued:
         _admit_superseded(root, db, now, byte_limit, may_admit, record_skip, _unless_paused, taken_in_hold=taken_in_hold)
@@ -1389,7 +1536,7 @@ def _scan(root, db, folder, options, suffixes, byte_limit, dir_fd, may_admit, re
                         _unless_paused(db)
                         db.commit()
                 elif row["mark"] is not None:
-                    inspected.append((row["signature"], None, row["access"], row["absent"], relative))
+                    inspected.append((row["signature"], None, row["access"], row["absent"], row["returned"], relative))
                 continue
             missing.discard(relative)
             away = bool(row) and row["done"] == 2
@@ -1415,6 +1562,10 @@ def _scan(root, db, folder, options, suffixes, byte_limit, dir_fd, may_admit, re
                 elif known is None:
                     same = not done and atomic and allowed
                 else:
+                    if done and not row["returned"] and opens(fd, name):
+                        # On record before it is compared. ``due``: since when, a finished row has no other use for it.
+                        db.execute("update arrivals set returned=1,due=? where name=?", (now, relative))
+                        stored()
                     now_there = digest_now(fd, name, sig, byte_limit)
                     if now_there is not None:
                         same = now_there == known
@@ -1429,7 +1580,7 @@ def _scan(root, db, folder, options, suffixes, byte_limit, dir_fd, may_admit, re
                 if same:
                     changed = False
                     if done:
-                        inspected.append((encoded, mark, access, None, relative))
+                        inspected.append((encoded, mark, access, None, None, relative))
                     elif encoded != row["signature"] or back:
                         db.execute("update arrivals set signature=?,mark=?,access=?,absent=null where name=?",
                                    (encoded, mark, access, relative))
@@ -1445,7 +1596,7 @@ def _scan(root, db, folder, options, suffixes, byte_limit, dir_fd, may_admit, re
                 return read_now[size]
 
             if (changed and not atomic and row and not row["done"] and not row["returned"] and row["signature"]
-                    and (_gone_before_secured(row, sig, quiet)
+                    and (_gone_before_secured(row, sig, quiet, lambda size, ends: grew(fd, name, sig, size, ends))
                          or _another_photo(row, sig, first_bytes))):
                 _supersede(db, relative, row, REPLACED, now, quiet, cause="rewritten")   # stored with its successor below
                 row = db.execute("select * from arrivals where name=?", (relative,)).fetchone()
@@ -1476,9 +1627,12 @@ def _scan(root, db, folder, options, suffixes, byte_limit, dir_fd, may_admit, re
                                 spool, digest, linked, cause, mark, returned and 1, access, 1 if hold else -floor,
                                 # A file still being written came when it was first found.
                                 row["driftSeen"] if row and not row["done"] else json.dumps(before),
-                                row["key"] if row else None, keeping, ticket[0],
+                                # With ``returned`` it may still be the photo that was handed over.
+                                row["key"] if row and returned else None, keeping, ticket[0],
                                 whole, ends, unknown))
                     if uncounted:
+                        if queued and row and not returned:
+                            _name_taken(db, relative, row)
                         count(uncounted.pop())
                     stored()
 
@@ -1510,14 +1664,24 @@ def _scan(root, db, folder, options, suffixes, byte_limit, dir_fd, may_admit, re
             if row["spool"]:
                 receive(relative, row, lambda row=row: _read_secured(root, row, byte_limit))
             else:
-                receive(relative, row, lambda: snapshot(fd, name, sig, byte_limit))
+                receive(relative, row, lambda: snapshot(fd, name, sig, byte_limit), lambda: is_there(fd, name, sig))
     if not incomplete:
         # Noted before anything else happens to them: whatever comes back under these names is compared by content.
-        if gone := sorted(missing | present):
+        # One that was being compared is noted below with the photo it stands for, or the next look would not know of it.
+        if gone := sorted(missing | present - comparing):
             db.executemany("update arrivals set absent=1,done=case done when 2 then 0 else done end where name=?",
                            [(name,) for name in gone])
             _unless_paused(db)
             db.commit()
+        for name in sorted(comparing & present):
+            row = db.execute("select * from arrivals where name=?", (name,)).fetchone()
+            if there.get(tuple(json.loads(row["signature"])[:2]), name) != name:
+                db.execute("update arrivals set returned=null,absent=1 where name=?", (name,))   # counted under its other name
+            else:
+                count(1)
+                _supersede(db, name, dict(row, ticket=_ticket(db) if queued else None, seen=row["due"], spool=None, digest=None,
+                                          linked=None, unread=None), REMOVED, now, quiet, cause="rewritten")
+            stored()
         for name in sorted(missing):
             row = db.execute("select * from arrivals where name=?", (name,)).fetchone()
             if row["done"] == 1:
@@ -1531,6 +1695,9 @@ def _scan(root, db, folder, options, suffixes, byte_limit, dir_fd, may_admit, re
                 _unless_paused(db)
                 db.commit()
             elif row["signature"] and there.get(tuple(json.loads(row["signature"])[:2]), name) != name:
+                other = there[tuple(json.loads(row["signature"])[:2])]
+                db.execute("update arrivals set seen=?1,driftSeen=?2 where name=?3 and done!=1 and coalesce(seen,due)>?1",
+                           (_waiting_since(row, quiet), row["driftSeen"], other))   # it waits since its first name
                 db.execute("update arrivals set done=1,signature='' where name=?", (name,))
                 count(-1)   # the same file under another name, where it was counted again
                 stored()
@@ -1541,7 +1708,7 @@ def _scan(root, db, folder, options, suffixes, byte_limit, dir_fd, may_admit, re
     if not queued:
         _admit_superseded(root, db, now, byte_limit, may_admit, record_skip, _unless_paused, taken_in_hold=taken_in_hold)
     if inspected:
-        db.executemany("""update arrivals set signature=?,mark=?,access=?,absent=? where name=? and signature!=''""",
+        db.executemany("""update arrivals set signature=?,mark=?,access=?,absent=?,returned=? where name=? and signature!=''""",
                        inspected)
         _unless_paused(db)
         db.commit()

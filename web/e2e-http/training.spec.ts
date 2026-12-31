@@ -11,6 +11,7 @@ import {
   resultWhileMoving,
   untilWhileMoving,
 } from './site-helpers';
+import { reviewText } from '../src/domain/reviewCount';
 
 /**
  * 진짜 백엔드로 걷는 고급 학습: 카탈로그, 고급 설정으로 학습, 이어 학습과 서버의 거절 이유, 모델 목록·기록된 설정·비교,
@@ -462,8 +463,8 @@ test('고급 학습: 설정으로 학습하고, 이어 학습의 거절 이유�
     if (c.validation)
       await expect(recovered).toContainText(
         c.validation.missed === null
-          ? `검증: 오분류 ${c.validation.wrong == null ? '미측정' : `${c.validation.wrong}장`} · 재검 ${c.validation.review}장`
-          : `검증: 불량을 양품으로 오분류 ${c.validation.missed}장 · 과검출 ${c.validation.falseRejects == null ? '미측정' : `${c.validation.falseRejects}장`} · 재검 ${c.validation.review}장`,
+          ? `검증: 오분류 ${c.validation.wrong == null ? '미측정' : `${c.validation.wrong}장`} · ${reviewText(c.validation)}`
+          : `검증: 불량을 양품으로 오분류 ${c.validation.missed}장 · 과검출 ${c.validation.falseRejects == null ? '미측정' : `${c.validation.falseRejects}장`} · ${reviewText(c.validation)}`,
       );
   await expect(recovered.locator('.candidate.sel')).toHaveCount(1);
   await expect(recovered).toContainText(/이 숫자는 검증 사진으로 구한 것이며/);

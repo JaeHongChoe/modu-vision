@@ -649,3 +649,36 @@ backend/tests/test_compare_readings.py::test_a_project_that_cannot_be_opened_end
 네 경우 모두 폴더를 열 때 같은 이름으로 다른 파일을 저장했습니다. 650행은 합격 폴더에서 이동을 기다리는 상태(`waiting`)를 기대했으나 실제 상태는 이동한 불합격 또는 재검 폴더에서의 교체(`replaced`)였습니다. 개발 서버에서 이 네 경우만 `-p no:mv_free_apps`로 실행했을 때와 이번에 바꾼 백엔드 제품 파일 여섯 개를 모두 합친 기준 `69eb2d0785`로 돌려 실행했을 때 각각 같은 단언에서 실패했습니다. 두 번 모두 통과 0개, 실패 4개, 예상 실패 0개, 건너뜀 0개입니다. `home-under-load-2026-12-30.md`에도 같은 네 건이 보고되어 있습니다. 사본 이동 동작과 해당 시험은 고치지 않았습니다.
 
 마지막으로 개발 서버의 작업 폴더와 임시 폴더에서 실행 중인 프로세스와 팀 시험 포트 두 개를 확인했습니다. 조회 셸만 남았고 그 셸도 종료했습니다. 두 포트는 비어 있었습니다. `mvr --drop`으로 작업 폴더와 임시 폴더를 지웠습니다.
+
+## 다섯 번째 판독 뒤의 수정
+
+`dfebbeea0d`를 합친 뒤 OM33~OM35를 고쳤습니다. `e658cec917`에서 판독자의 다섯 번째 파일을 `--runxfail`로 실행해 29개가 모두 통과한 뒤 `d5b257ccca`에서 `@om` 세 줄만 지웠습니다. 판독자의 다른 파일과 단언은 그대로입니다.
+
+- **OM33 · `e3900ba708`.** `upgrade_comparison.judged`와 `registered`가 번호를 바이트로 읽습니다. `_each`가 그 값으로 중복을 제거한 뒤 `_record_number`가 보고서와 승인에 쓸 문자열로 바꿉니다. 읽을 수 없는 번호는 `바이트[ff 31]`과 `바이트[fe 31]`처럼 구별합니다. 이 표기로 시작하는 실제 번호, ‘번호 없음’과 같은 번호, 대체 문자가 든 번호도 원래 바이트를 적습니다. 건수가 같아도 번호가 바뀌면 다시 막습니다.
+- **OM34 · `c41ea30bdd`.** `_model_name`에서 목록을 읽거나 표시 이름을 짓지 못하면 `compare`가 ‘표시 이름을 읽을 수 없는 운영 모델’로 대조하고 ‘운영 모델의 표시 이름을 읽을 수 없습니다. 모델 목록을 확인하십시오.’라고 알립니다. 실제 모델의 응답 확인은 그대로입니다. 모델이 없어 답과 자동 합격 기준을 얻지 못한 사례는 `not_compared`와 `pass_unknown`으로 막히고 답에는 `model_missing`이 남았습니다.
+- **OM35 · `e658cec917`.** `deploy/teamctl stop`과 배포 안내 6절에 같은 안내를 적었습니다. 예약 백업은 `systemctl --user status modu-team-backup.service`로, `deploy/backup --stop-service`로 직접 시작한 백업은 실행한 터미널에서 종료 여부를 확인하고 백업이 끝난 뒤 중지를 다시 요청합니다.
+
+**번호와 이름을 다시 쓰는 곳.** 같은 바이트 손실은 더 찾지 못했습니다.
+
+| 확인한 곳 | 비교와 표시 |
+| --- | --- |
+| 사진 선택과 고정 검사 | `_take`는 원본 파일의 해시으로 중복을 가립니다. `pinned_size`와 `pinned`가 경로에 쓰는 행 번호는 정수이고, 파일 이름을 판정의 식별자로 쓰지 않습니다. |
+| 승인 파일 | `covers`의 차단 항목은 종류, 프로젝트·모델 번호, 사진의 요약값, 전후 판정으로 구별합니다. `shown`은 판정 문구를 만들며 분류명은 그대로 붙입니다. 장수는 프로젝트·모델 번호로 대조합니다. 표시 이름은 안내에만 씁니다. 읽지 못한 기록은 별개인 `unread`에 남겨 `_differences`가 번호별 건수를 비교합니다. |
+| 터미널 | `records_text`는 전체 건수를 세고 번호 세 개까지 예로 보여 줍니다. `summary`나 터미널 승인이 예시로 원본을 대체하지 않습니다. |
+| 관리 화면 | `upgrade_comparisons._report`는 전체 길이를 먼저 구하고 번호를 200개까지 보냅니다. 카드의 요약은 세 개까지 표시합니다. `approve_upgrade_comparison`은 보고서 번호로 서버의 전체 기록을 다시 읽어 승인합니다. |
+
+**개발 서버 확인.** 모든 검사는 `mvr`에서 한 번에 최대 네 프로세스로 실행했습니다. `d5b257ccca`에서 하나씩만 되돌린 결과는 다음과 같습니다. 기준 파일은 `backend/tests/test_crosscheck_openmarks_fifth_2026_12_31.py`이고 각 실행의 통과·예상 실패·건너뜀은 모두 0개입니다.
+
+- OM33만 되돌리면 `test_two_records_with_a_damaged_number_are_two` 1개가 실패합니다. 두 번호를 1건으로 보고 종료 코드 4 대신 0을 냈습니다.
+- OM34만 되돌리면 `test_a_display_name_that_cannot_be_read_ends_no_comparison[{]`, `test_a_display_name_that_cannot_be_read_ends_no_comparison[[1]]`, `test_a_display_name_that_cannot_be_read_ends_no_comparison[{"created_at":"yesterday"}]` 3개가 실패합니다. 차례로 종료 코드 1, `AttributeError`, `TypeError`였습니다.
+- OM35만 되돌리면 `test_a_stop_beside_a_backup_run_by_hand_names_that_backup` 1개가 실패합니다. 수동 백업 명령이 거절 안내에 없습니다.
+
+추가 시험 `cdca6a02b`를 포함한 첫 15개 파일 실행은 통과 569개, 실패 1개, 예상 실패·건너뜀 0개였습니다. `backend/tests/test_upgrade_comparison.py::test_an_unread_number_must_match_the_bytes_even_at_the_same_count`에서 번호 6개 중 특정 번호가 처음 세 예에 들어간다고 잘못 가정했습니다. `-p no:mv_free_apps`로 이 사례만 실행해도 실패 1개, 나머지 0개였습니다. `52612be356`에서는 두 번호의 표시를 2건 보고서로 확인하고 6건 보고서는 전체 건수와 관리 화면·승인 파일의 여섯 번호를 확인합니다.
+
+**최종 코드 `52612be356`.** 개발 서버 백엔드 합계는 통과 2,076개, 실패 0개, 예상 실패 2개, 건너뜀 0개입니다. 위 중간 실행은 합산하지 않았습니다.
+
+- 570개 모두 통과했습니다. 첫째부터 다섯째 판독 파일이 각각 105·30·42·43·29개이고 나머지는 `test_upgrade_comparison`, `test_install_guards`, `test_storage_waits_2026_12_24`, `test_held_score_recount`, `test_every_test_has_a_lane_2026_12_30`, `test_repository_checks`, `test_opened_server`, `test_service_text_encoding`, `test_release_gate`, `test_site_time_guard`입니다.
+- 관련 1,431개 모두 통과했습니다. `test_acceptance_guards_2026_12_30`, `test_compare_readings`, `test_crosscheck_deletion_recheck_2026_12_24`, `test_crosscheck_life_2026_12_30`, `test_crosscheck_longlocks_2026_12_30`, `test_crosscheck_upgrade_merge_2026_12_28`, `test_crosscheck_writes_operation_2026_12_29`, `test_data_names_2026_12_29`, `test_model_fingerprint_2026_12_22`, `test_release_lock_upgrade`, `test_team_data_start`, `test_upgrade_first_start_2026_12_23`, `test_upgrade_held_candidate`, `test_upgrade_record_busy`, `test_upgrade_report_words_2026_12_30`입니다.
+- `test_upgrade_return_2026_12_22`는 34개 모두 통과했고 공개 실행에서 제외한 14개 파일은 통과 41개, 예상 실패 2개입니다.
+- 팀 브라우저의 `upgrade-notices.spec.ts`, `crosscheck-warnpages-third.spec.ts`와 임시 화면 확인 사례는 통과 21개, 예상 실패 1개(W14), 실패·건너뜀 0개입니다. 팀 시험 서버에서 대조 응답만 시험 자료로 바꾸어 1366×768과 1920×1080에서 확인했습니다. 표시 이름에 대한 안내와 읽지 못한 두 번호가 잘리지 않았고 승인란에도 두 번호가 구별됐습니다.
+- 웹 파일과 응답 모델은 바꾸지 않았습니다. 웹 형식 검사·린트·단위 시험, 전체 백엔드, 호스팅 작업, 실제 서비스 등록과 GPU 학습은 실행하지 않았습니다. 서비스 관리자는 대역을 썼습니다. 서버 작업 폴더와 임시 폴더에는 조회 셸만 남았고 그 셸도 종료했습니다. 두 시험 포트가 비었음을 확인하고 `mvr --drop`으로 정리했습니다.

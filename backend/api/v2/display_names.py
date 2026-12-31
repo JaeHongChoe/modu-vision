@@ -188,10 +188,11 @@ def _short_part(value, budget):
     return value.encode("utf-8")[:max(0, budget - 3)].decode("utf-8", errors="ignore") + "…"
 
 
-def export_scope(unprocessed, missing=0):
-    """Keep skipped inputs and unavailable originals visible even after the export leaves the product."""
+def export_scope(unprocessed, missing=0, changed=0):
+    """Keep skipped inputs, unavailable originals and photos whose file is no longer the judged one visible even after the export leaves the product."""
     return ((f"미처리 {unprocessed:,}장_" if unprocessed else "") +
-            (f"원본 없음 {missing:,}장_" if missing else ""))
+            (f"원본 없음 {missing:,}장_" if missing else "") +
+            (f"판정 후 바뀜 {changed:,}장_" if changed else ""))
 
 
 def run_export_name(project_name, spec, zone=None, *, byte_limit=235, scope=""):
