@@ -12,9 +12,10 @@ const one = {
   place: '합격',
   target: '불합격',
   folderChanged: false,
+  inPassFolder: true,
 };
 const two = { ...one, photoId: 2 };
-const plan = { ...two, target: null };
+const plan = { ...two, target: null, inPassFolder: false };
 const unclear = { run: 'r', photoId: 2, state: 'unclear', publication: 'b' };
 function tab() {
   let answer: object = {};

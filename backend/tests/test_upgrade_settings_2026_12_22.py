@@ -213,7 +213,7 @@ def test_a_return_on_a_data_folder_that_is_a_mount_point(upgrade, site, tmp_path
         return {path.relative_to(folder).as_posix(): path.read_bytes() for path in folder.rglob("*")
                 if path.is_file() and "backups" not in path.parts
                 # Two stores of every used installation: the program that makes the backup starts them where there are none.
-                and path.name not in (".context.sqlite3", "resource_leases.sqlite3")}
+                and not path.name.startswith((".context.sqlite3", "resource_leases.sqlite3"))}
     assert files(result) == files(seed)
     assert (result / "lost+found").is_dir()
     assert not list((result / "backups").glob(".after-upgrade-*")) and not (result / ".before-upgrade").exists()

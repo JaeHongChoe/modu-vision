@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useLocation, useMatch } from 'react-router-dom';
 import { useCancelTraining } from '../api';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery } from '../api/cacheWrite';
 import { assistant as M } from '../messages';
 import { AssistantPanel } from './AssistantPanel';
 import { AssistantIcon } from '../components/icons';

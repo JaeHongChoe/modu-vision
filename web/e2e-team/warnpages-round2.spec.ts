@@ -730,8 +730,8 @@ test('같은 검사에서 합격이 취소된 사진에만 표시하고, 게시�
     folderChanged: false,
   };
   const items = [
-    { ...copy, photoId: 1, target: '불합격' },
-    { ...copy, photoId: 2, target: null },
+    { ...copy, photoId: 1, target: '불합격', inPassFolder: true },
+    { ...copy, photoId: 2, target: null, inPassFolder: false },
   ];
   let release = () => {};
   const wait = new Promise<void>((resolve) => {
@@ -940,6 +940,7 @@ const left = (photoId: number) => ({
   target: '불합격',
   state: 'waiting',
   folderChanged: false,
+  inPassFolder: true,
 });
 const counted = (count: number, ...photos: number[]) => ({
   passCopyWarning: COPY,
@@ -1067,4 +1068,81 @@ test('수와 목록이 맞지 않는 답이 이어지면 표시를 모두 남기
   await expect(mark(1)).toHaveCount(1);
   await expect(mark(2)).toHaveCount(0);
   expect(reads).toBe(before + 4);
+});
+
+test('운영 현황의 사본 알림과 틀의 제목은 같은 때에 수를 말하고, 다음 쪽을 읽거나 읽지 못해도 지난 수를 말하지 않는다', async ({
+  page,
+}) => {
+  const answers = {
+    // 두 행이 합격 폴더에 있다면서 하나라고 한다.
+    wrong: counted(1, 1, 2),
+    right: counted(2, 1, 2),
+    mixed: {
+      passCopyWarning: COPY,
+      passCopyIssues: {
+        ...counted(1, 1).passCopyIssues,
+        released: 1,
+        items: [left(1), { ...left(2), state: 'released', inPassFolder: false }],
+        next: 2,
+      },
+    },
+    // 이전 서버의 행은 그 수에 드는 사본인지 말하지 않는다. 수와 목록이 맞는지 견줄 수 없다.
+    old: {
+      passCopyWarning: COPY,
+      passCopyIssues: {
+        ...counted(1, 1).passCopyIssues,
+        items: [{ ...left(1), inPassFolder: undefined }],
+      },
+    },
+  };
+  let now: keyof typeof answers | 'failed' = 'wrong';
+  const project = await open(page, {
+    status: (route, answer) =>
+      now === 'failed' ? route.fulfill({ status: 500, json: {} }) : answer(answers[now]),
+  });
+  await page.route(`**/api/v2/projects/${project}/operations-status/pass-copies?*`, (route) =>
+    route.fulfill({ json: { ...counted(9, 3).passCopyIssues, next: null } }),
+  );
+  await page.goto(`/p/${project}/operate`);
+  const title = warning(page).locator('b');
+  const notice = page.getByRole('group', { name: /사본/ });
+  const collapsed = page.locator('.op-notice-toggle[aria-expanded=false]').filter({
+    hasText: /사본/,
+  });
+  await expect(title).toHaveText(withdrawal.project(null));
+  if (await collapsed.count()) await collapsed.click();
+  await expect(notice.getByText(withdrawal.counting, { exact: true })).toBeVisible();
+  await expect(notice).not.toContainText('아직 합격 폴더에 있습니다');
+  await expect(page.getByText(withdrawal.unsettled)).toBeVisible();
+  await shot(page, 'notice-counting');
+  const again = async (next: typeof now) => {
+    now = next;
+    for (const state of ['hidden', 'visible'])
+      await page.evaluate((value) => {
+        Object.defineProperty(document, 'visibilityState', { configurable: true, value });
+        document.dispatchEvent(new Event('visibilitychange', { bubbles: true }));
+      }, state);
+  };
+  await again('right');
+  await expect(title).toHaveText(withdrawal.project(2));
+  await expect(notice).toContainText('사본 2개가 아직 합격 폴더에 있습니다.');
+  // 넘길 수 없는 폴더의 사본이 함께 있으면 제목에는 수가 없고 알림이 종류마다 말한다.
+  await again('mixed');
+  await expect(title).toHaveText(withdrawal.project(0));
+  await expect(notice).toContainText('사본 1개가 아직 합격 폴더에 있습니다.');
+  await expect(notice).toContainText('사진 1장의 사본을 서버가 옮길 수 없습니다.');
+  await shot(page, 'notice-mixed');
+  await again('old');
+  await expect(title).toHaveText(withdrawal.project(null));
+  await expect(notice.getByText(withdrawal.counting, { exact: true })).toBeVisible();
+  await expect(notice).not.toContainText('아직 합격 폴더에 있습니다');
+  await again('mixed');
+  await expect(notice).toContainText('사본 1개가 아직 합격 폴더에 있습니다.');
+  // 다음 쪽의 답도 수를 싣지만 알림은 틀과 같은 답의 수를 말한다.
+  await notice.getByRole('button', { name: '다음 목록 보기' }).click();
+  await expect(notice).toContainText('part-3.png');
+  await expect(notice).toContainText('사본 1개가 아직 합격 폴더에 있습니다.');
+  await again('failed');
+  await expect(notice).toHaveCount(0);
+  await expect(title).toHaveText(withdrawal.project(0));
 });

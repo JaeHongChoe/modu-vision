@@ -14,7 +14,10 @@ glossary entry              definition / denominator                     where
 확정분 수율                  합격 / (합격 + 불합격); while pass candidates    ``inspected()["yieldRate"]``,
                             wait the range they leave open (운영 추이)     ``["yieldHigh"]``
 미처리                       no verdict, in no other number               ``inspected()["unprocessed"]``
-평가 사진의 재검              evaluation photos at the current criteria    ``routed_counts()["review"]`` / ``["photos"]``
+사람이 확인할 사진            evaluation photos that reach a person at the ``evaluation_work()["review"]``,
+                            current criteria, before the random sample   ``routed_counts()["review"]``
+재검 (평가 사진)               those of them the model was not sure of      ``evaluation_work()["own"]``
+보류한 합격 후보               those it would pass while the pass is held   ``evaluation_work()["held"]``
 사람이 확인할 양              re-checks plus the random sample             ``routed_counts()["toPerson"]``, ``["personShare"]``
 자동 합격까지 남은 조건        required / has / remaining per condition     ``model_outlook()["progress"]``
 ==========================  ===========================================  ==========================================
@@ -104,6 +107,88 @@ def routed_counts(rows, held, percent, split=None, sampled=None):
                 good=good, goodRejected=good_rejected, goodRejectUpper95=upper95(good_rejected, good) if good else None)
 
 
+NAMES = dict(all="사람이 확인할 사진", own="재검", held="보류한 합격 후보", unmeasured="미측정")
+"""The three names of the photos of an evaluation that go to a person, and the word for a number nobody knows. ``all`` is
+never called 재검. The pages have the same four in web/src/domain/reviewCount.ts; reviewNames.test.ts holds the two equal."""
+
+
+UNKNOWN = dict(review=None, own=None, held=None)
+
+
+def answered(scores):
+    """The calls of an evaluation when every photo has one."""
+    calls = scores.get("photos") or ()
+    return calls if calls and not scores.get("failed") and len(calls) == scores.get("total", len(calls)) else None
+
+
+def own_review(scores):
+    """The photos the model itself was not sure of. An evaluation from before ``modelReview`` tells them only when its calls
+    still show the passes as passes, or when nothing went to a person; otherwise they are unknown, never the total."""
+    for key in ("modelReview", "recordedReview"):
+        if scores.get(key) is not None:
+            return scores[key]
+    if scores.get("review") == 0:
+        return 0
+    calls = answered(scores) or ()
+    if any(call.get("verdict") == "OK" for call in calls):
+        return sum(call.get("verdict") == "REVIEW" for call in calls)
+    return None
+
+
+def evaluation_work(scores, held):
+    """The one count of an evaluation made again: ``review`` is every photo that goes to a person, ``own`` and ``held`` are its
+    two parts, None where the record does not tell them. ``held``: no pass leaves without a person now."""
+    total, own = held_review(scores) if held else scores.get("review"), own_review(scores)
+    told = scores.get("heldPasses")
+    if told is None and None not in (total, own) and own <= total and answered(scores):
+        told = total - own
+    return dict(review=total, own=own, held=told)
+
+
+def routed_work(calls, suspended):
+    """The same three numbers of photos with their operating verdict: ``calls`` are (operating verdict, the model's own).
+    Where the parts do not add up, a reject that is held for one, neither is told."""
+    sent = [own for verdict, own in calls if verdict == "REVIEW"]
+    if not suspended:
+        return dict(review=len(sent), own=len(sent), held=0)
+    own, held = (sum(value == word for value in sent) for word in ("REVIEW", "OK"))
+    known = own + held == len(sent)
+    return dict(review=len(sent), own=own if known else None, held=held if known else None)
+
+
+def _parts(work):
+    own, held, total = work["own"], work["held"], work["review"]
+    if None not in (own, held) and total is not None and own + held != total:
+        return None
+    return " + ".join(f"{NAMES[key]} {work[key]:,}" for key in ("own", "held") if work[key] is not None) or None
+
+
+def work_text(work):
+    """One phrase, as ``reviewText`` of the pages: ``사람이 확인할 사진 7장(재검 2 + 보류한 합격 후보 5)``."""
+    total, parts = work["review"], _parts(work)
+    if total is None:
+        return f"{parts}장" if parts else f"{NAMES['all']} {NAMES['unmeasured']}"
+    if work["own"] == total and work["held"] == 0:
+        return f"{NAMES['own']} {total:,}장"
+    return f"{NAMES['all']} {total:,}장" + (f"({parts})" if parts else "")
+
+
+def work_rows(work, *, sorting=False):
+    """The rows of a table, (name, number), None for an unknown number. A sorting model passes nothing: what it sends to a
+    person is its own 재검."""
+    if sorting:
+        return [(f"{NAMES['own']} 예상", work["review"])]
+    if work["review"] is not None and work["own"] == work["review"] and work["held"] == 0:
+        return [(NAMES["own"], work["own"])]
+    return [(NAMES["all"], work["review"]), (NAMES["own"], work["own"]), (NAMES["held"], work["held"])]
+
+
+def work_figure(work, *, sorting=False):
+    """The one figure of a first page: (name, number, what it consists of or None)."""
+    name, number = work_rows(work, sorting=sorting)[0]
+    return name, number, _parts(work) if name == NAMES["all"] else None
+
+
 def held_review(scores):
     """How many photos of an evaluation made again go to a person while pass candidates do. ``scores["review"]`` was counted
     when the evaluation was made and can leave out the photos that the model would pass. None when the calls that say so
@@ -118,11 +203,16 @@ def held_review(scores):
 
 def held_scores(scores):
     """The sums of an evaluation made again as they are told now. While this release opens no automatic pass, ``review`` holds
-    the pass candidates as well; ``recordedReview`` is then the number that was stored, where it is another one."""
+    the pass candidates as well; ``recordedReview`` is then the number that was stored, where it is another one, and
+    ``heldPasses`` the pass candidates, where the record tells them."""
     from . import release_answers
-    if not release_answers.closed() or (now := held_review(scores)) == scores.get("review"):
-        return scores
-    return dict(scores, review=now, recordedReview=scores["review"])
+    if not release_answers.closed():
+        own = own_review(scores)
+        return scores if own is None or scores.get("modelReview") is not None else dict(scores, modelReview=own)
+    now = held_review(scores)
+    told = scores if now == scores.get("review") else dict(scores, review=now, recordedReview=scores["review"])
+    held = evaluation_work(told, True)["held"]
+    return told if held is None or told.get("heldPasses") == held else dict(told, heldPasses=held)
 
 
 def model_outlook(request, project, model_id):

@@ -315,7 +315,7 @@ test('모델 보고서 인쇄: 첫 쪽에 요약, 그래프 두 개, 서명란�
 
   const cover = popup.locator('section.cover');
   await expect(cover.getByRole('heading', { level: 1 })).toContainText('모델 결과 보고서');
-  for (const label of ['놓친 불량', '재검률', '과검출', '평가 사진'])
+  for (const label of ['놓친 불량', '사람이 확인할 사진', '과검출', '평가 사진'])
     await expect(cover.locator('.kpis')).toContainText(label);
   await expect(cover).toContainText('자동 합격 근거');
   const charts = cover.locator('svg.chart');

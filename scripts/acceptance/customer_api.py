@@ -4318,6 +4318,17 @@ def records(save):
     result(f"projects={len(evidence['projects'])} rows={len(rows)} model, decisions and CSV match")
 
 
+def decide_meanwhile():
+    """A person rejects a photo that waits for a person, while an upgrade that was cut short is on record (R808). From here on
+    ``records`` holds the installation against the state with this verdict; everything else has to be as it was frozen."""
+    records(False)
+    run, _ = json.loads((root / "copy").read_text(encoding="utf-8"))
+    row = [row for row in get(run + "/photos")["items"] if not row["decision"]][-1]
+    decide(run, row, "NG", get(run))
+    records(True)
+    result("a verdict recorded between the cut upgrade and its return")
+
+
 def small():
     with contextlib.redirect_stdout(io.StringIO()):
         base, model = api.run("goodbad")
@@ -4370,6 +4381,6 @@ if __name__ == "__main__":
         attempt(action, lambda: {
             "small": small, "check-small": check_small, "work": work, "again": lambda: work(True), "admin": admin, "login": lambda: result("administrator signed in"),
             "save": lambda: snapshot(args[0], True), "compare": lambda: snapshot(args[0], False),
-            "notices": lambda: keep_notices(*args), "freeze": lambda: records(True), "records": lambda: records(False),
+            "notices": lambda: keep_notices(*args), "freeze": lambda: records(True), "records": lambda: records(False), "meanwhile": decide_meanwhile,
             "last": lambda: (inspect_last(), every_photo("last")), "hook": lambda: hook((root / "base").read_text(encoding="utf-8")),
         }[action]())

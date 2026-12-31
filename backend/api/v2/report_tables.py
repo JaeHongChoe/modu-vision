@@ -377,7 +377,10 @@ def model_rows(request, project, model_id, *, recorded_result=None):
             policy.update(context, automaticPassSuspended=True)
         if inspection_region.digest_of(live) != inspection_region.digest_of(saved):
             policy.update(context, regionMismatch="evaluated" if summary else "held")
-            policy["regionNotice"] = report_cover.changed_region(saved, live, not summary, summary)
+            again = summary and summary.get("review") is not None and next(
+                (item.get("metrics") for item in entry.get("evaluations") or () if item.get("id") == summary["evaluationId"]), None)
+            work = review_counts.evaluation_work(again, policy.get("automaticPassSuspended") is not False) if again else None
+            policy["regionNotice"] = report_cover.changed_region(saved, live, not summary, summary, work)
         elif context.get("regionHold") and summary:
             count = summary.get("missed")
             missed = f"{count:,}장" if count is not None else "미측정"
@@ -492,18 +495,18 @@ def make_model(request, project, model_id, generated, job_id=None):
             numbers.append(("놓친 불량", scores.get("missed")))
         if judged:
             numbers.append(("과검출", scores.get("falseRejects")))
-        review = scores.get("review")
         measured = next((item.get("metrics") for item in entry.get("evaluations") or () if item.get("id") == fresh.get("id")), None)
-        if measured and policy.get("automaticPassSuspended") is not False:
-            review = review_counts.held_review(measured)
-        numbers.append(("재검" if judged else "재검 예상", review))
+        work = review_counts.evaluation_work(measured or scores, bool(measured) and policy.get("automaticPassSuspended") is not False)
         info.rows.extend([["현재 기준으로 다시 평가", date]] +
-                         [[name, value if value is not None else "미측정"] for name, value in numbers])
+                         [[name, value if value is not None else "미측정"]
+                          for name, value in [*numbers, *review_counts.work_rows(work, sorting=not judged)]])
         tables = Tables([info])
         cover = report_cover.model_cover(**cover_facts, rows=[], policy=policy, policy_known=False,
                                          sources="시험 사진 재평가", learned=learned, evaluated=fresh["evaluated"])
         cover.kpis = [report_cover.Kpi(name, str(value) + "장" if value is not None else "미측정",
-                                      date, "review") for name, value in numbers
+                                      f"{parts} · {date}" if parts else date, "review")
+                      for name, value, parts in [*((*number, None) for number in numbers),
+                                                 review_counts.work_figure(work, sorting=not judged)]
                       # The first page has room for five. The table above keeps this one.
                       if name != "정답과 같게 분류한 사진" or not judged or scores.get("defects") is None]
         cover.notes = [f"{date}에 현재 기준으로 다시 평가했습니다. 이 평가는 자동 합격의 근거로 쓰지 않습니다."]
@@ -514,7 +517,8 @@ def make_model(request, project, model_id, generated, job_id=None):
         if policy.get("everyPhotoAsked") in ("normal_label_changed", "normal_label_required") and policy_known:
             # A hold requiring every photo to be checked is a fact even without any valid performance figure.
             info.rows.extend([["판정 기준", report_cover.HELD_REASONS[policy["everyPhotoAsked"]]],
-                              ["평가 사진의 재검", len(rows)],
+                              *([name, value if value is not None else "미측정"] for name, value in review_counts.work_rows(
+                                  report_cover.photo_work(project["task"], rows, policy))),
                               ["자동 합격 보류 전 판정에서 합격한 불량 사진", "미측정"]])
         return _unproven_model(info, again, policy, sources, sorting=sorting, learned=learned, **cover_facts)
     if (deleted and project["task"] == "classification" and not result.get("evaluationFacts")
@@ -539,7 +543,6 @@ def make_model(request, project, model_id, generated, job_id=None):
         info.rows.append(["시험 기준", f"이상 점수 {result['threshold']} 이상도 운영 기준에 따라 재검할 수 있습니다."])
     missed = sum(r.get("defective") is True and r["verdict"] == "OK" for r in rows)
     rejected = sum(r.get("defective") is False and r["verdict"] == "NG" for r in rows)
-    review = sum(r["verdict"] == "REVIEW" for r in rows)
     cutoff_misses = sum(r.get("defective") is True and r.get("verdictAtThreshold") == "OK" for r in rows)
     cutoff_known = policy_known and all(r.get("verdictAtThreshold") is not None for r in rows)
     from .localization_gate import incomplete
@@ -571,7 +574,7 @@ def make_model(request, project, model_id, generated, job_id=None):
     if deleted:
         overcalls = report_cover.retained_overcalls(result, limited)
         info.rows.extend([["과검출 (저장 평가)", overcalls if overcalls is not None else "미측정"],
-                          ["평가 재검률", "미측정"], ["사진별 판정", "모델을 삭제해 다시 계산할 수 없습니다."]])
+                          [review_counts.NAMES["all"], "미측정"], ["사진별 판정", "모델을 삭제해 다시 계산할 수 없습니다."]])
         counts = class_counts(project["task"], result, [], limited=limited)
         tables = Tables([info, counts] if counts.rows else [info])
         tables.cover = report_cover.model_cover(**cover_facts, rows=[], policy={}, policy_known=False, sources=sources)
@@ -584,8 +587,9 @@ def make_model(request, project, model_id, generated, job_id=None):
     reject_label = "운영 판정에서 불합격한 양품" if is_anomaly else "과검출 (양품을 불합격으로 판정)"
     info.rows.extend([["자동 합격 보류를 적용한 판정에서 합격한 불량 사진", missed if policy_known and has_defects else "미측정"],
                       [reject_label, rejected if policy_known and has_goods else "미측정"],
-                      ["평가 사진의 재검", review if policy_known else None],
-                      ["재검 집계 범위", report_cover.MODEL_SCOPE],
+                      *([name, value if value is not None else "미측정"] for name, value in review_counts.work_rows(
+                          report_cover.photo_work(project["task"], rows, policy) if policy_known else review_counts.UNKNOWN)),
+                      ["집계 범위", report_cover.MODEL_SCOPE],
                       ["자동 합격 보류 전 판정에서 합격한 불량 사진", cutoff_misses if cutoff_known and has_defects else "미측정"]])
     if project["task"] in ("segmentation","anomaly") and (split == "test" or (entry.get("splitCounts") or {}).get("test")):
         info.rows.append(["자동 합격 기준 검토","시험 사진이 자동 합격 중지 여부에 사용될 수 있습니다."])
@@ -659,7 +663,7 @@ def _unproven_model(info, again, policy, sources, *, sorting, result, zone, lear
     from . import evaluation_orientation
     reason = evaluation_orientation.sentence(again)
     head = evaluation_orientation.WAITING if again.get("checking") else evaluation_orientation.AGAIN
-    figures = ("다르게 분류", "재검 예상") if sorting else ("놓친 불량", "과검출", "재검")
+    figures = ("다르게 분류", "재검 예상") if sorting else ("놓친 불량", "과검출", review_counts.NAMES["all"])
     note = reason + ("" if again.get("checking") or again.get("status") == "unknown" else
                      " 다시 평가한 결과는 결과 화면의 평가 기록에 있습니다." if again["reevaluatedAt"]
                      else " 다시 평가하십시오." if again["canReevaluate"] else " 다시 평가할 시험 사진이 없으므로 다시 학습하십시오.")
@@ -682,7 +686,7 @@ def _unproven_model(info, again, policy, sources, *, sorting, result, zone, lear
         cover = report_cover.model_cover(**cover_facts, zone=zone, result=bare, rows=[], policy=policy, policy_known=False,
                                          sources=sources, learned=learned)
     cover.kpis = [report_cover.Kpi(name, head, reason, "review")
-                  for name in (figures if sorting else ("놓친 불량", "재검률", "과검출"))]
+                  for name in (figures if sorting else ("놓친 불량", review_counts.NAMES["all"], "과검출"))]
     cover.notes = [f"저장된 평가: {note}"] + ([f"{report_cover.LEARNED}: {learned}"] if learned else [])
     tables.cover = report_first_page.of_training_time(cover, result.get("sinceTraining"))
     return tables

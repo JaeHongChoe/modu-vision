@@ -838,7 +838,7 @@ def test_wrong_photo_keeps_its_photo_after_it_is_moved(server):
     previous = rows(re.sub(identity, "", expected.split("</worksheet>")[0]))
     assert now[:-4] == previous[:previous.index(("시험 사진", str(first["splitCounts"]["test"]))) + 1]
     assert now[-4:] == [("다시 평가 필요", reason + " 다시 평가할 시험 사진이 없으므로 다시 학습하십시오."),
-                        ("놓친 불량", "다시 평가 필요"), ("과검출", "다시 평가 필요"), ("재검", "다시 평가 필요")]
+                        ("놓친 불량", "다시 평가 필요"), ("과검출", "다시 평가 필요"), ("사람이 확인할 사진", "다시 평가 필요")]
     facts = first["evaluationFacts"]
     assert rows(record) == [
         ("항목", "값"), ("평가 시각", local_timestamp(first["evaluatedAt"])), ("평가 사진", str(first["total"])),

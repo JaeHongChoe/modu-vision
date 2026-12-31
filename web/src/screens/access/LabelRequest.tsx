@@ -1,5 +1,6 @@
 import * as AlertDialog from '@radix-ui/react-alert-dialog';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQueryClient } from '@tanstack/react-query';
+import { useQuery } from '../../api/cacheWrite';
 import { useId, useState } from 'react';
 import { keys, useApi, useCapabilities, useProject, type Project } from '../../api';
 import {

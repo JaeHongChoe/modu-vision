@@ -13,6 +13,7 @@ const row = {
   place: '합격',
   target: '재검',
   folderChanged: false,
+  inPassFolder: true,
 };
 const others = Array.from({ length: 20 }, (_, i) => ({ ...row, photoId: i + 1 }));
 

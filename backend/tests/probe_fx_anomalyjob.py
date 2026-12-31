@@ -83,8 +83,15 @@ def rates(folder, count, defects, times, advanced, speed="fast", task="detection
             used = meta.get("trainingOptions", {})
             curve = api.get(f"{base}/trainings/{job}/curves")
             points = curve.json()["series"][0]["points"] if curve.status_code == 200 else []
-            scored = [(q["epoch"], max(v for k, v in q.items() if k not in ("epoch", "trainLoss", "valLoss"))) for q in points
-                      if any(k not in ("epoch", "trainLoss", "valLoss") for k in q)]
+            scores = [(q["epoch"], [v for k, v in q.items() if k not in ("epoch", "trainLoss", "valLoss") and v is not None]) for q in points]
+            scored = [(epoch, max(values)) for epoch, values in scores if values]
+            if count == 160 and task == "detection" and view["state"] == "done":
+                asked = api.post(base + "/prelabel-jobs", json=dict(modelId=job))
+                assert asked.status_code == 202, asked.text
+                wait(api, pid, asked.json()["id"], timeout=600)
+                said = api.get(f"{base}/models/{job}/prelabel-calibration").json()
+                three = [b["threshold"] for b in said.get("budgets", []) if b["budget"] == 3]
+                say("CALIBRATION", arm, speed, "project", number, said["status"], "threshold of budget 3", three)
             say(arm, speed, task, count, defects, "project", number, ended[-1], seconds, "s", "rounds", used.get("epochsRun"), "of", used.get("epochs"),
                 "patience", used.get("patience"), "budget", used.get("timeBudgetReached"), "scores", " ".join(f"{e}:{v:.3f}" for e, v in scored) or curve.status_code)
     say("SUM", arm, speed, task, count, defects, advanced or "", ended.count("nothing_learned"), "of", len(ended), "nothing learned", sorted(set(ended)), "longest", max(times_taken), "s, middle", sorted(times_taken)[len(times_taken) // 2])

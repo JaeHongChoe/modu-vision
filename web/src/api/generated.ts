@@ -5011,9 +5011,10 @@ export type ProjectDeleted = {
 };
 
 export type ProjectHolds = {
-  unidentified: number;
-  fileNames: number;
-  pictures: number;
+  unidentified: number | null;
+  fileNames: number | null;
+  pictures: number | null;
+  correctionSet?: string | null;
   secondChecks?: number | null;
   undecided?: number | null;
 };
@@ -5441,6 +5442,8 @@ export type RemovalSummary = {
   operating?: boolean | null;
   undeliveredCorrections?: number | null;
   correctionIds?: Array<string>;
+  allCorrectionIds?: Array<string>;
+  correctionSet?: string | null;
   correctionMessage?: string;
 };
 
@@ -5838,6 +5841,8 @@ export type RoutedCounts = {
   passed: number;
   rejected: number;
   review: number;
+  modelReview?: number | null;
+  heldPasses?: number | null;
   reviewDefects: number;
   reviewGood: number;
   reviewUnknown?: number;

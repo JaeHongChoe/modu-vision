@@ -78,9 +78,11 @@ export function binaryEvaluation(open: boolean, threshold = 0.6, held = !open) {
   const overcalls = wrong.length - misses;
   const reviewList: [number, boolean][] = [];
   let rejected = 0;
+  let own = 0;
   for (const row of rows) {
     const outcome = photoOutcome(preview, row, threshold, held);
     if (outcome === 'fail') rejected++;
+    if (photoOutcome(preview, row, threshold, false) === 'review') own++;
     if (outcome === 'review')
       reviewList.push([row.predicted === B ? row.score : 1 - row.score, row.defective]);
   }
@@ -97,6 +99,8 @@ export function binaryEvaluation(open: boolean, threshold = 0.6, held = !open) {
     misses,
     overcalls,
     reviewList,
+    /** reviewList 가운데 모델이 확신하지 못한 사진. 나머지는 보류한 합격 후보다 */
+    own,
     rejected,
   };
 }

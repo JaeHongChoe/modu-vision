@@ -1,6 +1,7 @@
 import type { QueryClient } from '@tanstack/react-query';
 import type { WithdrawalBook } from '../domain/withdrawal';
 import { common, withdrawal } from '../messages';
+import { beginRequest, storeFailure, storeRead } from './cacheWrite';
 import type { OperationsStatus } from './generated';
 import { ApiError, type Api } from './types';
 import { withdrawalBook } from './withdrawalWarnings';
@@ -22,7 +23,13 @@ import { withdrawalBook } from './withdrawalWarnings';
 export const MOST_OPEN = 2;
 export const STATUS_READ_LIMIT_MS = 120_000;
 
-type Reading = { turn: number; began: number; stop: AbortController; left?: boolean };
+type Reading = {
+  turn: number;
+  since: number;
+  began: number;
+  stop: AbortController;
+  left?: boolean;
+};
 type Later = {
   promise: Promise<OperationsStatus>;
   resolve: (answer: OperationsStatus | Promise<OperationsStatus>) => void;
@@ -124,6 +131,7 @@ function ask(api: Api, client: QueryClient, projectId: string) {
 function send(api: Api, client: QueryClient, projectId: string, reads: Reads) {
   const mine: Reading = {
     turn: ++reads.last,
+    since: beginRequest(),
     began: withdrawalBook(api).begin(),
     stop: new AbortController(),
   };
@@ -151,7 +159,7 @@ async function read(
     if (reads.failed && reads.failed.turn > mine.turn) throw reads.failed.error;
     reads.failed = null;
     // 로그인이 끝나 조회가 지워졌으면 다시 만들지 않는다.
-    if (client.getQueryState(key)) client.setQueryData(key, answer);
+    if (client.getQueryState(key)) storeRead(client, key, mine.since, () => answer);
     return answer;
   } catch (error) {
     if (mine.left) throw error;
@@ -161,7 +169,7 @@ async function read(
     // 더 나중 물음을 조회 도구가 기다리고 있으면 그 물음이 스스로 끝난다. 아니면 여기서 읽지 못했다고 적는다.
     const query = client.getQueryCache().find({ queryKey: key, exact: true });
     if (query && (mine.turn === reads.last || query.state.fetchStatus !== 'fetching'))
-      query.setState({ status: 'error', error: error as Error, errorUpdatedAt: Date.now() });
+      storeFailure(query, error as Error);
     throw error;
   } finally {
     reads.open = reads.open.filter((one) => one !== mine);

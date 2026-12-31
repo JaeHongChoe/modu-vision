@@ -8,10 +8,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   replaceEqualDeep,
   skipToken,
-  useInfiniteQuery,
   useIsMutating,
-  useQueries,
-  useQuery,
   useQueryClient,
   type InfiniteData,
   type Query,
@@ -20,12 +17,15 @@ import {
 } from '@tanstack/react-query';
 import {
   beginRequest,
-  useWaitingQuery,
   rereadAfterWrite,
-  settleReads,
   storeRead,
+  storeRows,
   storeWrite,
+  useInfiniteQuery,
   useMutation,
+  useQueries,
+  useQuery,
+  useWaitingQuery,
   voidAfterWrite,
 } from './cacheWrite';
 import type { DuplicateChoice } from '../domain/dataset';
@@ -817,10 +817,26 @@ export function useReloadInTime(
   });
 }
 
+/** 목록에 있는 그 사진의 저장 번호가 이 답의 것보다 큰가. 사진마다 서버가 번호를 올린다. */
+export const newerPhoto = (photoId: string, revision: number | undefined) => (kept: Dataset) => {
+  const now =
+    kept.kind === 'detection'
+      ? kept.annotations[photoId]
+      : kept.kind === 'segmentation'
+        ? kept.masks[photoId]
+        : undefined;
+  return (now?.revision ?? 0) > (revision ?? Infinity);
+};
+
 /** 저장한 사진 한 장의 답을 목록에 얹는다. 가고 있던 목록 읽기는 storeWrite가 끝내고 다시 읽는다. */
-function putSaved(qc: QueryClient, projectId: string, put: (d: Dataset) => Dataset) {
+function putSaved(
+  qc: QueryClient,
+  projectId: string,
+  put: (d: Dataset) => Dataset,
+  newer: (d: Dataset) => boolean,
+) {
   const queryKey = keys.dataset(projectId);
-  storeWrite<Dataset>(qc, queryKey, (previous) => previous && put(previous));
+  storeWrite<Dataset>(qc, queryKey, (previous) => previous && put(previous), { newer });
   void qc.invalidateQueries({ queryKey: keys.photoMatches(projectId) });
   void qc.invalidateQueries({ queryKey: ['organize', projectId, 'facets'] });
 }
@@ -836,14 +852,18 @@ function putAnnotation(
   annotation: Annotation,
   counted?: Pick<Extract<Dataset, { kind: 'detection' }>, 'readiness'>,
 ) {
-  putSaved(qc, projectId, (previous) =>
-    previous.kind === 'detection'
-      ? {
-          ...previous,
-          ...counted,
-          annotations: { ...previous.annotations, [photoId]: annotation },
-        }
-      : previous,
+  putSaved(
+    qc,
+    projectId,
+    (previous) =>
+      previous.kind === 'detection'
+        ? {
+            ...previous,
+            ...counted,
+            annotations: { ...previous.annotations, [photoId]: annotation },
+          }
+        : previous,
+    newerPhoto(photoId, annotation.revision),
   );
   if (!counted) void qc.invalidateQueries({ queryKey: keys.dataset(projectId) });
   void qc.invalidateQueries({ queryKey: ['plan', projectId] });
@@ -1020,7 +1040,7 @@ export function useTrainingJob(jobId: string | undefined) {
       (job: TrainingJob) => {
         setInterrupted(undefined);
         // 진행은 곧 다시 온다. 끝낸 첫 조회를 다시 읽지 않는다.
-        storeWrite(qc, keys.job(jobId), job, { reread: false });
+        storeWrite(qc, keys.job(jobId), job, { since: 'now', reread: false });
         if (job.status !== 'running' && job.status !== 'stopping') {
           refreshProject(qc, job.projectId);
           void qc.invalidateQueries({ queryKey: keys.catalogue(job.projectId) });
@@ -1205,10 +1225,14 @@ export function useSaveMask(
   const put = (photoId: string, { mask, readiness }: SavedMask) => {
     if (mask.reviewed) void qc.invalidateQueries({ queryKey: keys.labelClaim(projectId) });
     void refreshDraftExamples(qc, projectId);
-    putSaved(qc, projectId, (previous) =>
-      previous.kind === 'segmentation'
-        ? { ...previous, readiness, masks: { ...previous.masks, [photoId]: mask } }
-        : previous,
+    putSaved(
+      qc,
+      projectId,
+      (previous) =>
+        previous.kind === 'segmentation'
+          ? { ...previous, readiness, masks: { ...previous.masks, [photoId]: mask } }
+          : previous,
+      newerPhoto(photoId, mask.revision),
     );
     void qc.invalidateQueries({ queryKey: ['plan', projectId] });
     void qc.invalidateQueries({ queryKey: keys.results(projectId) });
@@ -1600,7 +1624,7 @@ export function patchInspectionRows(
   // 확정 전에 시작한 읽기가 늦게 와도 확정을 되돌리지 않는다. 이미 읽은 줄이 있는 이어 읽기는 기록 번호로 지키고
   // (shareInspectionRows), 그 밖의 읽기는 끝내고 다시 읽는다.
   const queryKey = ['inspectionRows', projectId, runId];
-  settleReads(
+  storeRows<InfiniteData<InspectionRowPage> | InspectionRowPage>(
     qc,
     { queryKey },
     ({ state, options }) => {
@@ -1609,16 +1633,11 @@ export function patchInspectionRows(
       return 'items' in page && page.items.some((row) => patches.has(row.id));
     },
     // 이어 읽는 목록(InfiniteData)과 한 쪽만 읽은 목록(맡은 사진 한 장 등)이 같은 키 아래에 있다
-    () =>
-      qc.setQueriesData<InfiniteData<InspectionRowPage> | InspectionRowPage>(
-        { queryKey },
-        (data) => {
-          if (!data) return data;
-          if (!('pages' in data)) return patchPage(data);
-          const pages = data.pages.map(patchPage);
-          return pages.some((p, i) => p !== data.pages[i]) ? { ...data, pages } : data;
-        },
-      ),
+    (data) => {
+      if (!('pages' in data)) return patchPage(data);
+      const pages = data.pages.map(patchPage);
+      return pages.some((p, i) => p !== data.pages[i]) ? { ...data, pages } : data;
+    },
   );
 }
 
@@ -2023,6 +2042,10 @@ function reevaluationOf(qc: QueryClient, id: string) {
   all.set(id, one);
   return one as { current: { input: string; key: string } | null };
 }
+/** 서버의 이력은 최근 평가부터다. 어느 창에서 언제 답이 오든 첫 줄은 가장 새 평가다 (V36). */
+export const withEvaluation = (list: readonly Reevaluation[], item: Reevaluation) =>
+  [item, ...list.filter((x) => x.id !== item.id)].sort((a, b) => b.evaluatedAt - a.evaluatedAt);
+
 type ReevaluationState = {
   stage: EvaluationStage | null;
   failed?: { error: Error; at: number };
@@ -2057,10 +2080,9 @@ export function useReevaluate(
         api.evaluations!.run(projectId, modelId as string, setStage, expectedRegionRevision, key),
       ),
     onSuccess: (item) => {
-      storeWrite<Reevaluation[]>(qc, ['reevaluations', projectId, modelId ?? 'none'], (old) => [
-        item,
-        ...(old ?? []).filter((x) => x.id !== item.id),
-      ]);
+      storeWrite<Reevaluation[]>(qc, ['reevaluations', projectId, modelId ?? 'none'], (old) =>
+        withEvaluation(old ?? [], item),
+      );
       void qc.invalidateQueries({ queryKey: keys.results(projectId) });
       void qc.invalidateQueries({ queryKey: keys.models(projectId) });
       void qc.invalidateQueries({ queryKey: keys.project(projectId) });

@@ -257,7 +257,9 @@ test('외부 공급자는 요약이 외부로 간다고 알리고, 사내 모델
 test('예시 프로젝트 요약은 결과와 같은 시험 장수와 재검 예상량을 보여 준다', async ({ page }) => {
   await page.goto('/p/recent-screw/result?fake=fast');
   const workload = page.locator('[data-figure="review"]');
-  await expect(workload).toContainText('시험 40장 중 재검 34장');
+  await expect(workload).toContainText(
+    '시험 40장 중 사람이 확인할 사진 34장(재검 3 + 보류한 합격 후보 31)',
+  );
   const toggle = page.locator('.assistant-toggle');
   if ((await toggle.getAttribute('aria-expanded')) !== 'true') await toggle.click();
   const dock = page.locator('[data-assistant-panel]');
@@ -265,5 +267,7 @@ test('예시 프로젝트 요약은 결과와 같은 시험 장수와 재검 예
   await dock.getByRole('button', { name: '보내기', exact: true }).click();
   const summary = dock.locator('.tl-card.final');
   await expect(summary).toContainText('시험 불량 7장 중 1장 놓침 · 양품 33장 중 1장 과검출');
-  await expect(summary).toContainText('시험 사진 40장 중 재검 34장');
+  await expect(summary).toContainText(
+    '시험 사진 40장 중 사람이 확인할 사진 34장(재검 3 + 보류한 합격 후보 31)',
+  );
 });

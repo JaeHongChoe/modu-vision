@@ -1,8 +1,8 @@
 import { useEffect, useRef } from 'react';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { storeWrite, useMutation } from './cacheWrite';
+import { useQueryClient } from '@tanstack/react-query';
+import { storeWrite, useMutation, useQuery } from './cacheWrite';
 import { useApi } from './context';
-import { keys } from './hooks';
+import { keys, newerPhoto } from './hooks';
 import {
   isActivePrelabel,
   type PhotoPrelabel,
@@ -126,16 +126,21 @@ export function useReviewPrelabel() {
         void qc.invalidateQueries({ queryKey: keys.labelClaim(projectId) });
       // 채택한 박스는 사람의 이름표가 된다. 그 사진의 박스·리비전은 응답으로 바로 바꾸고(편집기가 다음 저장에 새
       // 리비전을 쓴다), 박스 수·준비 상태는 목록을 다시 읽어 맞춘다.
-      storeWrite<Dataset>(qc, keys.dataset(projectId), (d) =>
-        d?.kind === 'detection'
-          ? {
-              ...d,
-              annotations: {
-                ...d.annotations,
-                [photoId]: detectionAnnotation(view.photo as unknown as DetectionPhoto),
-              },
-            }
-          : d,
+      const annotation = detectionAnnotation(view.photo as unknown as DetectionPhoto);
+      storeWrite<Dataset>(
+        qc,
+        keys.dataset(projectId),
+        (d) =>
+          d?.kind === 'detection'
+            ? {
+                ...d,
+                annotations: {
+                  ...d.annotations,
+                  [photoId]: annotation,
+                },
+              }
+            : d,
+        { newer: newerPhoto(photoId, annotation.revision) },
       );
       void qc.invalidateQueries({ queryKey: keys.dataset(projectId) });
     },

@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { storeWrite, useMutation } from '../../api/cacheWrite';
+import { useQueryClient } from '@tanstack/react-query';
+import { storeWrite, useMutation, useQuery } from '../../api/cacheWrite';
 import { useApi, useCapabilities, type Photo } from '../../api';
 import type {
   DefectBookView,

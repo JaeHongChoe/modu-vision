@@ -10,7 +10,7 @@ import { useOneConfirmPerAct, useReducedPhoto } from '../../components/useReduce
 import { useLeftUnconfirmed } from './useLeftUnconfirmed';
 import { useQueryClient } from '@tanstack/react-query';
 import { storeWrite } from '../../api/cacheWrite';
-import { keys, type Dataset } from '../../api';
+import { keys, newerPhoto, type Dataset } from '../../api';
 import { AssistEditor } from './AssistEditor';
 import { useAssistLeave } from './useAssistLeave';
 import { useDrawnEarly, useRefusedDrag } from './useDrawnEarly';
@@ -451,16 +451,20 @@ export function DetectionEditor({
         w: (100 * d.w) / size.width,
         h: (100 * d.h) / size.height,
       }));
-      storeWrite<Dataset>(cache, keys.dataset(projectId), (d) =>
-        d?.kind === 'detection'
-          ? {
-              ...d,
-              annotations: {
-                ...d.annotations,
-                [photo.id]: { revision, reviewed: false, boxes: [...before, ...added] },
-              },
-            }
-          : d,
+      storeWrite<Dataset>(
+        cache,
+        keys.dataset(projectId),
+        (d) =>
+          d?.kind === 'detection'
+            ? {
+                ...d,
+                annotations: {
+                  ...d.annotations,
+                  [photo.id]: { revision, reviewed: false, boxes: [...before, ...added] },
+                },
+              }
+            : d,
+        { newer: newerPhoto(photo.id, revision) },
       );
       await query.refetch();
       if (review.batch) await review.query.refetch();
@@ -1143,16 +1147,20 @@ export function DetectionEditor({
               };
               edits.recordAccepted(photo.id, { boxes, reviewed: reviewed(photo.id) }, revision);
               if (reviewed(photo.id)) toast(L.reopenedByAssist(positionOf(dataset, cur)));
-              storeWrite<Dataset>(cache, keys.dataset(projectId), (d) =>
-                d?.kind === 'detection'
-                  ? {
-                      ...d,
-                      annotations: {
-                        ...d.annotations,
-                        [photo.id]: { revision, reviewed: false, boxes: [...boxes, accepted] },
-                      },
-                    }
-                  : d,
+              storeWrite<Dataset>(
+                cache,
+                keys.dataset(projectId),
+                (d) =>
+                  d?.kind === 'detection'
+                    ? {
+                        ...d,
+                        annotations: {
+                          ...d.annotations,
+                          [photo.id]: { revision, reviewed: false, boxes: [...boxes, accepted] },
+                        },
+                      }
+                    : d,
+                { newer: newerPhoto(photo.id, revision) },
               );
               await query.refetch();
             }}

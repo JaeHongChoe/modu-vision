@@ -1,4 +1,4 @@
-import { useQuery } from '@tanstack/react-query';
+import { useQuery } from './cacheWrite';
 import { useApi } from './context';
 import type { EvaluationCharts } from './generated';
 

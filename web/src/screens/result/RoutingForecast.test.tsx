@@ -8,7 +8,7 @@ import { ForecastView } from './RoutingForecast';
 const ask = '양품이 포함되었는지 확인할 수 없습니다.';
 const none = '시험 사진에 양품이 없어';
 
-/** 자동 합격을 닫은 버전에서 다시 평가한 시험 사진 10장: 합격 후보 5장은 재검에 들어 있다 */
+/** 자동 합격을 닫은 버전에서 다시 평가한 시험 사진 10장: 합격 후보 5장은 사람이 확인할 사진에 들어 있다 */
 const forecast = (evaluation: object, more: object = {}) =>
   ({
     modelId: 'm',
@@ -37,9 +37,11 @@ const view = (f: RoutingForecast) =>
     </MemoryRouter>,
   );
 
-it('합격 후보를 넣은 서버의 재검 수와 하루 양을 그대로 보인다', () => {
+it('합격 후보를 넣은 서버의 장수와 하루 양을 그대로 보인다', () => {
   const html = view(forecast({}));
-  expect(html).toContain('재검 5장');
+  // 나눈 장수가 없는 답이면 전체만 그 이름으로 말한다 (V37)
+  expect(html).toContain('사람이 확인할 사진 5장');
+  expect(html).not.toContain('재검 5장');
   expect(html).toContain('약 550장을 사람이 확인합니다');
   expect(html).not.toContain(ask);
 });

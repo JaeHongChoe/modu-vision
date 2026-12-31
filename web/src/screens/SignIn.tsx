@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery } from '../api/cacheWrite';
 import { accountError, session, SessionError, type User } from '../api/session';
 import { Button } from '../components/Button';
 import { readingDraftSync as RS } from '../messages.editorFrame';

@@ -183,6 +183,10 @@ it('프로젝트 삭제 범위나 영구 삭제 여부가 불명확하면 승인
   const warning = '수신처에 전달되지 않는 판정 정정 통보가 1건 있습니다. 판정 번호 inspection-1.';
   const lost = view({ ...counts, correctionMessage: warning });
   expect(lost).toContain(warning);
+  const ids = Array.from({ length: 200 }, (_, i) => `inspection-${i + 1}`);
+  const many = view({ ...counts, correctionMessage: warning, allCorrectionIds: ids });
+  expect(many).toContain('확인된 정정 통보의 판정 번호 전체');
+  for (const id of ids) expect(many).toContain(`>${id}<`);
   expect(lost).toContain('data-keeps-panel');
   const unknown = view({
     ...counts,

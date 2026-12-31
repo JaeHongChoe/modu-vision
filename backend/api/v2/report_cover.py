@@ -63,13 +63,29 @@ LEARNED = "학습 사진 방향"
 CALLED_GOOD = "모델이 양품으로 보았으나 사람이 불합격으로 확정"
 MODEL_CHART = "정답별 운영 판정 구성 · 표본 확인 전"
 MODEL_DECISION = "운영 판정 (표본 확인 전)"
-MODEL_SCOPE = "현장에서 표본으로 확인하는 합격·불합격 후보는 재검 수에 포함하지 않습니다."
+MODEL_SCOPE = f"현장에서 표본으로 확인하는 합격·불합격 후보는 {review_counts.NAMES['all']}에 포함하지 않습니다."
 TONES = ("pass", "review", "fail", "miss", "none", "accent", "muted")
 LONG_TEXT = 180
 
 
-def model_review_detail(review, total):
-    return f"재검 {review:,}장 / 평가 {total:,}장 · 현장 표본 확인 전"
+def model_review_kpi(work, total):
+    """The share of the evaluation photos that go to a person, under the name of the total and with its parts."""
+    return Kpi(review_counts.NAMES["all"], percent(work["review"], total),
+               f"{review_counts.work_text(work)} / 평가 {total:,}장 · 현장 표본 확인 전", "review")
+
+
+def photo_work(task, rows, policy):
+    """The evaluation photos that go to a person at the rule in force, and what they consist of (``review_counts``)."""
+    suspended = policy.get("automaticPassSuspended") is not False or bool(policy.get("automaticRejectHeld"))
+    banded = task == "anomaly" and policy.get("reviewThreshold") is not None and "defectThreshold" in policy
+
+    def own(row):
+        if not banded:
+            return row.get("verdictAtThreshold")
+        from . import anomaly
+        # The test cut-off that ``verdictAtThreshold`` tells has no band between pass and reject.
+        return anomaly.score_decision(row.get("score"), policy["reviewThreshold"], policy["defectThreshold"], suspended=False)
+    return review_counts.routed_work([(row["verdict"], own(row)) for row in rows], suspended)
 
 
 def reentry_counts(fresh):
@@ -742,13 +758,15 @@ def outlived_region(spec, state):
     return None
 
 
-def changed_region(saved, live, held, summary=None):
+def changed_region(saved, live, held, summary=None, work=None):
     status = "평가 전" if held else "별도 평가 완료"
     if summary:
         status = f"별도 평가 {summary['evaluated']:,} / {summary['originalTotal']:,}장"
-        for key, label in (("missed", "놓친 불량"), ("falseRejects", "과검출"), ("review", "재검")):
+        for key, label in (("missed", "놓친 불량"), ("falseRejects", "과검출")):
             if summary.get(key) is not None:
                 status += f" · {label} {summary[key]:,}장"
+        if work and work["review"] is not None:
+            status += f" · {review_counts.work_text(work)}"
     return (f"학습 당시 {region_label(saved)} → 현재 {region_label(live)} ({status}). "
             "이 보고서는 학습 당시 검사 영역의 점수를 사용합니다.")
 
@@ -957,7 +975,7 @@ def retained_cover(project, model_id, entry, result, current, person, zone, gene
     else:
         kpis = [
             Kpi("놓친 불량", missed_value, missed_note, "fail" if not limited and recorded.get("missed") else "muted"),
-            Kpi("평가 재검률", "미측정", "삭제한 모델은 운영 판정 불가"),
+            Kpi(review_counts.NAMES["all"], "미측정", "삭제한 모델은 운영 판정 불가"),
             Kpi("과검출", f"{overcalls:,}장" if overcalls is not None else "미측정", "저장 평가에서 불량으로 본 양품"),
             Kpi("평가 사진", count, sources),
         ]
@@ -1010,7 +1028,6 @@ def model_cover(*, project, model_id, entry, result, rows, policy, policy_known,
     total = len(rows) if evaluated is None else evaluated
     defects = [r for r in rows if r.get("defective") is True]
     goods = [r for r in rows if r.get("defective") is False]
-    review = sum(r["verdict"] == "REVIEW" for r in rows)
     rejected = sum(r["verdict"] == "NG" for r in goods)
     known = policy_known and bool(defects or goods)
     # The headline count every screen shows: defective photos the model would pass (before the hold).
@@ -1056,8 +1073,8 @@ def model_cover(*, project, model_id, entry, result, rows, policy, policy_known,
         overcall_value = f"{count:,}장" if count is not None else "미측정"
     kpis = [
         Kpi("놓친 불량", missed_value, missed_note, missed_tone),
-        Kpi("평가 재검률", percent(review, total) if policy_known else "미측정",
-            model_review_detail(review, total) if policy_known else "판정 근거 부족", "review"),
+        model_review_kpi(photo_work(project.get("task"), rows, policy), total) if policy_known else
+        Kpi(review_counts.NAMES["all"], "미측정", "판정 근거 부족", "review"),
         Kpi("과검출", overcall_value, overcall_note, "muted"),
         Kpi("평가 사진", f"{total:,}장" if total is not None else "알 수 없음", sources, "muted"),
     ]

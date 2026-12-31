@@ -207,9 +207,9 @@ export function PassCopyNotice({
   return (
     <div className="warn" role="group" aria-label={title}>
       {!hideTitle && <b>{title}</b>}
-      {/* 답이 말한 수라도 그대로 적어도 되는지는 화면 위의 틀과 같은 곳에 묻는다. */}
-      {(issues.inPassFolder ?? 0) > 0 && copies !== 0 && (
-        <p>{copies === null ? withdrawal.counting : M.inPassFolder(copies)}</p>
+      {/* 답이 말한 수라도 그대로 적어도 되는지는 화면 위의 틀과 같은 곳에 묻는다. 수를 받지 못해도 말없이 지나가지 않는다. */}
+      {(issues.inPassFolder ?? 0) > 0 && (
+        <p>{copies ? M.inPassFolder(copies) : withdrawal.counting}</p>
       )}
       {unread && <p>{M.unread(operationStamp(unread, clock?.timeZone ?? 'UTC'))}</p>}
       {released > 0 && <p>{M.released(released)}</p>}

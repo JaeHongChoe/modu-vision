@@ -83,10 +83,23 @@ test('학습 곡선은 끝난 뒤에도 남고, 처리 시간은 잰 장치·사
 
   await expect(none).not.toContainText('모델 목록의 검증 칸');
   const savedValidation = none.locator('details').filter({ hasText: '저장된 검증 결과 보기' });
+  // 학습 화면이 먼저 청한 모델 목록을 함께 받을 수 있다. 첫 답을 보고 접은 뒤 새 요청을 거절한다.
+  const toggle = savedValidation.locator('summary');
+  const metrics = savedValidation.getByText(/검증 [0-9]+장/);
+  await toggle.click();
+  await expect(metrics).toBeVisible();
+  await toggle.click();
+  await expect(metrics).toHaveCount(0);
   const modelRoute = '**/projects/' + projectId + '/models*';
-  await page.route(modelRoute, (route) => route.abort());
-  await savedValidation.locator('summary').click();
+  let refused = false;
+  await page.route(modelRoute, (route) => {
+    refused = true;
+    return route.abort();
+  });
+  await toggle.click();
   await expect(savedValidation.getByRole('alert')).toBeVisible();
+  expect(refused).toBe(true);
+  await expect(metrics).toHaveCount(0);
   await page.unroute(modelRoute);
   await savedValidation.getByRole('button', { name: '다시 시도' }).click();
   const candidates = (await api<ModelList>(`/projects/${projectId}/models`)).items;

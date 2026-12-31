@@ -32,7 +32,7 @@ def model_tables():
     cover = rc.Cover(
         title="모델 결과 보고서", document="RPT-0A1B2C3D4E", generated=GENERATED,
         kpis=[rc.Kpi("놓친 불량", "0장", "불량 사진 36장 중 · 자동 합격 보류 전 판정", "pass"),
-              rc.Kpi("재검률", rc.percent(61, 96), rc.model_review_detail(61, 96), "review"),
+              rc.model_review_kpi(dict(review=61, own=8, held=53), 96),
               rc.Kpi("과검출", "2장", "양품을 불합격으로 판정한 사진", "muted"),
               rc.Kpi("평가 사진", "96장", "학습·모델 선택과 분리된 시험 사진", "muted")],
         facts=[["대상", f"{PROJECT} · 양품/불량 분류 · {MODEL}"],
@@ -46,7 +46,7 @@ def model_tables():
                ["보류 사유", rc.HELD_REASONS["miss_bound_exceeded"]]],
         charts=[first, rc.evidence_chart(criterion, evidence)], tone="review")
     info = Table("보고서 정보", ("항목", "내용"), [["프로젝트", PROJECT], ["모델", MODEL], ["보고서 생성 시각", GENERATED],
-                                                ["재검 집계 범위", rc.MODEL_SCOPE]])
+                                                ["집계 범위", rc.MODEL_SCOPE]])
     counts = Table("불량 종류별 집계", ("종류", "항목", "값"), [["불량", "정답 사진", 36], ["불량", "맞게 분류", 36]])
     photos = Table("사진별 결과", ("사진", "정답", "모델 분류", "기준값 판정", rc.MODEL_DECISION, "찾지 못한 위치 수", "잘못 찾은 위치 수"),
                    [[f"part-{i:03d}.png", "불량", "불량", "불합격", "불합격", None, None] for i in range(1, 6)])

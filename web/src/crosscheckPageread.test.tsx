@@ -1517,33 +1517,27 @@ it('V29 늦은 첫 답보다 새 프로젝트 번호가 있으면 새 설정의 
   w.send.finish();
   expect((await received).settingsRevision).toBe('2');
 });
-it.fails(
-  'V33 첫 답이 오는 동안 다른 창이 평가를 마치면 전의 평가를 현재로 보이지 않는다',
-  async () => {
-    const w = windowRead();
-    const received = w.ask();
-    await w.start.promise;
-    w.evaluate();
-    w.send.finish();
-    const answer = await received.catch(() => null);
-    expect(answer && answer.evaluationId !== 'again').toBeFalsy();
-  },
-);
-it.fails(
-  'V34 다른 창이 저장한 뒤 현재 설정 확인이 실패하면 이전 답을 확정하지 않는다',
-  async () => {
-    const w = windowRead();
-    const received = w.ask();
-    await w.start.promise;
-    w.save();
-    w.remote.getProject = async () => {
-      throw new Error('연결 실패');
-    };
-    w.send.finish();
-    const answer = await received.catch(() => null);
-    expect(answer?.settingsRevision).not.toBe('1');
-  },
-);
+it('V33 첫 답이 오는 동안 다른 창이 평가를 마치면 전의 평가를 현재로 보이지 않는다', async () => {
+  const w = windowRead();
+  const received = w.ask();
+  await w.start.promise;
+  w.evaluate();
+  w.send.finish();
+  const answer = await received.catch(() => null);
+  expect(answer && answer.evaluationId !== 'again').toBeFalsy();
+});
+it('V34 다른 창이 저장한 뒤 현재 설정 확인이 실패하면 이전 답을 확정하지 않는다', async () => {
+  const w = windowRead();
+  const received = w.ask();
+  await w.start.promise;
+  w.save();
+  w.remote.getProject = async () => {
+    throw new Error('연결 실패');
+  };
+  w.send.finish();
+  const answer = await received.catch(() => null);
+  expect(answer?.settingsRevision).not.toBe('1');
+});
 async function twoReads() {
   const w = windowRead();
   const original = w.remote.getProject;
@@ -1566,12 +1560,9 @@ async function twoReads() {
   return [recent.settingsRevision, w.client.getQueryData<Project>(w.key)?.settingsRevision];
 }
 it('새 예상량이 설정 2를 먼저 읽는다', async () => expect((await twoReads())[0]).toBe('2'));
-it.fails(
-  'V35 먼저 시작한 예상량의 설정 확인이 늦게 와도 프로젝트 번호가 되돌아가지 않는다',
-  async () => {
-    expect((await twoReads())[1]).toBe('2');
-  },
-);
+it('V35 먼저 시작한 예상량의 설정 확인이 늦게 와도 프로젝트 번호가 되돌아가지 않는다', async () => {
+  expect((await twoReads())[1]).toBe('2');
+});
 
 async function delayedEvaluation() {
   const client = cache();
@@ -1613,12 +1604,9 @@ async function delayedEvaluation() {
 it('재평가 응답 전 목록은 최근 평가부터 읽는다', async () => {
   expect((await delayedEvaluation())[0]).toEqual(['later', 'again']);
 });
-it.fails(
-  'V36 더 새 평가까지 읽은 뒤 먼저 끝난 재평가의 응답이 늦게 와도 첫 줄은 최신 평가다',
-  async () => {
-    expect((await delayedEvaluation())[1]).toEqual(['later', 'again']);
-  },
-);
+it('V36 더 새 평가까지 읽은 뒤 먼저 끝난 재평가의 응답이 늦게 와도 첫 줄은 최신 평가다', async () => {
+  expect((await delayedEvaluation())[1]).toEqual(['later', 'again']);
+});
 
 function workload() {
   const query = {
@@ -1639,7 +1627,7 @@ function workload() {
 }
 it('현재 기준으로 사람이 확인할 장수를 1,000장당 875장으로 읽는다', () =>
   expect(workload()).toContain('875'));
-it.fails('V37 보류를 포함한 예상량도 합계 7장을 모델의 재검이라고 부르지 않는다', () => {
+it('V37 보류를 포함한 예상량도 합계 7장을 모델의 재검이라고 부르지 않는다', () => {
   expect(workload()).not.toContain('재검 7장');
 });
 function titleWithBan() {
@@ -1732,13 +1720,12 @@ if (process.env.PAGE_READ_PORT) {
         await browser.close();
       }
     }, 60000);
-    it.fails('V39 사진이 있는 승인도 400ms 안에 누르면 받지 않은 이유를 말한다', () =>
-      expect(reason).toBe(true),
-    );
+    it('V39 사진이 있는 승인도 400ms 안에 누르면 받지 않은 이유를 말한다', () =>
+      expect(reason).toBe(true));
   });
 }
 
-it.fails('V40 재평가에서 합계만 받은 모델을 목록의 재검 열에 전체 장수로 싣지 않는다', () => {
+it('V40 재평가에서 합계만 받은 모델을 목록의 재검 열에 전체 장수로 싣지 않는다', () => {
   const partial = {
     ...revisited,
     modelUse: null,
@@ -1828,12 +1815,9 @@ async function openedAfterRequest() {
 it('먼저 시작한 조회도 새 화면에서는 연 뒤에 받은 것으로 친다', async () => {
   expect((await openedAfterRequest()).after).toBe(true);
 });
-it.fails(
-  'V43 연 뒤 새 검사가 있는 목록을 읽을 때까지 열기 전 조회의 빈 답을 쓰지 않는다',
-  async () => {
-    expect((await openedAfterRequest()).shown).not.toEqual({ items: [], unreadable: [] });
-  },
-);
+it('V43 연 뒤 새 검사가 있는 목록을 읽을 때까지 열기 전 조회의 빈 답을 쓰지 않는다', async () => {
+  expect((await openedAfterRequest()).shown).not.toEqual({ items: [], unreadable: [] });
+});
 
 function twoStandings() {
   const client = cache();
@@ -1857,7 +1841,7 @@ it('양품 이름표 필요를 아는 제목은 운영 중 옆에 확인 필요�
   expect(title).toContain('운영 중 · 확인 필요');
   expect(note).toContain('운영 중');
 });
-it.fails('V44 같은 프로젝트의 모델 안내도 이름표 보류 옆에 초록을 남기지 않는다', () => {
+it('V44 같은 프로젝트의 모델 안내도 이름표 보류 옆에 초록을 남기지 않는다', () => {
   expect(twoStandings()[1]).not.toContain('pill ok');
 });
 
@@ -1899,8 +1883,7 @@ print(json.dumps(rows))
       );
     }, 15000);
     it('보고서가 재평가 8장을 읽는다', () => expect(rows).toContainEqual(['시험 사진', 8]));
-    it.fails('V38 보고서에서 보류한 합격 후보를 더한 전체의 이름이 재검은 아니다', () =>
-      expect(rows).not.toContainEqual(['재검', 7]),
-    );
+    it('V38 보고서에서 보류한 합격 후보를 더한 전체의 이름이 재검은 아니다', () =>
+      expect(rows).not.toContainEqual(['재검', 7]));
   });
 }

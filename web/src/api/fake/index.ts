@@ -500,7 +500,11 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
       at,
       file: `${run}-${photoId}-${name}`,
       path,
-      ...(state === 'waiting' && { place: '합격', target: '불합격' }),
+      ...(state === 'waiting' && {
+        place: '합격',
+        target: '불합격',
+        inPassFolder: scene.has('pass-copy-leaving'),
+      }),
     });
     const few = scene.has('pass-copy-missing')
       ? [
@@ -644,7 +648,7 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
       unlisted: count('unlisted'),
       noted: count('noted'),
       folderChanged: open.filter((item) => item.folderChanged).length,
-      ...(scene.has('pass-copy-leaving') && { inPassFolder: open.length }),
+      inPassFolder: open.filter((item) => item.inPassFolder).length,
       ...(scene.has('copy-folder-held') && {
         notCompared: {
           since: '2026-12-01T05:10:00Z',

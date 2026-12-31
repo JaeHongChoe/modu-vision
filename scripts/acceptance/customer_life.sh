@@ -308,22 +308,61 @@ remove_install() {
     step=inspect-last
     api last
 }
+at_the_switch() {
+    # Ends the upgrade between its copy and the switch of the code, a window too short to meet by timing. The product knows
+    # nothing of this: the hook is a git that stands first on the PATH of this one command. At ``git checkout --detach`` it
+    # kills the process group that customer_run.py made for the upgrade, and it hands everything else to the real git.
+    mkdir -p "$LIFE/hook"
+    cat > "$LIFE/hook/git" <<HOOK
+#!/usr/bin/env bash
+if [[ "\$1 \$2" == "checkout --detach" ]]; then touch "$LIFE/at-the-switch"; kill -KILL 0; fi
+exec $(command -v git) "\$@"
+HOOK
+    chmod 700 "$LIFE/hook/git"
+    PATH="$LIFE/hook:$PATH" "$@"
+}
+before_switch() {
+    # The published version starts without a word about the upgrade and records (R808). Nothing of that may be lost.
+    local pid code=0 said="버전을 바꾸기 전에 멈췄으므로 설치된 버전과 데이터는 바뀌지 않았습니다"
+    [[ -f $LIFE/at-the-switch && $(git rev-parse HEAD) == "$old" && -f $MV_DATA/.before-upgrade/return.json ]] || fail "not stopped between copy and switch"
+    systemctl --user restart modu-team || true
+    ready "$old" || return 1
+    api meanwhile
+    pid=$(systemctl --user show modu-team -p MainPID --value)
+    bash "$LIFE/upgrade" "$PWD" "$PWD/deploy/teamctl" "$MV_RELEASE" > "$LIFE/$step.next" 2>&1 || code=$?
+    if ((code == 0)) || ! grep -Fq "$said" "$LIFE/$step.next" || ! grep -Fq 'tools/upgrade --return' "$LIFE/$step.next"; then
+        fail "the next upgrade does not say what stopped (exit=$code)"
+    fi
+    result "the next upgrade is refused (exit=$code) and names the command"
+    code=0
+    "$PWD/.team-previous/tools/upgrade" --return "$PWD" "$PWD/deploy/teamctl" > "$LIFE/$step.recover" 2>&1 || code=$?
+    if ((code)) || ! grep -Fq "$said" "$LIFE/$step.recover" || grep -Fq '새 버전' "$LIFE/$step.recover"; then
+        fail "the return does not say that nothing was changed (exit=$code)"
+    fi
+    result "the return says: $(grep -F -e '판정' -e "$said" "$LIFE/$step.recover" | grep -v / | paste -sd ' ' | cut -c1-280 || true)"
+    [[ $(systemctl --user show modu-team -p MainPID --value) == "$pid" ]] || fail "the running service was touched"
+    if [[ -e $MV_DATA/.before-upgrade || -e .team-previous ]] || compgen -G "$MV_DATA/backups/.after-upgrade-*" >/dev/null; then
+        fail "something of the ended upgrade is left"
+    fi
+}
 interruptions() {
-    local code digest started since unit="$units/modu-team.service"
+    local code digest started since hook unit="$units/modu-team.service"
     systemctl --user stop modu-team-backup.timer
     printf '\n# local service choice\n[Service]\nRestartSec=6\n' >> "$unit"
     printf 'MV_TIMEZONE=UTC\n' >> "$config"
     systemctl --user daemon-reload
     git show "$MV_RELEASE:deploy/upgrade" > "$LIFE/upgrade"
-    for step in dirty low-space fill kill-backup kill-install kill-migrated port; do
-        [[ " ${CASES:-dirty low-space fill kill-backup kill-install kill-migrated port} " == *" $step "* ]] || continue
+    for step in dirty low-space fill kill-backup before-switch kill-install kill-migrated port; do
+        [[ " ${CASES:-dirty low-space fill kill-backup before-switch kill-install kill-migrated port} " == *" $step "* ]] || continue
         started=$(systemctl --user show modu-team -p MainPID --value)
         case $step in
             dirty) printf '\n' >> README.md;;
             low-space) fallocate -l "$(($(df --output=avail -B1 "$MV_DATA" | tail -1) - 100*1024**2))" "$MV_DATA/backups/filler";;
         esac
         code=0
-        MV_UPGRADE_START_WAIT=15 python3 "$src/scripts/acceptance/customer_run.py" "$step" bash "$LIFE/upgrade" \
+        hook="env"
+        if [[ $step == before-switch ]]; then hook=at_the_switch; fi
+        MV_UPGRADE_START_WAIT=15 "$hook" python3 "$src/scripts/acceptance/customer_run.py" "$step" bash "$LIFE/upgrade" \
             "$PWD" "$PWD/deploy/teamctl" "$MV_RELEASE" || code=$?
         rm -f "$MV_DATA/backups/filler"
         if [[ $step == dirty ]]; then
@@ -345,6 +384,9 @@ interruptions() {
                         fail "journal command exit=$?"
                 fi
             fi
+        elif [[ $step == before-switch ]]; then
+            [[ $code == 247 ]] || fail "not killed by SIGKILL ($code)"
+            before_switch
         elif [[ $step == port ]]; then
             [[ $code != 0 ]] || fail "update while port occupied"
             if grep -Fq 'tools/upgrade --return' "$LIFE/port.log"; then

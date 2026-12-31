@@ -24,10 +24,8 @@ type Source = {
       known?: (answer: Answer) => boolean;
       /** 답이 번호로 말한 사진의 경고. 답에 실린 목록은 일부일 수 있다. */
       named?: (answer: Answer, project: string) => [string, Warned][];
-      /** 사본의 목록을 끝까지 실은 답이면 거기에 적힌, 합격이 취소된 사본의 사진. 아니면 null */
-      listed?: (answer: Answer, project: string) => { inPass: string[]; other: string[] } | null;
-      /** 합격 폴더에 남은 사본의 수와, 답의 수와 목록이 서로 맞는가 */
-      copies?: (answer: Answer) => Copies;
+      /** 프로젝트를 읽은 답이 사본에 대해 말한 것 */
+      copies?: (answer: Answer, project: string) => Copies;
     }
 );
 
@@ -38,25 +36,28 @@ const onLine = (project: string, decision: string) => place.line(project, decisi
 
 type Copy = PassCopyIssues['items'][number];
 /**
- * 합격이 아니게 되었는데 사본이 아직 합격 폴더에 있다 (서버의 inPassFolder와 같은 조건). 옮길 곳이 없는 사본은 합격 폴더에
- * 넣으려던 것으로, 넣었는지 확인되지 않았을 뿐 합격이 취소되지 않았다.
+ * 합격이 끝난 사진의 사본이 합격 폴더에 남아 있는지는 서버가 행마다 말한다(inPassFolder). 화면은 상태나 폴더로 짐작하지 않는다.
+ * 이 수가 세는 것은 대기 행뿐이므로, 대기 행에 이 값이 없으면 이전 버전의 서버가 보낸 답이다 (clear).
  */
-const inPassFolder = (copy: Copy) =>
-  copy.state === 'waiting' &&
-  copy.place === '합격' &&
-  Boolean(copy.target) &&
-  copy.target !== '합격' &&
-  !copy.folderChanged;
+const inPassFolder = (copy: Copy) => copy.inPassFolder === true;
+const ofState = (state: Copy['state']) => (copy: Copy) => copy.state === state;
+const folderChanged = (copy: Copy) => copy.folderChanged === true;
 /**
- * 합격이 취소된 사본이지만 합격 폴더에 있다고는 하지 않은 것과, 합격 기록 없이 합격 폴더에 있는 파일. 사람이 찾아야 하므로
- * 방금 취소한 사진의 표시는 남긴다. 게시 여부를 모르는 합격(unclear)과 다시 합격이 된 사본은 취소가 아니다.
+ * 합격 폴더에 남았다고 세지는 않지만 방금 취소한 사진의 표시를 붙드는 종류. 사람이 찾아야 하는 사본이다. `holds`가 있으면 그
+ * 가운데 일부만 붙든다. 게시 여부를 모르는 합격(unclear)과, 합격 폴더를 떠난 대기 사본은 붙들지 않는다.
  */
-const withdrawn = (copy: Copy) =>
-  copy.state === 'missing' ||
-  copy.state === 'released' ||
-  copy.state === 'unconfirmed' ||
-  (copy.state === 'waiting' && Boolean(copy.target) && copy.target !== '합격') ||
-  (copy.state === 'found' && copy.place === '합격');
+const FOR_PERSON: {
+  count: 'missing' | 'released' | 'unconfirmed' | 'found' | 'folderChanged';
+  rows: (copy: Copy) => boolean;
+  holds?: (copy: Copy) => boolean;
+}[] = [
+  { count: 'missing', rows: ofState('missing') },
+  { count: 'released', rows: ofState('released') },
+  { count: 'unconfirmed', rows: ofState('unconfirmed') },
+  { count: 'found', rows: ofState('found'), holds: (copy) => copy.place === '합격' },
+  // 다시 합격이 된 사진의 사본은 취소가 아니다.
+  { count: 'folderChanged', rows: folderChanged, holds: (copy) => copy.target !== '합격' },
+];
 
 const photosOf = (answer: Answer, project: string, which: (copy: Copy) => boolean) =>
   (answer.passCopyIssues?.items ?? [])
@@ -80,20 +81,48 @@ const STATES = [
 /**
  * 답의 수와 목록이 서로 맞는가. 목록을 끝까지 실었으면 말한 수마다 그 수가 세는 행의 수와 같아야 하고, 다음 쪽이 있으면
  * 행이 수보다 많지 않아야 한다. 반드시 실어야 하는 수(missing, waiting)나 다음 쪽의 번호(next)를 빠뜨린 답은 견줄 수 없으므로
- * 맞지 않는 답이다. 빠뜨려도 되는 수는 있을 때만 견준다. moved와 acknowledged는 목록에 싣지 않는 사본의 수이므로 견주지 않는다.
+ * 맞지 않는 답이다. 빠뜨려도 되는 수는 있을 때만 견준다. 대기 행이 inPassFolder를 싣지 않은 답(이전 버전의 서버)도 어느
+ * 사본이 합격 폴더에 있는지 말하지 않았으므로 견줄 수 없다. moved와 acknowledged는 목록에 싣지 않는 사본의 수이므로 견주지 않는다.
  */
 const clear = ({ passCopyIssues: issues }: Answer): boolean => {
   if (!issues) return true;
   if ([issues.next, issues.missing, issues.waiting].includes(undefined)) return false;
+  if (issues.items.some((copy) => copy.state === 'waiting' && copy.inPassFolder === undefined))
+    return false;
   const agrees = (count: number | undefined, counts: (copy: Copy) => boolean) => {
     const rows = issues.items.filter(counts).length;
     return count === undefined || (issues.next === null ? rows === count : rows <= count);
   };
   return (
-    STATES.every((state) => agrees(issues[state], (copy) => copy.state === state)) &&
+    STATES.every((state) => agrees(issues[state], ofState(state))) &&
     agrees(issues.inPassFolder, inPassFolder) &&
-    agrees(issues.folderChanged, (copy) => Boolean(copy.folderChanged))
+    agrees(issues.folderChanged, folderChanged)
   );
+};
+
+/** 프로젝트를 읽은 답이 사본에 대해 말한 것. 한 종류의 행이 그 수만큼 실렸으면 다음 쪽에는 그 종류가 없다. */
+const copiesOf = (answer: Answer, project: string): Copies => {
+  const issues = answer.passCopyIssues;
+  // 경고는 있는데 목록이 없는 답은 어느 사진인지 말하지 않은 답이다.
+  const silent = !issues && Boolean(answer.passCopyWarning);
+  const listed = (which: (copy: Copy) => boolean) => issues?.items.filter(which).length ?? 0;
+  const settled = (count: number | undefined, rows: (copy: Copy) => boolean) =>
+    issues ? (count === undefined ? issues.next === null : listed(rows) === count) : !silent;
+  const count = issues?.inPassFolder ?? (answer.passCopyWarning ? null : 0);
+  return {
+    count,
+    clear: clear(answer),
+    inPass: photosOf(answer, project, inPassFolder),
+    passSettled: settled(count ?? undefined, inPassFolder),
+    others: FOR_PERSON.flatMap(({ rows, holds = () => true }) =>
+      photosOf(answer, project, (copy) => rows(copy) && holds(copy)),
+    ),
+    othersSettled: FOR_PERSON.every((kind) => settled(issues?.[kind.count], kind.rows)),
+    otherCount: FOR_PERSON.reduce(
+      (sum, kind) => sum + (issues?.[kind.count] ?? listed(kind.rows)),
+      0,
+    ),
+  };
 };
 
 export const WITHDRAWAL_SOURCES: readonly Source[] = [
@@ -129,19 +158,7 @@ export const WITHDRAWAL_SOURCES: readonly Source[] = [
             { passCopyWarning: answer.passCopyWarning },
           ])
         : [],
-    listed: (answer, project) => {
-      // 경고는 있는데 목록이 없는 답은 어느 사진인지 말하지 않은 답이다.
-      if (answer.passCopyIssues ? answer.passCopyIssues.next !== null : answer.passCopyWarning)
-        return null;
-      return {
-        inPass: photosOf(answer, project, inPassFolder),
-        other: photosOf(answer, project, withdrawn),
-      };
-    },
-    copies: (answer) => ({
-      count: answer.passCopyWarning ? (answer.passCopyIssues?.inPassFolder ?? null) : 0,
-      clear: clear(answer),
-    }),
+    copies: copiesOf,
   },
 ];
 
@@ -173,8 +190,7 @@ function listened(method: Method, owner: object, source: Source, book: Withdrawa
           source.read(answer, project, ...rest),
           source.known?.(answer) ?? true,
           source.named?.(answer, project),
-          source.listed?.(answer, project),
-          source.copies?.(answer),
+          source.copies?.(answer, project),
         );
       return answer;
     });

@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery } from '../../api/cacheWrite';
 import { ApiError, useApi, type InspectionRow, type InspectionRun } from '../../api';
 import { isUnknownOutcome } from '../../api/unknownOutcome';
 import { isPending, saidDecision } from '../../domain/inspection';

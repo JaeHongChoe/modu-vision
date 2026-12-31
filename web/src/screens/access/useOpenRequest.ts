@@ -1,5 +1,5 @@
 import { useLocation, useParams } from 'react-router-dom';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery } from '../../api/cacheWrite';
 import { useApi } from '../../api';
 import type { QueueItem } from '../../api/projectAccess';
 import { requestsKey } from './LabelRequest';

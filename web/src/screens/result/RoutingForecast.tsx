@@ -17,6 +17,7 @@ import '../../styles/routing.css';
 import { ForecastBasis } from '../operation/ForecastBasis';
 import { calibration as C } from '../../messages.calibration';
 import { countScope } from '../../messages.counts';
+import { reviewText } from '../../domain/reviewCount';
 import { neverOpens } from '../../domain/nextStep';
 
 /**
@@ -138,7 +139,7 @@ export function ReviewFigure({
             )}
           {!all && ev && ev.photos > 0 && (
             <span className="decision-sub">
-              {M.workload(ev.photos, ev.review, ev.rejectSample, ev.split)} (
+              {M.workload(ev.photos, reviewText(ev), ev.rejectSample, ev.split)} (
               {f?.held ? countScope.held : countScope.allowed})
             </span>
           )}
@@ -353,7 +354,7 @@ export function ForecastView({
               <span className="routing-count fail">
                 {all ? M.rejectCandidates(ev.rejected) : M.breakdownReject(ev.rejected)}
               </span>
-              <span className="routing-count review">{M.breakdownReview(ev.review)}</span>
+              <span className="routing-count review">{reviewText(ev)}</span>
               {!all && (
                 <span className="routing-count">
                   {f.held ? M.breakdownSample(ev.rejectSample) : M.breakdownAudit(ev.rejectSample)}

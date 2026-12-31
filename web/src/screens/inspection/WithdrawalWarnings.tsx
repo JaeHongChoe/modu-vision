@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useSyncExternalStore } from 'react';
-import { focusManager, useQuery, useQueryClient } from '@tanstack/react-query';
+import { focusManager, useQueryClient } from '@tanstack/react-query';
+import { useQuery } from '../../api/cacheWrite';
 import { keys, useApi, type InspectionRun } from '../../api';
 import { SERVER_PAGE } from '../../api/serverPage';
 import { withdrawalBook } from '../../api/withdrawalWarnings';

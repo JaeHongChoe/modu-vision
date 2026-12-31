@@ -1,4 +1,4 @@
-import { useQuery } from '@tanstack/react-query';
+import { useQuery } from '../../api/cacheWrite';
 import { useApi, type InspectionRun } from '../../api';
 import { formatStampSeconds } from '../../domain/format';
 import { uncertainPeriodStart, watchChange, watchRange } from '../../domain/inspection';

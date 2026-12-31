@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react';
-import { queryOptions, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
+import { queryOptions, useQueryClient } from '@tanstack/react-query';
+import { useQueries, useQuery } from './cacheWrite';
 import { useApi, useCapabilities } from './context';
 import { keys } from './hooks';
 import { preparingRecords, waitForRecords } from './recordPreparation';

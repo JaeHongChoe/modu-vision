@@ -7,7 +7,7 @@ from __future__ import annotations
 from collections import Counter
 from datetime import datetime, timezone
 
-from . import access, review_claims, verdicts
+from . import access, review_claims, review_counts, verdicts
 from .decision_reasons import SOURCE_WAITING, before_the_source, reason_message
 from .errors import ApiV2Error
 
@@ -423,7 +423,7 @@ def _evaluated_again(project, entry, photos, zone):
     if not history:
         return "다시 평가한 결과", "이 모델을 현재 기준으로 다시 평가하지 않았습니다."
     last = inspection_region.history_record(project, history[-1])
-    scores = last.get("metrics") or {}
+    scores = last.get("metrics") or {}   # as the page tells them: with the hold of this release
     at = local_timestamp(datetime.fromtimestamp(last["evaluatedAt"], timezone.utc), zone)
     parts = [f"마지막 평가 {in_zone(at, zone)}", f"시험 사진 {last['originalTotal']:,}장 중 {last['evaluated']:,}장 사용"]
     state = model_manifests.read(project, last["manifestDigest"])["state"]   # what it scored, with the labels it used
@@ -436,7 +436,8 @@ def _evaluated_again(project, entry, photos, zone):
                    if project["task"] in inspection_region.SUPPORTED else scores.get("defects"))
         known = lambda key: "미측정" if scores.get(key) is None else f"{scores[key]:,}장"  # noqa: E731
         among = "" if defects is None else f"불량 사진 {defects:,}장 중 "
-        parts += [f"{among}놓친 불량 {known('missed')}", f"과검출 {known('falseRejects')}", f"재검 {known('review')}"]
+        parts += [f"{among}놓친 불량 {known('missed')}", f"과검출 {known('falseRejects')}",
+                  review_counts.work_text(review_counts.evaluation_work(scores, False))]
     elif scores.get("correct") is not None or scores.get("wrong") is not None:
         correct = scores["correct"] if scores.get("correct") is not None else scores["total"] - scores["wrong"]
         parts.append(f"정답 {correct:,} / {scores['total']:,}장")

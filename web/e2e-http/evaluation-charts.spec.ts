@@ -407,7 +407,7 @@ test('분류의 저장 판정 기준을 적용한 놓친 불량이 목록·지�
   await expect(headline).toHaveText(`불량 8장 중 ${missed}장을 놓쳤습니다.`);
   await expect(header.locator('[data-row="defect"] td').first()).toContainText(`${missed}놓침`);
   const workload = page.locator('[data-figure="review"]');
-  await expect(workload).toContainText('시험 16장 중 재검');
+  await expect(workload).toContainText(/시험 16장 중 (재검|사람이 확인할 사진) \d+장/);
   await expect(workload).toContainText(
     '비운영 검사에서는 사람이 확인할 사진을 합격·불합격 후보 중에서 따로 뽑지 않습니다.',
   );

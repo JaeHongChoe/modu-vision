@@ -105,7 +105,11 @@ class RejectHolds(BaseModel):
     pictures: int
 
 
-class ProjectHolds(RejectHolds):
+class ProjectHolds(BaseModel):
+    unidentified: int | None
+    fileNames: int | None
+    pictures: int | None
+    correctionSet: str | None = None
     secondChecks: int | None = None
     undecided: int | None = None
 
@@ -122,6 +126,8 @@ class RemovalSummary(BaseModel):
     operating: bool | None = None
     undeliveredCorrections: int | None = None
     correctionIds: list[str] = []
+    allCorrectionIds: list[str] = []
+    correctionSet: str | None = None
     correctionMessage: str = ""
 
 

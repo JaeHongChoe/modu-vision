@@ -776,3 +776,42 @@ backend/tests/test_compare_readings.py::test_a_project_that_cannot_be_opened_end
 - 별도 호출부 `backend/tests/test_review_verdict_third_2026_12_19.py::test_rv3_5_a_watch_copy_of_a_photo_rejected_during_the_backup_leaves_the_pass_folder_after_the_restore`는 두 번 모두 백업 전 253행에서 합격 파일을 기다리다 실패했습니다. 재현 때 개발 서버 시작 부하 32.20, 가용 메모리 98 GB, 데이터 디스크 여유 313 GB였습니다. 시간 초과 때 판정과 사유만 읽으니 기본 입력에 완료 신호가 없어 `REVIEW`, `no_completion_signal`이었습니다. `unsteady-cases-2-2026-12-31.md`에도 기록된 실패로 이 사례는 바꾸지 않았습니다.
 
 합친 뒤 두 API 타입 검사와 웹 타입 검사, 린트가 모두 통과했습니다. 개발 서버에서 업그레이드 카드 단위 시험은 28개 통과, 실패·예상 실패·건너뜀 모두 0개였습니다. 백엔드 전체, 실제 서비스 등록과 디스크 분리, GPU 학습, 세 번째 호스팅 실행은 하지 않았습니다. 종료 때 작업 경로와 임시 경로의 프로세스 및 두 시험 포트를 확인했습니다. 확인용 셸만 남았고 명령이 끝나면서 종료됐습니다. `mvr --drop`으로 개발 서버의 작업 경로와 임시 자료를 지웠습니다.
+
+## 여덟 번째 수정 · 운영 현황의 사본 순서
+
+`f098ad9949`에 합친 `5a38d14f52`에서 `live_copies.issues`의 정렬만 바꿨습니다. 사람이 확인할 행을 먼저 보여 줍니다. 그다음은 대기 중 목적지가 합격 이외의 폴더로 정해진 사본, 마지막은 합격으로 가는 사본과 목적지가 아직 없는 게시 기록입니다. 각 묶음에서 시각 내림차순, 동률이면 기존 `run, pid, publication, finding` 순입니다. `_STILL_IN_PASS`로 세는 행은 모두 두 번째 묶음입니다. 폴더가 바뀌어도(`folderChanged`) 목적지가 재검·불합격이면 같은 묶음입니다. 목적지가 없으면 여기에 넣지 않습니다. 합계·행 필드·`next`와 R810의 장부 버전 확인은 그대로입니다.
+
+`test_copy_waiting_receipt.py::test_waiting_withdrawals_precede_newer_incoming_copies`에서 확인할 2건 뒤에 오래된 3건(합격 폴더 집계 2건, 폴더 변경 1건 포함)이 먼저 나오고 새로 합격으로 갈 22건이 이어졌습니다. 새 사본 하나를 게시 미완료로 바꿔도 같았습니다. 합격 외의 목적지로 가는 사본이 22건이면 첫 20칸에 확인할 2건과 그중 최근 18건만 나옵니다. 나머지 4건은 다음 쪽입니다. 쓰기가 없거나 쪽 사이에 다른 연결이 다음 쪽의 표시 이름만 바꾸면 새 이름도 반영하고 27건이 정확히 한 번씩 나옵니다. 한 답을 읽는 도중의 쓰기는 기존 시험에서 집계와 목록을 함께 다시 읽는지 확인합니다. 목록 전체에 걸친 한 시점은 보장하지 않습니다. 두 요청 사이에 앞쪽 행이 사라지면 누락, 추가되면 중복이 가능하며 목적지 변경으로 쪽 경계를 넘어도 같습니다. 기존 위치 기반 쪽 번호의 한계입니다(LL17).
+
+| 읽는 곳 | 달라지는 점 |
+|---|---|
+| `operations_status.operations_status`, `list_pass_copies`, `_copies_of_stopped` | 첫 쪽과 이후 쪽에 같은 순서를 적용합니다. 장부를 잃어 인수 기록으로 답하는 `left_by_receipts`는 별도입니다. `server_setup._project_alerts`의 `_copy_notices`는 건수와 미대조 폴더만 읽습니다. |
+| 운영 현황의 `OperationOverview → OperationalNotices → PassCopyNotice` | 서버 순서로 보여 주고 다음 쪽을 이어 붙이면서 중복을 거릅니다. 첫 답이 바뀌면 이어 읽은 부분을 버립니다. `ProjectSettings`의 두 사람 확인 변경은 대기 건수만 읽습니다. |
+| `withdrawalWarnings.ts`와 `statusReads.ts` | 아홉 번째 수정으로 합격 폴더 수에 포함된 사본이 대기 행의 맨 앞에 옵니다. `fe5b89bf74`의 웹은 아직 행의 `inPassFolder` 대신 위치·목적지·폴더 변경 여부로 사진을 찾으므로 위치가 불확실한 사본은 첫 쪽에 나와도 표시가 빠질 수 있습니다. `next`가 있으면 `listed`는 여전히 null입니다. 프로젝트 상단과 관리자 결정 기록(`ProjectWarnings`), 검사·재검·두 번째 확인 화면(`ProjectRoute`, `RunView`, `RunReadError`, `ReviewMode`, `SecondCheckNotice`)이 이 기록을 읽습니다. `LineReview`의 라인 사진 표시는 쓰기 응답에서 옵니다. |
+| 확인·등록 해제 | `PassCopyNotice`는 대기 행을 확인 대상으로 보내지 않습니다. `acknowledge_pass_copies → live_copies.acknowledge`는 검사·사진·게시·발견 번호로 확인합니다. `inspection_folders._withdrawn_copies`와 `_release`의 `listed`는 별도 조회 `left_in`의 목록을 사용합니다. |
+| 고객 사용 과정 `customer_api.py` | `copies_told`와 `UNLISTED`는 미등록 한 건, `between`은 이동 후 그 한 건이 사라지는 경우를 확인합니다. `set_aside_unlisted_pass`, `verify_passes`는 상태와 경로로 찾습니다. 대기 행의 순서에 의존하지 않습니다. |
+
+개발 서버 `mvr`에서 최대 네 프로세스로 실행했습니다. 수정 전 `backend/tests/test_copy_waiting_receipt.py::test_waiting_withdrawals_precede_newer_incoming_copies`의 `[3-False-False]`, `[3-False-True]`, `[3-True-False]`, `[3-True-True]`, `[22-False-False]`, `[22-False-True]`는 모두 세 번째 칸에서 3번 또는 22번 대신 25번을 받아 실패했습니다. 같은 실행의 R810은 통과했습니다. 수정 후 같은 7개 모두 통과했습니다. 두 번 모두 예상 실패·건너뜀은 0개, 선택에서 뺀 사례는 30개입니다.
+
+| `5a38d14f52` 파일 전체 실행 | 통과 | 실패 | 예상 실패 | 건너뜀 |
+|---|---:|---:|---:|---:|
+| `test_copy_waiting_receipt` | 37 | 0 | 0 | 0 |
+| `test_crosscheck_longlocks_third_2026_12_31` | 43 | 0 | 3 | 0 |
+| 위의 `customer_api` 참조 12개 파일 | 1,509 | 0 | 10 | 0 |
+| `test_upgrade_changes_2026_12_23`, `test_install_guards`, `test_every_test_has_a_lane_2026_12_30`, `test_repository_checks`, `test_opened_server`, `test_service_text_encoding`, `test_release_gate`, `test_site_time_guard` | 311 | 0 | 0 | 0 |
+| 합계 | 1,900 | 0 | 13 | 0 |
+
+응답 모델과 웹 코드를 그대로 두어 타입 생성·웹 검사·브라우저는 실행하지 않았습니다. 백엔드 전체와 호스팅 실행도 하지 않았습니다. 종료 때 작업 경로와 임시 경로에 확인용 셸 외의 프로세스가 없었고 셸 종료 후 `mvr --drop`으로 정리했습니다.
+
+## 아홉 번째 수정 · 합격 폴더 수에 들어가는 사본 우선
+
+`f26244857c`의 `live_copies.issues`는 사람이 확인할 행과 발견 사항, `_STILL_IN_PASS`로 집계한 대기 행(기존 열에 붙인 이름 `in_pass_folder`), 그 밖에 재검·불합격으로 가는 행, 합격으로 가거나 목적지가 없는 행 순으로 보여 주며 각 묶음의 정렬과 집계·응답 필드·쪽 번호·`listed`·장부 버전 확인은 그대로입니다.
+
+| 개발 서버 `mvr` 실행 | 통과 | 실패 | 예상 실패 | 건너뜀 |
+|---|---:|---:|---:|---:|
+| 수정 전 `fe5b89bf74`에서 새 순서 확인 7건, 시작 부하 33.10 | 0 | 7 | 0 | 0 |
+| 수정 후 `f26244857c`에서 14개 파일 전체, 시작 부하 28.25 | 463 | 0 | 3 | 0 |
+
+수정 전 실패는 `backend/tests/test_copy_waiting_receipt.py`의 `test_waiting_withdrawals_precede_newer_incoming_copies` 여섯 경우(위의 여덟 번째 수정과 같은 여섯 입력)와 `test_files_still_in_pass_precede_newer_moves_from_review_to_reject`입니다. 수정 후에는 1·2번이 3번보다 먼저 나옵니다. 새 사례에서 합계는 전후 모두 3건이고 첫 쪽에 보인 해당 사본은 0건에서 3건으로 늘었습니다. 사람이 확인할 2건, 합격 폴더의 3건, 더 최근에 재검에서 불합격으로 보내려던 25건 중 15건 순입니다.
+
+사본 조회 다섯 파일(`test_copy_waiting_receipt`, `test_crosscheck_allowed_folders_round2_2026_12_22`, `test_interrupted_copies_2026_12_23`, `test_pass_copy_place_2026_12_22`, `test_per_verdict_copy_files_2026_12_23`) 109개, `test_crosscheck_longlocks_third_2026_12_31` 43개(기존 예상 실패 3개 별도), 위 표의 정적·설치 등 여덟 파일 311개가 통과했습니다. 고객 사용 과정 12개 파일, 호스팅 실행, 웹 검사와 백엔드 전체는 제외했습니다. 종료 확인용 셸 외에 남은 프로세스가 없어 셸 종료 뒤 `mvr --drop`으로 정리했습니다.

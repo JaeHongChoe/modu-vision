@@ -366,10 +366,17 @@ describe('검사에 딸린 것', () => {
     await f.photo();
     const page = () => SURFACES['검사 결과']!.page(f.api);
     expect(page()).toContain('data-withdrawal-here');
-    const item = { run: 'other', photoId: 9, state: 'waiting', place: '합격', target: '재검' };
+    const item = {
+      run: 'other',
+      photoId: 9,
+      state: 'waiting',
+      place: '합격',
+      target: '재검',
+      inPassFolder: true,
+    };
     const issues = { missing: 0, waiting: 1, inPassFolder: 1, items: [item], next: null };
     // 센 수보다 적게 실은 답과, 서버가 옮길 수 없는 폴더에 이 사진의 사본이 있다는 답은 거두지 않는다.
-    const mine = { run: 'r', photoId: 2, target: '재검' };
+    const mine = { run: 'r', photoId: 2, target: '재검', inPassFolder: false };
     for (const over of [
       { inPassFolder: 2 },
       { items: [item, { ...mine, state: 'released', place: '합격' }] },
@@ -461,6 +468,7 @@ describe('프로젝트 전체의 답', () => {
         at: '2026-12-26T01:00:00+00:00',
         place: '합격',
         target: '재검',
+        inPassFolder: true,
       })),
       next: 2,
     },

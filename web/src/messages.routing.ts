@@ -105,8 +105,9 @@ export const routing = {
     rejected === good
       ? `${evaluationName(split)} 양품 ${ko(good)}장 모두 불합격 후보입니다.`
       : `${evaluationName(split)} 양품 ${ko(good)}장 중 ${ko(rejected)}장이 불합격 후보입니다.`,
-  workload: (photos: number, review: number, sample: number, split?: string | null) =>
-    `${evaluationName(split)} ${ko(photos)}장 중 재검 ${ko(review)}장 + 표본 약 ${estimate(sample)}장`,
+  /** review: reviewText가 만든 구절. 보류를 넣은 수는 재검이라고 하지 않는다 (V37) */
+  workload: (photos: number, review: string, sample: number, split?: string | null) =>
+    `${evaluationName(split)} ${ko(photos)}장 중 ${review} + 표본 약 ${estimate(sample)}장`,
   trial:
     '운영 모델로 지정하지 않은 모델을 쓰는 비운영 검사에서는 사람이 확인할 사진을 합격·불합격 후보 중에서 따로 뽑지 않습니다.',
   /** 첫 문장: 하루 기준 */
@@ -135,7 +136,6 @@ export const routing = {
     `${evaluationName(split)} 사진 ${ko(photos)}장의 판정`,
   breakdownPass: (n: number) => `자동 합격 ${ko(n)}장`,
   breakdownReject: (n: number) => `불합격 ${ko(n)}장`,
-  breakdownReview: (n: number) => `재검 ${ko(n)}장`,
   breakdownSample: (n: number) => `불합격 중 확인 표본 약 ${estimate(n)}장`,
   breakdownAudit: (n: number) => `자동 판정 후보 중 무작위 확인 표본 약 ${estimate(n)}장`,
   held: '합격 후보와 확신이 낮은 사진은 사람이 확인합니다. 자동 불합격을 멈춘 경우에는 불합격 후보도 재검으로 보냅니다.',
