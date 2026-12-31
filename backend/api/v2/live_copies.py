@@ -5948,9 +5948,11 @@ def _met_a_writer(project):
     turn of all others: how long one stands unconfirmed does not depend on the size of the project."""
     from . import unstarted
 
-    met = unstarted.busy_photos(project)
-    return bool(met and _compare(project, _settings(project), f"{_PASSES} and c.run||'-'||c.pid in (select value from json_each(?))",
+    if met := unstarted.busy_photos(project):
+        with unstarted.logged(store.v2_dir(project), "The passes whose inspection was being written could not be compared"):
+            return bool(_compare(project, _settings(project), f"{_PASSES} and c.run||'-'||c.pid in (select value from json_each(?))",
                                  (json.dumps(met),)))
+    return False   # (the round goes on in any case, and the next one looks at them again)
 
 
 def retry_waiting(project):

@@ -18,6 +18,8 @@
 | 12. `test_a_stop_is_said_where_people_look` | The same lines as R781 | Product, caused by R755 | The same repair. The case is as it was | 12 of 12 before the merge, 12 of 12 after it, once each with the files held back |
 | 13. `test_decision_summary` · ten pages | 10,000 records were written past the index and no server runs in the case. A request helps for 4 s at most, then answers 503 | Case. The product is right | It waits until the records are read, then one request has to answer | 26 of 26 in the file, 1 of 1 with the help of a request cut to .3 s, where the old case failed |
 | 14. R790 · `test_a_repaired_project_costs_a_look_at_one_file` | The case moved the project folder while the server's notice loop was writing the ledger | Case. The project answers again by itself after about 5 s | The folder is exchanged only while no thread has a database in it open | Joint head: 2 of 20 runs red. Repaired: 20 of 20 |
+| 15. R797 · `test_a_photo_that_lay_in_the_folder_is_copied_as_a_re_check_until_a_person_passes_it` and R800 · `test_a_locked_inspection_file_is_no_damaged_project` | An inspection file that was only being written was answered as one that is lost | **Product** | A first notice waits, and a told pass and its copy stay, until three looks in a row over 10 s met a writer | Before 4 of 40 and 8 of 60 red. After 62 of 62 and 66 of 66 green |
+| 16. R804 · `test_two_told_passes_when_the_first_comparison_never_finishes_successfully` | The case read the second notice before it had arrived | Case | It waits until both receivers have heard something | 32 of 32 |
 
 ## 1. One number and no message each, and finding B
 
@@ -249,8 +251,70 @@ The new case passes before and after the repair, because the product was right. 
 
 **What stays true for a customer.** A folder that is exchanged while the server runs can meet the same moment, and a copy taken during a write contains that write's open journal. If the old connection deletes this journal before it is rolled back, the copy can keep half a write. That was not seen here and is by reading only. Nothing of the kind can happen while the service is stopped, and the manual asks for that when a backup is taken.
 
+## 15. R797 and R800 · an inspection file that is only being written
+
+Measured on the development server. "Before" is the joint head a907586cb1, "after" is this branch with 7eaebbeef7 merged.
+
+**Cause, one for both.** While a connection commits, SQLite locks the inspection file for a few milliseconds. `carried.follows` answered `inspection_unavailable` to whoever asked in that moment, the same word as for a file that is lost. Three places acted on it: the notice that is being sent, the comparison of the copies, and the correction of notices that were sent.
+
+| | R797 | R800 |
+|---|---|---|
+| What the case saw | Two held photos after the restore instead of one | The copy of a passed photo in the 재검 folder |
+| What had happened | The first notice of a photo that had just been passed was 재검. 합격 followed 1.2 to 1.3 s later. The backup was made in between | The comparison took the copy out of the pass folder while the file was locked and put it back when the lock was gone, .3 to .4 s after the case looked |
+| Untrue for the customer | Yes. The receiver read "이 사진의 검사 파일이 없거나 읽을 수 없어 합격으로 두지 않습니다. 부품을 새로 검사하거나 서버 관리자에게 백업 복원을 요청하십시오." Nothing was wrong with the file | The sentence on the first page was right in every run: it never called the project damaged. The folder was wrong for that moment. The receiver heard nothing |
+| Trace | 2 of 28 first notices were 재검, both with the only reason `inspection_unavailable` | `_carry_out` → `_compare_due` → `_compare_passes` → `_compare` queued the move in 9 of 13 traced runs |
+
+The two held photos themselves were true. The restored server knew only 재검 for that photo, so it holds the pass until a person decides, and the page says so. What was untrue is the notice before the backup.
+
+**Repair (product).** The test files' existing cases are unchanged.
+
+- *One function says what busy is:* `record_wait.busy`, the database's own answers "busy" and "locked". A missing file, a file that is no database and one that does not open are not busy and act at once, as before.
+- *A first notice waits.* It is asked again after 5 s, like that of a project that is being changed. Nothing is told as a pass that was not read.
+- *A pass that was told, and its copy, stay.*
+- *Until three looks in a row have met a writer and the first of them is 10 s old* (`unstarted.BUSY_LOOKS`, `BUSY_SECONDS`), counted for each photo over all paths together. Looks less than 1 s apart count once. A look at the same photo that finds the file free ends the count, a retry does not. So two writers an hour apart end no pass. After the limit the pass is taken back as before.
+- *Such a photo is looked at again in every round*, by the copies and by the correction of notices. Without this the next look would have come with the turn of all copies (60 s, longer in a large project).
+- *A person's reject acts at once*, as before.
+
+| During the busy time | Before | Now, up to the limit | After the limit |
+|---|---|---|---|
+| Receiver, first notice | 재검 with the sentence above | Nothing yet | 재검, as before |
+| Receiver, pass already told | Nothing in the traced runs | Nothing | 재검, then 합격 when the file is free |
+| Copy | 재검 folder, then back | Pass folder | 재검 folder, then back |
+
+**How often each path looks at one photo.** The file was kept locked, with the product's own intervals:
+
+| Path | Next look | Pass taken back after the first look | Measured |
+|---|---|---|---|
+| First notice | 5 s, at the next pass of the sender | At its third look, 10 to 15 s | 재검 told 12.4 s after the lock |
+| Told pass, correction of the notice | 2 s | 10 to 12 s | 재검 told 12.9 s after the lock |
+| Copy in the pass folder | First look with the turn of all copies, 60 s. Then 5 s | 10 to 15 s, and at most one round for the move | Out 15.2 and 15.3 s after the lock with a receiver. Without one the first look came after 54.7 s and the copy was out 65.6 s after the lock |
+
+So a pass stands at most about 15 s after the first look that could not confirm it. Counted from the start of the lock it is about 75 s for a copy without a receiver. The 60 s before the first look are not new: a file that is lost is noticed no earlier. When the file was free again the copy was back after .4 to .7 s.
+
+**Rate.**
+
+| | Before | After |
+|---|---|---|
+| R797 | 4 red of 40, load about 25 | 62 of 62 green, 18 of them on the final version, load 23 to 33 |
+| R800 | 8 red of 60, load about 25 | 66 of 66 green, 22 of them on the final version, load 23 to 33 |
+
+**New cases** in `test_unreadable_files_2026_12_24.py`: two looks that met a writer an hour apart move no copy and tell nobody anything, and the third does; the first notice waits; a file that is busy at every look, with pauses between, ends at the limit; a photo that met a writer is looked at in every round; a lost file and one that is no database are taken for lost at once.
+
+**What stays.** After the limit the receiver still reads the sentence of a lost file, also when the file is only locked for that long. While a file is busy, another reason that would end the pass is not looked at, so such a reason can act up to about 15 s later. A person's reject is excepted.
+
+## 16. R804 · the second of two told passes
+
+**Not the fault of section 15.** The case makes the comparison of a project fail on purpose. The project then counts as not started, no pass of it stands, and both receivers have to hear 재검: `heard == [["재검"], ["재검"]]`. A red run shows one 재검 and one empty list, in either order. The empty list is a notice that had not arrived yet.
+
+Measured in 38 runs, load 23 to 35: every 재검 carried the reason `pass_unconfirmed`, which `decision_records._published` gives while the settings count as lost. The busy answer and `inspection_unavailable` were not met once. In 25 of these runs the case was held open at the moment it looks. In 3 of them the second notice was still missing and came 4.1 to 4.3 s later, while the comparison went on failing.
+
+**Repair (case).** It waited for the folder of one photo and then read both receivers once. Now it waits, while the comparison still fails, until each has heard something new, whatever that is. The last check is unchanged, so a 합격 or a second notice is still red.
+
+**Rate.** Before, by the coordinator: 1 red of 6 on a0a14abe4e, none of 6 on each of two newer heads. After: 32 of 32 green, load 24 to 33. With a wrong word in the last check it is red (1 of 1).
+
 ## What a reader should try
 
+- **R797, R800:** a person's reject while the file is being written. Two writers with a free moment between that nobody looks at. A restart during the busy time: the count begins again. A project without a receiver.
 - **A:** a job that fails, not only one that ends well, between the look and the lock. Two pages that ask for different models at that moment. A prediction asked while the evaluation is being cancelled.
 - **B:** a ledger overwritten in place, with the same file identity. It is noticed only by its tables, and a lost setting is noticed one round late. An upgrade that adds a table must not drop the memory.
 - **C:** the doctor under another account, whose own service manager says "inactive". A collector started by hand that cannot write its status. A status file that cannot be read for longer than 2 s.
