@@ -83,7 +83,6 @@ def test_numbers_that_look_the_same_are_told_apart_on_the_page(way):
     assert len({" ".join(unicodedata.normalize("NFC", name).split()) for name in names}) == len(names), names
 
 
-@om(36, "two unreadable records whose numbers have the same bytes are counted as one, and the second goes on")
 def test_two_records_with_the_same_number_are_two(way):
     """One flipped bit in the header of a row makes its number a blob, and the key of the table then holds it twice."""
     way.damage("r1")
@@ -95,22 +94,37 @@ def test_two_records_with_the_same_number_are_two(way):
     assert status == comparison.BLOCKED, (report["result"], report["unreadRecords"])
 
 
-@om(37, "of two folders with one project number only the last one approved and compared counts")
 def test_a_second_folder_of_the_project_does_not_hide_the_first(way):
     """A folder copied beside the project, as people keep one before they repair something."""
+    from contextlib import redirect_stdout
+    from io import StringIO
+
+    from backend.tests.test_crosscheck_openmarks_fifth_2026_12_31 import PAGE
+    from backend.tests.test_upgrade_comparison import check, tool
+
+    way.damage("r1")
+    assert [row["records"] for row in approved(way)["unreadRecords"]] == [["r1"]]
+    assert way.run()[0] == 0
+    _, (older,), _ = way.run(a=OK)
+    assert older["result"] == "blocked"
     folder, = (path.parent for path in (way.data / "projects").glob("*/project.json"))
     copy = folder.with_name(folder.name + "-copy")
     shutil.copytree(folder, copy)
-    assert way.run()[0] == 0
-
-    def damage(where):
-        with closing(sqlite3.connect(where / "v2/line-decisions.sqlite", isolation_level=None)) as db:
-            bare(db)
-            db.execute("insert into decisions(id,at,body) values('r1','9999','{')")
-
-    damage(copy)
-    assert [row["records"] for row in approved(way)["unreadRecords"]] == [["r1"]]
-    damage(folder)   # now the project itself, of which the approver saw nothing
+    terminal = StringIO()
+    with redirect_stdout(terminal):
+        assert check(way.data) == 5
+    file = comparison.recent(way.data)[0]
+    card = way.client.get(PAGE).json()["reports"][0]
+    assert card["result"] == file["result"] == "blocked" and card["id"] == file["id"]
+    for text in ("\n".join(file["notices"]), "\n".join(card["notices"]), terminal.getvalue()):
+        assert all(word in text for word in (f"‘{folder.name}’", f"‘{copy.name}’", "사본", "projects 폴더 밖으로")), text
+    for report in (older, card):
+        assert way.approve(report).status_code == 409
+        assert tool(way.data, "approve", report["id"]) == 5
+    assert len(way.files()) == 1
+    shutil.move(copy, way.data.parent / "removed")
+    assert way.approve(card).status_code == 409
+    way.damage("r1", "r2")
     status, (report,), _ = way.run()
     assert status == comparison.BLOCKED, (report["result"], report["unreadRecords"])
 
@@ -145,7 +159,6 @@ def test_a_damaged_name_neither_ends_nor_excuses_the_comparison(way, body):
     assert way.run(a=OK)[0] == comparison.BLOCKED
 
 
-@om(39, "a model name with a wide or fixed space or a joined sign is reported as unreadable")
 @pytest.mark.parametrize("name", ["라인\u00a01", "라인\u30001", "검사 👩\u200d🔧"])
 def test_a_name_that_people_gave_is_not_called_unreadable(way, name):
     target, = comparison.in_use(way.data)
@@ -156,7 +169,6 @@ def test_a_name_that_people_gave_is_not_called_unreadable(way, name):
     assert not any("표시 이름을 읽을 수 없습니다" in line for line in report["notices"]), report["notices"]
 
 
-@om(40, "a project name that is no text ends the comparison with a traceback")
 def test_a_project_name_that_is_no_text_ends_no_comparison(way):
     path, = way.data.glob("projects/*/project.json")
     path.write_text(json.dumps(json.loads(path.read_text(encoding="utf-8")) | dict(name=7)), encoding="utf-8")

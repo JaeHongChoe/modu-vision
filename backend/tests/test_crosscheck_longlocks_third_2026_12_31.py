@@ -491,8 +491,7 @@ def withdrawn(request):
 
 
 STATES = ["released", "no record watch", "no record sorted", "folder changed watch", "folder changed sorted",
-          pytest.param("label unknown", marks=pytest.mark.xfail(strict=True, raises=AssertionError, reason=(
-              "LL18: the copy of a version that did not note its folder waits, and nothing says that it can be in the pass folder")))]
+          "label unknown"]
 
 
 @pytest.mark.parametrize("withdrawn", STATES, indirect=True)

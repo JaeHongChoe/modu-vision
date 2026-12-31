@@ -474,8 +474,10 @@ def test_a_backup_that_is_cut_starts_the_service_again(site, signal_name):
 
     log = site.log
     rollback.script(site.checkout / "deploy/teamctl", f'#!/bin/sh\necho "$1" >> "{log}"\n')
+    # The backup stops the unit directly while it holds the manual-stop lock.
     rollback.script(site.checkout.parent / "bin/systemctl",
-                    '#!/bin/sh\ncase "$*" in *Result*) echo success;; *) echo active;; esac\n')
+                    '#!/bin/sh\ncase "$*" in "--user stop -- modu-team.service") echo stop >> "$SERVICE_LOG";; '
+                    '*Result*) echo success;; *) echo active;; esac\n')
     waiting = site.data.parent / "python that waits"
     rollback.script(waiting, f'#!/bin/sh\necho working >> "{log}"\nexec sleep 60\n')
     running = subprocess.Popen(["deploy/backup", "--stop-service", str(site.data.parent / "x.tar.gz")], cwd=site.checkout,

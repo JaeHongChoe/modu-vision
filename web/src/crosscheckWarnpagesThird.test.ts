@@ -13,6 +13,7 @@ const items = Array.from({ length: 20 }, (_, i) => ({
   place: '합격',
   target: '재검',
   folderChanged: false,
+  inPassFolder: true,
 }));
 function tab() {
   const api = withWithdrawals(createHttpApi({ fetch: async () => Response.json(answer) }));

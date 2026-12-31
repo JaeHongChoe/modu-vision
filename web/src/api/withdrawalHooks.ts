@@ -8,10 +8,10 @@ import { withdrawalBook } from './withdrawalWarnings';
 /** 보이는 탭이 프로젝트의 경고를 다시 읽는 간격. 사본의 이동과 수신 확인은 서버가 알려 주지 않는다. */
 export const WITHDRAWAL_READ_MS = 30_000;
 
-/** 합격 폴더에 남은 사본의 수를 적는 문장이 묻는 곳. 수를 말해도 되는지는 WithdrawalBook.copies가 정한다. */
+/** 합격 폴더에 남은 사본이라고 밝혀 그 수를 적는 문장이 묻는 곳. 말해도 되는지는 WithdrawalBook.inPassFolder가 정한다. */
 export function usePassFolderCopies(api: Api, projectId: string) {
   const book = withdrawalBook(api);
-  const copies = () => book.copies(projectId);
+  const copies = () => book.inPassFolder(projectId);
   return useSyncExternalStore(book.subscribe, copies, copies);
 }
 

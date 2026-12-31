@@ -3223,7 +3223,7 @@ def lacks_receiver(value, was, now, url):
 RECEIVER_REENTRY = "판정 통보 수신 주소가 복원되지 않았습니다. 주소와 서명 암호를 다시 등록해 주십시오."   # operations_status
 UNCONFIRMED = ("이전 버전에서 등록한 판정별 복사 폴더입니다. 공유 폴더가 연결되어 있는지 확인한 뒤 '복사 폴더 확인'을 누르십시오. "
                "확인하기 전에는 이 폴더에 사본을 새로 넣지 않습니다.")   # inspection_folders.MARK_ISSUES
-UNLISTED = holds(state=exactly("unlisted"), run=exactly(""), publication=exactly(""), photoId=zero, folderChanged=exactly(False),
+UNLISTED = holds(state=exactly("unlisted"), inPassFolder=exactly(False), run=exactly(""), publication=exactly(""), photoId=zero, folderChanged=exactly(False),
                  finding=count, **dict.fromkeys(("at", "file", "folder", "place"), text),
                  **dict.fromkeys(("cause", "name", "other", "path", "reason", "target"), none))
 COUNTS = holds(**dict.fromkeys(("total", "good", "defects", "missed", "rejected", "review", "reviewGood", "reviewDefect"), count))

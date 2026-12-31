@@ -45,6 +45,7 @@ const row = (photoId: number) => ({
   place: '합격',
   target: '불합격',
   folderChanged: false,
+  inPassFolder: true,
 });
 const answer = (items: ReturnType<typeof row>[], inPassFolder: number) => ({
   ...status,
@@ -256,10 +257,6 @@ test('W31 합격 폴더에 실제로 남은 사본의 이동이 시간 초과로
   await page.waitForTimeout(450);
   await expect(mark).toBeVisible();
   const current = await title(page).innerText();
-  test.fail(
-    true,
-    'W31 이동 확인에 실패한 사본이 합격 폴더에 남아 있는데도 사본 한 개로 표시합니다.',
-  );
   expect(current).not.toBe(W.project(1));
 });
 

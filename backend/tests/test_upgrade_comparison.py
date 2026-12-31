@@ -290,7 +290,8 @@ def test_an_approval_without_any_comparison_says_so_and_why(judged, tmp_path, ca
     data, cause = data_of(app), tmp_path / "cause"
     for name in ("line-b-0badc0de", "line-c-0badc0df"):
         (data / "projects" / name / "v2").mkdir(parents=True)
-        (data / "projects" / name / "project.json").write_text('{"id":"0badc0de","name":"B"}')
+        manifest = dict(id=name.rsplit("-", 1)[1], name="B")
+        (data / "projects" / name / "project.json").write_text(json.dumps(manifest), encoding="utf-8")
         (data / "projects" / name / "v2" / "state.json").write_text("{")
     before = tmp_path / "before.json"
     before.write_text(json.dumps(dict(models=[], blocks=[], next=NEXT, capturedAt=comparison.now(), device=None)))
@@ -766,3 +767,147 @@ def test_a_bad_display_name_neither_ends_the_check_nor_excuses_a_missing_model(t
     stopped = comparison.recent(data)[0]
     assert {"not_compared", "pass_unknown"} <= {row["kind"] for row in stopped["blocks"]}
     assert stopped["rows"][0]["after"]["reason"] == "model_missing"
+
+
+def test_unread_rows_count_once_per_table_even_when_ledger_is_scanned_twice(tmp_path):
+    from backend.api.v2 import upgrade_comparisons
+    from backend.tests.test_crosscheck_upgrade_merge_2026_12_28 import _comparison_project
+
+    data, _ = _comparison_project(tmp_path, count=0)
+    with closing(sqlite3.connect(data / "projects/p1/v2/catalog.sqlite")) as db, db:
+        db.execute("insert into photos values('r1',99,'{')")
+    with closing(sqlite3.connect(data / "projects/p1/v2/line-decisions.sqlite")) as db, db:
+        db.execute("create table decisions(id text primary key, at text, body text)")
+        db.execute("insert into decisions values('r1','9999','{')")
+    assert check(data) == comparison.BLOCKED
+    report = comparison.recent(data)[0]
+    assert report["unread"][0]["records"] == ["r1", "r1"]
+    group, = upgrade_comparisons._report(data, report).unreadRecords
+    assert group.total == 2 and group.records == ["r1", "r1"]
+    assert "읽을 수 없어 제외한 기록 2건(r1, r1)" in "\n".join(comparison.summary(report))
+
+
+def test_project_name_warning_and_model_name_in_the_report(tmp_path, monkeypatch):
+    from backend.api.v2 import upgrade_comparisons
+    from backend.tests.test_crosscheck_upgrade_merge_2026_12_28 import _comparison_project, _fake_answers
+
+    data, photos = _comparison_project(tmp_path, count=1)
+    _fake_answers(monkeypatch, {photos[0]["name"]: answer("NG")})
+    folder = data / "projects/p1"
+    manifest = folder / "project.json"
+    manifest.write_text(json.dumps(dict(id="p1", name=7, task="classification")), encoding="utf-8")
+    with closing(sqlite3.connect(folder / "v2/catalog.sqlite")) as db, db:
+        db.execute("create table jobs(id text primary key, body text)")
+        db.execute("insert into jobs values('m1',?)", (json.dumps(dict(displayName="라인　1")),))
+    assert comparison.finish(data, NEXT, comparison.compare(data, comparison.capture(data, NEXT))) == 0
+    report = comparison.recent(data)[0]
+    assert report["models"][0]["modelName"] == "라인　1"
+    card = upgrade_comparisons._report(data, report)
+    assert card.models[0].projectName == "p1" and card.models[0].judged == 1
+    assert any("‘p1’" in line and "프로젝트 이름을 읽을 수 없습니다" in line for line in card.notices)
+
+
+def test_even_an_inactive_copy_stops_capture_compare_and_a_missing_comparison(tmp_path, monkeypatch):
+    from backend.tests.test_crosscheck_upgrade_merge_2026_12_28 import _comparison_project
+
+    data, _ = _comparison_project(tmp_path, count=0)
+    monkeypatch.setenv("MODU_UPGRADE_COMPARISON", "1")
+    before = tmp_path / "before.json"
+    assert tool(data, "capture", NEXT, before) == 0
+    copy = data / "projects/spare"
+    copy.mkdir()
+    (copy / "project.json").write_text('{"id":"p1","name":"사본"}', encoding="utf-8")
+    for command in (("capture", NEXT, tmp_path / "later"), ("compare", before), ("missing", NEXT, "capture_failed")):
+        assert tool(data, *command) == 5
+        report = comparison.recent(data)[0]
+        assert report["duplicateProjects"] == ["p1", "spare"] and report["result"] == "blocked"
+    assert not (tmp_path / "later").exists()
+
+
+# OM37: observations outside the upgrade, after a copy and the listener's first index of its projects.
+def copy_beside_project(app, pid):
+    import shutil
+
+    folder, = app.state.project_dir.glob(f"*-{pid}")
+    copy = folder.with_name(folder.name + "-copy")
+    shutil.copytree(folder, copy)
+    app.state.context_registry._v2_directories_indexed = False
+    return folder, copy
+
+
+def test_project_list_after_a_folder_was_copied(judged):
+    app, client, pid, *_ = judged
+    copy_beside_project(app, pid)
+    entries = client.get("/api/v2/projects").raise_for_status().json()["items"]
+    assert [item["id"] for item in entries] == [pid, pid]
+
+
+def test_shipped_line_after_a_folder_was_copied(judged):
+    app, client, pid, base, _ = judged
+    copy_beside_project(app, pid)
+    client.get("/api/v2/projects").raise_for_status()
+    client.cookies.clear()
+    response = client.post(base + "/models/operating/infer", files={"file": ("part.png", png(41), "image/png")})
+    assert response.status_code == 403 and response.json()["code"] == "line_not_offered"
+
+
+@pytest.mark.usefixtures("opened_release")
+def test_line_after_a_folder_was_copied(judged):
+    app, client, pid, base, _ = judged
+    key = client.post(base + "/inference-keys", json={"name": "검사 라인"}).raise_for_status().json()["key"]
+    copy_beside_project(app, pid)
+    client.get("/api/v2/projects").raise_for_status()
+    client.cookies.clear()
+    response = client.post(base + "/models/operating/infer", files={"file": ("part.png", png(41), "image/png")},
+                           headers={"Authorization": "Bearer " + key})
+    assert response.status_code == 503 and response.json()["code"] == "project_file_unavailable", response.text
+
+
+def test_watch_resume_after_a_folder_was_copied(judged, monkeypatch):
+    from backend.api.v2 import inspection, watch
+
+    app, _, pid, _, run = judged
+    folder, = app.state.project_dir.glob(f"*-{pid}")
+    # Give the existing registered inspection the watch tables consulted on restart.
+    with closing(sqlite3.connect(folder / "v2/inspections" / run / "run.sqlite")) as db, db:
+        watch.initialize(db)
+    folder, copy = copy_beside_project(app, pid)
+    launched = []
+    monkeypatch.setattr(inspection, "launch", lambda request, project, root: launched.append(root))
+    monkeypatch.setattr(app.state, "unlinked_inspections", {}, raising=False)
+    for path in (folder, copy):
+        project = routes_project(path)
+        inspection.resume_inspections(app, inspection.project_request(app, project), project)
+    assert launched == [folder / "v2/inspections" / run]
+    assert app.state.unlinked_inspections == {str(copy): {run}}
+
+
+def test_storage_total_after_a_folder_was_copied(judged):
+    app, client, pid, *_ = judged
+
+    def models():
+        return client.get("/api/v2/server/disk-usage").raise_for_status().json()["bytes"]["models"]
+
+    before = models()
+    copy_beside_project(app, pid)
+    assert before > 0 and models() == 2 * before
+
+
+def test_project_conflict_is_not_an_approvable_settings_error(judged, tmp_path):
+    app, client, pid, *_ = judged
+    data = data_of(app)
+    original, copy = copy_beside_project(app, pid)
+
+    def card():
+        return client.get("/api/v2/server/upgrade-comparisons").raise_for_status().json()
+
+    active = card()
+    assert not active["unreadableProjects"] and not active["references"]
+    assert all(name in active["projectConflict"] for name in (original.name, copy.name))
+    assert check(data) == 5
+    blocked = card()["reports"][0]
+    assert blocked["approvalUnavailable"] and active["projectConflict"] in blocked["notices"]
+    copy.rename(tmp_path / "removed")
+    resolved = card()
+    assert not resolved["projectConflict"] and resolved["reports"][0]["approvalUnavailable"]
+    assert [target["projectId"] for target in resolved["references"]] == [pid]

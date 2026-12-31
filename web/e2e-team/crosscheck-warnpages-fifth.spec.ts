@@ -73,6 +73,7 @@ const issue = {
   target: '재검',
   state: 'waiting',
   folderChanged: false,
+  inPassFolder: true,
 };
 const image = partImage(201, true);
 
