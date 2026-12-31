@@ -3357,6 +3357,7 @@ ADDED = {
     HOME: {".places": listed_once("items"), ".stoppedProjects": quiet, ".uncounted": quiet,
            **dict.fromkeys((".items[]" + name for name in (".automaticPassUnknown", ".copyFolderHold", ".currentEvaluation", ".ledgerLoss",
                                                            ".trainingHold", ".waitsToStore", ".watchBehind")), quiet),
+           ".items[].readAt": either(none, moment),   # figures of a moment ago, while the files of the project are busy
            **within(".items[].passCriterion", {**CRITERION, ".exceptionAvailable": none, ".exceptionNotice": none})},
     "/api/v2/projects": {".stoppedProjects": quiet, **within(".items[]", PROJECT_VIEW)},
     PROJECT: {".defaultReviewThreshold": like("reviewThreshold"), **PROJECT_VIEW},
@@ -3366,7 +3367,7 @@ ADDED = {
     PROJECT + "/decision-summary": {".humanPasses": human_passes, ".quick": zero, ".uncounted": zero, ".uncountedRecords": quiet,
                                     ".unreadable": quiet, ".unreadableFailed": quiet, ".unreadableLines": quiet},
     PROJECT + "/decision-webhook": {".reentryRequired": lacks_receiver},
-    PROJECT + "/disk-usage": {".bytes.linePhotos": zero},
+    PROJECT + "/disk-usage": {".bytes.linePhotos": zero, ".unavailableProjects": zero},
     PROJECT + "/drift": {".generatedAt": moment, ".since": either(none, lambda value, was, *_: value <= str(max(today()))),
                          ".timeZone": lambda value, *_: value == (os.environ.get("MV_TIMEZONE") or "UTC"),
                          ".days[].otherModels": either(none, of_other_models), ".days[].unreadableRecords": zero, ".days[].reviewJudged": flag},
