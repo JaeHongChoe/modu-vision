@@ -10,7 +10,7 @@ export const WITHDRAWAL_READ_MS = 30_000;
 /**
  * 프로젝트 전체의 경고(운영 현황의 답)를 읽는 한 곳. 프로젝트의 틀(ProjectWarnings)만 부르며, 다른 화면은 경고 때문에
  * 따로 읽거나 시계를 두지 않는다. 프로젝트의 화면(`page`)을 열 때, 탭이 다시 보일 때, 보이는 동안 마지막 요청을 보낸
- * 때부터 30초마다, 마지막 답이 세지 않은 사본의 경고가 생길 때 묻고, 가고 있는 요청을 기다리지 않는다. 답의 차례와
+ * 때부터 30초마다, 마지막 답의 사본 수를 믿을 수 없게 될 때 한 번 묻고, 가고 있는 요청을 기다리지 않는다. 답의 차례와
  * 자리는 statusReads.ts가 지키고, 답을 적어 두는 일은 withdrawalWarnings.ts가 한다.
  */
 export function useWithdrawalStatus(projectId: string, page: string) {
@@ -46,10 +46,11 @@ export function useWithdrawalStatus(projectId: string, page: string) {
       }),
     [api, projectId, qc],
   );
-  // 마지막 답이 세지 않은 사본의 경고. 그 뒤에 보낸 요청이 이미 가고 있으면 한 번 더 보내지 않는다.
+  // 마지막 답의 사본 수를 믿을 수 없게 된 때. 그 뒤에 보낸 요청이 이미 가고 있으면 한 번 더 보내지 않는다. 다시 물은 답도
+  // 믿을 수 없으면 이 값이 그대로이므로 그다음은 시계가 묻는다.
   const book = withdrawalBook(api);
-  const uncounted = () => book.uncounted(projectId);
-  const newer = useSyncExternalStore(book.subscribe, uncounted, uncounted);
+  const recount = () => book.recount(projectId);
+  const newer = useSyncExternalStore(book.subscribe, recount, recount);
   useEffect(() => {
     if (newer && !statusReads(api, projectId).open.some((one) => one.began > newer))
       void readStatusNow(api, qc, projectId);

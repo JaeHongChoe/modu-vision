@@ -145,11 +145,12 @@ describe('사본의 목록', () => {
   const withdrawn = { ...row, photoId: 1, state: 'waiting', place: '합격', target: '재검' };
   const planned = { ...row, photoId: 2, state: 'waiting', place: '합격', target: null };
   const TEXT = '사본이 남았습니다.';
+  const NOTICE = '통보가 확인되지 않았습니다.';
 
   /** 답을 하나씩 보내고 사진마다 남은 표시를 본다. */
   function desk() {
     let answer: object = {};
-    const api = withWithdrawals(createHttpApi({ fetch: async () => Response.json(answer) }));
+    const api = withWithdrawals(createHttpApi({ fetch: async () => Response.json(await answer) }));
     const book = withdrawalBook(api);
     return {
       status: (issues: object, warned = true) => {
@@ -164,10 +165,39 @@ describe('사본의 목록', () => {
         return api.listInspectionRows('p', 'r', {});
       },
       decide: (photo: number) => {
-        answer = { passCopyWarning: TEXT };
+        answer = { passCopyWarning: TEXT, correctionWarning: NOTICE };
         return api.decideInspection('p', 'r', photo, 'NG', { revision: 1, policyRevision: 'x' });
       },
       marks: () => shownAt(book.snapshot(), 'p/run/r').places.sort(),
+      notices: () => shownAt(book.snapshot(), 'p').sentences.includes(NOTICE),
+      count: () => book.copies('p'),
+      recount: () => book.recount('p'),
+      unsettled: () => book.unsettled('p'),
+      /** 물은 뒤 답을 손으로 보내는 사진 목록 */
+      lateRows: (...ids: number[]) => {
+        let send = () => {};
+        answer = new Promise<object>((resolve) => {
+          send = () =>
+            resolve({ items: ids.map((id) => ({ id, passCopyWarning: TEXT })), nextCursor: null });
+        });
+        const done = api.listInspectionRows('p', 'r', {});
+        return async () => {
+          send();
+          await done;
+        };
+      },
+      /** 답을 손으로 보내는 운영 현황 */
+      late: () => {
+        let send: (body: object) => void = () => {};
+        answer = new Promise<object>((resolve) => {
+          send = resolve;
+        });
+        const done = api.operationsStatus('p');
+        return async (body: object) => {
+          send(body);
+          await done;
+        };
+      },
     };
   }
 
@@ -197,4 +227,152 @@ describe('사본의 목록', () => {
       expect(d.marks()).toEqual([]);
     },
   );
+
+  const second = { ...withdrawn, photoId: 2 };
+  const issues = (count: number, items: object[]) => ({
+    passCopyWarning: TEXT,
+    passCopyIssues: { missing: 0, waiting: items.length, inPassFolder: count, items, next: null },
+  });
+
+  it.each([
+    ['대기의 행이 더 많은', { waiting: 1, inPassFolder: 2, items: [withdrawn, second] }],
+    ['합격 폴더의 행이 더 많은', { waiting: 2, inPassFolder: 1, items: [withdrawn, second] }],
+    ['합격 폴더의 행이 더 적은', { waiting: 1, inPassFolder: 2, items: [withdrawn] }],
+    [
+      '폴더가 달라진 사본의 수가 다른',
+      { waiting: 1, inPassFolder: 1, folderChanged: 1, items: [withdrawn] },
+    ],
+    [
+      '다음 쪽이 있는데 행이 더 많은',
+      { waiting: 1, inPassFolder: 1, items: [withdrawn, second], next: 20 },
+    ],
+  ])('%s 답은 어떤 표시도 거두지 않고 그 수도 보이지 않는다', async (_, data) => {
+    const d = desk();
+    await d.rows(4);
+    await d.decide(3);
+    await d.status(data);
+    expect(d.marks()).toEqual(expect.arrayContaining(['photo/3', 'photo/4']));
+    expect([d.notices(), d.count()]).toEqual([true, null]);
+  });
+
+  it('목록에 다음 쪽이 있는 답은 수를 보이고, 쓰기의 사본 표시만 남긴다', async () => {
+    const d = desk();
+    const items = Array.from({ length: 20 }, (_, i) => ({ ...withdrawn, photoId: i + 101 }));
+    await d.decide(1);
+    await d.status({ waiting: 21, inPassFolder: 21, items, next: 20 });
+    expect([d.count(), d.recount(), d.notices()]).toEqual([21, 0, false]);
+    expect(d.marks()).toContain('photo/1');
+    await d.rows(2);
+    await d.status({ waiting: 0, missing: 21, inPassFolder: 0, items: [], next: 20 }, false);
+    expect([d.count(), d.marks()]).toEqual([0, ['photo/1']]);
+  });
+
+  it('맞지 않는 답이 잇달아 와도 다시 물을 까닭은 하나이고, 맞는 답이 수와 표시를 바로잡는다', async () => {
+    const d = desk();
+    await d.status({ waiting: 2, inPassFolder: 2, items: [withdrawn, second] });
+    expect([d.count(), d.recount(), d.unsettled()]).toEqual([2, 0, false]);
+    await d.status({ waiting: 2, inPassFolder: 1, items: [withdrawn, second] });
+    const why = d.recount();
+    expect(why).toBeGreaterThan(0);
+    expect([d.count(), d.unsettled()]).toEqual([null, false]);
+    for (let i = 0; i < 2; i++) {
+      await d.status({ waiting: 0, inPassFolder: 1, items: [withdrawn] });
+      expect([d.count(), d.recount(), d.unsettled()]).toEqual([null, why, true]);
+      expect(d.marks()).toEqual(['photo/1', 'photo/2']);
+    }
+    await d.status({ waiting: 1, inPassFolder: 1, items: [withdrawn] });
+    expect([d.count(), d.recount(), d.unsettled()]).toEqual([1, 0, false]);
+    expect(d.marks()).toEqual(['photo/1']);
+  });
+
+  it('수를 물은 뒤에 다시 확인한 다른 사진을 합해 그 수보다 많으면 수를 보이지 않는다', async () => {
+    const d = desk();
+    await d.status(issues(2, [withdrawn, second]).passCopyIssues);
+    const early = d.late();
+    await d.rows(1, 2);
+    await early(issues(1, [withdrawn]));
+    expect(d.count()).toBeNull();
+    // 다시 확인한 사진이 답이 말한 사진과 겹치지 않으면, 한 장만 확인해도 합은 둘이다.
+    const again = d.late();
+    await d.rows(2);
+    await again(issues(1, [withdrawn]));
+    expect(d.count()).toBeNull();
+    await d.status(issues(1, [second]).passCopyIssues);
+    expect([d.count(), d.marks()]).toEqual([1, ['photo/2']]);
+  });
+
+  it('답보다 먼저 물었으나 그 답을 물은 뒤에 도착한 목록의 사진도 합해 견준다', async () => {
+    const d = desk();
+    await d.status(issues(2, [withdrawn, second]).passCopyIssues);
+    const list = d.lateRows(1, 2);
+    const early = d.late();
+    await list();
+    await early(issues(1, [withdrawn]));
+    expect([d.marks(), d.count()]).toEqual([['photo/1', 'photo/2'], null]);
+    await d.status(issues(1, [withdrawn]).passCopyIssues);
+    expect([d.marks(), d.count()]).toEqual([['photo/1'], 1]);
+  });
+
+  it('같은 경고를 목록이 거듭 확인해도 맞는 수를 내리지 않는다', async () => {
+    const d = desk();
+    await d.status(issues(2, [withdrawn, second]).passCopyIssues);
+    for (let i = 0; i < 3; i++) {
+      const slow = d.late();
+      for (let j = 0; j < 4; j++) {
+        await d.rows(1, 2);
+        expect([d.count(), d.recount()]).toEqual([2, 0]);
+      }
+      await slow(issues(2, [withdrawn, second]));
+      expect([d.count(), d.recount()]).toEqual([2, 0]);
+    }
+  });
+
+  it('같은 사진에 취소된 사본과 게시 여부를 모르는 사본이 함께 있으면 표시가 남는다', async () => {
+    const d = desk();
+    const unclear = { ...row, photoId: 1, state: 'unclear', publication: 'b' };
+    await d.rows(1);
+    await d.status({ waiting: 1, unclear: 1, inPassFolder: 1, items: [unclear, withdrawn] });
+    expect([d.marks(), d.count()]).toEqual([['photo/1'], 1]);
+  });
+
+  it.each([
+    [{ state: 'missing' }, true],
+    [{ state: 'released' }, true],
+    [{ state: 'unconfirmed' }, true],
+    [{ state: 'waiting', place: null, target: '재검', folderChanged: true }, true],
+    [{ state: 'waiting', place: '재검', target: '불합격' }, true],
+    [{ state: 'found', place: '합격', target: null, finding: 1 }, true],
+    [{ state: 'found', place: '재검', target: null, finding: 1 }, false],
+    [{ state: 'elsewhere', place: '재검', target: '합격', finding: 1 }, false],
+    [{ state: 'waiting', place: '재검', target: '합격' }, false],
+    [{ state: 'waiting', place: '합격', target: null }, false],
+  ])('목록의 행 %j이 방금 취소한 사진의 표시를 붙드는가: %s', async (item, holds) => {
+    const d = desk();
+    await d.decide(1);
+    const { state, folderChanged } = item as { state: string; folderChanged?: boolean };
+    await d.status(
+      {
+        waiting: 0,
+        inPassFolder: 0,
+        folderChanged: folderChanged ? 1 : 0,
+        [state]: 1,
+        items: [{ ...row, photoId: 1, ...item }],
+      },
+      false,
+    );
+    expect(d.marks()).toEqual(holds ? ['photo/1'] : []);
+    // 읽은 표시는 합격 폴더에 남은 취소 사본만 붙든다.
+    const read = desk();
+    await read.rows(1);
+    await read.status(
+      {
+        waiting: 0,
+        folderChanged: folderChanged ? 1 : 0,
+        [state]: 1,
+        items: [{ ...row, photoId: 1, ...item }],
+      },
+      false,
+    );
+    expect(read.marks()).toEqual([]);
+  });
 });

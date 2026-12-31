@@ -928,3 +928,143 @@ test('실시간 검사의 화면이 같은 조회의 실패를 말하면 문장�
   await expect(retry).toHaveCount(0);
   await expect(warning(page)).toContainText(COPY);
 });
+
+const RUN = 'b'.repeat(32);
+const left = (photoId: number) => ({
+  name: `part-${photoId}.png`,
+  folder: 'out',
+  at: '2026-12-20T12:00:00Z',
+  run: RUN,
+  photoId,
+  place: '합격',
+  target: '불합격',
+  state: 'waiting',
+  folderChanged: false,
+});
+const counted = (count: number, ...photos: number[]) => ({
+  passCopyWarning: COPY,
+  passCopyIssues: {
+    missing: 0,
+    waiting: photos.length,
+    inPassFolder: count,
+    items: photos.map(left),
+    next: null,
+  },
+});
+
+test('답이 61초 걸리는 동안 목록이 같은 두 경고를 거듭 확인해도 제목의 수는 답 두 번 안에 나오고 내려가지 않는다', async ({
+  page,
+}) => {
+  test.setTimeout(180_000);
+  const SLOW = 61_000;
+  const waits: { asked: number; send: () => Promise<void> }[] = [];
+  let now = 0;
+  let live = false;
+  let version = 0;
+  let lists = 0;
+  let most = 0;
+  await page.clock.install();
+  await open(page, {
+    warned: [1, 2],
+    asked: () => void lists++,
+    // 검사의 요약을 읽을 때마다 기록 번호가 올라 사진 목록도 다시 읽는다.
+    run: {
+      get decisionVersion() {
+        return ++version;
+      },
+    },
+    status: async (_, answer) => {
+      // 첫 답은 한 장만 남았던 때의 것이다.
+      if (!live) return answer(counted(1, 1));
+      await new Promise<void>((done) => {
+        waits.push({
+          asked: now,
+          send: async () => {
+            await answer(counted(2, 1, 2));
+            done();
+          },
+        });
+        most = Math.max(most, waits.length);
+      });
+    },
+  });
+  live = true;
+  const title = warning(page).locator('b');
+  // 목록을 먼저 읽고 물은 첫 답이면 한 개가 맞다. 목록이 두 장을 다시 말한 때부터 잰다.
+  await expect(async () => {
+    await page.clock.runFor(1_000);
+    now += 1_000;
+    await expect(title).toHaveText(withdrawal.project(null), { timeout: 200 });
+  }).toPass({ timeout: 30_000 });
+  const start = now;
+  const before = lists;
+  let since: number | null = null;
+  while (now < 300_000) {
+    now += 1_000;
+    for (const one of waits.filter((w) => now - w.asked >= SLOW)) {
+      waits.splice(waits.indexOf(one), 1);
+      await one.send();
+      await expect(title).toHaveText(withdrawal.project(2));
+    }
+    await page.clock.runFor(1_000);
+    const text = await title.innerText();
+    expect(text).not.toBe(withdrawal.project(1));
+    if (text === withdrawal.project(2)) since ??= now;
+    if (since !== null) expect(text, `${now / 1000}초`).toBe(withdrawal.project(2));
+  }
+  expect(since! - start).toBeLessThanOrEqual(2 * SLOW + 2_000);
+  expect(lists - before).toBeGreaterThan(20);
+  expect(most).toBeLessThanOrEqual(2);
+  console.log(
+    'title number',
+    JSON.stringify({ took: since! - start, lists: lists - before, most }),
+  );
+});
+
+test('수와 목록이 맞지 않는 답이 이어지면 표시를 모두 남기고 한 번만 바로 다시 물으며, 맞는 답이 바로잡는다', async ({
+  page,
+}) => {
+  let body: object = { ...counted(2, 1, 2), correctionWarning: NOTICE };
+  let reads = 0;
+  await page.clock.install();
+  const project = await open(page, {
+    warned: [1, 2],
+    status: async (_, answer) => {
+      reads++;
+      await answer(body);
+    },
+  });
+  const title = warning(page).locator('b');
+  const mark = (n: number) =>
+    page.locator(`[data-inspection-row="${n}"]`).getByText(withdrawal.mark);
+  await expect(title).toHaveText(withdrawal.project(2));
+  await expect(mark(2)).toHaveCount(1);
+  // 이 뒤로는 운영 현황의 답만 표시를 바꾼다.
+  await page.route(`**/projects/${project}/inspections/**`, () => new Promise(() => {}));
+  const before = reads;
+  body = counted(1, 1, 2);
+  await page.clock.runFor(30_000);
+  // 시계의 답이 맞지 않아 바로 한 번 더 묻고, 그 답도 맞지 않는다.
+  await expect.poll(() => reads).toBe(before + 2);
+  await expect(page.getByText(withdrawal.unsettled)).toBeVisible();
+  await expect(title).toHaveText(withdrawal.project(null));
+  await expect(page.getByText(withdrawal.readFailed)).toHaveCount(0);
+  await page.clock.runFor(20_000);
+  await page.waitForTimeout(500);
+  expect(reads).toBe(before + 2);
+  // 그다음은 시계만 묻는다.
+  await page.clock.runFor(10_000);
+  await expect.poll(() => reads).toBe(before + 3);
+  await page.waitForTimeout(500);
+  expect(reads).toBe(before + 3);
+  await expect(mark(1)).toHaveCount(1);
+  await expect(mark(2)).toHaveCount(1);
+  await expect(warning(page)).toContainText(COPY);
+  body = counted(1, 1);
+  await page.clock.runFor(30_000);
+  await expect(title).toHaveText(withdrawal.project(1));
+  await expect(page.getByText(withdrawal.unsettled)).toHaveCount(0);
+  await expect(mark(1)).toHaveCount(1);
+  await expect(mark(2)).toHaveCount(0);
+  expect(reads).toBe(before + 4);
+});

@@ -44,27 +44,21 @@ it('같은 검사에서 게시 계획과 게시 미확인은 새 취소 표시�
   expect([t.at(1), t.at(2), t.count()]).toEqual([[], [warning.passCopyWarning], 1]);
 });
 
-it.fails(
-  'W28 이전 취소가 끝나고 새 합격의 게시 여부만 모르는 사진은 다른 사진 때문에 취소 표시를 유지하지 않는다',
-  async () => {
-    const t = tab();
-    await t.status({ waiting: 2, inPassFolder: 2, items: [one, two] });
-    await t.status({ waiting: 1, unclear: 1, inPassFolder: 1, items: [unclear, one] });
-    expect([t.at(1), t.at(2)]).toEqual([[warning.passCopyWarning], []]);
-  },
-);
+it('W28 이전 취소가 끝나고 새 합격의 게시 여부만 모르는 사진은 다른 사진 때문에 취소 표시를 유지하지 않는다', async () => {
+  const t = tab();
+  await t.status({ waiting: 2, inPassFolder: 2, items: [one, two] });
+  await t.status({ waiting: 1, unclear: 1, inPassFolder: 1, items: [unclear, one] });
+  expect([t.at(1), t.at(2)]).toEqual([[warning.passCopyWarning], []]);
+});
 
-it.fails(
-  'W29 대기 건수보다 행이 많은 전체 답으로 다른 사진의 쓰기 표시를 지우지 않는다',
-  async () => {
-    const t = tab();
-    await t.send(2);
-    await t.status({ waiting: 0, inPassFolder: 1, items: [one] });
-    expect(t.at(2)).toEqual([warning.passCopyWarning]);
-  },
-);
+it('W29 대기 건수보다 행이 많은 전체 답으로 다른 사진의 쓰기 표시를 지우지 않는다', async () => {
+  const t = tab();
+  await t.send(2);
+  await t.status({ waiting: 0, inPassFolder: 1, items: [one] });
+  expect(t.at(2)).toEqual([warning.passCopyWarning]);
+});
 
-it.fails('W30 대기 수와 목록이 맞지 않는 답으로 쓰기의 통보 표시를 지우지 않는다', async () => {
+it('W30 대기 수와 목록이 맞지 않는 답으로 쓰기의 통보 표시를 지우지 않는다', async () => {
   const t = tab();
   await t.send(2, notice);
   await t.status({ waiting: 1, inPassFolder: 0, items: [] }, {});
