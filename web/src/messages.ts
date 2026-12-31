@@ -56,7 +56,7 @@
  * 사용자가 입력한 값(프로젝트 이름, 이름표, 파일명)은 여기에 두지 않는다.
  */
 
-import { modelFilesNotice } from './messages.designated';
+import { learningUnchecked, modelFilesNotice } from './messages.designated';
 import { inputState } from './messages.inputState';
 import { timing } from './messages.timing';
 import { formatModelSize } from './domain/format';
@@ -3179,6 +3179,7 @@ export const inspection = {
     no_completion_signal:
       '사진이 들어오는 방식이 ‘기본’이어서 저장이 끝난 파일인지 확인할 수 없습니다. 합격 후보는 사람이 확인합니다.',
     model_files_changed: modelFilesNotice,
+    learning_check_failed: learningUnchecked,
     model_files_unconfirmed:
       '운영 모델의 파일이 이 사진을 판정한 파일과 같은지 확인되지 않아 사람이 판정을 확인합니다.',
     automatic_pass_suspended:

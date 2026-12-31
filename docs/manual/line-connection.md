@@ -762,6 +762,7 @@ opcua_trust = "/home/LINE_USER/.config/modu-line/opcua/trusted"
 | `pass_rule_changed`, `normal_label_changed`, `inspection_region_changed` | 판정한 뒤 판정 기준, 양품 이름표, 검사 영역이 바뀌었습니다. 원래대로 되돌린 경우도 같습니다. |
 | `model_not_designated`, `redesignation_confirmation_required` | 운영 모델이 바뀌었거나 다시 지정되었습니다. |
 | `model_files_changed`, `model_files_unconfirmed` | 운영 모델의 파일이 바뀌었거나, 어떤 파일로 판정했는지 확인할 수 없습니다. 모델 파일을 기록하지 않던 이전 버전의 합격도 여기에 해당합니다. |
+| `learning_check_failed` | 운영 모델이 학습을 마칠 때 성과를 자동으로 확인하지 못했습니다. 다시 학습한 모델을 지정하기 전에는 모델의 합격으로 답하지 않습니다. |
 | `drift_hold` | 사진이 도착한 뒤 변화 감지로 자동 합격을 보류한 적이 있습니다. 보류를 이미 해제한 경우도 같습니다. |
 | `drift_collecting`, `drift_no_reference`, `drift_calculation_failed` | 변화 감지가 이 라인의 사진 200장을 아직 확인하지 못했거나, 비교 기준이 없거나, 최근 사진을 확인하지 못하고 있습니다. |
 | `pass_candidate_held`와 현장 근거의 사유 | 저장 평가나 현장 확인 결과가 자동 합격 기준을 더 이상 충족하지 않습니다. |

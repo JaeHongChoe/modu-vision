@@ -1,4 +1,5 @@
 """A training whose model finds nothing does not end as trained, whichever trainer made it (R100)."""
+import errno
 import hashlib
 import json
 import threading
@@ -111,6 +112,7 @@ def test_photos_that_say_nothing_and_a_check_that_fails_refuse_no_model(tmp_path
     finished_model.require_learned(tmp_path, "anomaly", {})
     classification_rows(tmp_path, ["OK"], ["OK"])
     finished_model.require_learned(tmp_path, "classification", dict(normal_classes=[]))  # kinds without a good one
+    (tmp_path / "missing").mkdir()
     finished_model.require_learned(tmp_path / "missing", "segmentation", {})
     detector([[True, None, None]])
     stopped = threading.Event()
@@ -150,6 +152,29 @@ def test_failed_learning_check_follows_the_model_but_a_checked_model_has_no_warn
     classification_rows(root, ["NG"], ["OK"])
     finished_model.require_learned(root, "classification", recipe)
     assert not (root / "learning-check-failed").exists()
+
+
+def test_a_warning_that_cannot_be_saved_ends_the_training(tmp_path, monkeypatch):
+    """Without the mark the model would pass photos by itself as if it had been checked (AJ1)."""
+    from pathlib import Path
+
+    def full(self, *args, **kwargs):
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    monkeypatch.setattr(Path, "touch", full)
+    with pytest.raises(OSError, match="No space left"):
+        finished_model.require_learned(tmp_path, "classification", dict(normal_classes=["양품"]))
+
+
+def test_an_anomaly_score_that_is_missing_is_a_check_that_was_not_made(tmp_path):
+    """AJ3. Good photos alone leave nothing to compare, also where one of them has no score."""
+    mark = tmp_path / finished_model.CHECK_FAILED
+    anomaly_rows(tmp_path, [.9, None], [.1, .2])
+    finished_model.require_learned(tmp_path, "anomaly", {})
+    assert mark.is_file()
+    anomaly_rows(tmp_path, [], [.1, None])
+    finished_model.require_learned(tmp_path, "anomaly", {})
+    assert not mark.exists()
 
 
 @pytest.mark.parametrize("validation,test", [(0, 1), (1, 0)])

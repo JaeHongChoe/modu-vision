@@ -54,6 +54,32 @@ def detection_input_size(train, device):
     return detection_input_policy(train, device)["inputSize"]
 
 
+def _frozen_state(folder):
+    """The project's state at the start, kept beside the photos of a classification training. None: another folder."""
+    manifest = Path(folder).parent / "manifest.json"
+    return json.loads(manifest.read_text(encoding="utf-8"))["state"] if manifest.is_file() else None
+
+
+def in_draw_order(rows, state):
+    """The rows of a classification training with each class of each split in the order of ``store.draw_order``.
+
+    The folder is read by file name. A training draws its batches and folds from the place of a row, so the same photos
+    under other names would give another model. What they hold orders them instead (R795)."""
+    from backend.api.v2 import store
+    known = {f"{store.photo_folder(photo)}/{photo['file']}": photo.get("sha256")
+             for photo in (state or {}).get("photos", {}).values() if photo.get("label")}
+    photos = {}
+    for path, *_ in rows:
+        file = Path(path)
+        digest = known.get(f"{file.parent.name}/{file.name}") or store.sha256_file(file)
+        photos[path] = dict(sha256=digest, file=file.name)
+    place = {path: n for n, path in enumerate(store.draw_order(photos))}
+    part = {}   # the splits and the classes keep the order in which the folder gives them
+    for _, label, split in rows:
+        part.setdefault((split, label), len(part))
+    return sorted(rows, key=lambda row: (part[row[2], row[1]], place[row[0]]))
+
+
 def train(spec, callback, cancelled):
     root = Path(spec["output_dir"])
     options = spec["config_overrides"]
@@ -125,6 +151,7 @@ def train(spec, callback, cancelled):
             for path, index in dataset.samples:
                 rows.append([str(path), dataset.classes[index], split])
         classes = list(dataset.classes)
+        rows = in_draw_order(rows, _frozen_state(spec["dataset_path"]))
         if patch and options["advanced"].get("synthesis") and len(classes)==1:
             classes.append(options["advanced"]["synthesis"].get("targetClass") or "결함")
         recipe = dict(rows=rows, classes=classes, normal_classes=options.get("normal_classes", []), epochs=options["epochs"], batch=options["batch_size"],
@@ -186,9 +213,8 @@ def train(spec, callback, cancelled):
         recipe["frozenBackbone"] = frozen
         recipe["missRateTarget"] = options.get("missRateTarget", .05)
         from backend.api.v2.anomaly import part_groups
-        manifest = Path(spec["dataset_path"]).parent / "manifest.json"
-        if manifest.is_file():
-            state = json.loads(manifest.read_text(encoding="utf-8"))["state"]
+        state = _frozen_state(spec["dataset_path"])
+        if state:
             photos = state["photos"]
             # The trainer draws its folds over these names in their order: named by a picture, not by an id, which is
             # new with every upload (R795). One picture is never in two groups.

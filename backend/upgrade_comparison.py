@@ -75,7 +75,7 @@ TOLD = {
     "no_independent_defect_check", "insufficient_good_score_variation", "calibration_defect_missed",
     "calibration_processing_failed", "stored_evaluation_required", "automatic_pass_suspended",
     "automatic_pass_override_revoked", "automatic_pass_not_offered", "line_not_offered", "pass_candidate_held", "unverifiable_inputs",
-    "redesignation_confirmation_required", "confirmed_pass_miss", "unmeasured_pass_miss", "overdue_audit",
+    "learning_check_failed", "redesignation_confirmation_required", "confirmed_pass_miss", "unmeasured_pass_miss", "overdue_audit",
     "inspection_region_changed", "inspection_region_incomplete", "inspection_region_missed",
     "inspection_region_normal_changed"}
 # Answers about the picture itself: no model verdict can exist, in any release.
@@ -772,7 +772,7 @@ def compare(data, before):
             # hide a new pass, a different label, a low score or a missing answer.
             if (what == "lost_pass" and old.get("candidate") is True and new.get("candidate") is True
                     and new.get("verdict") == "REVIEW" and old.get("label") == new.get("label")
-                    and new.get("reason") in ("automatic_pass_not_offered", "pass_candidate_held")):
+                    and new.get("reason") in ("automatic_pass_not_offered", "pass_candidate_held", "learning_check_failed")):
                 held_candidates += 1
                 what = "same"
             counts[what] += 1

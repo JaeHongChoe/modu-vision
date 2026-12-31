@@ -46,7 +46,7 @@ from pathlib import Path
 from typing import Callable
 
 from backend import release_gate
-from backend.engine import model_files
+from backend.engine import finished_model, model_files
 
 from . import (
     designation, drift_watch, field_evidence, field_reviews, inspection_region, localization_gate, model_binding, photo_history, record_recovery, record_wait, store, stored_values, verdicts,
@@ -66,6 +66,7 @@ RECHECK = {"OK": "REVIEW", "합격": "재검"}   # an inspection's words and the
 SECOND_PERSON = "second_check_pending"
 UNMATCHED = record_recovery.UNMATCHED
 NOT_CARRIED = "carried_pass_ended"
+LEARNING_UNCHECKED = "learning_check_failed"
 
 MODEL_FILES = "model_files"
 LINE, PHOTO = "line", "photo"                             # where the pass was given: a line answer, an inspected photo
@@ -724,6 +725,21 @@ def _model_files(stops, given):
         MODEL_FILES, lambda: model_binding.fingerprint(stops.project, active)))
 
 
+def learning_unchecked(project, model_id):
+    """``LEARNING_UNCHECKED`` for a model whose end check could not be made (``finished_model.require_learned``), or None.
+    Nobody knows whether it tells a defect from a good part, and no evidence of the field says it. Only a new training
+    ends that, so the answer rests on the mark alone. A folder that cannot be read raises: that is no "no mark"."""
+    try:
+        os.stat(Path(project["models_dir"]) / model_id / finished_model.CHECK_FAILED)
+    except FileNotFoundError:
+        return None
+    return LEARNING_UNCHECKED
+
+
+def _learning(stops, given):
+    return stops.once(("learning", given.model), lambda: learning_unchecked(stops.project, given.model))
+
+
 def _change_watch(stops, given):
     """The drift watch, asked with what it said when this photo came in: a hold since then, also one that has ended, and
     an input that it does not vouch for now."""
@@ -900,6 +916,8 @@ CONDITIONS = (
     # After ``line_basis``, which names another operating model or a changed criterion first.
     Condition(MODEL_FILES, _of(LINE, PHOTO, by=(OWN,)), _model_files, to_line=True, every=True,
               ends=frozenset({model_binding.UNCONFIRMED})),
+    # Before every question about evidence (``line``, ``stored_evaluation``, ``field_evidence``): more of it does not help here.
+    Condition("learning_check", _of(LINE, PHOTO, by=(OWN,)), _learning, every=True, ends=LASTS),
     Condition("line", _of(LINE, by=(OWN,)), _line, every=True, ends=LASTS),   # before the hold: it names a confirmed miss, for one
     Condition("change_watch", _of(LINE, PHOTO, by=(OWN,)), _change_watch, to_line=True, every=True,
               # A hold lasts until a person ends it, and still holds the passes given before it then. That the watch cannot
@@ -940,6 +958,7 @@ REASONS = {
         inspection_region.HIDDEN_REASON, inspection_region.CHANGED_REASON, inspection_region.UNREADABLE_REASON,
         *field_evidence.DRIFT_REASONS, field_evidence.REENTRY_REASON,           # the change watch: a hold, or it cannot vouch
         model_binding.REASON, model_binding.UNCONFIRMED,                        # the files of the operating model
+        LEARNING_UNCHECKED,                                                     # its training was never checked
         release_gate.AUTOMATIC_PASS_CODE,                                       # what this release opens at all
         "pass_candidate_held", "label_added_after_training",                    # evaluation and labels
         *field_evidence.MODEL_STOPS, "miss_bound_exceeded", "unverifiable_inputs",   # what was found in the field since

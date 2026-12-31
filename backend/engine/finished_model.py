@@ -40,8 +40,10 @@ def _anomaly(root, recipe, name):
     from backend.api.v2 import anomaly
 
     rows = [r for r in json.loads((root / name).read_text(encoding="utf-8")) if r["split"] == "val"]
-    if not any(r["label"] == "defect" for r in rows) or not all(anomaly.valid_score(r["score"]) for r in rows):
+    if not any(r["label"] == "defect" for r in rows):
         return None
+    if not all(anomaly.valid_score(r["score"]) for r in rows):
+        raise ValueError("A validation photo has no valid score, so the check cannot be made")
     facts = anomaly.assessment(rows, {}, root.name, recipe.get("targetReviewShare"),
                                require_release=recipe.get("anomalyPolicyVersion") == 3, field_gate=True)
     held = dict(facts, reason=None)  # the hold of every pass says nothing about the model
@@ -93,15 +95,14 @@ def counts(root, task, recipe, cancelled=None):
 
 
 def require_learned(root, task, recipe, cancelled=None):
-    """Raise NothingLearned for a model that tells nothing apart. A check that cannot be made refuses no model."""
+    """Raise NothingLearned for a model that tells nothing apart. A check that cannot be made refuses no model, but it
+    leaves the mark that keeps the model from passing a photo by itself (``pass_stops``). Without the mark nobody would
+    know of it, so a mark that cannot be saved ends the training as failed."""
     try:
         row = counts(root, task, recipe, cancelled)
     except Exception:
         LOG.exception("The finished model %s could not be checked on its validation photos", root.name)
-        try:
-            (root / CHECK_FAILED).touch()
-        except OSError:
-            LOG.exception("The warning for model %s could not be saved", root.name)
+        (root / CHECK_FAILED).touch()
         return
     (root / CHECK_FAILED).unlink(missing_ok=True)
     if row and not (cancelled is not None and cancelled.is_set()) and tells_nothing(row):

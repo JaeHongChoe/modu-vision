@@ -364,6 +364,8 @@ export const modelHold = {
       '판정 당시의 검사 영역을 읽을 수 없습니다. 영역 설정을 확인하십시오.',
     model_files_changed:
       '운영 모델 파일이 없거나 바뀌었습니다. 확인된 사본을 복원하고 모델을 다시 지정하십시오.',
+    learning_check_failed:
+      '운영 모델의 학습 성과를 자동으로 확인하지 못했습니다. 다시 학습한 모델을 운영 모델로 지정하십시오.',
     model_files_unconfirmed:
       '운영 모델 파일이 판정 당시와 같은지 확인할 수 없습니다. 모델 파일을 확인하십시오.',
     pass_candidate_held:

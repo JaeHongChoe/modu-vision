@@ -30,4 +30,8 @@ export const modelFiles = {
   restore: '확인된 전체 사본을 되돌려 놓은 뒤 운영 모델을 다시 지정하십시오.',
   effect: '자동 판정을 멈췄습니다. 들어오는 사진은 모두 재검으로 보냅니다.',
 };
+/** 학습을 마칠 때 성과를 확인하지 못한 모델의 합격 후보. 사진의 사유와 자동 합격의 조건이 같은 문장을 쓴다. */
+export const learningUnchecked =
+  '이 모델은 학습 성과를 자동으로 확인하지 못했습니다. 다시 학습하여 확인될 때까지 합격 후보는 사람이 확인합니다.';
+
 export const modelFilesNotice = `${modelFiles.missingOrChanged} ${modelFiles.restore} ${modelFiles.effect}`;

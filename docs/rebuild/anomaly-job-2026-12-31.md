@@ -122,9 +122,183 @@ For a customer with models already:
   carry a new form (`detection-v5-`, `model-input-segmentation-v2-`), or an unchanged project would have found its old
   folder and kept the old order. A folder of the old form stays as long as a model names it.
 - `signature`, `splitDigest` and the manifest digest do not contain the order. `stale` still means that photos or labels
-  changed, which is true. One sentence deserves a decision: a comparison of a model from before with one from after says
+  changed, which is true. One sentence stays by decision (below): a comparison of a model from before with one from after says
   `같은 사진·이름표·설정으로 학습한 모델들입니다.` (`messages.record.ts:306`). Its words are true, but it does not say that
   the order differed.
+
+## The patience of a detector that starts from nothing
+
+`getitune_fit.default_patience`: a detection training without a pretrained file and without earlier weights waits as many
+rounds as it has, so it is never ended before it found something. A chosen `patience` stays, and so does every training
+with a file or earlier weights. The settings page shows the number that is used (`patienceWithWeights` is the other one), and
+the range of the setting goes to 200 for detection, as the rounds do.
+
+**Which state is kept:** the best round by validation (`val/mar_100`), not the last one. More rounds cannot make the kept
+model worse by that measure.
+
+**Why 10 rounds were often fewer.** On a small set the engine validates only every few rounds and divides the patience by
+that interval, with at least 5 validations. With 28 training photos the old default ended a training near round 28 of 36.
+The fast setting on 160 photos has 10 rounds in all, so the old default could never end it early.
+
+Hosted machines without a graphics card, the product's own defaults, every training in a project with photos of its own
+(run 52975879243). "Nothing learned" is k of n; "all rounds" is how many trainings ran to their end; the times are the longest one.
+
+| Photos/defects, setting | Nothing learned, before | after | All rounds, before | after | Longest, before | after |
+| --- | --- | --- | --- | --- | --- | --- |
+| 32/20, fast (42 rounds) | 9 of 12 | 1 of 12 | 3 of 12 | 12 of 12 | 149 s | 249 s |
+| 40/28, fast (36 rounds) | 3 of 12 | 0 of 12 | 9 of 12 | 12 of 12 | 214 s | 279 s |
+| 40/28, precise (50 rounds) | 4 of 12 | 0 of 12 | 8 of 12 | 12 of 12 | 350 s | 352 s |
+| 40/28, fast, `yolox_s` | 0 of 6 | 0 of 6 | 6 of 6 | 6 of 6 | 160 s | 220 s |
+| 160/112, fast (10 rounds) | 1 of 12 | 3 of 12 | all | all | 226 s | 286 s |
+| 160/112, precise (50 rounds) | 0 of 4 | 0 of 4 | 1 of 4 | 4 of 4 | 984 s | 694 s |
+
+- **Ended early and learned nothing were the same trainings** in the three rows of the small sets: 9, 3 and 4 before.
+- **The longest time hardly grows.** Before, too, a training that improved in time ran all its rounds. What takes longer is the one that used to end
+  early with nothing: on the same type of processor (40/28, precise) 208 s before, about 347 s now, and it ends with a model.
+- **Times of different rows and columns are not comparable** unless the machine is the same: hosted machines differ. 40/28 precise ran on the same type
+  both times (350 and 352 s for all 50 rounds). At 160/112 precise the "after" machine was the faster one.
+- 160/112 with the fast setting has 10 rounds, so the old default could never end it early. The rule changes nothing there: both
+  halves trained the same photos for the same 10 rounds with the same patience of 10. The 1 and the 3 come from two types of processor, which
+  do not give the same weights.
+
+**Other kinds.** Classification from nothing has a length rule of its own (`scratch_recipe`; 0 of 36 learned nothing). Patches,
+anomaly and the rotated `rfdetr` always start from a file. Segmentation from nothing keeps its default: 0 of 12 learned nothing (40/28, fast, the same run), so the fault does not show there.
+
+**Specs that set `patience` to 50.** With the new default these could go back to it: the users of `site-helpers.ts`
+`SHORT_DETECTOR` (`missed-counts`, `lifecycle`, `review-pace`, `review-state`, `stage-pages`, `viewer`, `enhancement`), the team
+spec `label-correction`, and in the backend `test_evaluation_after_a_move_2026_12_25.py`. They keep their number of rounds. All
+are left as they are; none is about the default.
+
+**The attempts of `prelabel`.** They are still needed: its set (160/112, fast) is the one row that the new default cannot change, and
+its first attempt gave no model in 1 of 12 projects before and 3 of 12 after, 4 of 24 together. Every first attempt that ended with a
+model had a threshold. The spec itself was green in run 52968886446.
+
+## The button `다시 학습`
+
+It is neither removed nor locked. For the two causes it says that the same photos and settings give almost the same result.
+"Almost" is measured: on the processor the same photos and settings gave the same weights in 3 of 3 turns, on the
+graphics card of the development server different weights in 3 of 3 turns, for detection and segmentation alike.
+
+## Two decisions without a change
+
+- **The comparison of models before and after the update** keeps its sentence. The update notes say that the first
+  training after the update can differ once, for all kinds, and why; and that a detector trained with a version between
+  2026-12-25 and this update says that its learning was not checked, and passes nothing, until it is trained again.
+- **The drift reference by ID** stays: inside one project the IDs do not change, so every look measures the same photos, and a
+  choice by a random ID is not a biased choice.
+
+## AJ1: a model whose learning could not be checked passes no photo
+
+The mark `learning-check-failed` (`finished_model.CHECK_FAILED`) was only a warning. It is a condition of a pass now:
+`Condition("learning_check", by=(OWN,), every=True, ends=LASTS)` for a photo and for a line answer, asked of the model that
+judged, once per round. A pass that a person gave is not asked.
+
+- **Place.** After `model_files` and before `line`, not only before `field_evidence`: on a line the evidence of the field is
+  asked by `line`, which stands earlier. More evidence never ends this hold, a new training does. `completion_signal` was
+  not touched.
+- **When a photo is judged** the reason is given at once (`inspection.hold_pass`, also for the single photo;
+  `line_inference._record_line`), also in place of `pass_candidate_held` and of `unverified_empty_detection`, a
+  detector's own word for a photo without boxes (`pass_invariant.LACKS_EVIDENCE`).
+- **A model folder that cannot be read** is no model without a mark: the error is raised, as for the model files.
+- **Sentence:** `이 모델은 학습 성과를 자동으로 확인하지 못했습니다. 다시 학습하여 확인될 때까지 합격 후보는 사람이 확인합니다.`
+
+Registries that needed the reason:
+
+| Registry | For |
+| --- | --- |
+| `pass_stops.CONDITIONS`, `REASONS` | every exit, the reasons that a round can end |
+| `decision_reasons.MESSAGES`, `messages.designated.ts`, `messages.ts` | the sentence, on the server and on the page |
+| `held_now.MODEL_PAGE`, `held_now.model_stops`, `messages.access.ts` | the work list, with the way to the model page |
+| `pass_progress.conditions`, `messages.counts.ts` | the page of the conditions for an automatic pass |
+| `line_timing.JUDGED_REASONS` | a line answer that was judged |
+| `upgrade_comparison.TOLD` and the candidates it sets aside | the comparison before an upgrade |
+| `field_evidence.HELD_REASONS` | records without `modelWouldPass`: the model had found the photo good |
+| `inspection.hold_for_drift`, the same tuple in `_record_line` | a hold of the drift watch still goes first |
+| `test_field_tally` `COUNTED`, `STATES` of `test_one_verdict_at_every_exit.py`, the round of the shared reasons, two page unit files | tests |
+
+**With the lock closed, before and after the mark** (`test_with_the_lock_closed_only_the_named_reason_changes`, detection and
+segmentation, with and without evidence of the field):
+
+| Exit | Verdict, before and after | Reason before | Reason after |
+| --- | --- | --- | --- |
+| Photo page, list, single photo | 재검, same | `pass_candidate_held`; for a single photo without boxes also `unverified_empty_detection` | the new sentence |
+| Counts of the inspection, photos that wait | same numbers | | |
+| CSV, ledger | 재검, same columns | the sentence of `pass_candidate_held` | the new sentence |
+| Copies | folder `재검`, same | | |
+| Line answer | the request is refused (`line_not_offered`), same | | |
+| A pass kept from an earlier version, every exit incl. the report | 재검, same | `automatic_pass_not_offered`; without a recorded digest of the model `model_files_unconfirmed` | the new sentence; without a digest unchanged |
+
+So your expectation holds: the named reason changes, no count and no folder does. The last row is the state list of
+`test_one_verdict_at_every_exit.py`, which `test_release_lock_exits.py` reads with the lock closed.
+
+**Pages that say what a model may do.** `modelStanding.ts` `unchecked` and the models panel already warned. Their longer text
+ended with "check the results yourself, then use it"; it has a third sentence now: `다시 학습하여 확인될 때까지 합격 후보는 사람이
+확인합니다.` The manual says it in `auto-pass.md` and `line-connection.md`.
+
+**When the mark cannot be saved** the error is no longer swallowed: the training ends `failed`. A full disk reads
+`서버 저장 공간이 부족했습니다.` with the way to the storage page (`training_history._DISK`); any other error reads `학습이 예상하지
+못한 오류로 끝났습니다.`
+
+## AJ2: what the photos hold orders the classification input
+
+`getitune_adapter.in_draw_order` puts the rows of each class in each split into `store.draw_order` (digest, file name, ID),
+for ordinary classification, the frozen network and patches over classes. The digest comes from the manifest beside the
+photos, and from the file itself for a folder without one. `frozen_classifier_fit.py` sorted by file name again; it takes
+the rows in the order given.
+
+**No new folder form is needed.** The snapshot folder holds the same files as before; the order is written only into the
+input recipe of each training (`getitune-input.json`). An existing model keeps its recorded rows, and a new training writes
+its own. Detection and segmentation needed one because their folder itself holds the ordered annotation file.
+
+`test_same_photos_same_input_2026_12_31.py` covers classification and patches too, and uploads the same photos under other
+file names.
+
+## AJ3: an anomaly check that could not be made
+
+A validation photo without a valid score made the check answer "nothing to compare". It is a check that was not made now
+and leaves the mark. Validation without a defect stays as it was: nothing to compare.
+
+| Kind | The same pattern? |
+| --- | --- |
+| Classification | no: a missing prediction raises, and a prediction is always a class |
+| Detection | no: a photo that cannot be evaluated raises, which leaves the mark; no confidence means "no box found" |
+| Segmentation | no: a photo that cannot be scored ends the training; an empty score counts as missed, not as nothing |
+| Patches | no: a failed prediction and a missing verdict both raise |
+
+## The comparison of the customer journey
+
+I expected the new reason in the answers of the life. It cannot appear there today, for two reasons:
+
+- The journey trains only `goodbad` and `kinds`, both classification; the detection, segmentation and anomaly projects hold
+  photos alone. The published version (2026-12-17) has no end check at all, so none of its models carries the mark.
+- A pass of the published version has no digest of its model. `model_files` stands earlier in `CONDITIONS`, so such a photo says
+  `model_files_unconfirmed` also with a mark (state "no model files kept, and never checked").
+
+So the rules for photos, rows, CSV, decisions, search, queue, home and trends (`STOP`) stay as they are, and the new reason
+in one of them is a difference. The three places that took any reason, or none, are bound to the model now. The
+mark is asked of the data folder (`carries_the_mark`), not of an answer of the server.
+
+| Answer | Rule |
+| --- | --- |
+| `/models`, `learningCheckFailed` | true exactly for a model with the mark; it was fixed to false |
+| Notice of a pass that leaves as a re-check (`held_reasons`) | the new code only if the `modelId` of the notice carries the mark |
+| A photo read again in step `continue` (`another_photo`) | the new code only if the model of the inspection carries the mark |
+
+Should the published version move to one between 2026-12-25 and this update with a detector in the journey, then these rules take
+the marked model and `STOP` needs a second look, because its passes then have a digest.
+
+## Smaller items
+
+- **`unlearned_is_kept`:** `test_only_these_journeys_train_without_the_learning_check` names its ten users and fails for an
+  eleventh, however it asks (argument, mark, name or source).
+- **`local_training_worker.py:840`:** no request of the web product ends there. Every plan of `/api/v2` names `getitune` or
+  `anomalib`; only the profiles `legacy` and `smoke` (`MODU_V2_TRAINING_PROFILE`, a test setting) do not.
+- **`routes_training.py:632`:** no request either. It needs `local_execution='embedded'` and the older route
+  `/api/training/start`; the team server passes only `/api/v2/` on to that application (`team_server.py`, `target = self.core`).
+- **Patience on a processor:** from nothing the shown value and the used one are the number of rounds. With a pretrained
+  file the automatic plan names none and the engine waits its own 10 rounds, the 10 that is shown; the same for
+  classification with 5. `test_yolox_scratch_start.py` reads this from the engine's six recipes, so an engine with another
+  number is seen.
 
 ## Questions of the coordinator
 
@@ -135,19 +309,16 @@ carries it; older ones have neither check nor mark. Nothing was changed for thes
 
 **What a person reads.** After nothing learned: `불량 위치가 정확히 표시되어 있는지 확인하고 불량이 잘 보이는 사진을 늘려 다시
 학습하십시오.` Without a threshold: `… 직접 박스를 그려 확인한 뒤 다시 학습하십시오.` Both ask for a change first. The card of the
-failed training has beside them the button `다시 학습`, which starts with the same photos and gives the same result
-(`messages.ts:1031`). For a failure of unknown cause the text is `다시 학습하십시오.` alone (`messages.trainingState.ts:115`). Both are
-left as they are.
+failed training has beside them the button `다시 학습`; what it says now stands in its own section above. For a failure of
+unknown cause the text is `다시 학습하십시오.` alone (`messages.trainingState.ts:115`), which is left as it is.
 
 **A customer's server without a GPU** needs no more memory or time for this. It needs the approved pretrained file; without
 it, enough photos in which the defect can be seen, and enough rounds.
 
 ## Open
 
-- **Finding for a decision:** on a CPU the default stops a detector that starts from nothing after 10 rounds without
-  improvement, often before it finds anything. The product says so now instead of keeping an empty model, but the training
-  is lost. A longer patience for a start from nothing would help customers without a pretrained file.
-- The three findings above: the button that repeats, the sentence on comparisons, the drift reference by ID.
+- **From the merged base, not mine:** `test_line_timing.py::test_every_reason_of_the_product_is_placed` is red because
+  `no_completion_signal` (`5f9e3ed23a`) is in no list of the line's reasons. Left to the lane of that condition (R812).
 - **An older red case, not repaired:** `test_quality_real_data.py::test_finetuned_checkpoint_keeps_passes_withheld_without_crossfit`
   (line 131) is red with and without this branch's product changes (run 52922394198; `mvr`). After a new threshold the
   answer's `ordinaryThreshold` is 1.0 instead of 0.6; the field came with `e9829b284d` (2026-12-29). It needs the training

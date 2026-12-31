@@ -3,6 +3,7 @@
  * 용어는 messages.ts의 용어집을 따른다: 처음 재검, 확인 대기. 평가 사진의 수는 domain/reviewCount의 세 이름으로 말한다.
  * 예상값에는 `예상`과 근거를 함께 쓴다. 절감이나 시점을 약속하는 문장은 쓰지 않는다.
  */
+import { learningUnchecked } from './messages.designated';
 import { evaluationName } from './messages.calibration';
 import { num } from './domain/num';
 import { reviewText } from './domain/reviewCount';
@@ -73,6 +74,7 @@ export const progress = {
   waiting: (left: string) => `${left} · 앞선 확인 대기`,
   reason: {
     model_not_designated: '결과를 확인한 뒤 운영 모델로 지정하십시오.',
+    learning_check_failed: learningUnchecked,
     patch_model:
       '이 모델 유형은 자동 합격을 지원하지 않습니다. 합격 후보를 모두 사람이 확인합니다.',
     learned_enhancement:

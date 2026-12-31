@@ -147,7 +147,7 @@ def test_what_rewrites_a_reason_and_what_finds_a_decision_are_placed():
     only_over_a_judgment = {"pass_candidate_held", "redesignation_confirmation_required", "reject_suspended",
                             "inspection_region_hidden", "drift_hold", "changed_evidence", "low_confidence",
                             "same_photo_other_part", "capture_unproven", "stop_unconfirmed", "line_pass_not_released",
-                            "timeout"}  # over a pass, when the time the device had left is over
+                            "learning_check_failed", "timeout"}  # over a pass, when the time the device had left is over
     # ``record_line`` may hand the work to a function of the same name with an underscore.
     source = "".join(inspect.getsource(getattr(line_inference, name)) for name in ("record_line", "_record_line")
                      if hasattr(line_inference, name))

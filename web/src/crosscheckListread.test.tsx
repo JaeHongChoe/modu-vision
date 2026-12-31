@@ -282,6 +282,7 @@ it('모델 보류 사유마다 조치할 화면 하나를 연결하고 모르는
     ['model_not_designated', 'model', 'operate/model'],
     ['model_files_changed', 'model', 'operate/model'],
     ['model_files_unconfirmed', 'model', 'operate/model'],
+    ['learning_check_failed', 'model', 'operate/model'],
     ['pass_rule_changed', 'settings', 'settings#pass-targets'],
     ['normal_label_required', 'settings', 'data#normal-label'],
     ['normal_label_changed', 'settings', 'data#normal-label'],

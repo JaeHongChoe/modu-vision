@@ -46,7 +46,8 @@ def fit(path):
     recipe = json.loads(path.read_text(encoding="utf-8"))
     backbone = recipe["frozenBackbone"]
     classes = recipe["classes"]
-    rows = sorted((p, classes.index(label)) for p, label, split, *_ in recipe["rows"] if split == "train")
+    # In the order given: the folds below are drawn by the place of a row, so an order by path would let a file name decide.
+    rows = [(p, classes.index(label)) for p, label, split, *_ in recipe["rows"] if split == "train"]
     y = np.array([i for _, i in rows])
     if set(y) != set(range(len(classes))) or len(classes) < 2:
         raise ValueError("각 클래스의 학습 사진이 필요합니다.")

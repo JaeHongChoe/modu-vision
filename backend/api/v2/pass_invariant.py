@@ -19,6 +19,8 @@ from backend import release_gate
 RELEASES = ("manager_release", "unverified_pass")
 RELEASE_RULES = ("manager_exception", "legacy_allowance")
 HELD = "pass_candidate_held"
+# A pass candidate that waits for evidence. A detector that finds no box says it in words of its own.
+LACKS_EVIDENCE = (HELD, "unverified_empty_detection")
 FAILURES = ("processing_failed", "timeout", "inference_busy", "too_large", "unreadable", "no_verdict", "engine_error",
             "model_not_ready", "training_history_unavailable", "stored_unreadable")
 

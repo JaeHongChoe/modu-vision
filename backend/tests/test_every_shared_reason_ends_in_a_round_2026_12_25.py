@@ -16,6 +16,7 @@ from backend.api.v2 import (
     model_binding, pass_stops, record_recovery, store,
 )
 from backend.api.v2.verdicts import LABEL
+from backend.engine import finished_model
 from backend.tests import drift_seed
 from backend.tests.test_copy_folder_mark_2026_12_24 import again
 from backend.tests.test_crosscheck_allowed_folders_2026_12_20 import isolated, local  # noqa: F401
@@ -222,6 +223,7 @@ CASES = {
     evidence.REENTRY_REASON: (judged_after_the_second_designation, the_new_sample_is_incomplete_again),
     model_binding.REASON: (nothing, lambda site: weights(site.project).write_bytes(b"other files")),
     model_binding.UNCONFIRMED: (nothing, lambda site: weights(site.project).unlink()),
+    pass_stops.LEARNING_UNCHECKED: (nothing, lambda site: weights(site.project).with_name(finished_model.CHECK_FAILED).touch()),
     "confirmed_pass_miss": (a_sample_waits, the_sample_was_a_miss),
     "unverifiable_inputs": (nothing, lambda site: site.job(inputsLost=True)),
     "unmeasured_pass_miss": (a_sample_waits, a_miss_nobody_can_measure),                       # one of the five

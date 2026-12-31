@@ -1633,6 +1633,18 @@ def revised(now, was, *_):
     return type(now) is int and now > (was if type(was) is int else 0)
 
 
+def carries_the_mark(model):
+    """Could the learning of this model not be checked (finished_model.require_learned)? Asked of the data folder itself, and not of
+    an answer of the server. Only the photos of such a model may wait for ``pass_stops.LEARNING_UNCHECKED``."""
+    mark = product("pass_stops").finished_model.CHECK_FAILED
+    return bool(model) and any(Path(os.environ["MV_DATA"]).glob(f"projects/*/models/{model}/{mark}"))
+
+
+def rightly_unchecked(code, model):
+    """A reason is the one of an unchecked model only where the model is one. Every other reason has its own rule."""
+    return code != product("pass_stops").LEARNING_UNCHECKED or carries_the_mark(model() if callable(model) else model)
+
+
 def same_reasons(now, was, kept, sent):
     """The same reasons in the same order, each with the fields it had. Only the sentence can be another one."""
     before = [dict(code=code) for code in sent.get("reasons") or ()] if was is ABSENT else was
@@ -1644,7 +1656,8 @@ def held_reasons(now, was, kept, sent):
     """Why a pass is held, by codes that the product has a sentence for. None of them is why it had passed."""
     reasons = product("decision_reasons")
     return (isinstance(now, list) and bool(now) and all(map(text, now)) and "OK" not in now and not {*now} & {*(kept.get("reasons") or ())}
-            and all(product("pass_stops").shown(one)["message"] != reasons.reason_message("") for one in now))
+            and all(product("pass_stops").shown(one)["message"] != reasons.reason_message("") for one in now)
+            and all(rightly_unchecked(one, kept.get("modelId")) for one in now))
 
 
 def held_details(now, was, kept, sent):
@@ -3383,7 +3396,7 @@ ADDED = {
     RUN + "/results.csv": within(".items[]", {".당시 판정": quiet, ".지금 합격으로 내보내지 않는 이유": quiet, ".검토 시각(UTC)": like("검토 시각")}),
     RUN + "/photos/*/view": {".photoContent": original_of, ".region": none},
     PROJECT + "/models": within(".items[]", {
-        ".inspectionRefusal": none, ".learningCheckFailed": exactly(False), ".recordedMissesLeftOut": either(none, zero), ".modelUse": usable,
+        ".inspectionRefusal": none, ".learningCheckFailed": lambda value, was, *_: value is carries_the_mark(was["id"]), ".recordedMissesLeftOut": either(none, zero), ".modelUse": usable,
         ".metrics.val.misclassifiedDefects": called_good("val"), ".metrics.val.missed": counted_again("missed"), ".metrics.val.wrong": among("total"),
         ".metrics.test.misclassifiedDefects": called_good("test"), ".metrics.test.wrong": among("total"),
         ".metrics.test.earlierMissed": like("missed")}),
@@ -4223,7 +4236,8 @@ def another_photo(earlier, row, url, rules=None):
             inner[place[-1]] = value
     stop = row.get("handoutStop")
     named_again = step == "continue" and alone(earlier) and isinstance(stop, dict) and stop.keys() == {"code", "message"} and all(
-        map(text, stop.values())) and (stop["code"] != STOP["code"] or same(stop, STOP)) and [row.get("reasonCode"), row.get("reasonMessage")] == [stop["code"], stop["message"]]
+        map(text, stop.values())) and (stop["code"] != STOP["code"] or same(stop, STOP)) and [row.get("reasonCode"), row.get("reasonMessage")] == [stop["code"], stop["message"]] and rightly_unchecked(
+        stop["code"], lambda: get(url.removeprefix("/api/v2").removesuffix("/photos"))["modelId"])
     rules = PHOTO_ROW if rules is None else rules
     whole = "reasonCode" in earlier   # an answer that gives reasons says all of ``due``
     for key in earlier.keys() | row.keys() | (due.keys() if whole else set()):

@@ -18,7 +18,6 @@ class MarkedPass(AssertionError):
     pass
 
 
-@pytest.mark.xfail(strict=True, raises=MarkedPass, reason="AJ1 learning check warning permits an automatic pass")
 def test_marked_detector_may_not_pass_a_photo(opened_release, product, monkeypatch):  # noqa: F811
     doors = product("detection", GOOD)
     doors.confirmed()
@@ -121,15 +120,9 @@ def input_of(server, work, kind, variant, second):
     return recipe
 
 
-def by_name(kind):
-    return pytest.param(kind, "rename", marks=pytest.mark.xfail(
-        strict=True, raises=AnotherOrder, reason="AJ2 classification order follows the filename"))
-
-
 @pytest.mark.parametrize("kind,variant", [
     *((k, v) for k in ("detection", "segmentation", "anomaly", "quick") for v in ("copy", "partial", "legacy")),
-    *((k, "rename") for k in ("detection", "segmentation", "anomaly")),
-    *(by_name(k) for k in ("quick", "classification", "patch")),
+    *((k, "rename") for k in ("detection", "segmentation", "anomaly", "quick", "classification", "patch")),
 ])
 def test_input_neighbours(server, tmp_path, kind, variant):  # noqa: F811
     a, b = [input_of(server, tmp_path / str(i), kind, variant, i) for i in (0, 1)]
@@ -252,7 +245,6 @@ class LostWarning(AssertionError):
     pass
 
 
-@pytest.mark.xfail(strict=True, raises=LostWarning, reason="AJ3 failed anomaly scoring loses the learning warning")
 def test_failed_anomaly_validation_retains_the_warning(tmp_path, monkeypatch):
     """Replace the fitting process and a single photo inference. Keep the adapter and its evidence writer."""
     import sys

@@ -20,7 +20,7 @@ from pydantic import BaseModel
 
 from backend import release_gate
 
-from . import designation, drift_watch, field_evidence, field_tally, inspection_region, release_answers, store, stored_values
+from . import designation, drift_watch, field_evidence, field_tally, inspection_region, pass_stops, release_answers, store, stored_values
 from .review_counts import routed_counts
 from .sequential_gate import needed
 
@@ -147,6 +147,8 @@ def conditions(project, model_id, state, applied, gate, held, facts=UNREAD):
                 "normal_label_changed" if gate.get("reason") == "normal_label_changed" else None)
         rows.append(fact("normal_label", role))
     rows.append(fact("training_basis", training_basis(project, model_id, applied, gate), blocked=True))
+    if unchecked := pass_stops.learning_unchecked(project, model_id):
+        rows.append(fact("other", unchecked, blocked=True))
 
     if facts is UNREAD:
         facts = designation.stored_pass_facts(project, state, model_id)
