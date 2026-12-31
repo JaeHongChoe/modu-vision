@@ -7,6 +7,7 @@ Writer (December 2026)      Mark                                   Without it
 04, 17 run_record          modelVerdict without initialVerdict        unknown if both are missing
 04, 17 inspection          carried NG before the first run_record     model OK can have left
 04, 17 line_inference      initialVerdict at the first person's word  unknown after an edit
+04, 17 untouched line      verdict and modelVerdict, empty history    unknown without either
 17 withdraw_prediction     withdrawn_records in the inspection       unknown after withdrawal
 04, 17 deliver             uninterrupted confirmations from id 1      no proof of delivery
 
@@ -90,7 +91,12 @@ def _history(item):
             and carried.get("sourceRun") and item.get("humanVerdict") == "NG" and item["verdict"] in ("NG", "불합격")):
         return False
     first = item.get("initialVerdict")
-    if item["source"] != "api":
+    if item["source"] == "api":
+        # Neither writer sets initialVerdict until the first edit. With no
+        # edit the stored line answer was itself the only notice.
+        if first is None and not history and item.get("modelVerdict") in NO_PASS:
+            return False
+    else:
         # On 17 December an undo with needsReview also rewrote initialVerdict
         # to review. The first notice could still have carried the model's OK.
         if item.get("modelVerdict") in stored_values.PASS:
@@ -146,7 +152,9 @@ def seed(db):
             withdrawn = item and _withdrawn(item)
             previous = _original(db, item) if withdrawn else item
             possible = _history(previous)
-            if possible is False:
+            # A person could still pass the readable photo *after* a model
+            # withdrawal. The saved original covers only the earlier history.
+            if possible is False and (not withdrawn or _history(item) is False):
                 continue
             if confirmed and possible and not withdrawn and item.get("verdict") in NO_PASS and item.get("overrideHistory"):
                 yield key, item["verdict"], 1

@@ -44,6 +44,13 @@ def test_offline_update_does_not_invent_a_receiver_for_eight_reviews(tmp_path):
     assert warnings(tmp_path) == []
 
 
+def test_an_unknown_first_verdict_is_not_proof_of_a_reject(tmp_path):
+    earlier(tmp_path, [("불합격", ["NG"])], receiver=True)
+    with closing(sqlite3.connect(tmp_path / decision_records.FILE)) as db, db:
+        db.execute("update decisions set body=json_remove(body,'$.initialVerdict','$.modelVerdict')")
+    assert warnings(tmp_path) == ["run-1"]
+
+
 def test_a_start_that_cannot_listen_can_return_after_opening_the_ledger(opened_release, site):  # noqa: F811
     data, checkout = site
     with decision_records.connection((data / LEDGER).parent):
@@ -145,22 +152,23 @@ def test_a_withdrawal_while_the_upgrade_count_waits_has_its_own_receipt(floor, m
     from backend.tests.test_crosscheck_longlocks_second_2026_12_30 import Told
 
     told = Told(floor, monkeypatch)
-    with decision_records.connection(told.directory) as db:
-        for kind in ("trigger", "table"):
-            for name, in db.execute("select name from mes.sqlite_master where type=? and name glob 'notice_*'", (kind,)).fetchall():
-                db.execute(f'drop {kind} mes."{name}"')
-    told.first_opening()
-    notice_follow._seen.pop(str(told.directory), None)
+    # Open a new upgrade exactly as first_start does. Dropping live tables
+    # here can start a separate ledger recovery before the person can act.
+    change = "compare-the-standing-pass"
+    monkeypatch.setattr(notice_follow, "CHANGES", (*notice_follow.CHANGES, change))
     with monkeypatch.context() as hold:
         hold.setattr(notice_follow, "first_start", lambda directory, change: False)
-        told.deliver(told.directory)
-        assert told.told() == ("합격", 1)
         with decision_records.connection(told.directory) as db:
-            assert db.execute("select 1 from mes.notice_change_items where id=? and verdict is null", (told.key,)).fetchone()
+            db.execute("begin immediate")
+            notice_follow._open(db, change)
+            assert db.execute("""select 1 from mes.notice_change_items
+                where change=? and id=? and before='합격' and verdict is null""", (change, told.key)).fetchone()
+            db.commit()
+        assert told.told() == ("합격", 1)
         floor.say(told.part, word)
         assert told.warned() == [True] * 3
     told.receiver.status = 503
-    assert notice_follow.first_start(told.directory, notice_follow.CHANGES[0])
+    assert notice_follow.first_start(told.directory, change)
     told.send(verdict)
     assert told.receiver.verdicts(told.part.run) == ["합격", verdict]
     assert told.told() == (verdict, 0)

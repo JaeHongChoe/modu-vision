@@ -75,7 +75,7 @@ def test_each_published_first_notice(tmp_path, monkeypatch, release):
             ("REVIEW", None, []), ("OK", "NG", []), ("REVIEW", "NG", []),
         ]
         if release == SECOND:
-            rows.extend([("OK", None, []), ("REVIEW", None, [])])
+            rows.extend([("OK", None, []), ("REVIEW", None, []), ("REVIEW", None, ["OK", "NG"])])
         for pid, (model, carried, words) in enumerate(rows, 1):
             key = f"run-{pid}"
             photo.update(id=pid, name="sample.png", verdict=model, decision=carried)
@@ -84,6 +84,11 @@ def test_each_published_first_notice(tmp_path, monkeypatch, release):
                 facts.update(sourceRun="previous")
             spec = dict(modelId="m", mode="inspection")
             old.run_record(db, root, "p", spec, pid)
+            if pid > 11:
+                old.withdraw_prediction(db, "run", pid, None, dict(needsReview=True, modelInputIssue=True))
+                # The photo is readable. A later human OK can be the first
+                # pass even though the saved prediction was never a pass.
+                facts.update(modelInputIssue=True)
             for revision, word in enumerate(words, 1):
                 db.execute("insert into main.decisions values(?,?,?,?,?,?,?)",
                            (pid, revision, "decision" if word else "undo", photo["decision"], word, "a",
@@ -93,14 +98,12 @@ def test_each_published_first_notice(tmp_path, monkeypatch, release):
                 if not word:
                     facts.update(needsReview=True)
                 old.run_record(db, root, "p", spec, pid)
-            if pid > 11:
-                old.withdraw_prediction(db, "run", pid, None, dict(needsReview=True, modelInputIssue=True))
             sent = [json.loads(b)["verdict"] for b, in db.execute("select body from mes.outbox order by id")]
             assert sent and len(sent) == 1 + len(words)
             if "합격" in sent:
                 expected.add(key)
             db.execute("delete from mes.outbox")
-        assert expected == {f"run-{n}" for n in ([1, 2, 3, 4, 5, 12] if release == SECOND else [1, 2, 3, 4, 5])}
+        assert expected == {f"run-{n}" for n in ([1, 2, 3, 4, 5, 12, 14] if release == SECOND else [1, 2, 3, 4, 5])}
     for key, first in (("line-1", "합격"), ("line-2", "재검")):
         with old.connection(tmp_path) as db:
             old.save(db, dict(source="api", decisionId=key, time=datetime.now(timezone.utc).isoformat(),
@@ -112,5 +115,17 @@ def test_each_published_first_notice(tmp_path, monkeypatch, release):
             assert json.loads(db.execute("select body from mes.outbox").fetchone()[0])["verdict"] == "불합격"
             db.execute("delete from mes.outbox")
     expected.add("line-1")
+    with old.connection(tmp_path) as db:
+        for key, first, model in (("line-3", "재검", "REVIEW"), ("line-4", "불합격", "NG")):
+            old.save(db, dict(source="api", decisionId=key, time=datetime.now(timezone.utc).isoformat(),
+                              verdict=first, modelVerdict=model, reasons=[], overrideHistory=[]))
+            assert json.loads(db.execute("select body from mes.outbox").fetchone()[0])["verdict"] == first
+            db.execute("delete from mes.outbox")
+        # One pass had already been offered when the service stopped.
+        old.save(db, dict(source="api", decisionId="line-5", time=datetime.now(timezone.utc).isoformat(),
+                          verdict="합격", modelVerdict="OK", reasons=[], overrideHistory=[]))
+        db.execute("update mes.outbox set attempts=1")
+        db.execute("delete from mes.decisions where id='line-5'")
+        expected.add("line-5")
     monkeypatch.undo()
     assert set(warnings(tmp_path)) == expected
