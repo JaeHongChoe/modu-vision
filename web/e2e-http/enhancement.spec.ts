@@ -49,7 +49,7 @@ test('일반 검출 학습에서 따로 둔 시험 사진도 모델 비교와 �
   const { id, items } = await seedDetection('검출 시험 보호', 32, 20);
   expect(new Set(items.map(({ buffer }) => buffer.toString('base64'))).size).toBe(32);
   const base = '/projects/' + id;
-  for (const epochs of [40, 60]) {
+  for (const epochs of [60, 70]) {
     const job = await api<{ id: string }>(base + '/training', {
       speed: 'fast',
       confirmations: ['pretrained_required'],

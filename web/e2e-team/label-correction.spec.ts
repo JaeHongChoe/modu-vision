@@ -20,13 +20,16 @@ const TITLES: Record<Task, string> = {
   segmentation: '다른 사람이 편집기에서 고쳐 확정하고, 그전까지 다시 평가는 원래 표시를 쓴다',
 };
 
-/** 앞의 bad장은 긁힘이 있고, 다음 doubt장은 긁힘이 보이지 않는데 불량으로 표시한다. 나머지는 양품이다. */
+/**
+ * 앞의 bad장은 찍힘이 보이고, 다음 doubt장은 긁힘이 보이지 않는데 불량으로 표시한다. 나머지는 양품이다.
+ * 정한 비율의 분할은 표시 종류별로 사진을 나누므로, 보이지 않는 긁힘 8장 중 2장이 반드시 시험 몫에 들어간다.
+ */
 const samples = (bad: number, doubt: number, good: number) =>
   Array.from({ length: bad + doubt + good }, (_, i) => ({
     ...detectionImage(i, i < bad),
     name: `plate-${String(i).padStart(2, '0')}.png`,
     marked: i < bad + doubt,
-    cls: '긁힘',
+    cls: i < bad ? '찍힘' : '긁힘',
   }));
 
 /** 사진마다 다른 잡음. 표시 종류와 관계가 없어, 모델이 배경을 보고 보이지 않는 긁힘을 짐작하지 못한다. */
@@ -91,11 +94,10 @@ for (const task of ['detection', 'segmentation'] as const)
       expect((await send(page, project + '/labels', 'POST', { name: '긁힘' })).status).toBeLessThan(
         300,
       );
-      if (task === 'segmentation')
-        expect(
-          (await send(page, project + '/labels', 'POST', { name: '찍힘' })).status,
-        ).toBeLessThan(300);
-      const plates = task === 'segmentation' ? maskSamples() : samples(8, 16, 8);
+      expect((await send(page, project + '/labels', 'POST', { name: '찍힘' })).status).toBeLessThan(
+        300,
+      );
+      const plates = task === 'segmentation' ? maskSamples() : samples(16, 8, 16);
       await importPhotos(
         page,
         id,
@@ -114,7 +116,7 @@ for (const task of ['detection', 'segmentation'] as const)
             ? await send(page, `${project}/photos/${photo}/annotation`, 'PUT', {
                 revision,
                 reviewed: true,
-                boxes: plate.marked ? [{ id: 'a', cls: '긁힘', x, y, w, h }] : [],
+                boxes: plate.marked ? [{ id: 'a', cls: plate.cls, x, y, w, h }] : [],
               })
             : await send(page, `${project}/photos/${photo}/mask`, 'PUT', {
                 revision,
@@ -146,9 +148,10 @@ for (const task of ['detection', 'segmentation'] as const)
           ...(task === 'segmentation'
             ? { epochs: 20, inputSize: 256, batchSize: 4, augmentation: 'none', seed: 42 }
             : {
-                // 보이는 긁힘은 배우고, 보이지 않는 긁힘은 언제나 놓친다. 두 회차로는 아무것도 배우지 못해 서버가 거절한다.
+                // 보이는 찍힘은 배우고, 보이지 않는 긁힘은 놓친다. 두 회차로는 아무것도 배우지 못해 서버가 거절한다.
                 model: 'yolox_tiny',
                 epochs: 60,
+                patience: 50,
                 inputSize: 320,
                 batchSize: 4,
                 learningRate: 0.001,
@@ -175,12 +178,15 @@ for (const task of ['detection', 'segmentation'] as const)
       // 검출과 영역 분할 모두 시험 사진으로 평가한다. 화면에 나온 오판정이 그 몫에 속하는지 확인한다.
       const splits = (await send(page, project + '/photos?limit=100')).value.items as {
         id: string;
+        name: string;
         split: string;
       }[];
-      const pick = splits
-        .filter((p) => p.split === 'test')
-        .map((p) => `[data-photo="${p.id}"]`)
-        .join(',');
+      // 검출은 보이지 않는 긁힘의 사진만 고른다: 양품을 불량으로 본 사진도 같은 자리에 나올 수 있다.
+      const unseen = new Set(plates.filter((p) => p.marked && p.cls === '긁힘').map((p) => p.name));
+      const picked = splits.filter(
+        (p) => p.split === 'test' && (task === 'segmentation' || unseen.has(p.name)),
+      );
+      const pick = picked.map((p) => `[data-photo="${p.id}"]`).join(',');
       let photo = '';
       await test.step('담당자가 모델이 찾지 못한 불량 사진의 표시 고치기를 요청한다', async () => {
         await page.goto(`/p/${id}/result`);
@@ -319,6 +325,7 @@ for (const task of ['detection', 'segmentation'] as const)
           await page.goto(`/p/${id}/result`);
           const other = (await page
             .locator(`.dm-tile:not([data-photo="${photo}"])`)
+            .and(page.locator(pick))
             .first()
             .getAttribute('data-photo'))!;
           await second.goto(`/p/${id}/data?photo=${other}`);

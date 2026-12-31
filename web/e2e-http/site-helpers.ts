@@ -455,14 +455,16 @@ export async function requirePassCandidates(
 }
 
 /**
- * 합성 사진 몇십 장으로도 흠집을 배우는 검출 설정. 기본 빠른 학습은 CPU에서 250걸음쯤이고, 사진이 적으면
- * 아무것도 배우지 못한 채 끝나 서버가 그 모델을 거절하는 일이 잦다. 거절은 제품의 옳은 답이므로 시험의 학습을 고친다.
+ * 합성 사진 몇십 장으로도 흠집을 배우는 검출 설정. 사전 학습 없이 시작한 검출기는 처음 여러 회차의 검증 점수가 0이다.
+ * 기본 설정은 10회차 동안 나아지지 않으면 멈추므로, 배우기 전에 끝나 서버가 그 모델을 거절하는 일이 잦다.
+ * 거절은 제품의 옳은 답이므로 시험의 학습을 고친다: 정한 회차를 끝까지 돈다.
  */
 export const SHORT_DETECTOR = {
   model: 'yolox_tiny',
   inputSize: 320,
   batchSize: 4,
-  epochs: 30,
+  epochs: 50,
+  patience: 50,
   seed: 472,
   learningRate: 0.001,
   augmentation: 'none',
