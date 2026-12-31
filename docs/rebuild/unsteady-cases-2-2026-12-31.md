@@ -18,8 +18,11 @@
 | 12. `test_a_stop_is_said_where_people_look` | The same lines as R781 | Product, caused by R755 | The same repair. The case is as it was | 12 of 12 before the merge, 12 of 12 after it, once each with the files held back |
 | 13. `test_decision_summary` · ten pages | 10,000 records were written past the index and no server runs in the case. A request helps for 4 s at most, then answers 503 | Case. The product is right | It waits until the records are read, then one request has to answer | 26 of 26 in the file, 1 of 1 with the help of a request cut to .3 s, where the old case failed |
 | 14. R790 · `test_a_repaired_project_costs_a_look_at_one_file` | The case moved the project folder while the server's notice loop was writing the ledger | Case. The project answers again by itself after about 5 s | The folder is exchanged only while no thread has a database in it open | Joint head: 2 of 20 runs red. Repaired: 20 of 20 |
-| 15. R797 · `test_a_photo_that_lay_in_the_folder_is_copied_as_a_re_check_until_a_person_passes_it` and R800 · `test_a_locked_inspection_file_is_no_damaged_project` | An inspection file that was only being written was answered as one that is lost | **Product** | A first notice waits, and a told pass and its copy stay, until three looks in a row over 10 s met a writer | Before 4 of 40 and 8 of 60 red. After 62 of 62 and 66 of 66 green |
+| 15. R797 · `test_a_photo_that_lay_in_the_folder_is_copied_as_a_re_check_until_a_person_passes_it` and R800 · `test_a_locked_inspection_file_is_no_damaged_project` | An inspection file that was only being written was answered as one that is lost | **Product** | A first notice waits, and a told pass and its copy stay, until three looks in a row over 10 s met a writer | Before 4 of 40 and 8 of 60 red. After 84 of 84 and 91 of 91 green |
 | 16. R804 · `test_two_told_passes_when_the_first_comparison_never_finishes_successfully` | The case read the second notice before it had arrived | Case | It waits until both receivers have heard something | 32 of 32 |
+| 17. R798 · the history of the decision records | One failed read in the background took the table and the open history away | **Product** | What was read stays, and the failure is told above it | Forced failure: old page red 1 of 1, new page 7 of 7 |
+| 18. R801 · "unable to open database file" | Why the opening failed in the rehearsal is not shown. Beside it: the help of a request that did not open once ended the page | **Product** | The help is tried again while the page waits | Forced failure: old product red, new product green |
+| 19. The pair of cases about reads of the assistant | Two files of others changed: the maintenance round and the clock of the session | Case | None new. Both were repaired earlier | 18 of 18, reversed 18 of 18, after a neighbour 30 of 30 |
 
 ## 1. One number and no message each, and finding B
 
@@ -312,8 +315,36 @@ Measured in 38 runs, load 23 to 35: every 재검 carried the reason `pass_unconf
 
 **Rate.** Before, by the coordinator: 1 red of 6 on a0a14abe4e, none of 6 on each of two newer heads. After: 32 of 32 green, load 24 to 33. With a wrong word in the last check it is red (1 of 1).
 
+## 17. R798 · the history that goes while it is open
+
+**Cause (product).** The page of the decision records reads the day and the list again in the background, when the window gets the focus and at intervals. One failed answer was enough to take the table away, and with it the open history, the photo and the words being typed. The focus had no button to return to. The red run ends with exactly that: `toBeFocused`, "element(s) not found".
+
+**Repair (product).** What was read stays. The failure is told above it, with "아래에는 마지막으로 읽은 결정 기록을 표시합니다." Whoever has lost the right to the project (403, 404) still sees nothing of it.
+
+**Rate.** The failure is forced in the new case `web/e2e-http/records-stay.spec.ts`: old page red 1 of 1, new page green 7 of 7. How often a background read fails by itself in the rehearsal I did not measure.
+
+## 18. R801 · a ledger that does not open once
+
+**What was found.** The page of the operation trends has the ledger open and, while its index is not complete, opens it a second time to help. If this second opening failed once, the page ended with 503 `record_file_unreadable`, whose sentence asks for a backup to be put back. The records were in order.
+
+**Repair (product).** The help that did not open is tried again while the page waits. Only if it never opened is that error told.
+
+**What I could not show.** Why the opening failed in the rehearsal. Its log is no longer there. About 70,000 openings beside commits and rollbacks gave only "locked". With no file number left the same words appear, but I have no proof that this was the case there. The one line of the log had no failed request beside it, which points to the background fill. That one tries again after 5 s, so probably no page said anything untrue.
+
+**Rate.** The failure is forced in the new case in `test_list_waits_2026_12_30.py`: with the old product the variant "once" is red, with the new one it is green.
+
+## 19. The pair of cases about reads of the assistant
+
+**Cause.** Two files changed while only reads were asked. `resource_leases` belongs to the maintenance round of a neighbour's server, and no read writes a row there. The account file followed the clock of the session (R664).
+
+**Repair: none new.** Both were repaired earlier: each case has its own stores (`58f9367142`, on the joint head with `e27fa3b655`), and the clock of the session stands still.
+
+**Rate.** Before I looked further 10 of 10 green. On this branch the whole file has 18 passed in its order, 18 reversed, and 30 with the neighbour `test_a_lost_evaluation_starts_one_job` before it.
+
 ## What a reader should try
 
+- **R798:** the second page of the records while the background read fails. A failed read after the words of the search were changed: the old list must not stand under the new words. A project that is removed while its history is open.
+- **R801:** a ledger that is really damaged, met by the help first: the page must still ask for the backup. A disk with no file number left for longer than the page waits.
 - **R797, R800:** a person's reject while the file is being written. Two writers with a free moment between that nobody looks at. A restart during the busy time: the count begins again. A project without a receiver.
 - **A:** a job that fails, not only one that ends well, between the look and the lock. Two pages that ask for different models at that moment. A prediction asked while the evaluation is being cancelled.
 - **B:** a ledger overwritten in place, with the same file identity. It is noticed only by its tables, and a lost setting is noticed one round late. An upgrade that adds a table must not drop the memory.
@@ -360,3 +391,36 @@ The joint head a0a14abe4e is merged into this branch. On top of it only the file
 The first run left 17 files out, because two names in my list had run together, and the second run made up for them (380 passed, 5 expected failures, 2 skipped).
 
 The seven are seven of the nine above. The two of the project removal are green since the merge. Not repeated on the merged head: the withheld files, line, web, http and team.
+
+### After R797, R800 and R804
+
+7eaebbeef7 is merged into this branch. The last product and test change is `3022c4ded9`.
+
+| Check | Where, on which commit | Passed | Failed | Expected failures | Skipped |
+|---|---|---|---|---|---|
+| 201 backend files, every one that uses what I changed | Hosted, `3022c4ded9` | 9,020 | 3 | 59 | 34 |
+| The withheld file | Development server, `3022c4ded9` | 3 | 0 | 8 | 0 |
+| The 8 cases of a busy or lost inspection, three times at once | Development server, `3022c4ded9` | 24 | 0 | 0 | 0 |
+| The file of the R804 case, whole | Development server, `4c54029e5d` | 37 | 0 | 3 | 0 |
+
+**The three failed cases do not come from this repair.**
+
+- `backend/tests/test_release_lock_exits.py::test_the_lock_is_the_last_condition_and_is_about_the_models_own_pass_only`: the exit is `completion_signal` where the case expects `release`.
+- `backend/tests/test_stored_values_2026_12_26.py::test_damaged_photos_and_records_between_readable_neighbours`: `inspection.failed` meets a stored list where it expects a word and ends with `TypeError: unhashable type: 'list'`. A page with such a damaged record is then not given, so this one looks like a fault of the product.
+- `backend/tests/test_review_verdict_third_2026_12_19.py::test_rv3_5_a_watch_copy_of_a_photo_rejected_during_the_backup_leaves_the_pass_folder_after_the_restore`: known, see above.
+
+I ran the first two on the development server with my product changes and again with `backend/api` put back to 7eaebbeef7. Both failed both times with the same messages. I repaired neither.
+
+**The hosted customer life**, run 52946015352, on `5414225d97` (the product of `3022c4ded9`). FAILED lines counted in the whole logs. The summary of the tool shows only a part of them:
+
+| Job | FAILED lines | What they are |
+|---|---|---|
+| ubuntu-22.04, A | 55 | All about the correction warning |
+| ubuntu-24.04, A | 55 | The same 55 |
+| ubuntu-22.04, B | 8 | The correction warning of photos 1 to 8 |
+| ubuntu-22.04, C | 3 | The automatic return in the step `port` |
+| ubuntu-24.04, C | 4 | The same three and `kill-install: missing recovery command in journal` |
+
+I compared them line by line with four other full runs of the same day (52916445976, 52922155484, 52933930065, 52935483223). They have the same lines in every job, except the last one, which only this run has.
+
+**The line that only this run has.** The case ends an update by force, starts the service, waits 4 s and looks once in the journal for the command that returns to the old version. That text is written by the first step of the start (`deploy/require-data`, `deploy/prepared.py`), with the standard library only and before any file of this repair is loaded, and this branch changes nothing in `deploy` or `scripts`. The return that followed worked: the old version ran again, with 5 projects and 6 rows. The step stands in 33 kept logs and the line is missing in this one alone. So the line is unsteady and not from this repair. Why it was missing is not shown, because the journal is not kept: it may have been written after the 4 s, or the journal may not have counted a process that ended at once to the service. The case is not repaired. Proposed: it waits until the text is there, with a limit.
