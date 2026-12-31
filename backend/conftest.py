@@ -52,6 +52,24 @@ _SESSION_STORE_ENV = {name: os.environ.get(name) for name in (
 )}
 
 
+@pytest.hookimpl(tryfirst=True)
+def pytest_collection_modifyitems(items):
+    """Two tests with one name cannot be told apart in the results (scripts/ci/record.py)."""
+    from scripts.ci.record import refuse_doubled
+
+    refuse_doubled(items)
+
+
+@pytest.fixture(scope="session", autouse=True)
+def steady_disk():
+    """Keep the real capacity calculation and all its import aliases. Cases can override either layer."""
+    from backend.tests.steady_disk.sitecustomize import disk_usage
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(shutil, "disk_usage", disk_usage)
+        yield
+
+
 def pytest_runtest_logfinish():
     """Let the applications of a finished test be freed.
 
@@ -125,6 +143,13 @@ def real_watch():
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
+
+
+# Before collection imports any model code. Ordinary Python workers load the same
+# setup at startup, including grandchildren launched by a test server.
+from backend.tests.thread_limits import sitecustomize as _pools  # noqa: E402
+
+os.environ['PYTHONPATH'] = _pools.worker_path(os.environ)
 
 
 SHIPPED = '--shipped-release'

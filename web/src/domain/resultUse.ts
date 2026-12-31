@@ -74,6 +74,44 @@ const STEPS: readonly string[] = [
   'evaluate',
 ];
 
+/** 서버의 판단이 검사 영역을 바꾼 뒤에 다시 한 바로 그 평가를 말하는가: 두 답의 수가 같다. */
+function saysAgain(forecast: RoutingForecast | null | undefined): forecast is RoutingForecast {
+  const use = forecast?.modelUse;
+  const again = forecast?.regionEvaluation;
+  return (
+    !!use &&
+    again?.missed != null &&
+    forecast?.regionMismatch !== 'held' &&
+    use.missed === again.missed &&
+    use.defects === again.defectPhotos
+  );
+}
+
+/**
+ * 지금의 검사 영역과 이름표로 다시 평가해 불량을 놓쳤고, 서버의 판단이 바로 그 평가를 말하는가.
+ * 이때의 보류는 판단과 같은 사실이다. `이 모델로 검사하지 마십시오`를 보류 때문에 감추지 않는다.
+ */
+export function judgedAgain(forecast: RoutingForecast | null | undefined): boolean {
+  return (
+    saysAgain(forecast) &&
+    forecast.regionHold === 'inspection_region_missed' &&
+    !forecast.regionMismatch &&
+    !!forecast.regionEvaluation?.missed
+  );
+}
+
+/**
+ * 검사 영역의 다른 안내(가린 곳, 바뀐 영역 등)가 있어도 남는 금지: 다시 한 평가가 이 모델로 검사하지 말라고 한다.
+ * 경고는 금지를 대신하지 않는다. 카드는 금지와 다시 학습하라는 말 옆에 영역의 안내를 함께 둔다 (V1).
+ */
+export function forbidsAgain(forecast: RoutingForecast | null | undefined): boolean {
+  return (
+    saysAgain(forecast) &&
+    !!(forecast.regionHold || forecast.regionMismatch) &&
+    forecast.modelUse?.code === 'not_usable'
+  );
+}
+
 /**
  * 지금 따를 수 있는 서버의 판단. 판정을 멈췄거나 검사 영역이 달라졌으면 저장한 평가의 권고를 쓰지 않는다.
  */
@@ -81,7 +119,13 @@ export function adviceOf(
   project: Pick<Project, 'modelFilesChangedAt'>,
   forecast: RoutingForecast | null | undefined,
 ): ModelUse | null {
-  if (project.modelFilesChangedAt || forecast?.regionMismatch || forecast?.regionHold) return null;
+  if (project.modelFilesChangedAt) return null;
+  if (
+    (forecast?.regionMismatch || forecast?.regionHold) &&
+    !judgedAgain(forecast) &&
+    !forbidsAgain(forecast)
+  )
+    return null;
   return forecast?.modelUse ?? null;
 }
 

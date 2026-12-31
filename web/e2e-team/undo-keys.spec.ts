@@ -497,6 +497,18 @@ test('되돌리기와 이전 다음에 누른 키는 보고 있는 사진에만 
 
     await test.step('두 사람 확인: 저장되기 전의 Z와 거절된 되돌리기', async () => {
       await set('/review/settings', 'PUT', { secondCheckPercent: 100, secondCheckBlind: false });
+      // 한 장만 판정한 다른 검사를 먼저 맡는다. 그다음은 반드시 앞 검사의 사진이다.
+      const extra = await inspect(3800);
+      await open(page, extra.path);
+      const no = await pass(page);
+      const pending = (await send(second, project + '/review?kind=second')).value.items as {
+        id: string;
+        run: string;
+      }[];
+      const item = pending.find((entry) => entry.run === extra.run.split('/').at(-1))!.id;
+      expect(
+        (await send(second, project + '/review/actions', 'POST', { item, action: 'claim' })).status,
+      ).toBe(200);
       const answers: string[] = [];
       second.on('request', (request) => {
         if (!/\/review\/actions$/.test(request.url())) return;
@@ -507,12 +519,13 @@ test('되돌리기와 이전 다음에 누른 키는 보고 있는 사진에만 
       await second
         .locator('.queue-row')
         .filter({ hasText: '두 사람 확인' })
-        .getByRole('button', { name: /맡고 확인 시작/ })
+        .getByRole('button', { name: /계속 확인/ })
         .click();
       const agree = second.getByRole('button', { name: /판정에 동의/ });
       await expect(agree).toBeEnabled();
       const first = await number(second).innerText();
       const firstOpened = await opened(second);
+      expect(firstOpened).toBe(`${extra.path} ${no}`);
       let release = () => {};
       const answered = new Promise<void>((resolve) => (release = resolve));
       const actions = '**/review/actions';
@@ -533,10 +546,12 @@ test('되돌리기와 이전 다음에 누른 키는 보고 있는 사진에만 
       await expect(second.locator('.toast')).toHaveText(STORING);
       await look(second, '9-second-check-storing');
       release();
-      await expect(line(second)).toContainText(`${first} · 동의로 기록했습니다`);
+      await expect(line(second).locator('span').first()).toHaveText(
+        `다른 검사의 ${first} · 동의로 기록했습니다`,
+      );
       await expect.poll(() => opened(second)).not.toBe(firstOpened);
       await second.unroute(actions);
-      const open = await opened(second);
+      const nextOpened = await opened(second);
       await second.locator('.review[data-confirm-photo]').waitFor();
 
       const refuse = '**/photos/*/decision?*';
@@ -551,7 +566,7 @@ test('되돌리기와 이전 다음에 누른 키는 보고 있는 사진에만 
       await undoThenHammer(second, ['a', 'd']);
       expect((await reply).status()).toBe(409);
       await expect(line(second).getByRole('alert')).toBeVisible();
-      expect(await opened(second)).toBe(open);
+      expect(await opened(second)).toBe(nextOpened);
       expect(answers).toEqual(['agree']);
       await second.unroute(refuse);
       // 거절된 뒤에도 다시 누르면 되돌린다

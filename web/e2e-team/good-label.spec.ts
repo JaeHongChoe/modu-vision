@@ -16,7 +16,13 @@ type ModelUse = {
   sentence: string;
   short: ('defect' | 'good')[];
   defects: number | null;
+  missed: number | null;
   good: number | null;
+};
+type Answer = {
+  modelUse: ModelUse;
+  regionHold?: string | null;
+  regionEvaluation?: { defectPhotos: number | null; missed: number | null } | null;
 };
 
 test('잘못 고른 양품 이름표를 바로잡으면 놓친 불량의 수를 확인하고, 기록은 남는다', async ({
@@ -173,11 +179,16 @@ test('잘못 고른 양품 이름표를 바로잡으면 놓친 불량의 수를 
     .getByRole('button', { name: '현재 기준으로 다시 평가' })
     .click();
   const headline = summary.locator('[data-figure="miss"]');
-  await expect(headline).toHaveAttribute('data-model-use', /./, { timeout: 120_000 });
+  await expect(headline).not.toHaveText(/다시 평가 필요|확인 중/, { timeout: 120_000 });
   const answer = await send(page, `${project}/models/${model}/routing-forecast`);
   expect(answer.status).toBe(200);
-  const use = (answer.value as { modelUse: ModelUse }).modelUse;
-  console.log(`good-label: ${JSON.stringify(use)}`);
+  const { modelUse: use, regionHold, regionEvaluation: again } = answer.value as Answer;
+  console.log(`good-label: ${JSON.stringify({ use, regionHold, again })}`);
+  // 다시 평가해 불량을 놓치면 서버는 그 사실로 보류하면서도 판단을 준다. 화면은 보류를 까닭으로 판단을 감추지 않는다.
+  if (regionHold) {
+    expect(regionHold).toBe('inspection_region_missed');
+    expect(again).toMatchObject({ defectPhotos: use.defects, missed: use.missed });
+  }
   await expect(headline).toHaveAttribute('data-model-use', use.code);
   if (use.code === 'too_few') {
     // 사진이 적다고 말하려면 서버가 다섯 장이 안 되는 쪽과 그 장수를 준 것이어야 한다
@@ -187,10 +198,17 @@ test('잘못 고른 양품 이름표를 바로잡으면 놓친 불량의 수를 
     await expect(headline).toHaveText('사진이 적어 판단할 수 없습니다.');
     for (const said of use.sentence.split(/(?<=\.) /).slice(1))
       await expect(summary).toContainText(said);
-  } else
+  } else {
     await expect(headline).toHaveText(
       /놓쳤습니다|양품으로 보았습니다|사진이 없습니다|검사하지 마십시오/,
     );
+    if (use.code === 'not_usable')
+      await expect(summary).toContainText('이 모델로 검사하지 마십시오.');
+  }
+  // 제목이 바뀐 것만으로는 금지가 남았는지 알 수 없다. 서버가 금지하면 그 문장을, 아니면 없음을 확인한다.
+  const ban = '이 모델로 검사하지 마십시오.';
+  if (use.sentence.includes(ban)) await expect(summary).toContainText(ban);
+  else await expect(summary).not.toContainText(ban);
   // 접힌 상세에는 새 이름표로 다시 낸 예상량이나 예상하지 못하는 까닭이 있다
   await expect(page.locator('[data-figure="review"]')).toContainText(
     /시험 (\d+장 중 재검|사진에 양품이 없어)|신규 부품 전부|양품을 가리지 못합니다/,
@@ -198,5 +216,41 @@ test('잘못 고른 양품 이름표를 바로잡으면 놓친 불량의 수를 
   await expect(summary).not.toContainText('평가한 뒤 양품 이름표가 바뀌었습니다');
   await expect(page.getByText(/^시험 양품 .*불합격 후보입니다/)).toHaveCount(0);
   await expect(page.getByText(`불량을 양품으로 오분류 ${grouped}장`).first()).toBeVisible();
+
+  // 같은 평가의 답이 금지이면, 영역의 다른 안내가 함께 와도 금지가 남는다 (V1)
+  const banned = {
+    ...use,
+    code: 'not_usable',
+    name: '검사 부적합',
+    defects: 20,
+    missed: 11,
+    sentence: '이 모델로 검사하지 마십시오. 불량 20장 중 11장을 놓쳤습니다.',
+    step: 'advanced',
+    cells: null,
+  };
+  await page.route('**/routing-forecast', async (route) => {
+    const response = await route.fetch();
+    await route.fulfill({
+      response,
+      json: {
+        ...(await response.json()),
+        modelUse: banned,
+        regionHold: 'inspection_region_hidden',
+        regionMismatch: 'evaluated',
+        regionEvaluation: {
+          evaluationId: 'e',
+          originalTotal: 30,
+          evaluated: 30,
+          missed: 11,
+          defectPhotos: 20,
+        },
+      },
+    });
+  });
+  await page.reload();
+  await expect(headline).toHaveAttribute('data-model-use', 'not_usable');
+  for (const said of [ban, '가린 곳의 불량은 모델이 볼 수 없습니다.'])
+    await expect(summary).toContainText(said);
+  await page.unrouteAll({ behavior: 'ignoreErrors' });
   expect(errors).toEqual([]);
 });

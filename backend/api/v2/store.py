@@ -37,14 +37,26 @@ _LOCKS: Dict[str, threading.RLock] = {}
 _LOCKS_GUARD = threading.Lock()
 
 
+class ListedProject(dict):
+    """A row of a list below a resolved root, with every component checked for links by the manifest reader."""
+
+    def __init__(self, project, directory):
+        super().__init__(project)
+        self.directory = directory
+        self.folder = directory / "v2"
+        self.storage = None
+
+
 def project_lock(project: dict) -> threading.RLock:
     """One lock per project folder, so two projects never wait on each other."""
-    key = str(Path(project["project_dir"]).resolve())
+    key = str(project.directory if isinstance(project, ListedProject) else Path(project["project_dir"]).resolve())
     with _LOCKS_GUARD:
         return _LOCKS.setdefault(key, threading.RLock())
 
 
 def v2_dir(project: dict) -> Path:
+    if isinstance(project, ListedProject):
+        return project.folder
     return Path(project["project_dir"]).resolve() / "v2"
 
 
@@ -292,7 +304,8 @@ def distinct_labels(names):
     for name in names:
         if index.setdefault(label_key(name), name) != name:
             raise ApiV2Error(422, "ambiguous_label",
-                             "같게 보이는 이름표가 있습니다. 사진과 이름표에서 한쪽의 이름을 바꾸십시오.")
+                             "같게 보이는 이름표가 있습니다. 사진과 이름표에서 한쪽의 이름을 바꾸거나, "
+                             "사진이 없는 쪽을 삭제하십시오.")
     return index
 
 

@@ -20,6 +20,7 @@ if __name__ == "__main__":
     import stay_offline
     stay_offline.install()
 from patchcore_tiles import tiles
+from native_threads import allowed_threads
 import torch
 from anomalib.models.image.patchcore.torch_model import PatchcoreModel
 from safetensors.torch import load_file
@@ -139,7 +140,7 @@ if __name__ == "__main__":
     seed = recipe.get("advanced", {}).get("seed", 42)
     np.random.seed(seed)
     torch.manual_seed(seed)
-    torch.set_num_threads(4)
+    torch.set_num_threads(allowed_threads(4))
     with torch.no_grad():
         model = fit(recipe["paths"], device, recipe["tileSize"], recipe["overlap"], backbone=backbone, seed=seed,
                     samples_per_tile=recipe["samplesPerView"], bank_size=bank, candidate_limit=recipe["candidateLimit"], mode=recipe["inputMode"])

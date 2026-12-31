@@ -58,6 +58,7 @@ export function DriftWatchCard({ project }: { project: Project }) {
     days.data?.activeModelId,
   ]);
   if (!field) return null;
+  const body = !query.isError && !!w && same && (!!days.data || days.isError || !needsDays(w));
   const daily = days.data && summarizeWindow(days.data.days, days.data.thresholds);
   const out = [...(daily?.rates ?? []), ...(daily?.inputs ?? [])]
     .filter((m) => m.state === 'out')
@@ -91,7 +92,7 @@ export function DriftWatchCard({ project }: { project: Project }) {
         <p className="small muted" role="status">
           {M.loading}
         </p>
-      ) : !same || (!days.data && !days.isError && needsDays(w)) ? (
+      ) : !body ? (
         <p className="small muted" role="status">
           {same ? M.loading : M.changed}
         </p>

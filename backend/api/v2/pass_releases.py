@@ -54,6 +54,8 @@ class Question:
         self.only, self.found = only, None
 
 
+# The trial writes are rolled back. No file may move while they run.
+simulating = ContextVar("simulating_pass_releases", default=False)
 _question: ContextVar[Question | None] = ContextVar("pass_releases_question", default=None)
 
 
@@ -195,9 +197,11 @@ def trial(project, root=None):
 @contextmanager
 def _taken_back(db):
     db.execute("savepoint pass_releases")
+    token = simulating.set(True)
     try:
         yield
     finally:
+        simulating.reset(token)
         db.execute("rollback to pass_releases")
         db.execute("release pass_releases")
 

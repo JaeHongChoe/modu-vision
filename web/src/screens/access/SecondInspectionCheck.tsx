@@ -1,3 +1,10 @@
+import { countWaiting } from '../../domain/waitingCount';
+import {
+  PREPARATION_WAIT,
+  PreparingRecords,
+  preparingRecords,
+  waitForRecords,
+} from './recordPreparation';
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -123,7 +130,7 @@ export const isInspectionCheck = (item: QueueItem | undefined): item is QueueIte
 
 /** 실제·비운영 검사를 함께 세고, 이전 서버의 묶지 않은 응답도 지원합니다. */
 export const checkCount = (items: readonly QueueItem[]) =>
-  items.reduce((sum, item) => sum + (isInspectionCheck(item) ? (item.group?.total ?? 1) : 0), 0);
+  countWaiting(items.filter(isInspectionCheck)).total;
 
 /** 같은 프로젝트에서 이어서 볼 다음 두 사람 확인: 이미 맡은 것부터, 그다음 아무도 맡지 않은 것 */
 export function nextCheck(items: readonly QueueItem[], done: string): QueueItem | undefined {
@@ -203,22 +210,29 @@ export function SecondInspectionCheck({
     if (!open || refused) setArmed(false);
   }, [open, refused, photo]);
   const queue = useQuery({
+    ...waitForRecords,
     queryKey: key,
     queryFn: () => loadChecks(),
     enabled: Boolean(access),
     staleTime: 30_000,
     refetchInterval: 30_000,
   });
-  const left = queue.data && !queue.isError ? checkCount(queue.data.items) : undefined;
+  const preparing = preparingRecords(queue.failureReason);
+  const left =
+    queue.data && !queue.isError && !preparing ? checkCount(queue.data.items) : undefined;
   const release = useMutation({
     mutationFn: () => access!.act(projectId, { item: item.id, action: 'release' }),
     onSuccess: () => navigate('/'),
     onSettled: () => void cache.invalidateQueries({ queryKey: ['review-queue', projectId] }),
   });
-  /** 이 사진을 뺀 목록. 불합격의 확인은 사진을 보는 동안 미리 읽어, 답한 뒤에는 다음 사진을 맡기만 한다 (S167). */
+  /** 미리 읽은 목록은 사진을 미리 받는 데만 쓴다. 맡을 순서는 답할 때 다시 읽는다. */
   const others = () => loadChecks([...new Set([...onWay(), item.id])]);
   const ahead = { queryKey: [...key, 'ahead', item.id], queryFn: others, staleTime: 30_000 };
-  const upcoming = useQuery({ ...ahead, enabled: Boolean(access) && rejects && !finished });
+  const upcoming = useQuery({
+    ...waitForRecords,
+    ...ahead,
+    enabled: Boolean(access) && rejects && !finished,
+  });
   const following = upcoming.data && nextCheck(upcoming.data.items, item.id);
   const nextPhoto = following && photoOf(projectId, following);
   const prefetch = usePrefetchReviewPhoto(projectId);
@@ -236,7 +250,7 @@ export function SecondInspectionCheck({
         predicate: (one) => one.queryKey.at(-1) !== item.id,
       });
       // 처음 읽은 목록을 다 써도 그사이 새 확정이나 재확정이 들어올 수 있습니다.
-      let list = await (rejects ? cache.fetchQuery(ahead).catch(others) : others());
+      let list = await others();
       let next = nextCheck(list.items, item.id);
       if (!next && rejects) {
         // 마쳤다고 하기 전에 보낸 답을 모두 기다린다. 거절된 답의 사진은 목록에 남아 있어 다시 열린다.
@@ -420,6 +434,14 @@ export function SecondInspectionCheck({
       void cache.invalidateQueries({ queryKey: ['review-queue'] });
     },
   });
+  // 저장은 한 번만 한다. 준비 중 거절된 다음 목록만 이 화면에 머무는 동안 다시 읽는다.
+  const retryNext = advance.mutate;
+  const delayed = preparingRecords(advance.error) && save.isSuccess ? save.variables.choice : null;
+  useEffect(() => {
+    if (!delayed) return;
+    const timer = window.setTimeout(() => retryNext(delayed), PREPARATION_WAIT);
+    return () => window.clearTimeout(timer);
+  }, [delayed, retryNext, advance.submittedAt]);
   // 다음 사진을 열지 못한 채 거절된 답은 이 사진에서 다시 답한다.
   const stays = rejects && save.isError && !advance.isPending;
   useEffect(() => {
@@ -576,7 +598,9 @@ export function SecondInspectionCheck({
     return (
       <div className="stack">
         <strong>{M.heading}</strong>
-        {advance.isError ? (
+        {delayed ? (
+          <PreparingRecords />
+        ) : advance.isError ? (
           <>
             {line}
             <PlaceNote by={refused} />
@@ -604,6 +628,9 @@ export function SecondInspectionCheck({
   const offered = rejectOnly ? choices.filter(({ choice }) => confirmsReject(choice)) : choices;
   return (
     <div className="stack check-panel">
+      {(preparing ||
+        preparingRecords(upcoming.failureReason) ||
+        (save.isPending && preparingRecords(advance.error))) && <PreparingRecords />}
       <div className="stack check-ask">
         <p className="row between">
           <strong>{M.heading}</strong>

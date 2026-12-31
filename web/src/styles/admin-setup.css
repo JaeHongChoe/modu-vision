@@ -162,6 +162,12 @@
   overflow: auto;
   overflow-wrap: anywhere;
 }
+/* 승인하기 전에 모두 읽어야 하므로 안에서 스크롤하지 않는다. */
+.upgrade-notices {
+  margin: 0;
+  padding-left: var(--s-4);
+  overflow-wrap: anywhere;
+}
 .care-form fieldset .radio-line,
 .care-form .check {
   display: flex;
@@ -171,4 +177,25 @@
 }
 .copy-reports th {
   width: 14em;
+}
+.approval-notice {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--s-3);
+}
+.approval-notice > p {
+  margin: 0;
+}
+/* 이전 보고서의 칸은 아래에 있다. 거기에서 보낸 승인의 결과도 보이는 곳에 있어야 한다. */
+.approval-notice.stays {
+  position: sticky;
+  top: calc(var(--top-h, var(--header-h, 65px)) + var(--s-2));
+  z-index: 2;
+  padding: var(--s-2) 0;
+  background: var(--surface);
+}
+/* 초점이 옮겨 왔을 때 고정된 머리에 가리지 않게 한다. */
+.report-changed {
+  scroll-margin-top: calc(var(--header-h) + var(--s-5));
 }

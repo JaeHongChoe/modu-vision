@@ -61,6 +61,8 @@ def test_failed_probe_replaces_old_gpu_record(tmp_path, monkeypatch, capsys, bod
     monkeypatch.setenv("MV_DATA", str(tmp_path))
     monkeypatch.delenv("MODU_PATCH_ORT_DEVICE", raising=False)
     monkeypatch.delenv("MV_INSPECTION_DEVICE", raising=False)
+    from backend.tests.prepared_installation import prepare
+    prepare(tmp_path)
     device.write(tmp_path, dict(device="cuda:0", reason="gpu"))
     pid_file = tmp_path / "child"
     code = f"""

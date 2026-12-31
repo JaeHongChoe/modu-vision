@@ -12,7 +12,7 @@ from statistics import median
 from . import read_form
 
 
-def basis(request, project, state, speed, profile):
+def basis(request, project, state, speed, profile, backbone=None):
     task = project["task"]
     photos = [
         p for p in state["photos"].values()
@@ -29,6 +29,8 @@ def basis(request, project, state, speed, profile):
     )
     return dict(
         task=task,
+        # An old classification sample has no model key, even when the current choice is unavailable.
+        **({"model": backbone} if task == "classification" else {}),
         preset=speed,
         photoCount=len(photos),
         photoSizes=hashlib.sha256(json.dumps(sizes).encode()).hexdigest()[:16],

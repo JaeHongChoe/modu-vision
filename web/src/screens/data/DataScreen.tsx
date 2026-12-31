@@ -34,6 +34,7 @@ import { SegmentationEditor } from './SegmentationEditor';
 import { ReadingData } from '../reading/ReadingData';
 import { EnhancementData } from '../enhancement/EnhancementData';
 import { EmptyDrop, ImportError } from './ImportStates';
+import { PhotoOutcomeNotice } from './PhotoOutcomeNotice';
 import { UploadPanel } from './UploadPanel';
 import { useUpload } from './useUpload';
 import { dataTraining } from '../../domain/dataTraining';
@@ -585,6 +586,7 @@ function GenericDataScreen() {
           </Button>
         </div>
       )}
+      <PhotoOutcomeNotice projectId={projectId} />
       <TrainingEditsLine project={project.data} />
       <SampleLine project={project.data} />
       {/* 첫 사진을 읽어 칸을 그릴 때도 펼친 전송 결과와 검색·쪽·단추 초점을 유지한다. */}

@@ -56,7 +56,14 @@ test('N1 세 모델의 비교 결론은 견준 두 모델의 수만 말하고 �
   await expect(said).not.toContainText('모든 모델이');
   await expect(said).toContainText('모델을 제외하고 나머지 2개를 비교했습니다.');
   await expect(said).toContainText('놓친 불량은 이 2개 모델이 모두 불량 5장 중 1장으로 같습니다.');
-  await expect(said).toContainText('사람이 확인할 사진은 이 2개 모델이 모두 6장으로 같습니다.');
+  // 6장은 모두 이 버전이 보류한 합격 후보다. 순서와 결론은 모델이 확신하지 못한 사진으로 말하고(R739), 표가 6장을 적는다.
+  await expect(said).toContainText(
+    '모델이 확신하지 못한 사진은 이 2개 모델이 모두 0장으로 같습니다.',
+  );
+  for (const at of [0, 1])
+    await expect(
+      table.locator('tbody tr').nth(at).getByText('재검 0 + 보류한 합격 후보 6', { exact: true }),
+    ).toBeVisible();
   await capture(page, 'n1-comparison', said);
 });
 
@@ -112,6 +119,53 @@ test('N3 N4 변화 감지는 이전 모델만 판정한 기간과 지정 전의 
   await page.unrouteAll({ behavior: 'ignoreErrors' });
 });
 
+test('V9 V10 V11 변화 감지는 빠진 장수, 이전 모델의 집계, 읽지 못한 기록을 기록 없음이나 현재 모델의 수로 적지 않는다', async ({
+  page,
+}) => {
+  const id = await seeded('designated');
+  type Day = Record<string, unknown>;
+  let change: (report: { activeModelId: string; days: Day[] }) => void;
+  await page.route('**/drift?days=30', async (route) => {
+    const response = await route.fetch();
+    const report = await response.json();
+    for (const day of report.days) Object.assign(day, { volume: 0, otherModels: 0 });
+    change(report);
+    await route.fulfill({ response, json: report });
+  });
+  const main = page.locator('#main');
+  const open = async (how: typeof change) => {
+    change = how;
+    await page.goto('about:blank');
+    await page.goto(`/p/${id}/operate/drift`);
+  };
+  await open(() => {});
+  await expect(main).toContainText('최근 30일 동안 검사한 기록이 없습니다');
+
+  await open((report) => report.days.forEach((day) => delete day.otherModels));
+  await expect(main).toContainText('이전 모델이 판정한 사진 수는 아직 확인하지 못했습니다');
+  await expect(main).not.toContainText('검사한 기록이 없습니다');
+
+  await open((report) => (report.days.at(-9)!.unreadableRecords = 3));
+  await expect(main).toContainText('판정 기록 중 3건을 읽지 못했습니다');
+  await expect(main).not.toContainText('검사한 기록이 없습니다');
+
+  await open((report) => {
+    report.days.at(-9)!.unreadableRecords = 3;
+    report.days.at(-1)!.volume = 4;
+  });
+  await expect(main).toContainText('4장 검사');
+  await expect(main).toContainText('앞선 날의 판정 기록 3건을 읽지 못했습니다');
+
+  await open((report) => {
+    report.activeModelId = 'job_before';
+    Object.assign(report.days.at(-1)!, { volume: 7, otherModels: 2 });
+  });
+  await expect(main).toContainText('운영 모델이 바뀌어 상태를 다시 확인하고 있습니다.');
+  await expect(main).not.toContainText(/7장|현재 모델 \d/);
+  await expect(main).not.toContainText('검사한 기록이 없습니다');
+  await page.unrouteAll({ behavior: 'ignoreErrors' });
+});
+
 test('N2 멈춘 입력은 검사 목록이 실행 중으로 남아 있어도 받는 중이 아니다', async ({ page }) => {
   test.setTimeout(1_200_000);
   const name = '멈춘 입력';
@@ -162,7 +216,13 @@ test('N2 멈춘 입력은 검사 목록이 실행 중으로 남아 있어도 받
       () => api<{ watches: { id: string; state: string }[] }>(`/projects/${id}/operations-status`),
       (s) => s.watches.some((w) => w.id === started.id && w.state === 'stopped'),
     );
+    // `수신 확인 중`은 첫 조회 중에도 나온다. 운영 상태의 답을 받은 뒤의 말을 본다.
+    const status = page.waitForResponse((r) => r.url().endsWith('/operations-status'));
     await page.reload();
+    await (await status).finished();
+    await page.evaluate(
+      () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))),
+    );
     await expect(panel).toHaveText('수신 확인 중');
     await expect(page.locator('#main')).not.toContainText('받는 중');
     await capture(page, 'n2-run', panel);

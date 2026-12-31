@@ -10,8 +10,11 @@ import { num } from './domain/num';
 import { release } from './messages.release';
 
 export const labelRequired = '사진과 이름표에서 양품 이름표를 먼저 지정하십시오.';
-export const labelChanged =
-  '이 모델의 학습 기록에 현재 양품 이름표가 없어 모든 사진을 사람이 확인합니다. 현재 양품 이름표로 다시 학습하십시오.';
+const notLearned = '이 모델의 학습 기록에 현재 양품 이름표가 없어 모든 사진을 사람이 확인합니다.';
+export const labelChanged = `${notLearned} 현재 양품 이름표로 다시 학습하십시오.`;
+/** 읽기만 하는 사람에게: 시키지 않고 담당자가 할 일을 말한다 (V7) */
+export const labelRequiredRead = '담당자가 사진과 이름표에서 양품 이름표를 먼저 지정해야 합니다.';
+export const labelChangedRead = `${notLearned} 담당자가 현재 양품 이름표로 다시 학습해야 합니다.`;
 
 const changeScope =
   '새 판정 기준은 다음 접수부터 적용합니다. 새 판정 기준의 현장 근거는 처음부터 다시 모읍니다. 이미 접수해 판정 중인 사진의 합격 후보는 재검으로 넘어갑니다.';
@@ -140,6 +143,11 @@ export const evalCharts = {
     '저장된 평가의 일부를 읽을 수 없어 이 기준에서 놓치는 불량이 없는지 확인할 수 없습니다.',
   validationBasis: (total: number, defects: number) =>
     `검증 사진 ${num(total)}장 중 불량 ${num(defects)}장으로 확인합니다.`,
+  /** 시험 사진이 학습 때 나눈 사진과 맞지 않으면 어느 기준에서도 시험의 수를 말하지 않는다 */
+  testUnavailable: (rows: number, unmatched: number, reason: string) =>
+    reason === 'used_for_selection'
+      ? '시험 사진을 모델 선택에 사용하여 이 기준의 시험 결과를 계산하지 않습니다.'
+      : `시험 사진 ${num(rows)}장 중 ${num(unmatched)}장의 기록을 대조하지 못해 이 기준의 시험 결과를 계산하지 못했습니다. 다시 평가하십시오.`,
   testImpact: (now?: SweepPoint, previous?: SweepPoint, offered = false) => {
     const counts = now?.test;
     const defects = counts?.defects ?? now?.testDefects;
@@ -204,6 +212,9 @@ export const evalCharts = {
     boundary:
       '검증 경계는 선택할 수 있는 판정 기준 중 검증 불량이 합격 후보가 되지 않는 가장 느슨한 값입니다. 시험 사진은 이 값을 고를 때 쓰지 않습니다.',
     jumpServer: '자동 판정 기준',
+    /** 합격 기준이 없는 모델 */
+    noLine:
+      '합격 기준이 없는 모델입니다. 판정 기준을 옮겨도 놓친 불량과 재검 장수가 달라지지 않아 옮기거나 저장하지 않습니다.',
     zeroNone: '모든 판정 기준에서 검증 불량이 합격 후보가 됩니다.',
     stepDown: '판정 기준 한 단계 내리기',
     stepUp: '판정 기준 한 단계 올리기',

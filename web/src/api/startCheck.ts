@@ -6,7 +6,8 @@ import { useSyncExternalStore } from 'react';
  */
 export interface StartCheck {
   project: string;
-  /** 다시 읽은 검사 기록 수와 전체 수. 서버가 주지 않으면 null */
+  /** 집계 단계와 단위가 바뀌면 서버가 작성한 문장을 그대로 보인다. */
+  recount?: string;
   done: number | null;
   total: number | null;
   /** 이 확인을 처음 알게 된 시각 (ms). 이보다 먼저 받은 "끝남" 응답은 쓰지 않는다. */
@@ -32,15 +33,23 @@ export function reportStartCheck(path: string, details: unknown) {
   const inPath = /^\/projects\/([^/?#]+)/.exec(path)?.[1];
   const named = typeof d.project === 'string' && d.project ? d.project : null;
   if (!inPath && !named) return;
+  const recount = typeof d.recount === 'string' ? d.recount : undefined;
   const done = count(d.done);
   const total = count(d.total);
   const id = inPath ? decodeURIComponent(inPath) : (named as string);
-  if (state?.project === id && state.done === done && state.total === total) return;
-  set({ project: id, done, total, at: state?.project === id ? state.at : Date.now() });
+  if (
+    state?.project === id &&
+    state.done === done &&
+    state.total === total &&
+    state.recount === recount
+  )
+    return;
+  set({ project: id, done, total, recount, at: state?.project === id ? state.at : Date.now() });
 }
 
-export function updateStartCheck(done: number | null, total: number | null) {
-  if (state && (state.done !== done || state.total !== total)) set({ ...state, done, total });
+export function updateStartCheck(done: number | null, total: number | null, recount?: string) {
+  if (state && (state.done !== done || state.total !== total || state.recount !== recount))
+    set({ ...state, done, total, recount });
 }
 
 export function clearStartCheck() {

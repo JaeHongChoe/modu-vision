@@ -89,6 +89,9 @@ def _whole(fresh, keys):
 def held_reason(reason, fresh):
     from .field_evidence import REENTRY_REASON
 
+    if reason == "rotated_pass_not_offered":
+        from .evidence_outlook import CLOSED_BECAUSE
+        return CLOSED_BECAUSE[reason]
     if reason != REENTRY_REASON:
         return HELD_REASONS.get(reason)
     fallback = release_answers.said(
@@ -315,8 +318,11 @@ def html(cover):
         for i, chart in enumerate(cover.charts, 1))
     notes = "".join(f"<li>{escape(note)}</li>" for note in cover.notes)
     basis_title = "분류 방식" if cover.sorting else "자동 합격 근거"
-    sign_note = ("종류 분류 결과를 출하 판정에 사용하지 마십시오." if cover.sorting else
-                 "자동 합격 기준과 예외 허용 여부를 함께 확인하십시오. 자동 합격은 모든 불량의 검출을 보증하지 않습니다.")
+    sign_note = ""
+    if cover.sorting:
+        sign_note = "종류 분류 결과를 출하 판정에 사용하지 마십시오."
+    elif release_gate.automatic_pass():
+        sign_note = "자동 합격 기준과 예외 허용 여부를 함께 확인하십시오. 자동 합격은 모든 불량의 검출을 보증하지 않습니다."
     if cover.restoration:
         basis_title = "평가 범위"
         sign_note = "복원 사진은 파생 사진입니다. 검사 근거로는 원본을 보관하십시오."
@@ -330,8 +336,8 @@ def html(cover):
         '<table class="sign-table"><thead><tr><th scope="col">구분</th><th scope="col">소속</th>'
         '<th scope="col">성명</th><th scope="col">서명</th><th scope="col">일자</th></tr></thead>'
         f'<tbody>{signers}</tbody></table>'
-        '<p class="sign-note">서명자는 위 수치가 같은 문서 번호의 상세 기록과 일치함을 확인합니다. '
-        f'{sign_note}</p></section>'
+        '<p class="sign-note">서명자는 위 수치가 같은 문서 번호의 상세 기록과 일치함을 확인합니다.'
+        f'{" " + sign_note if sign_note else ""}</p></section>'
     )
     if cover.deleted:
         signature = '<p class="sign-note">모델 번호와 삭제 시각을 대조하십시오. 삭제한 모델의 평가 기록을 출하 판정에 쓰지 마십시오.</p>'
@@ -698,7 +704,7 @@ def evidence_chart(criterion, evidence, *, reevaluated=False):
     if release_answers.closed():
         return Chart("확인한 불량과 놓친 불량", "확인한 불량 중 비율 (%)", "", bars, percent_axis=True,
                      legend=legend(("막은 불량", "pass"), ("놓친 불량", "miss")),
-                     note="저장 평가는 불량 사진, 현장 확인은 불량 부품으로 셉니다. " + release_gate.AUTOMATIC_PASS_MESSAGE)
+                     note="저장 평가는 불량 사진, 현장 확인은 불량 부품으로 셉니다.")
     return Chart("자동 합격 근거의 충족 정도", "자동 합격에 필요한 수 대비 (%)", "", bars, percent_axis=True,
                  legend=legend(("막은 불량", "pass"), ("놓친 불량", "miss"), ("필요한 수 (100%)", "mark")),
                  note="저장 평가는 불량 사진, 현장 확인은 불량 부품으로 셉니다. 자동 합격 여부는 위의 근거와 예외 허용 여부를 확인하십시오.")
@@ -726,11 +732,13 @@ def outlived_region(spec, state):
     """What a reader must know when the passes of an inspection are none under the region in force."""
     from . import inspection_region
     now = region_label(state.get(inspection_region.KEY))
+    history = release_answers.said(" 검사 당시의 자동 합격은 이 보고서에서 재검으로 표시하고, 당시 판정은 따로 적습니다.", "")
     if inspection_region.hidden(state):
-        return f"{now} · 가린 곳이 있어 자동 합격이 없습니다. 검사 당시의 자동 합격은 이 보고서에서 재검으로 표시하고, 당시 판정은 따로 적습니다."
+        from .evidence_outlook import CLOSED_BECAUSE
+        return f"{now} · {CLOSED_BECAUSE['inspection_region_hidden']}{history}"
     judged = (spec.get("policyState") or {}).get(inspection_region.KEY)
     if inspection_region.digest_of(judged) != inspection_region.digest_of(state.get(inspection_region.KEY)):
-        return f"{now} · 검사 뒤 영역이 바뀌었습니다. 검사 당시의 자동 합격은 이 보고서에서 재검으로 표시하고, 당시 판정은 따로 적습니다."
+        return f"{now} · 검사 뒤 영역이 바뀌었습니다.{history}"
     return None
 
 

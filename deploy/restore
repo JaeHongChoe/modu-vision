@@ -7,16 +7,26 @@ fi
 # --ack-pretrained-removal: accept that the listed operating models lose their designation at the first start.
 # --ack-earlier-clock: go on although this server's clock is before the time of the backup, because that time is the wrong one.
 ack=()
-while [[ ${1:-} == --ack-pretrained-removal || ${1:-} == --ack-earlier-clock ]]; do ack+=("$1"); shift; done
+while [[ ${1:-} == --new-installation || ${1:-} == --ack-pretrained-removal || ${1:-} == --ack-earlier-clock ]]; do ack+=("$1"); shift; done
 # SHA256: what deploy/backup printed for this archive. A restore of any other file is refused.
-if [[ $# != 1 && $# != 2 ]]; then echo "MV_DATA=/absolute/path deploy/$(basename "$0") [--ack-pretrained-removal] [--ack-earlier-clock] ARCHIVE [SHA256]" >&2; exit 2; fi
+if [[ $# != 1 && $# != 2 ]]; then echo "MV_DATA=/absolute/path deploy/$(basename "$0") [--ack-pretrained-removal] [--ack-earlier-clock] [--new-installation] ARCHIVE [SHA256]" >&2; exit 2; fi
 archive=$(realpath -m "$1")
 root=${MV_DATA:?MV_DATA를 지정하십시오.}
 if [[ $root != /* ]]; then root="$PWD/$root"; fi
 cd "$(dirname "$0")/.."
+prepare=()
+for option in "${ack[@]}"; do
+    [[ $option != --new-installation ]] || prepare=("$option")
+done
+deploy/require-data "$root" --restore "${prepare[@]}"
 zone_file=${MODU_SERVICE_ENV:-${XDG_CONFIG_HOME:-$HOME/.config}/modu-team/env}
 if [[ -f $zone_file ]]; then
     zone=$(deploy/site-zone --value "$zone_file")
     if [[ -n $zone ]]; then export MV_TIMEZONE=$zone; fi
 fi
-exec "${VISION_AI_PYTHON:-.team-backend/bin/python}" -m backend.team_restore "$(basename "$0")" "$root" "$archive" "${@:2}" "${ack[@]}"
+"${VISION_AI_PYTHON:-.team-backend/bin/python}" -m backend.team_restore "$(basename "$0")" "$root" "$archive" "${@:2}" "${ack[@]}"
+echo "서비스를 시작하기 전에 백업 시점으로 돌아간 라인 키와 계정 권한을 확인하고 외부 접속과 라인 입력을 막으십시오."
+echo "프록시가 전달하지 않는 포트를 골라 복원 경로를 MV_DATA로 지정하고, 기존 인증서와 키로 deploy/run --host 127.0.0.1 --port <포트> --origin <접속 주소> --cert <인증서> --key <키>를 실행하십시오."
+echo "서버에서만 접속할 수 있도록 인증서의 이름이 이 서버의 루프백 주소를 가리키게 하십시오. 접속 주소는 해당 이름과 포트를 쓴 HTTPS 주소입니다."
+echo "관리 → 통보 설정에서 회수했던 라인 키를 다시 회수하십시오. 계정과 역할을 확인해 사용 중지와 권한 회수를 다시 적용하고 변경했던 비밀번호를 다시 바꾸십시오."
+echo "확인을 마치면 Ctrl+C로 임시 서버를 종료하고 이름 설정을 원래대로 되돌린 뒤 deploy/teamctl start로 서비스를 시작하십시오."

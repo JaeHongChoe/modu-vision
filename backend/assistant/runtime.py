@@ -33,7 +33,7 @@ from .usage import snapshot as usage_snapshot
 from . import (
     approval_delivery, approval_values, collection_pages, decision_preview, intent, job_preview, operation_preview, own_page, photo_edits, project_deletion,
     comparison_preview, prelabel_preview, project_creation, review_preview, write_preview,
-    settings_preview, task_preview, transcript_preview, trend_summary,
+    records_preparing, settings_preview, task_preview, transcript_preview, trend_summary,
 )
 from .label_preview import (
     LABEL_FOLDER_UNAVAILABLE, STALE_LABEL_PREVIEW, label_folder_title,
@@ -861,6 +861,8 @@ class Runtime:
                 "recommended",
                 "derived",
                 "review",
+                "modelReview",
+                "heldPasses",
                 "falseRejects",
                 "wrong",
                 "runs",
@@ -1099,6 +1101,7 @@ class Runtime:
                             await response.aread()
                             if response.status_code == 403:   # why, as the page and every other call here says it
                                 reject(403, server_message(response) or self.permission_detail(r, name))
+                            records_preparing.refused_response(response)
                             reject(response.status_code)
                         if response.status_code != 202:
                             break
@@ -1118,6 +1121,7 @@ class Runtime:
         operation = r.pop("reviewed_operation", None)
         reviewed_decision = r.pop("reviewed_decision", None)
         replay = staged_replay.set(op["risk"] == "upload")
+        requested = r.get("operation_requested", False)
         try:
             # Only an approved call may change anything. Every other call reads as a card does (read_form): it
             # repairs, indexes and freezes nothing and starts no work. A card's own scope stays in force.
@@ -1191,6 +1195,11 @@ class Runtime:
         finally:
             staged_replay.reset(replay)
         if not response.is_success:
+            try:
+                records_preparing.refused_response(response)
+            except records_preparing.RecordsPreparing:
+                r["operation_requested"] = requested   # the refused request changed nothing
+                raise
             if response.status_code == 409 and (code := response.json().get("code")) in (
                     pass_releases.CODE, pass_releases.UNSURE, pass_releases.MANY):
                 # Somebody passed the other photo after the card was shown, or nobody can say now: nothing was stored.
@@ -1219,8 +1228,17 @@ class Runtime:
                 reject(422, task_preview.INACTIVE)
             if name == "revoke_inference_key" and response.status_code in (404, 412):
                 reject(412, KEY_CHANGED)
-            if name == "delete_project" and response.status_code == 412:
-                reject(412, project_removal.CHANGED)
+            if name == "delete_project" and response.status_code in (409, 412):
+                problem = response.json()
+                if problem.get("code") == "corrections_pending":
+                    reject(409, problem["message"])
+                if problem.get("code") in ("project_removal_changed", "revision_changed") and problem.get("details"):
+                    reject(412, project_removal.CHANGED + " " + project_removal.statement_text(problem["details"]))
+                if response.status_code == 412:
+                    reject(412, project_removal.CHANGED)
+            if (name == "delete_project" and response.status_code == 422
+                    and response.json().get("code") == "removal_unavailable"):
+                reject(422, project_removal.UNAVAILABLE)
             if name in {"reindex_photos", "verify_photos"} and response.status_code in (409, 412, 422):
                 photo_edits.photo_check_failed(response)
             if name in operation_preview.OPERATIONS and response.status_code in (404, 409, 412, 422):
@@ -1477,7 +1495,8 @@ class Runtime:
         if name == "delete_project":
             receipt = project_deletion.receipt(r["project"], raw)
             r["removal_receipt"] = receipt
-            result = dict(deleted=receipt["project"], complete=receipt["complete"], recoverable=False)
+            result = dict(deleted=receipt["project"], recoverable=False,
+                          **{key: value for key, value in receipt.items() if key != "project"})
             r["project_deleted"] = True
             r["access"] = {**r["access"], "actions": []}
         display = {alias: label for label, alias in r["labels"].items()}
@@ -1734,11 +1753,16 @@ class Runtime:
             return await photo_edits.reindex_preview(r, base, project)
         if name == "delete_project":
             review = await asyncio.to_thread(r["check_deletion"], name, target)
-            if (r.setdefault("reviewed_removal", review) != review or review.name != target.get("projectName")
+            shown = r.get("reviewed_removal", review)
+            if not project_removal.accepts_statements(shown.counts(), review.counts()):
+                reject(412, project_removal.CHANGED + " " + project_removal.statement_text(review.counts()))
+            if (not shown.accepts(review) or review.name != target.get("projectName")
                     or review.project_id != r["project"]):
                 reject(412, project_removal.CHANGED)
-            # Two projects may have the same name: when it was made tells them apart, as on the pages.
-            return {"removal": review.counts(), "projectCreatedAt": r.get("project_created")}
+            # Bind dispatch to any recovered rows we just checked. The card keeps
+            # its original counts, including work that was unknown when shown.
+            r["reviewed_removal"] = review
+            return {"removal": shown.counts(), "projectCreatedAt": r.get("project_created")}
         if name in {"delete_photo", "delete_photos"}:
             return await asyncio.to_thread(r["check_deletion"], name, target)
         if name == "patch_project":
@@ -1975,7 +1999,7 @@ class Runtime:
             with approval_revision.scope(name, resolved, preview=True):
                 preview = await self.invoke(r, "get_project", project_args) if project_args else {}
             if name in {"patch_photo", "bulk_move"}:
-                resolved = dict(resolved, body=photo_edits.bind_destination(resolved["body"], r["project_settings"]))
+                resolved = dict(resolved, body=photo_edits.bind_destination(resolved["body"], r["project_settings"], r["project_labels"]))
                 if resolved["body"].get("expectedNormal"):
                     target["destinationNormal"] = True
             if name == "patch_project" and "fieldSettings" in target:
@@ -2145,6 +2169,9 @@ class Runtime:
     def finish_removal(self, r):
         r["state"] = "done"
         text = project_deletion.REMOVED if r["removal_receipt"]["complete"] else project_deletion.LEFTOVER
+        text += " " + project_removal.statement_text(r["removal_receipt"])
+        if warning := r["removal_receipt"]["correctionMessage"]:
+            text += " " + warning
         self.event(r, "final", text, usage=r["usage"])
 
     async def loop(self, r):
@@ -2160,7 +2187,7 @@ class Runtime:
                 if r["project"]:
                     # Results are not a harmless project summary. Opening an automatic candidate's
                     # results can run its first held-out evaluation, even on a read-only question.
-                    with approval_revision.scope("overview", {}, preview=True):
+                    with approval_revision.scope("initial_overview", {}, preview=True):
                         await self.step(r, "get_project", {"project_id": r["project"]})
                         await self.step(r, "list_photos", {"project_id": r["project"], "limit": 1})
                 for _ in range(r["cfg"]["steps"]):
@@ -2239,6 +2266,10 @@ class Runtime:
             extra = {}
             if isinstance(exc, RevisionError):
                 extra["reason"] = exc.code
+            elif isinstance(exc, records_preparing.RecordsPreparing):
+                extra.update(reason=records_preparing.REASON, tool=r.get("active_tool"))
+                if r.get("operation_requested"):
+                    exc.detail = records_preparing.AFTER_EARLIER
             elif isinstance(exc, GoodLabelUnread):
                 extra["reason"] = "assistant_good_label_unread"
             elif isinstance(exc, own_page.OwnPage):
@@ -2249,7 +2280,7 @@ class Runtime:
                 extra["reason"] = "assistant_destination_changed"
             elif status == 401 and detail == project_deletion.EXPIRED:
                 extra.update(reason="assistant_removal_session_expired", tool="delete_project")
-            elif status == 412 and detail == project_removal.CHANGED:
+            elif status == 412 and isinstance(detail, str) and detail.startswith(project_removal.CHANGED):
                 extra.update(reason="assistant_removal_changed", tool="delete_project")
             elif status == 422 and detail == project_removal.UNAVAILABLE:
                 extra.update(reason="assistant_removal_unavailable", tool="delete_project")

@@ -201,6 +201,7 @@ export function literals(code: string): string[] {
 
 const HOLE = '§';
 const SLOT = '¤';
+const requiredMatches = (fixed: number) => Math.max(2, Math.ceil(fixed / 2));
 
 /** 설명서 인용의 자리표시를 SLOT으로 바꾼다 */
 export function slots(phrase: string): string {
@@ -221,7 +222,7 @@ export function slots(phrase: string): string {
 export function within(phrase: string, text: string): boolean {
   const p = [...phrase];
   const t = [...text];
-  const need = Math.max(2, Math.ceil(p.filter((c) => c !== SLOT).length / 2));
+  const need = requiredMatches(p.filter((c) => c !== SLOT).length);
   const memo = new Map<number, number>();
   /** a부터 끝까지 맞출 때 글자 그대로 맞은 글자의 최대 수 (못 맞추면 -1) */
   const go = (a: number, b: number): number => {
@@ -267,10 +268,16 @@ function pieces(quote: string): string[] {
     .filter((s) => /[가-힣]/.test(s));
 }
 
+const manuals = new Map(
+  readdirSync(MANUAL)
+    .filter((f) => f.endsWith('.md') && !SKIP_DOCS.has(f))
+    .map((doc) => [doc, readFileSync(join(MANUAL, doc), 'utf8')] as const),
+);
+
 function manualQuotes(): { doc: string; quote: string }[] {
   const found: { doc: string; quote: string }[] = [];
-  for (const doc of readdirSync(MANUAL).filter((f) => f.endsWith('.md') && !SKIP_DOCS.has(f))) {
-    const text = readFileSync(join(MANUAL, doc), 'utf8').replace(/```[\s\S]*?```/g, '');
+  for (const [doc, body] of manuals) {
+    const text = body.replace(/```[\s\S]*?```/g, '');
     const marks = [/`([^`\n]+)`/g, ...(BOLD_NAMES.has(doc) ? [/\*\*([^*\n]+)\*\*/g] : [])];
     for (const mark of marks)
       for (const m of text.matchAll(mark)) {
@@ -303,15 +310,51 @@ const composed = [
   ['reports.md', `${lifecycle.report.inspection} · ${lifecycle.report.again}`],
 ] as const;
 
+// 같은 문구는 한 번만 찾는다. 글자 그대로의 부분 문자열과 자리표시 대조 모두
+// 제품 문구에 들어 있는 두 글자 묶음으로 후보를 좁힌다.
+function pairs(text: string): string[] {
+  const chars = [...text];
+  return chars.slice(1).map((c, i) => chars[i]! + c);
+}
+
+const labels = new Set(corpus);
+const byPair = new Map<string, Set<string>>();
+for (const label of labels) {
+  for (const pair of pairs(label)) {
+    if (!byPair.has(pair)) byPair.set(pair, new Set());
+    byPair.get(pair)!.add(label);
+  }
+}
+
+function matches(piece: string): boolean {
+  if (labels.has(piece)) return true;
+  const first = pairs(piece)[0];
+  for (const label of first ? (byPair.get(first) ?? []) : labels)
+    if (label.includes(piece)) return true;
+  const want = slots(piece);
+  const parts = want.split(SLOT);
+  const fixed = [...parts.join('')];
+  const need = requiredMatches(fixed.length);
+  const checked = new Set<string>();
+  for (const pair of parts.flatMap(pairs)) {
+    for (const label of byPair.get(pair) ?? []) {
+      if (checked.has(label)) continue;
+      checked.add(label);
+      // 구멍이 있어도 within이 요구하는 최소 글자 수는 그대로 맞아야 한다.
+      if (label.includes(HOLE)) {
+        if (fixed.filter((c) => label.includes(c)).length < need) continue;
+      } else if (!parts.every((part) => label.includes(part))) continue;
+      if (within(want, label)) return true;
+    }
+  }
+  return false;
+}
+
+const matched = new Map<string, boolean>();
 function onScreen(piece: string, doc: string): boolean {
   if (composed.some(([chapter, label]) => chapter === doc && label === piece)) return true;
-  if (corpus.some((s) => s.includes(piece))) return true;
-  const want = slots(piece);
-  // 빠르게 거르기: 글자 그대로 맞는 두 글자 묶음이 하나는 있어야 한다
-  const pairs = want
-    .split(SLOT)
-    .flatMap((part) => [...part].slice(0, -1).map((c, i) => c + [...part][i + 1]!));
-  return corpus.some((s) => pairs.some((pair) => s.includes(pair)) && within(want, s));
+  if (!matched.has(piece)) matched.set(piece, matches(piece));
+  return matched.get(piece)!;
 }
 
 describe('설명서 인용 대조의 도구', () => {
@@ -346,7 +389,7 @@ describe('설명서에 인용한 화면 문구', () => {
     expect(count('inspector.md')).toBeGreaterThanOrEqual(25);
     expect(count('inspector-details.md')).toBeGreaterThanOrEqual(280);
     for (const doc of BOLD_NAMES) {
-      const text = readFileSync(join(MANUAL, doc), 'utf8');
+      const text = manuals.get(doc)!;
       const boxed = [...text.matchAll(/`([^`\n]+)`/g)].map((m) => m[1]!);
       expect(
         boxed.filter((q) => /[가-힣]/.test(q) && q !== '회색 칸'),
@@ -367,8 +410,11 @@ describe('설명서에 인용한 화면 문구', () => {
     expect([...new Set(missing)]).toEqual([]);
   });
   it('서버가 보이는 문구는 그 서버 파일에 있다', () => {
+    const sources = new Map<string, string[]>();
     const missing = Object.entries(FROM_SERVER).filter(([quote, file]) => {
-      const strings = pythonStrings(readFileSync(join(REPO, file), 'utf8'));
+      if (!sources.has(file))
+        sources.set(file, pythonStrings(readFileSync(join(REPO, file), 'utf8')));
+      const strings = sources.get(file)!;
       const want = slots(quote);
       return !strings.some((s) => s.includes(quote) || within(want, s));
     });

@@ -23,7 +23,7 @@ from fastapi.testclient import TestClient
 from PIL import Image
 
 from backend import team_upgrade_precheck
-from backend.api.v2 import carried, inspection, live_copies
+from backend.api.v2 import carried, inspection, live_copies, operation_trends
 from backend.tests import opened_precheck
 from backend.tests.line_photos import lose_all
 from backend.tests.photo_shown import keep_line_photo, look_line
@@ -855,7 +855,17 @@ def test_the_inspection_list_does_not_count_a_repeat_still_waiting_to_be_returne
         reader.execute("select count(*) from photos").fetchone()  # e.g. a long results download of that inspection
         assert decide(api, first, summary, 1, "NG", 1, override=True).status_code == 200
         assert api.get(copies[0]).status_code == 503  # the inspection itself is not shown (this part holds)
-        listed = {entry["id"]: entry for entry in api.get(base + "/inspections").json()["items"]}
+        # The return can still be updating the index. Only this refusal is temporary.
+        listing = api.get(base + "/inspections")
+        until = time.monotonic() + operation_trends.FILL_SECONDS
+        while listing.status_code == 503 and listing.json().get("code") == "records_preparing":
+            left = until - time.monotonic()
+            if left <= 0:
+                break
+            time.sleep(min(left, operation_trends.FILL_PAUSE))
+            listing = api.get(base + "/inspections")
+        assert listing.status_code == 200, listing.text
+        listed = {entry["id"]: entry for entry in listing.json()["items"]}
         counts = listed[run_id(copies[0])]["counts"]
         assert counts.get("OK", 0) == 0, counts
     finally:

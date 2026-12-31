@@ -605,11 +605,11 @@ WAL에만 있는 행은 원장을 평소처럼 읽기 전용으로 열어 함께
 | 7 새 합격 | `89535301d`, `0e1c55881` | T8 (`test_release_lock_pass.py`) | 호스팅 51224889618 통과 (`a2b0c5c72`) | 없음 |
 | 8 사유와 문장 | `89535301d` | T9 (`test_release_lock_pass.py`) | 호스팅 51224889618 통과 (`a2b0c5c72`) | `upgrade_comparison.TOLD`의 한 줄은 17번 병합 뒤 |
 | 9 저장된 합격 | `89535301d` | T10 (`test_release_lock_exits.py`) | 호스팅 51224889618 통과 (`a2b0c5c72`) | 없음. 건수, 필터, 날짜별 수, 추이, 확인할 목록은 `held_now`가 같은 답을 함. 이전 합격은 목록에서 따로 묶이고 오래된 것이 먼저 나옴(`0227615006`) |
-| 2 라인의 주소 | `d991363e52` | T2, T3 (`test_release_lock_line.py`) | {{RUN}} | 없음 |
-| 3 라인 키 | `00d09f1662` | T4 (`test_release_lock_line.py`) | {{RUN}} | 키 화면의 단추와 안내는 조건 6 |
-| 4 예약 작업, 저장된 라인 합격 | `a7bbeefc68`, `f4f30c8bc8` | T5 (`test_release_lock_line.py`), `test_release_lock_line_passes.py` | {{RUN}} | 없음 |
-| 5 라인 기록이 있는 설치 | `b481495b6c`, `a23fbc0fbe`, `dae6d70a7c` | T6 (`test_release_lock_records.py`) | {{RUN}} | 없음. 표 `line_question`은 `upgrade_changes.LEFT`에 있음 |
-| D7 이전 합격의 사본 | `ad2d1aa167`, `1c217ef3d7` | `test_release_lock_copies.py` | {{RUN}} | 설명서의 문장 |
+| 2 라인의 주소 | `d991363e52` | T2, T3 (`test_release_lock_line.py`) | [release-lock-line-2026-12-29.md](release-lock-line-2026-12-29.md) 7절 | 없음 |
+| 3 라인 키 | `00d09f1662` | T4 (`test_release_lock_line.py`) | [release-lock-line-2026-12-29.md](release-lock-line-2026-12-29.md) 7절 | 키 화면의 단추와 안내는 조건 6 |
+| 4 예약 작업, 저장된 라인 합격 | `a7bbeefc68`, `f4f30c8bc8` | T5 (`test_release_lock_line.py`), `test_release_lock_line_passes.py` | [release-lock-line-2026-12-29.md](release-lock-line-2026-12-29.md) 7절 | 없음 |
+| 5 라인 기록이 있는 설치 | `b481495b6c`, `a23fbc0fbe`, `dae6d70a7c` | T6 (`test_release_lock_records.py`) | [release-lock-line-2026-12-29.md](release-lock-line-2026-12-29.md) 7절 | 없음. 표 `line_question`은 `upgrade_changes.LEFT`에 있음 |
+| D7 이전 합격의 사본 | `ad2d1aa167`, `1c217ef3d7` | `test_release_lock_copies.py` | [release-lock-line-2026-12-29.md](release-lock-line-2026-12-29.md) 7절 | 설명서의 문장 |
 | 12 | `1e00099885` | T13 (`test_release_lock_upgrade.py`) | [release-lock-answers-2026-12-29.md](release-lock-answers-2026-12-29.md) | 이전의 로컬 시작 거절은 따로 허락을 받은 뒤 |
 | 10 | `1faed8f1f3`, `e81e433d9f`, `9cb98d8eec`, `35ada6ef32` | T11 (`test_release_lock_answers.py`) | [release-lock-answers-2026-12-29.md](release-lock-answers-2026-12-29.md) | 화면의 문장은 조건 6, 11 |
 | 6, 11 | | T7, T12, T14 | | 22번 병합과 화면 브랜치 뒤 |
@@ -630,7 +630,7 @@ WAL에만 있는 행은 원장을 평소처럼 읽기 전용으로 열어 함께
 
 `backend/conftest.py`의 `opened_release`를 이름으로 부르는 시험만 두 값이 열린 채로 돕니다. `run_backend_tests.sh --shipped-release`에서는 이 도구가 아무것도 하지 않으며, 조각마다 어느 값으로 돌았는지 결과 파일에 남습니다.
 
-이 도구를 부르는 시험 파일은 42개입니다. 31개는 모델의 합격이나 그 중지가 주제라 파일 전체가 부르고, 11개는 합격을 기대하는 시험만 부릅니다. 중지 시험을 나가는 값에 두면 중지가 아니라 잠금 때문에 통과해 아무것도 확인하지 못합니다.
+이 도구를 부르는 시험 파일의 수와 까닭은 [release-lock-line-2026-12-29.md](release-lock-line-2026-12-29.md) 7절에 있습니다. 모델의 합격이나 그 중지, 라인이 주제인 파일은 전체가 부르고, 나머지는 그것을 묻는 시험만 부릅니다. 중지 시험을 나가는 값에 두면 중지가 아니라 잠금 때문에 통과해 아무것도 확인하지 못합니다.
 
 **합쳐진 판정 브랜치에서 온 실패.** `test_inspection_carry.py`의 `test_worker_carry_block_and_resolution`, `test_running_inspection_uses_new_target_on_next_photo`, `test_review_can_confirm_or_overturn_an_automatic_detection_reject`는 줄기 `611d38b9d`에서도 실패합니다. 그 브랜치의 마지막 커밋이 고칩니다.
 

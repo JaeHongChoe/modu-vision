@@ -130,11 +130,11 @@ def test_every_strength_that_can_arrive_is_the_same_training(server_of, monkeypa
     for budget in (2, 4):
         plan, = automatic_training.candidates(request, PROJECT, budget)
         assert plan.model_dump(exclude_none=True) == {}
-    facts = [routes._scratch_facts(request, PROJECT, state, speed) for speed in ("fast", "precise")]
+    choices = {speed: routes._scratch_and_backbone(request, PROJECT, state, speed) for speed in ("fast", "precise")}
+    facts = [scratch for scratch, _ in choices.values()]
     assert facts[0] == facts[1] == dict(reason="file_missing", model="frozen_resnet18", photos=34, batchSize=16,
                                         rounds=35, steps=105, minimumSteps=100)
-    monkeypatch.setattr(routes.durations, "basis", lambda request, project, state, speed, profile: dict(preset=speed))
-    bases = [routes._duration_basis(request, PROJECT, state, speed, facts[0]) for speed in ("fast", "precise")]
+    bases = [routes._duration_basis(request, PROJECT, state, speed, *choice) for speed, choice in choices.items()]
     assert bases[0] == bases[1]
 
 

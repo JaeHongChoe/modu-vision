@@ -35,6 +35,12 @@ PROJECTS = "/api/v2/projects"
 clock = time.monotonic
 
 
+def child_environment():
+    # Only the test server and backup tool. This driver still measures the real disk during the run.
+    path = os.pathsep.join(filter(None, (str(ROOT / "backend/tests/steady_disk"), os.environ.get("PYTHONPATH"))))
+    return dict(os.environ, PYTHONPATH=path)
+
+
 def environment(data):
     for name, folder in (("VISION_AI_STUDIO_USER_DATA_DIR", "state"), ("MODU_FLOW_TEMPLATE_DIR", "flows"),
                          ("MODU_SPLIT_MANIFEST_DIR", "splits"), ("MODU_THUMBNAIL_CACHE_DIR", "thumbs"),
@@ -72,6 +78,38 @@ def free_port():
     return port
 
 
+class Tracebacks:
+    """Preserve code locations only. A source line, message or path may identify a person or a session."""
+    frame = re.compile(r'^\s*File "(?:.*[/\\])?([A-Za-z_]\w*\.py)", line (\d+), in ([\w<>.]+)\s*$')
+    exception = re.compile(r'^([A-Za-z_]\w*(?:\.\w+)*)(?=:|\s*$)')
+
+    def __init__(self, root):
+        self.path = root / "exceptions.json"
+        self.kinds = {}
+        self.frames = None
+        # Defer creation until after the plant has a counter for a failed write.
+
+    def line(self, text):
+        if text.strip() == "Traceback (most recent call last):":
+            self.frames = []
+            self.at = now().isoformat()
+            return
+        if self.frames is None:
+            return
+        if match := self.frame.match(text):
+            self.frames.append(" ".join(match.groups()))
+        elif match := self.exception.match(text):
+            key = (self.frames[-1] if self.frames else "unknown") + " " + match[1]
+            kind = self.kinds.setdefault(key, dict(count=0, first=self.at, stack=self.frames))
+            kind.update(count=kind["count"] + 1, last=self.at)
+            self.frames = None
+            # A service restart reuses this collector. A stop during the write leaves the previous file intact.
+            temporary = self.path.with_suffix(".tmp")
+            temporary.write_text(json.dumps(self.kinds, indent=2), encoding="utf-8")
+            temporary.replace(self.path)
+            return key
+
+
 class Plant:
     def __init__(self, root, mail):
         self.root, self.mail = root, mail
@@ -87,6 +125,11 @@ class Plant:
         self.hour_samples = defaultdict(list)
         self.hourly = []
         self.trace_sites = Counter()
+        self.traces = Tracebacks(root)
+        try:
+            self.traces.path.write_text("{}", encoding="utf-8")
+        except OSError:
+            self.errors["trace write"] += 1
         self.stale = Counter()
         self.lock = threading.Lock()
         self.inputs = [dict(), dict()]
@@ -114,7 +157,7 @@ class Plant:
         self.child = subprocess.Popen([sys.executable, '-m', 'backend.team_server', 'serve', '--data', str(data),
                                       '--port', str(self.port), '--origin', self.origin, '--device', 'cpu',
                                       '--cert', str(self.root / 'cert.pem'), '--key', str(self.root / 'key.pem')],
-                                      stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+                                      env=child_environment(), stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         self.pids.append(self.child.pid)
         self.thread = threading.Thread(target=self.logs, args=(self.child.stdout,))
         self.thread.start()
@@ -266,32 +309,40 @@ class Plant:
             key = self.call("issue", base + "/inference-keys", "POST", json=dict(name="입력"))["key"]
             self.line = ObservedClient(self.origin + base + "/models/operating/infer", key, str(self.root / "cert.pem"), timeout=20, retries=0)
 
+    def _info(self, *args):
+        try:
+            self.log.info(*args)
+        except Exception:
+            self.errors["service log"] += 1
+
     def measure(self, kind, start, status):
-        self.log.info("HTTP %s %s", kind, status)
-        with self.lock:
-            self.samples[kind].append((round((clock() - start)*1000, 2), status))
-            if status >= 500 or not status:
-                self.errors[f"{kind} HTTP {status}"] += 1
+        self._info("HTTP %s %s", kind, status)
+        try:
+            with self.lock:
+                self.samples[kind].append((round((clock() - start)*1000, 2), status))
+                if status >= 500 or not status:
+                    self.errors[f"{kind} HTTP {status}"] += 1
+        except Exception:
+            self.errors["measurement"] += 1
 
     def logs(self, source):
-        frame = None
-        capture = False
+        # stop() joins the previous reader. Never attach its unfinished stack to a new service.
+        self.traces.frames = None
         for line in source:
             text = line.decode(errors="replace")
-            level = re.search(r'\b(INFO|WARNING|ERROR|DEBUG|CRITICAL)\b', text)
-            with self.lock:
-                self.levels[level[0] if level else "other"] += 1
-                if "Traceback (most recent call last)" in text:
-                    self.errors["traceback"] += 1
-                    capture = True
-                    frame = None
-                elif capture:
-                    if match := re.search(r'File ".*?/([^/]+.py)", line (\d+), in (\w+)', text):
-                        frame = " ".join(match.groups())
-                    if text and not text[0].isspace():
-                        self.trace_sites[(frame or "unknown") + " " + text.partition(":")[0][:60]] += 1
-                        capture = False
-            self.log.info(text.rstrip()[:4000])
+            self._info(text.rstrip("\r\n"))
+            try:
+                level = re.search(r'\b(INFO|WARNING|ERROR|DEBUG|CRITICAL)\b', text)
+                kind = self.traces.line(text)
+                with self.lock:
+                    self.levels[level[0] if level else "other"] += 1
+                    if "Traceback (most recent call last)" in text:
+                        self.errors["traceback"] += 1
+                    if kind:
+                        self.trace_sites[kind] += 1
+            except Exception:
+                # A broken collector must not stop the pipe and block the service.
+                self.errors["trace write"] += 1
 
     def feed(self, i, n):
         # Reuse an older name after a full minute. A duplicate has its own name and receipt.
@@ -513,7 +564,8 @@ class Plant:
     def archive(self, action, data, path, *args):
         environment(data)
         result = subprocess.run([sys.executable, "-m", "backend.team_restore", action, str(data), str(path), *args],
-                                capture_output=True, text=True, timeout=1800, encoding="utf-8", errors="replace")
+                                env=child_environment(), capture_output=True, text=True, timeout=1800,
+                                encoding="utf-8", errors="replace")
         if result.returncode:
             raise RuntimeError(action + " " + result.stderr[-500:])
 
@@ -606,15 +658,12 @@ class Plant:
         if self.line and len(self.minutes) >= 720 and not any(
                 r['line']['usedBytes'] >= r['line']['limitBytes'] * .98 for r in self.minutes if 'line' in r):
             self.errors["line limit not exercised"] += 1
-        if len(self.minutes) >= 60 and not (self.root / "service.log.1").exists():
-            self.errors["log rotation not exercised"] += 1
         if not self.mail.messages:
             self.errors['mail'] += 1
         if len(self.minutes) >= 720 and len(self.days) < 2:
             self.errors["midnight"] += 1
-        files = list(self.root.glob("service.log*"))
-        if len(files) > 4 or any(f.stat().st_size > 32768 for f in files):
-            self.errors["log limit"] += 1
+        if not (self.root / "service.log").stat().st_size:
+            self.errors["missing service log"] += 1
 
     def audit(self, restored=False):
         def check(value, reason):
@@ -745,11 +794,13 @@ class Plant:
 
     def report(self, summary):
         outcome = "보류" if self.errors else "통과"
-        summary.update(outcome=outcome, hourly=self.hourly, staleNames=self.stale)
+        summary.update(outcome=outcome, hourly=self.hourly, staleNames=self.stale,
+                       serviceLogBytes=(self.root / "service.log").stat().st_size)
         (self.root / "result.json").write_text(json.dumps(summary, ensure_ascii=False, indent=2), encoding="utf-8")
         lines = [
             f"# 장시간 운전 시험 · {outcome}",
             f"측정 {len(self.minutes)}분 / 계획 {summary['hours'] * 60:g}분 · 메일 {summary['mail']}통",
+            f"서비스 로그 {summary['serviceLogBytes']:,}바이트 · 예외별 첫 호출 경로와 발생 시각은 exceptions.json에 있습니다.",
             "", "|시간|서버 RSS (MiB)|열린 파일|스레드|데이터 (MiB)|홈 p95 (ms)|라인 p95 (ms)|5xx|",
             "|---:|---:|---:|---:|---:|---:|---:|---:|",
         ]
@@ -774,7 +825,6 @@ class Plant:
 
 def main():
     import logging
-    from logging.handlers import RotatingFileHandler
     parser = argparse.ArgumentParser()
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--hours", type=float, default=12)
@@ -804,7 +854,12 @@ def main():
         plant.log = logging.getLogger("service")
         plant.log.setLevel(logging.INFO)
         plant.log.propagate = False
-        plant.log.addHandler(RotatingFileHandler(root / "service.log", maxBytes=32768, backupCount=3, encoding="utf-8"))
+        try:
+            log = logging.FileHandler(root / "service.log", encoding="utf-8")
+            log.setFormatter(logging.Formatter("%(asctime)s %(message)s"))
+            plant.log.addHandler(log)
+        except OSError:
+            plant.errors["service log"] += 1
         plant.minutes, plant.maintenance, plant.levels = [], [], Counter()
         try:
             plant.setup()

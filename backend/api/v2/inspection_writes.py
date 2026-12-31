@@ -7,6 +7,8 @@ import logging
 import threading
 import time
 
+from . import watch_timing
+
 
 # Prediction is shared with the line and the single-photo page. Only a worker of an
 # inspection supplies this context, and only actual side writes count toward shutdown.
@@ -28,6 +30,7 @@ class InspectionStopped(Exception):
 class InspectionWrites:
     def __init__(self):
         self.shutdown = threading.Event()
+        self.watches = watch_timing.Watches(self.shutdown)
         self._changed = threading.Condition()
         self._writing = Counter()
 

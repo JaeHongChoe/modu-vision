@@ -38,7 +38,12 @@ def open_for(root, run, ended=None):
         if not _ready(db):
             _create(db, run, watch)
         watch._ensure_publications(db)
+        if "given" not in {row[1] for row in db.execute("pragma table_info(intake)")}:
+            db.execute("alter table intake add column given integer not null default 0")
+        if "unknown" not in {row[1] for row in db.execute("pragma table_info(intake)")}:
+            db.execute("alter table intake add column unknown integer not null default 0")
         _agree(db, run, watch)
+        watch.no_later_than_now(root, run, db)
         return db
     except BaseException:
         db.close()
@@ -69,8 +74,9 @@ def _create(db, run, watch):
                        (tuple(row) for row in run.execute(f"select {','.join(names)} from {table}").fetchall()))
     for number, in db.execute("select id from watch_superseded where key is null").fetchall():
         db.execute("update watch_superseded set key=? where id=?", (uuid.uuid4().hex, number))
-    db.execute("create table intake(id integer primary key check(id=1), seen integer not null)")
-    db.execute("insert into intake values(1,0)")   # counted and stored in ``_agree``: nobody reads it before
+    db.execute("""create table intake(id integer primary key check(id=1), seen integer not null, given integer not null,
+                  unknown integer not null)""")
+    db.execute("insert into intake values(1,0,0,0)")   # counted and stored in ``_agree``: nobody reads it before
 
 
 def _agree(db, run, watch):
@@ -90,6 +96,9 @@ def _agree(db, run, watch):
             + (watch._skipped(run) if columns["watch_skips"] else 0)
             + db.execute("select count(*) from arrivals where done!=1").fetchone()[0])
     db.execute("update intake set seen=? where seen!=?", (seen, seen))
+    own = {row[0] for row in db.execute("select ticket from arrivals where ticket is not null")}
+    given = max((int(key[1:13]) for key in known | waiting | own if key.startswith("t")), default=0)
+    db.execute("update intake set given=? where given<?", (given, given))   # a photo of the inspection keeps its number
     db.commit()
 
 
@@ -99,6 +108,12 @@ def set_paused(root, paused):
         with closing(connect(root)) as db, db:
             if _ready(db):
                 db.execute("update watch_state set paused=?", (int(bool(paused)),))
+                db.execute(f"pragma user_version={turn(db) + 1}")
+
+
+def turn(db):
+    """Counts the pauses and resumes of this watch: what a look met belongs to the one in which it began."""
+    return db.execute("pragma user_version").fetchone()[0]
 
 
 def snapshot(root):
@@ -114,10 +129,15 @@ def snapshot(root):
         db.execute("begin")
         if not _ready(db):
             return None
-        found, kept, oldest = db.execute("""select count(*)-count(spool),count(spool),min(case when done=0 then coalesce(seen,due) end)
-                                            from arrivals where done!=1""").fetchone()
-        return dict(seen=db.execute("select seen from intake").fetchone()[0], unsecured=found, secured=kept, oldest=oldest,
-                    open=db.execute("select count(*) from arrivals where done=0").fetchone()[0],
-                    marker=watch.waiting_for_marker(db),
+        named = "ticket" in {row[1] for row in db.execute("pragma table_info(arrivals)")}   # else of an earlier version
+        asks = "unknown" in {row[1] for row in db.execute("pragma table_info(intake)")}
+        seen, given, unknown = db.execute(
+            f"select seen,{'given' if named else 0},{'unknown' if asks else 'null'} from intake").fetchone()
+        noted = db.execute("select 1 from sqlite_master where name='watch_kept'").fetchone()
+        return dict(seen=seen, given=given, unknown=unknown,
+                    kept=db.execute("select count(*) from watch_kept").fetchone()[0] if noted else None, marker=watch.waiting_for_marker(db),
+                    # (ticket, has it a copy, first seen, was its marker taken back)
+                    waiting=[tuple(row) for row in db.execute(
+                        f"select {'ticket' if named else 'null'},spool is not null,coalesce(seen,due),done=2 from arrivals where done!=1")],
                     queue=[(key, bool(lost), since) for key, lost, since in db.execute(
                         f"select key,{watch.LOST},seen from watch_superseded")])

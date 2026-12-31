@@ -290,6 +290,7 @@ class World:
             waiting += [(row["name"], row["seen"]) for row in intake.execute("select name,seen from watch_superseded")]
         if len(set(digests)) != len(digests):
             raise Broken("the same photo stands in two records")
+        spare = records + waiting   # what no photo has claimed yet
         for digest, version in self.versions.items():
             if version.first is None:
                 if digest in digests:
@@ -298,10 +299,21 @@ class World:
             relative = version.name if version.name in ROOT_NAMES else "batch/" + version.name
 
             def of(entries, version=version, relative=relative):
-                return [at for name, at in entries if name == relative and version.first <= at <= version.last]
+                found = [at for name, at in entries if name == relative and version.first <= at <= version.last]
+                for at in found if version.complete and not version.unfinished else ():
+                    if (relative, at) in spare:
+                        spare.remove((relative, at))
+                return found
 
             admitted, noted, queued = digest in digests, of(records), of(waiting)
             if version.complete and not version.unfinished and not (admitted or noted or queued):
+                # Without a completion method a file that nobody could read, or that changed before it was secured, is one
+                # that is still written: it waits since its first sight, which can be before these bytes were there. One
+                # entry stands for one photo.
+                since = [entry for entry in spare if entry[0] == relative and entry[1] < version.first]
+                if self.mode == "settled" and since:
+                    spare.remove(max(since, key=lambda entry: entry[1]))
+                    continue
                 raise Broken(f"photo {version.number} ({relative}) was seen and is nowhere")
             if not version.faulted and admitted + len(noted) + len(queued) > 1:
                 raise Broken(f"photo {version.number} ({relative}) is counted {(admitted, noted, queued)}")

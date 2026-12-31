@@ -97,6 +97,9 @@ export const routing = {
   regionLink: '검사 영역과 평가 상태 확인',
   missingSample: (gap: 'good' | 'defect', split?: string | null) =>
     `${evaluationName(split)} 사진에 ${gap === 'good' ? '양품' : '불량'}이 없어 현장 재검량을 예측할 수 없습니다.`,
+  /** 정답을 모르는 사진이 있어 양품이 없다고도 있다고도 할 수 없는 평가 */
+  goodUnknown: (split?: string | null) =>
+    `${evaluationName(split)} 사진 중 정답을 알 수 없는 사진이 있어 양품이 포함되었는지 확인할 수 없습니다.`,
   goodAtRisk: (good: number, rejected: number, split?: string | null) =>
     rejected === good
       ? `${evaluationName(split)} 양품 ${ko(good)}장 모두 불합격 후보입니다.`

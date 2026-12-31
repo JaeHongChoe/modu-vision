@@ -44,8 +44,9 @@ export function ExpertFlag({
   const send = useMutation({
     mutationFn: () => api!.flag(projectId, { photoId, reason: reason.trim() }),
     onSuccess: () => {
+      // 보냈다고 바로 알린다. 목록은 뒤에 읽는다
       void cache.invalidateQueries({ queryKey: questionsKey(projectId) });
-      return cache.invalidateQueries({ queryKey: ['review-queue', projectId] });
+      void cache.invalidateQueries({ queryKey: ['review-queue', projectId] });
     },
   });
   if (!api) return inViewer ? null : <OpenRequest photoId={photoId} inViewer={false} />;

@@ -104,6 +104,58 @@ describe('모델 비교표의 순서와 표시', () => {
     expect(fewestMarks([], none).size).toBe(0);
   });
 
+  it('재검을 재지 않은 모델은 잰 모델 뒤에 두고, 누구도 재검이 가장 적다고 하지 않는다 (V3)', () => {
+    const unknown = (id: string) => ({ ...m(id, 0, 0, 0), review: null as unknown as number });
+    // 세 모델이 서로 다른 필드로 답한다: 나눈 수, 보류를 뺀 수, 합계
+    const mixed = [
+      m('sum', 0, 0, 4),
+      m('kept', 0, 0, 9, { recordedReview: 3 }),
+      m('split', 0, 0, 7, { modelReview: 2, heldPasses: 5 }),
+    ];
+    for (const rows of [
+      [unknown('x'), ...mixed, unknown('y')],
+      [...mixed, unknown('x'), unknown('y')],
+    ]) {
+      const sorted = orderComparison(rows, none);
+      expect(ids(sorted)).toEqual(['split', 'kept', 'sum', 'x', 'y']);
+      expect([...fewestMarks(sorted, none).values()].some((mark) => mark.tieBreak)).toBe(false);
+      const said = comparisonConclusion(sorted, none, (id) => id, null);
+      expect(said).not.toMatch(/확신하지|사람이 확인할|Infinity|null/);
+    }
+    expect(fewestMarks(orderComparison(mixed, none), none).get('split')?.tieBreak).toBe('review');
+  });
+
+  it('보류한 합격 후보가 많은 모델을 뒤로 보내지 않는다: 확신하지 못한 사진이 적은 쪽이 앞이다 (R739)', () => {
+    // 열 장씩: a는 2장 합격, 3장 재검, 5장 불합격. b는 5장 합격, 2장 재검, 3장 불합격. 합격은 모두 보류되어 사람이 본다.
+    const rows = (part: (unsure: number) => Partial<CandidateValidation>) => [
+      m('a', 0, 0, 5, { total: 10, ...part(3) }),
+      m('b', 0, 0, 7, { total: 10, ...part(2) }),
+    ];
+    for (const models of [
+      rows((n) => ({ modelReview: n, heldPasses: n === 3 ? 2 : 5 })),
+      rows((n) => ({ recordedReview: n })),
+    ]) {
+      const sorted = orderComparison(models, none);
+      expect(ids(sorted)).toEqual(['b', 'a']);
+      expect(fewestMarks(sorted, none).get('b')).toEqual({ first: 'tied', tieBreak: 'review' });
+      const said = comparisonConclusion(sorted, none, (id) => id, null);
+      expect(said).toContain(
+        '모델이 확신하지 못한 사진은 ‘b’에서 2장으로 가장 적습니다(2장, 3장).',
+      );
+      expect(said).not.toContain('사람이 확인할 사진은');
+    }
+    // 뺀 모델이 있으면 같은 수로 견주고 범위도 함께 적는다.
+    const every = new Map([['useless', 5]]);
+    const some = orderComparison(
+      [m('useless', 0, 5, 0), ...rows((n) => ({ modelReview: n, heldPasses: n === 3 ? 2 : 5 }))],
+      every,
+    );
+    expect(ids(some)).toEqual(['b', 'a', 'useless']);
+    expect(comparisonConclusion(some, every, (id) => id, null)).toContain(
+      '이 2개 모델 중 모델이 확신하지 못한 사진은 ‘b’에서 2장으로 가장 적습니다(2장, 3장).',
+    );
+  });
+
   it('첫 기준을 재지 않은 모델이 있으면 맨 뒤에 놓고 어느 모델도 낫다고 하지 않는다', () => {
     const rows = orderComparison(
       [m('unknown', null, 1, 0), m('a', 3, 1, 2), m('b', 1, 1, 2)],

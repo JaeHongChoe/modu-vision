@@ -10,6 +10,7 @@ import sys
 import pytest
 
 from backend.compare_readings import replay
+from backend.tests.prepared_installation import prepare
 
 REPO = Path(__file__).resolve().parents[2]
 # The command itself, with a check of the restored records that takes ``seconds`` and hangs after ``stalled`` of them.
@@ -46,6 +47,7 @@ def earlier(tmp_path_factory):
     """(project, model, backup) of an earlier release: this one has not yet read its records by its own rules."""
     root = tmp_path_factory.mktemp("earlier")
     data = root / "data"
+    prepare(data)
     (data / "projects").mkdir(parents=True)
     seeded = python("backend/tests/upgrade_site.py", data)
     assert seeded.returncode == 0, seeded.stderr[-3000:]

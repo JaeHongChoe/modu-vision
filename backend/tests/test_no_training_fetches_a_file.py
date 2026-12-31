@@ -78,7 +78,10 @@ def test_every_script_that_trains_refuses_before_it_loads_a_library():
 @pytest.mark.parametrize("model, name", [("efficientnet_b0", "분류 경량형"), ("efficientnet_b3", "분류 정밀형")])
 def test_the_training_ends_with_the_sentence_that_names_the_model(tmp_path, monkeypatch, model, name, named):
     """The file was there at the start and went away until the library read it."""
-    from backend.api.v2 import training_history
+    from backend.api.v2 import training_history, training_options
+
+    # The last check succeeds. The engine's own offline guard is still needed after that.
+    monkeypatch.setattr(training_options, "available", lambda name: name == model)
 
     start = subprocess.Popen
     monkeypatch.setattr(getitune_adapter, "ClassificationDataset", lambda *a, **k: SimpleNamespace(samples=[], classes=["NG", "OK"]))
@@ -92,6 +95,38 @@ def test_the_training_ends_with_the_sentence_that_names_the_model(tmp_path, monk
         getitune_adapter.train(spec, SimpleNamespace(on_training_start=lambda info: None), SimpleNamespace(is_set=lambda: False))
     assert str(told.value) == f"‘{name}’ 모델의 사전 학습 파일이 없거나 손상되었습니다. 파일을 설치한 뒤 다시 학습하십시오."
     assert training_history.failure_code(str(told.value)) == "pretrained_missing"
+
+
+@pytest.mark.parametrize("model", ["efficientnet_b0", "efficientnet_b3"])
+@pytest.mark.parametrize("named", [False, True])
+def test_disappearing_file_refuses_before_any_fetch(tmp_path, monkeypatch, model, named):
+    from backend.api.v2 import training_options
+
+    monkeypatch.setenv("MODU_GETITUNE_PYTHON", "/unused")
+    monkeypatch.setenv("PRETRAINED_WEIGHTS_CACHE_DIR", str(tmp_path))
+    monkeypatch.setenv("TORCH_HOME", str(tmp_path))
+    folder = tmp_path if model == "efficientnet_b0" else tmp_path / "hub/checkpoints"
+    folder.mkdir(parents=True, exist_ok=True)
+    file = folder / training_options.CACHE_FILES[model]
+    file.write_bytes(b"present")
+    assert training_options.available(model)
+    attempts = []
+
+    def would_fetch(*args, **kwargs):
+        attempts.append(model)
+        pytest.fail("a missing file reached the engine")
+
+    monkeypatch.setattr(getitune_adapter, "_run_engine", would_fetch)
+    monkeypatch.setattr(getitune_adapter, "ClassificationDataset", lambda *a, **k: SimpleNamespace(samples=[], classes=["NG", "OK"]))
+    config = dict(engine="getitune", epochs=1, batch_size=8, pretrained=True, backbone=model)
+    if named:
+        config["advanced"] = dict(model=model, pretrained=True)
+    spec = dict(task="classification", preset="fast", dataset_path=str(tmp_path), output_dir=str(tmp_path),
+                device="cpu", config_overrides=config)
+    with pytest.raises(RuntimeError) as refused:
+        getitune_adapter.train(spec, SimpleNamespace(on_training_start=lambda info: file.unlink()), None)
+    assert str(refused.value) == f"‘{training_options.DISPLAY_NAMES[model]}’ {stay_offline.SENTENCE}"
+    assert attempts == []
 
 
 @pytest.mark.skipif(not Path(PYTHON).is_file(), reason="Set MODU_GETITUNE_PYTHON to the separate GetiTune interpreter")

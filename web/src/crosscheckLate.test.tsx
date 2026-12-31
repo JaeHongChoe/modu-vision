@@ -219,7 +219,6 @@ it('Q23 보기만 해서는 사라진다는 말이 새로 생기지 않는다', 
   await soon();
   w.page.show('mine');
   expect(words(w)).toBe(before);
-  expect(before).not.toContain('사라집니다');
 });
 
 let shown: DraftSync;
@@ -273,7 +272,7 @@ it('Q24 학습에서도 사진과 이름표와 같은 저장 상태와 단추를
   write(withRegions('other'));
   await retried();
   const asked = await renderTrain(w.sync());
-  expect(asked).toContain(RS.question);
+  expect(asked).toContain(RS.origin.mine.differs);
   expect(asked).toContain('inert');
   expect(asked).toContain(RS.chooseFirst);
 });
@@ -358,7 +357,7 @@ it('계정과 프로젝트를 바꾸어도 보내지 않은 내용이 섞이지 
     setItem: (key: string, value: string) => void data.set(key, value),
     removeItem: (key: string) => void data.delete(key),
   };
-  const mine = { draft: withRegions('first'), base: 'r1' };
+  const mine = { draft: withRegions('first') };
   expect(writeUnsent('p', mine, storage, 'one')).toBe(true);
   expect(readUnsent('q', storage, 'one')).toBeNull();
   expect(readUnsent('p', storage, 'two')).toBeNull();

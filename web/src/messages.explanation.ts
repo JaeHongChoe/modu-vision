@@ -36,6 +36,7 @@ export const explanation = {
     unsupported_model: '이 모델은 모델이 본 곳을 표시하지 않습니다.',
     model_missing: '검사에 쓴 모델을 찾을 수 없어 표시할 수 없습니다.',
     no_prediction: '판정하지 못한 사진은 표시할 수 없습니다.',
+    not_evaluated: '이 사진은 이번 평가 대상에 포함되지 않았습니다.',
     unreadable: '사진을 열 수 없어 표시할 수 없습니다.',
     no_evidence: '이 사진에는 판정 쪽으로 뚜렷하게 기여한 곳이 없습니다.',
     time_limit: '제한 시간 안에 계산하지 못했습니다. 다시 켜면 한 번 더 시도합니다.',

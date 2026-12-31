@@ -7,7 +7,13 @@ import { sso as S } from '../messages.notify';
 import { StorageLink } from './StorageReadNotice';
 import { ConfirmDialog } from '../components/Dialogs';
 import { readingDraftSync as RS } from '../messages.editorFrame';
-import { releaseDrafts, sendBeforeSignOut } from './reading/windowDraft';
+import {
+  lockForSignOut,
+  releaseAfterSignOut,
+  releaseDrafts,
+  sendBeforeSignOut,
+  unheldDrafts,
+} from './reading/windowDraft';
 import { leave, openToday, tellOtherTabs } from './signInKeeping';
 
 type Action = 'logout' | 'everywhere' | 'unlink';
@@ -33,8 +39,11 @@ export function useAccountAction(report: (problem: AccountFailure | null) => voi
     if (pending) return;
     setPending(action);
     report(null);
+    // 누른 때부터 답이 올 때까지 초안을 고치지 못한다. 거절되면 다시 연다
+    if (action !== 'unlink') lockForSignOut(true);
     const left = action === 'unlink' || sure ? null : await sendBeforeSignOut();
     if (left) {
+      lockForSignOut(false);
       setPending(null);
       setAsked({ action, ...left });
       return;
@@ -52,7 +61,7 @@ export function useAccountAction(report: (problem: AccountFailure | null) => voi
       if (confirmed === true) {
         if (action === 'unlink') window.location.reload();
         else {
-          releaseDrafts();
+          releaseAfterSignOut();
           leave();
           tellOtherTabs();
           openToday();
@@ -63,6 +72,7 @@ export function useAccountAction(report: (problem: AccountFailure | null) => voi
     } catch (error) {
       report(failure(action, error));
     }
+    if (action !== 'unlink') lockForSignOut(false);
     setPending(null);
   };
   const question: ReactNode = asked && (
@@ -79,6 +89,43 @@ export function useAccountAction(report: (problem: AccountFailure | null) => voi
     />
   );
   return { pending, run: (action: Action) => run(action), question };
+}
+
+/**
+ * 창의 저장소가 거절한 초안은 문서와 함께 사라진다. 다른 계정으로 로그인하거나 사내 계정 로그인으로 이동하기 전에
+ * 묻고, 버리기로 고른 때만 참으로 답한다. 잃을 것이 없으면 묻지 않는다.
+ */
+export function useDraftLoss() {
+  const [asked, setAsked] = useState<{
+    to: keyof typeof RS.loss;
+    count: number;
+    reply: (go: boolean) => void;
+  } | null>(null);
+  const ask = (to: keyof typeof RS.loss, same = false): Promise<boolean> => {
+    const count = same ? 0 : unheldDrafts();
+    if (count === 0) return Promise.resolve(true);
+    return new Promise((reply) => setAsked({ to, count, reply }));
+  };
+  const question: ReactNode = asked && (
+    <ConfirmDialog
+      open
+      title={RS.signOutTitle}
+      body={RS.loss[asked.to].body(asked.count)}
+      keepLabel={RS.loss[asked.to].stay}
+      confirmLabel={RS.loss[asked.to].go}
+      onOpenChange={(open) => {
+        if (open) return;
+        asked.reply(false);
+        setAsked(null);
+      }}
+      onConfirm={() => {
+        // 여기서 답했으므로 문서를 떠날 때 브라우저가 또 묻지 않는다
+        if (asked.to === 'company') releaseDrafts();
+        asked.reply(true);
+      }}
+    />
+  );
+  return { ask, question };
 }
 
 export function AccountActionNotice({

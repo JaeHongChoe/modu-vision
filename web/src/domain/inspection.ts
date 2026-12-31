@@ -1,3 +1,4 @@
+import { countWaiting } from './waitingCount';
 /**
  * 폴더 검사의 순수 계산. 서버 규칙(backend/api/v2/inspection.py)을 따른다:
  * - 처리하지 못한 사진은 합격이 아니라 재검(이유 code)으로 기록된다 (fail closed).
@@ -217,16 +218,16 @@ export function reviewQueue(runs: readonly InspectionRun[]) {
       (b.createdAt ?? '').localeCompare(a.createdAt ?? '') ||
       b.id.localeCompare(a.id),
   )[0];
-  return {
-    first,
-    runs: open.length,
-    total: open.reduce((n, r) => n + r.reviewCount, 0),
-    /** total 가운데 다른 사람만 끝낼 수 있는 합격: 두 번째 사람의 확인(판정하는 검사자에게는 알리지 않는다)이나 불합격을 판정한 사람의 판정이 남았다 */
-    waiting: open.reduce((n, r) => n + r.reviewCount - openReviewCount(r), 0),
-    /** waiting 가운데 같은 사진을 불합격으로 판정한 사람의 판정을 기다리는 합격 */
-    others: open.reduce((n, r) => n + (r.othersRejectCount ?? 0), 0) || undefined,
-    trialCount: open.reduce((n, r) => n + (r.trial ? r.reviewCount : 0), 0),
-  };
+  const { total, trialCount, waiting, others } = countWaiting(
+    open.map((r) => ({
+      total: r.reviewCount,
+      trialCount: r.trial ? r.reviewCount : 0,
+      // 다른 사람만 끝낼 수 있는 합격 가운데 같은 사진의 불합격을 판정한 사람을 기다리는 수가 others다.
+      waiting: r.reviewCount - openReviewCount(r),
+      others: r.othersRejectCount ?? 0,
+    })),
+  );
+  return { first, runs: open.length, total, trialCount, waiting, others: others || undefined };
 }
 
 export function secondCheckAttention(run: InspectionRun) {
@@ -682,6 +683,7 @@ const UNJUDGED = new Set([
   'removed_before_inspection',
   'stopped_without_copy',
   'kept_photo_unused',
+  'secured_copy_changed',
   'model_evidence_unavailable',
   'model_not_ready',
 ]);
@@ -691,6 +693,7 @@ const WITHOUT_PHOTO = new Set([
   'removed_before_inspection',
   'stopped_without_copy',
   'kept_photo_unused',
+  'secured_copy_changed',
 ]);
 
 /** 사진 없이 남은 기록. 판정할 수 없어 사람은 부품을 어떻게 처리했는지 적고 닫기만 한다 (판정이 아니다). */

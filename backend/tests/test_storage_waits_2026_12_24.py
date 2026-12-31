@@ -1,5 +1,6 @@
 """What waits for a person or for a disk is shown at the summary, in the operation status and in the notices, and it ends
 by itself: the question of the clean-up (P1, P3), copies that cannot be written (R141), backups that cannot be read."""
+import errno
 import json
 import sys
 import time
@@ -280,3 +281,25 @@ def test_an_unreadable_watch_does_not_end_its_copy_alert(mailed, monkeypatch):
     with decision_records.connection(directory) as db:
         for table in ("input_stopped", "mail_active"):
             assert db.execute(f"select 1 from mes.{table} where kind='copies_not_written' and id=?", (run,)).fetchone()
+
+
+@pytest.mark.parametrize("code, expected", [(errno.EACCES, "권한"), (errno.ENOTDIR, "파일"),
+                                             (errno.ESTALE, "공유 서버"), (errno.EROFS, "읽기 전용")])
+def test_a_copy_notice_keeps_the_specific_reason_for_the_stop(monkeypatch, code, expected):
+    from contextlib import nullcontext
+
+    def refused(*args):
+        raise ApiV2Error(422, "folder_unavailable", "서버에서 폴더를 열 수 없습니다.") from OSError(code, "refused")
+
+    monkeypatch.setattr(inspection_folders, "registered", refused)
+    monkeypatch.setattr(inspection, "_copies_wait", lambda *args: None)
+    writes = SimpleNamespace(store=lambda *_: nullcontext())
+    request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(inspection_writes=writes)))
+    with pytest.raises(ApiV2Error) as stopped:
+        inspection.write_watch_copies(request, {}, SimpleNamespace(name="run"), None, dict(watch=dict(copyTo="보관함")))
+    row = dict(name="보관함", cause="unavailable", count=7)
+    watch = dict(id="watch", copiesWaiting=row, stopReason=stopped.value.message)
+    notices = operations_status._storage_notices(dict(storageIssues=[], watches=[watch]))
+    message = notices["copies_not_written", "watch"][1]
+    assert expected in stopped.value.message and stopped.value.message in message
+    assert ("서비스를 다시 시작" in message) is (code == errno.EROFS)

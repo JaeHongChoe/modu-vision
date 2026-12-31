@@ -2,7 +2,7 @@ import { usePersonName } from '../TeamSession';
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { ApiError, useAnomalyChange, type Project } from '../../api';
-import type { CutoffRemedy, PassEvidence } from '../../api/passEvidence';
+import type { CutoffRemedy, FieldCounts, PassEvidence } from '../../api/passEvidence';
 import type { SuspensionReason } from '../../api/anomaly';
 import { useRelease } from '../../api/release';
 import { Button } from '../../components/Button';
@@ -27,7 +27,13 @@ import {
   type EvidenceState,
 } from '../../domain/passEvidence';
 import { release } from '../../messages.release';
-import { evidence as M, evidenceTime, offered, offeredAdvice } from '../../messages.evidence';
+import {
+  evidence as M,
+  evidenceTime,
+  heldSaid,
+  offered,
+  offeredAdvice,
+} from '../../messages.evidence';
 import { overview } from '../../messages.operation';
 import { holdAction, neverOpens, storedFirst } from '../../domain/nextStep';
 import { formatDateTime } from '../../domain/format';
@@ -87,12 +93,14 @@ export function evidenceSummary(
   e: PassEvidence,
   person: (u: string) => string,
   trial = false,
+  /** 학습할 수 있는 사람인가. 아니면 담당자가 할 일로 말한다 (V7) */
+  trains = true,
 ): string {
   const state = evidenceState(e);
   const f = evidenceFigures(e);
   if (e.field?.deletedReview && e.reason === 'overdue_audit') return M.field.deletedOverdue;
   if (e.reason === 'automatic_pass_not_offered') return M.summary.held[e.reason]!;
-  if (e.reason && isModelStop(e.reason)) return M.summary.held[e.reason] ?? M.summary.held.other!;
+  if (e.reason && isModelStop(e.reason)) return heldSaid(e.reason, trains) ?? M.summary.held.other!;
   const again = closedAgain(e);
   const summary = again
     ? again.kind === 'closed'
@@ -115,7 +123,7 @@ export function evidenceSummary(
               ]
                 .filter(Boolean)
                 .join(' · ')
-            : (M.summary.held[e.reason ?? ''] ?? M.summary.held.other!);
+            : (heldSaid(e.reason ?? '', trains) ?? M.summary.held.other!);
   if (
     !e.passCriterion ||
     e.reason === 'normal_label_changed' ||
@@ -178,7 +186,7 @@ export function PassEvidencePanel({
     state === 'held' && !e.field?.deletedReview && !closedAgain(e) && ORDINARY.has(e.reason ?? '');
   const full = open || !plain || !automaticPass;
   const trialRelease = state === 'released' && !project.activeModelId;
-  const summary = evidenceSummary(e, person, trialRelease);
+  const summary = evidenceSummary(e, person, trialRelease, canOperate);
   // 주 단추는 보류 원인을 따른다: 처음부터 학습·약한 위치는 다시 학습, 사진이 원인일 때만 불량 사진 추가.
   // 현장 근거 계약이 없는 이전 서버의 양품만 모델(goodOnly)은 불량 사진을 넣는 것이 다음 일이다.
   const orientationHold =
@@ -345,6 +353,33 @@ export function PassEvidencePanel({
   );
 }
 
+/** 현장 확인의 수가 앞선 사진 한 장에서 멈췄을 때: 어느 사진인지, 판정하면 이어서 센다는 것, 그 사진으로 가는 길. */
+export function CountStopped({
+  projectId,
+  waiting,
+}: {
+  projectId: string;
+  waiting: NonNullable<FieldCounts['waitingForReview']>;
+}) {
+  if (waiting.secondCheck) return <>{M.field.earlierSecond}</>;
+  return (
+    <>
+      {M.field.stopped(waiting.returnedFor, waiting.heldCaught)}{' '}
+      <Link
+        className="link"
+        to={
+          waiting.runId
+            ? `/p/${projectId}/operate/inspect/${encodeURIComponent(waiting.runId)}`
+            : `/p/${projectId}/operate/records`
+        }
+        state={waiting.runId ? { review: true, photoId: waiting.rowId } : undefined}
+      >
+        {waiting.runId ? M.field.openWaiting : M.field.openWaitingLine}
+      </Link>
+    </>
+  );
+}
+
 /** 재지정 조건은 새 부품만 따로 계산한다. 기존 중지를 해제할 수량으로 안내하지 않는다. */
 export function ReentryDetails({ evidence }: { evidence: PassEvidence }) {
   const { automaticPass } = useRelease();
@@ -487,7 +522,7 @@ export function EvidenceDetails({
             {ff.validation && <li>{M.field.validationNote}</li>}
             {ff.field.good > 0 && <li>{M.field.good(ff.field.good)}</li>}
             {ff.unsampled > 0 && <li>{M.field.unsampled(ff.unsampled)}</li>}
-            {state === 'held' && !unavailable && <li>{M.field.order}</li>}
+            {state === 'held' && !unavailable && !waiting && <li>{M.field.order}</li>}
             {ff.approximate && <li>{M.field.approximate}</li>}
             {e.field?.secondChecksPending && (
               <li>
@@ -499,22 +534,9 @@ export function EvidenceDetails({
                 )}
               </li>
             )}
-            {!unavailable && waiting?.secondCheck && <li>{M.field.earlierSecond}</li>}
-            {!unavailable && waiting && !waiting.secondCheck && (
+            {!unavailable && waiting && (
               <li>
-                앞선 검사에 확인하지 않은 사진이 있어 이후에 확정한 불량은 아직 집계에 반영되지
-                않았습니다.{' '}
-                <Link
-                  className="link"
-                  to={
-                    waiting.runId
-                      ? `/p/${project.id}/operate/inspect/${encodeURIComponent(waiting.runId)}`
-                      : `/p/${project.id}/operate/records`
-                  }
-                  state={waiting.runId ? { review: true, photoId: waiting.rowId } : undefined}
-                >
-                  {waiting.runId ? '앞선 검사 확인' : '라인 결정 기록 보기'}
-                </Link>
+                <CountStopped projectId={project.id} waiting={waiting} />
               </li>
             )}
           </ul>

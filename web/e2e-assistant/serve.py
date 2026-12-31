@@ -198,6 +198,9 @@ def scenario(ctx):
 
 
 def main():
+    from backend.tests.steady_disk.sitecustomize import install
+
+    install()
     import uvicorn
 
     parser = argparse.ArgumentParser()

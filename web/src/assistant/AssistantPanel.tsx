@@ -18,7 +18,7 @@ import { useConfirmGate } from '../screens/inspection/useConfirmGate';
 import { guardHistoryClick } from './history';
 import { PastRuns } from './PastRuns';
 import { ProviderNotice } from './ProviderNotice';
-import { RunTimeline } from './RunTimeline';
+import { RunTimeline, viewOf } from './RunTimeline';
 import { stopAdvice } from './stopAdvice';
 import type { Where } from './sync';
 import { pendingRequest, runningTrainingJob } from './timeline';
@@ -52,7 +52,7 @@ function ApprovalScroll({ panel }: { panel: RefObject<HTMLDivElement | null> }) 
     const card = body?.querySelector<HTMLElement>('[data-approval].approval');
     if (!body || !card) return;
     const measure = () => {
-      const area = body.getBoundingClientRect();
+      const area = viewOf(body);
       const content = card.getBoundingClientRect();
       setDirection(
         content.height <= area.height + 1
@@ -77,14 +77,12 @@ function ApprovalScroll({ panel }: { panel: RefObject<HTMLDivElement | null> }) 
     const body = panel.current;
     const card = body?.querySelector<HTMLElement>('[data-approval].approval');
     if (!body || !card) return;
-    const area = body.getBoundingClientRect();
+    const area = viewOf(body);
     const content = card.getBoundingClientRect();
-    // 떠 있는 단추 줄 위로 보이던 만큼만 넘긴다: 읽지 않은 줄을 건너뛰지 않는다. 끝까지 닿지 않으면 한 줄을 겹친다.
-    const bar = card.querySelector<HTMLElement>('.tl-actbar')?.offsetHeight ?? 0;
-    const seen = area.height - bar;
+    // 보이던 만큼만 넘긴다: 읽지 않은 줄을 건너뛰지 않는다. 끝까지 닿지 않으면 한 줄을 겹친다.
     const rest = content.bottom - area.bottom + 8;
     body.scrollTop +=
-      direction === 'start' ? content.top - area.top : rest > seen ? seen - 24 : rest;
+      direction === 'start' ? content.top - area.top : rest > area.height ? area.height - 24 : rest;
   };
   return <Button onClick={show}>{direction === 'start' ? L.approvalStart : L.approvalNext}</Button>;
 }
@@ -280,205 +278,212 @@ export function AssistantPanel({
           {spoken}
         </div>
 
-        <div
-          className="ap-body"
-          ref={body}
-          onScroll={(e) => {
-            const el = e.currentTarget;
-            stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 48;
-          }}
-        >
-          {unconfigured && (
-            <div className="tl-card warn unconfigured">
-              <h3>{M.unconfigured.title}</h3>
-              <p>{isAdmin ? M.unconfigured.adminBody : M.unconfigured.memberBody}</p>
-              {isAdmin && (
-                <Link className="btn sm" to={SETTINGS_PATH}>
-                  {M.unconfigured.openSettings}
-                </Link>
-              )}
-              <Button
-                size="sm"
-                onClick={() => void qc.invalidateQueries({ queryKey: ['assistant', 'status'] })}
-              >
-                {L.checkProvider}
-              </Button>
-            </div>
-          )}
-
-          {run.lost === 'connection' && (
-            <p className="tl-note lost" role="status">
-              {M.connection.lost}
-            </p>
-          )}
-
-          {run.removal && (
-            <div
-              className={run.removal.complete ? 'tl-card' : 'tl-card ending warn'}
-              role={run.removal.complete ? 'status' : 'alert'}
-            >
-              <h3>{run.removal.name ? L.removal.project(run.removal.name) : L.unnamed.project}</h3>
-              <p>
-                {run.removal.complete === null
-                  ? L.removal.unknown
-                  : run.removal.complete
-                    ? L.removal.done
-                    : L.removal.leftover}
-              </p>
-            </div>
-          )}
-          {!view && !run.removal && !run.loading && !explainOnly && !providerBlocked && (
-            <div className="ap-intro">
-              <p>{canOperate ? AU.introOne : L.roleSummary}</p>
-              <details className="ap-more">
-                <summary>{AU.moreInfo}</summary>
-                {canOperate && <p>{M.intro}</p>}
-                <p className="small muted">{M.rules}</p>
-              </details>
-            </div>
-          )}
-          {run.unavailable && (
-            <p className="tl-note lost" role="alert">
-              {M.past.expired}
-            </p>
-          )}
-          {run.loading && !run.lost && (
-            <p className="small muted" role="status">
-              {run.openingHistory ? M.past.reading : M.loadingRun}
-            </p>
-          )}
-
-          {view && (
-            <>
-              <div className="ap-ask">
-                <span className="tl-kicker">{M.you}</span>
-                {!view.live && (
-                  <p className="small muted">
-                    {M.requestTarget(
-                      view.project ? projectName || M.past.missingProject : M.past.noProject,
-                    )}
-                  </p>
-                )}
-                <p>{view.message}</p>
-              </div>
-              {waiting > 0 && (
-                <button
-                  type="button"
-                  className="link ap-jump"
-                  onClick={() => {
-                    const panel = body.current;
-                    if (!panel) return;
-                    const notice = panel.querySelector<HTMLElement>(
-                      '[data-files] [role="alert"][tabindex], [data-question] [role="alert"][tabindex]',
-                    );
-                    const control = panel.querySelector<HTMLElement>(
-                      '[data-approval] .tl-acts button:not([disabled]), [data-question][data-pending] .tl-original:not([open]) > summary, [data-question] textarea:not([disabled]), [data-files] button:not([disabled])',
-                    );
-                    (
-                      notice ??
-                      control ??
-                      panel.querySelector<HTMLElement>('[data-files][tabindex]')
-                    )?.focus();
-                  }}
-                >
-                  {M.approval.goTo(waiting)}
-                </button>
-              )}
-              <RunTimeline
-                key={view.id}
-                checkingRemoval={run.checkingRemoval}
-                checkingDecision={run.checkingDecision}
-                unavailable={
-                  run.checkingRemoval || !!run.lost || providerBlocked || changedConnection
-                }
-                timeline={view.timeline}
-                state={view.state}
-                project={view.project}
-                projectName={projectName}
-                choices={view.choices}
-                isAdmin={isAdmin}
-                onAnswer={(id, text) => {
-                  followNext();
-                  return run.answer(id, text);
-                }}
-                onDecide={(id, accept, visibleMs) => {
-                  followNext();
-                  return run.decide(id, accept, visibleMs);
-                }}
-                onAttach={(id, handles) => {
-                  followNext();
-                  return run.attachFiles(id, handles);
-                }}
-                trainingJob={trainingJob}
-                trainingStopPending={sameRequest && cancelTraining.isPending}
-                trainingStopRequested={trainingStopRequested}
-                onStopTraining={async (jobId) => {
-                  if (!stopTarget || jobId !== trainingJob) return M.stopTrainingFailed;
-                  try {
-                    // 진행 사건의 번호는 서버 원본이다. 화면 어댑터는 프로젝트와 작업을 함께 받는다.
-                    const job = await cancelTraining.mutateAsync(stopTarget);
-                    return job.id === stopTarget &&
-                      (job.status === 'stopping' || job.status === 'cancelled')
-                      ? null
-                      : M.stopTrainingFailed;
-                  } catch (error) {
-                    return actionProblem(error, M.stopTrainingFailed);
-                  }
-                }}
-                retryAction={
-                  view.project === (project ?? null) ? (
-                    <Button
-                      size="sm"
-                      onClick={() => {
-                        composer.current?.recover(view.message);
-                        requestAnimationFrame(followNext);
-                      }}
-                    >
-                      {M.retry}
-                    </Button>
-                  ) : view.project === null ? (
-                    <Link className="link" to="/" data-keeps-panel="">
-                      {M.retryHome}
-                    </Link>
-                  ) : projectName ? (
-                    <Link
-                      className="link"
-                      to={`/p/${encodeURIComponent(view.project)}/operate/trends`}
-                      data-keeps-panel=""
-                    >
-                      {M.retryProject(projectName)}
-                    </Link>
-                  ) : (
-                    <p className="small">
-                      {projectInfo.isPending ? M.past.reading : M.retryUnavailable}
-                    </p>
-                  )
-                }
-                settingsHref={SETTINGS_PATH}
-              />
-            </>
-          )}
-
-          <details
-            className="ap-past"
-            open={pastOpen}
-            onClickCapture={(event) => guardHistoryClick(event, historyGuard.takes)}
-            onToggle={(e) => setPastOpen(e.currentTarget.open)}
+        <div className="ap-main">
+          <div
+            className="ap-body"
+            ref={body}
+            onScroll={(e) => {
+              const el = e.currentTarget;
+              stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 48;
+            }}
           >
-            <summary>{M.past.title}</summary>
-            <PastRuns
-              key={project ?? 'all'}
+            {unconfigured && (
+              <div className="tl-card warn unconfigured">
+                <h3>{M.unconfigured.title}</h3>
+                <p>{isAdmin ? M.unconfigured.adminBody : M.unconfigured.memberBody}</p>
+                {isAdmin && (
+                  <Link className="btn sm" to={SETTINGS_PATH}>
+                    {M.unconfigured.openSettings}
+                  </Link>
+                )}
+                <Button
+                  size="sm"
+                  onClick={() => void qc.invalidateQueries({ queryKey: ['assistant', 'status'] })}
+                >
+                  {L.checkProvider}
+                </Button>
+              </div>
+            )}
+
+            {run.lost === 'connection' && (
+              <p className="tl-note lost" role="status">
+                {M.connection.lost}
+              </p>
+            )}
+
+            {run.removal && (
+              <div
+                className={run.removal.complete ? 'tl-card' : 'tl-card ending warn'}
+                role={run.removal.complete || run.removal.correctionMessage ? 'status' : 'alert'}
+              >
+                <h3>
+                  {run.removal.name ? L.removal.project(run.removal.name) : L.unnamed.project}
+                </h3>
+                <p>
+                  {run.removal.complete === null
+                    ? L.removal.unknown
+                    : run.removal.complete
+                      ? L.removal.done
+                      : L.removal.leftover}
+                </p>
+                {run.removal.correctionMessage && (
+                  <p role="alert">{run.removal.correctionMessage}</p>
+                )}
+              </div>
+            )}
+            {!view && !run.removal && !run.loading && !explainOnly && !providerBlocked && (
+              <div className="ap-intro">
+                <p>{canOperate ? AU.introOne : L.roleSummary}</p>
+                <details className="ap-more">
+                  <summary>{AU.moreInfo}</summary>
+                  {canOperate && <p>{M.intro}</p>}
+                  <p className="small muted">{M.rules}</p>
+                </details>
+              </div>
+            )}
+            {run.unavailable && (
+              <p className="tl-note lost" role="alert">
+                {M.past.expired}
+              </p>
+            )}
+            {run.loading && !run.lost && (
+              <p className="small muted" role="status">
+                {run.openingHistory ? M.past.reading : M.loadingRun}
+              </p>
+            )}
+
+            {view && (
+              <>
+                <div className="ap-ask">
+                  <span className="tl-kicker">{M.you}</span>
+                  {!view.live && (
+                    <p className="small muted">
+                      {M.requestTarget(
+                        view.project ? projectName || M.past.missingProject : M.past.noProject,
+                      )}
+                    </p>
+                  )}
+                  <p>{view.message}</p>
+                </div>
+                {waiting > 0 && (
+                  <button
+                    type="button"
+                    className="link ap-jump"
+                    onClick={() => {
+                      const panel = body.current;
+                      if (!panel) return;
+                      const notice = panel.querySelector<HTMLElement>(
+                        '[data-files] [role="alert"][tabindex], [data-question] [role="alert"][tabindex]',
+                      );
+                      const control = panel.querySelector<HTMLElement>(
+                        '[data-approval] .tl-acts button:not([disabled]), [data-question][data-pending] .tl-original:not([open]) > summary, [data-question] textarea:not([disabled]), [data-files] button:not([disabled])',
+                      );
+                      (
+                        notice ??
+                        control ??
+                        panel.querySelector<HTMLElement>('[data-files][tabindex]')
+                      )?.focus();
+                    }}
+                  >
+                    {M.approval.goTo(waiting)}
+                  </button>
+                )}
+                <RunTimeline
+                  key={view.id}
+                  checkingRemoval={run.checkingRemoval}
+                  checkingDecision={run.checkingDecision}
+                  unavailable={
+                    run.checkingRemoval || !!run.lost || providerBlocked || changedConnection
+                  }
+                  timeline={view.timeline}
+                  state={view.state}
+                  project={view.project}
+                  projectName={projectName}
+                  choices={view.choices}
+                  isAdmin={isAdmin}
+                  onAnswer={(id, text) => {
+                    followNext();
+                    return run.answer(id, text);
+                  }}
+                  onDecide={(id, accept, visibleMs) => {
+                    followNext();
+                    return run.decide(id, accept, visibleMs);
+                  }}
+                  onAttach={(id, handles) => {
+                    followNext();
+                    return run.attachFiles(id, handles);
+                  }}
+                  trainingJob={trainingJob}
+                  trainingStopPending={sameRequest && cancelTraining.isPending}
+                  trainingStopRequested={trainingStopRequested}
+                  onStopTraining={async (jobId) => {
+                    if (!stopTarget || jobId !== trainingJob) return M.stopTrainingFailed;
+                    try {
+                      // 진행 사건의 번호는 서버 원본이다. 화면 어댑터는 프로젝트와 작업을 함께 받는다.
+                      const job = await cancelTraining.mutateAsync(stopTarget);
+                      return job.id === stopTarget &&
+                        (job.status === 'stopping' || job.status === 'cancelled')
+                        ? null
+                        : M.stopTrainingFailed;
+                    } catch (error) {
+                      return actionProblem(error, M.stopTrainingFailed);
+                    }
+                  }}
+                  retryAction={
+                    view.project === (project ?? null) ? (
+                      <Button
+                        size="sm"
+                        onClick={() => {
+                          composer.current?.recover(view.message);
+                          requestAnimationFrame(followNext);
+                        }}
+                      >
+                        {M.retry}
+                      </Button>
+                    ) : view.project === null ? (
+                      <Link className="link" to="/" data-keeps-panel="">
+                        {M.retryHome}
+                      </Link>
+                    ) : projectName ? (
+                      <Link
+                        className="link"
+                        to={`/p/${encodeURIComponent(view.project)}/operate/trends`}
+                        data-keeps-panel=""
+                      >
+                        {M.retryProject(projectName)}
+                      </Link>
+                    ) : (
+                      <p className="small">
+                        {projectInfo.isPending ? M.past.reading : M.retryUnavailable}
+                      </p>
+                    )
+                  }
+                  settingsHref={SETTINGS_PATH}
+                />
+              </>
+            )}
+
+            <details
+              className="ap-past"
               open={pastOpen}
-              project={project}
-              currentId={view?.id}
-              onOpen={(id) => {
-                setPastOpen(false);
-                followNext();
-                run.open(id);
-              }}
-            />
-          </details>
-          <PlaceNote by={historyGuard.refused} approval />
+              onClickCapture={(event) => guardHistoryClick(event, historyGuard.takes)}
+              onToggle={(e) => setPastOpen(e.currentTarget.open)}
+            >
+              <summary>{M.past.title}</summary>
+              <PastRuns
+                key={project ?? 'all'}
+                open={pastOpen}
+                project={project}
+                currentId={view?.id}
+                onOpen={(id) => {
+                  setPastOpen(false);
+                  followNext();
+                  run.open(id);
+                }}
+              />
+            </details>
+            <PlaceNote by={historyGuard.refused} approval />
+          </div>
         </div>
 
         <footer className="ap-foot">

@@ -139,6 +139,9 @@ export const assistantLocal = {
     originals: (n: number) => `사진 목록에는 없지만 모델 학습 기록에 보관한 원본 ${num(n)}장`,
     records: (inspections: number, decisions: number) =>
       `검사 ${num(inspections)}건(시험·보관 포함) · 결정 기록 ${num(decisions)}건`,
+    unknownLedger: (inspections: number) =>
+      `검사 ${num(inspections)}건의 결정 기록 수와 통보·메일 전송 건수를 확인할 수 없습니다.`,
+    unknownWork: '두 번째 확인 대기 건수와 확정하지 않은 재검 건수를 확인할 수 없습니다.',
     openWork: (secondChecks: number, undecided: number) =>
       `두 번째 확인 대기 ${num(secondChecks)}건 · 확정하지 않은 재검 ${num(undecided)}건`,
     alerts: (pending: number, failed: number) =>

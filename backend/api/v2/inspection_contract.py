@@ -10,6 +10,7 @@ from .folder_facts import InspectionInput
 from .progress_estimate import InspectionPace
 from .watch import DuplicateFrames, ReplacedPhotos
 from .watch_progress import WatchProgress
+from .watch_timing import WatchTimings
 
 
 class PatchCandidate(BaseModel):
@@ -148,6 +149,9 @@ class InspectionPhoto(BaseModel):
     # The file of this pass lies in this folder of the per-verdict copies and not in the pass folder. The server does not
     # move it back; a person who confirms the pass again does (``live_copies.ELSEWHERE``). Absent: nothing to do.
     copyFolder: str | None = None
+    # The decision is stored, but a copy could not be withdrawn before the commit.
+    passCopyWarning: str | None = None
+    correctionWarning: str | None = None
     # Nobody can read an action in the history of this photo: only a reject is stored on it, and that one stays. A pass, an
     # undo, a settlement, an answer to a region and an agreement with a pass are refused (``record_unmatched``).
     rejectOnly: bool = False
@@ -317,6 +321,9 @@ class InspectionStatus(BaseModel):
     watchProgress: WatchProgress | None = None
     # Files without a current completion marker are not yet in the inspection queue.
     waitingForMarker: int | None = None
+    watchTimings: WatchTimings | None = None
+    passCopyWarning: str | None = None
+    correctionWarning: str | None = None
     duplicateFrames: DuplicateFrames | None = None
     # Counted in total, processed and REVIEW too, but never inspected.
     replacedPhotos: ReplacedPhotos | None = None

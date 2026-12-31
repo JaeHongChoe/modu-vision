@@ -6,9 +6,6 @@ After=network.target
 Type=simple
 WorkingDirectory=%h/modu-vision
 EnvironmentFile=%h/.config/modu-team/env
-# Without a limit glibc keeps freed memory for each thread: about 1.9 GB after 30 minutes instead of 1.2, at the same speed
-# within what two equal runs differ (docs/rebuild/record-size-2026-12-30.md). A value in the environment file above wins.
-Environment=MALLOC_ARENA_MAX=2
 ExecStart=%h/modu-vision/deploy/run --port 8443 --origin https://localhost:8443 --cert %h/.local/share/modu-team/tls/server.crt --key %h/.local/share/modu-team/tls/server.key
 Restart=on-failure
 RestartSec=5
@@ -24,7 +21,7 @@ ProtectSystem=strict
 # strict leaves /home, /root and /run/user to this setting
 ProtectHome=read-only
 # Every path is read-only now: the data folder is the one place the server writes (install-service renders it)
-ReadWritePaths=%h/.local/share/modu-team
+ReadWritePaths=-%h/.local/share/modu-team
 PrivateTmp=yes
 ProtectKernelTunables=yes
 ProtectControlGroups=yes

@@ -239,12 +239,13 @@ def test_what_the_model_passed_is_open_while_something_holds_it(team, monkeypatc
     def read(*args, **kwargs):
         found = ask(*args, **kwargs)
         found.release, found.closed, found.unlinked, found.rejected = "automatic_pass_not_offered" if held else None, {}, False, {}
+        found.rest = found.release or (None if indexed else held_now.UNFILLED)
         return found
 
     monkeypatch.setattr(held_now, "read", read)
     api.headers.update(login(api, "member"))
     answers = [api.post(door + "/reports").status_code for door in (run, base + "/models/model")]
-    assert answers == ([403, 403] if held else [202, 202])
+    assert answers == ([202, 202] if indexed and not held else [403, 403])   # not indexed: nobody knows yet what holds it
 
 
 @pytest.mark.parametrize("indexed", [True, False], ids=["indexed", "not indexed yet"])

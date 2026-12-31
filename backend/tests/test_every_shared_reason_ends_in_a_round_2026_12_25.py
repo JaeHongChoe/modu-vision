@@ -275,6 +275,13 @@ def test_every_shared_reason_has_a_case():
     assert CASES.keys() == {reason for reason, whom in pass_stops.REASONS.items() if whom == pass_stops.EVERY}
 
 
+def test_a_photo_sent_back_for_its_model_or_score_ends_only_its_own_record():
+    from backend.tests.test_crosscheck_openmarks_2026_12_30 import EIGHT
+
+    for reason in EIGHT:
+        assert pass_stops.REASONS[reason] == pass_stops.RECORD
+
+
 @pytest.mark.parametrize("site, reason", [(reason, reason) for reason in CASES], indirect=["site"], ids=CASES)
 def test_the_file_leaves_in_the_next_round(site, reason):
     change = ready(site, reason)

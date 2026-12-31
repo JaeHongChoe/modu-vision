@@ -9,7 +9,7 @@ from pathlib import Path
 from fastapi import HTTPException, Request
 from pydantic import ValidationError
 
-from . import own_page
+from . import own_page, records_preparing
 
 FOLDERS = {"start_watch", "inspect_folder", "copy_inspection"}
 RETIRE = {"archive_inspection", "delete_inspection"}
@@ -238,6 +238,7 @@ def operation_preview(core, user, name, target):
             info.update(_directories(request, name, target))
         return info
     except ApiV2Error as exc:
+        records_preparing.refused(exc.status, exc.code)
         if exc.status == 404:
             raise HTTPException(422, UNAVAILABLE) from None
         raise HTTPException(exc.status, exc.message) from None

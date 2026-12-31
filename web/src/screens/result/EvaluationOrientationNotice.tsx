@@ -38,14 +38,9 @@ export function EvaluationOrientationNotice({
   const again = status !== 'unaffected' && !facts.checking;
   return (
     <div className="warn result-notice" role="status" data-testid="evaluation-orientation">
-      {status !== 'unaffected' && (
-        <p>
-          {M.orientation({ ...facts, status })}
-          {readOnly && status === 'inputs' && ` ${M.reevaluationBy(facts.canReevaluate)}`}
-        </p>
-      )}
+      {status !== 'unaffected' && <p>{M.orientation({ ...facts, status }, readOnly)}</p>}
       {facts.training && !(facts.checking && facts.training.checking) && (
-        <p>{M.orientationTraining(facts.training)}</p>
+        <p>{M.orientationTraining(facts.training, readOnly)}</p>
       )}
       {again && !readOnly && facts.canReevaluate && (
         <Reevaluate projectId={projectId} modelId={modelId} filled={first} big />

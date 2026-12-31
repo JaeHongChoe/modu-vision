@@ -44,6 +44,10 @@ api() {
     PYTHONPATH="$src" .team-backend/bin/python "$src/scripts/acceptance/customer_api.py" "$step" "$@" 2>"$LIFE/api.err" ||
         fail "API driver stopped (line $(grep -oE 'line [0-9]+' "$LIFE/api.err" | tail -1))"
 }
+serving() {
+    # Which server knows the receiver from now on: published, released or nobody. Between start and end it can be either.
+    if [[ -f $LIFE/url ]]; then api serving "$1" "$2"; fi
+}
 health() {
     curl -fs --max-time 2 --cacert "$MV_DATA/tls/server.crt" "$origin/health" | jq -r .revision
 }
@@ -173,10 +177,12 @@ upgrade() {
     git fetch -q origin
     upgrade_tool=$(mktemp)
     git show "${MV_RELEASE}:deploy/upgrade" > "$upgrade_tool"
+    serving released start
     python3 "$src/scripts/acceptance/customer_run.py" "$step" bash "$upgrade_tool" "$PWD" "$PWD/deploy/teamctl" "$MV_RELEASE" || rc=$?
     rm -f "$upgrade_tool"
     if ((rc)); then fail "upgrade exit=$rc"; fi
     ready "$MV_RELEASE"
+    serving released end
     systemctl --user start modu-team-backup.timer
     [[ $(git rev-parse HEAD) == "$MV_RELEASE" ]]
 }
@@ -195,19 +201,33 @@ return_old() {
     fi
     ready "$MV_RELEASE"
     step="return"
+    api serving published start
     python3 "$src/scripts/acceptance/customer_run.py" "$step" deploy/upgrade --return --accept-loss "$digest" "$PWD" "$PWD/deploy/teamctl" ||
         fail "return exit=$?"
-    if [[ $(git rev-parse HEAD) == "$old" ]]; then
-        ready "$old"
-        api compare before
-        step=update-again
-        upgrade
+    # A command that says nothing is wrong and changes nothing is no return: neither the comparison nor what follows it
+    # would say anything about one.
+    if [[ $(git rev-parse HEAD) != "$old" ]]; then
+        fail "the return left the program at $(git rev-parse HEAD)"
+        exit 1
     fi
+    ready "$old"
+    if [[ $(health) != "$old" ]]; then
+        fail "the returned server does not run the published version"
+        exit 1
+    fi
+    api serving published end
+    api compare before
+    step=update-again
+    upgrade
 }
 restore() {
     local previous=$MV_DATA code=0
     step="restore-$1"
+    serving nobody start
     systemctl --user stop modu-team-backup.timer modu-team
+    serving nobody end
+    # What had arrived when the last server that knows the address was stopped. A restore sends nothing.
+    if [[ -f $LIFE/received ]]; then cp "$LIFE/received" "$LIFE/$step.received"; else : > "$LIFE/$step.received"; fi
     MV_DATA="$LIFE/$step-data"
     deploy/restore "$LIFE/published.tar.gz" "$(cut -d' ' -f1 "$LIFE/published.sha")" >"$LIFE/$step.log" 2>&1 || code=$?
     result "restore exit=$code matches=$(grep -c '일치 · 사진' "$LIFE/$step.log" || true)"
@@ -244,6 +264,8 @@ remove_install() {
     register
     ready "$MV_RELEASE"
     api compare retained
+    step=inspect-last
+    api last
 }
 interruptions() {
     local code digest started unit="$units/modu-team.service"

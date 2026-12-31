@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import math
 from collections import Counter
+from collections.abc import Mapping
 from dataclasses import asdict, dataclass, replace
 
 from backend import release_gate
@@ -60,7 +61,7 @@ HELD_AGAIN = "every_pass_candidate_goes_to_a_person_again"
 NEVER = "unmeasured_pass_miss"
 """The stop that no confirmation clears for this model: nothing is forecast for a time that cannot come."""
 
-CLOSED_BECAUSE = {
+_REASONS = {
     "miss_bound_exceeded": "지금까지의 현장 근거로는 놓칠 수 있는 비율(95% 신뢰)이 목표 이내라고 확인할 수 없습니다.",
     "evidence_check_running": "표본 집계를 판정 기록과 대조하고 있습니다. 합격 후보는 재검으로 보냅니다.",
     "stored_evaluation_required": "모델 선택에 쓰지 않은 시험 사진으로 저장 평가 기준을 충족하지 못했습니다.",
@@ -99,6 +100,27 @@ CLOSED_BECAUSE = {
     "calibration_processing_failed": "점수를 계산하지 못한 검증 사진이 있어 판정 기준을 확인할 수 없습니다.",
     "line_pass_not_released": "이번 버전의 라인 연동은 합격을 내보내지 않습니다. 합격 후보는 사람이 확인합니다.",
 }
+
+
+class _ReasonSentences(Mapping):
+    """Choose the wording when a reader asks, even if the list was imported before the release opened."""
+
+    def __iter__(self):
+        return iter(_REASONS)
+
+    def __len__(self):
+        return len(_REASONS)
+
+    def __getitem__(self, code):
+        if release_answers.closed():
+            if code == "inspection_region_hidden":
+                return "가린 곳이 있습니다. 가린 곳의 불량은 모델이 볼 수 없습니다."
+            if code == "rotated_pass_not_offered":
+                return "회전 박스 모델의 합격 후보도 사람이 확인합니다."
+        return _REASONS[code]
+
+
+CLOSED_BECAUSE = _ReasonSentences()
 """Why automatic pass is closed now, by the reason the gate itself gives. Screens show this and keep no list of their
 own. Some codes come from branches that are not merged yet. A test fails when the gate can return a code without one."""
 

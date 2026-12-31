@@ -1,3 +1,5 @@
+import { countWaiting } from '../../domain/waitingCount';
+import { PreparingRecords, preparingRecords, waitForRecords } from '../access/recordPreparation';
 import type { ReactNode } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Link, useNavigate } from 'react-router-dom';
@@ -11,6 +13,7 @@ import {
 import type { Action } from '../../api/generated';
 import type { QueueItem } from '../../api/projectAccess';
 import { useSaveMutation } from '../../api/saveMutation';
+import { ReadFailure } from '../StorageReadNotice';
 import { Button } from '../../components/Button';
 import { FormError } from '../../components/FormError';
 import { inspection as M } from '../../messages';
@@ -35,7 +38,7 @@ export function CopyAway({ row }: { row: InspectionRow }) {
 /** 의견이 갈린 사진의 묶음만 (오늘의 같은 줄) */
 export const disputes = (items: readonly QueueItem[]) => {
   const found = items.filter((item) => item.disputed);
-  return { first: found[0], total: found.reduce((n, item) => n + (item.group?.total ?? 1), 0) };
+  return { first: found[0], total: countWaiting(found).total };
 };
 
 /** 이견 정리를 기록한 뒤: 몇 장이 남았는지와 다음 사진. 없으면 오늘로 돌아간다. */
@@ -44,6 +47,7 @@ export function AfterSettlement({ projectId }: { projectId: string }) {
   const shared = Boolean(useCapabilities().teamSettings);
   const navigate = useNavigate();
   const left = useQuery({
+    ...waitForRecords,
     queryKey: ['review-queue', projectId, 'disputed'],
     queryFn: () => access!.queue(projectId, { summary: true, kind: 'blocked' }),
     enabled: Boolean(access),
@@ -53,6 +57,17 @@ export function AfterSettlement({ projectId }: { projectId: string }) {
     mutationFn: (item: QueueItem) =>
       access!.act(projectId, { item: item.id, action: 'claim' } satisfies Action),
   });
+  if (preparingRecords(left.failureReason)) return <PreparingRecords />;
+  if (left.isError)
+    return (
+      <ReadFailure
+        error={left.error}
+        message={RN.disputesFailed}
+        onRetry={() => void left.refetch()}
+        standalone
+        projectId={projectId}
+      />
+    );
   if (!left.data) return null;
   const { first, total } = disputes(left.data.items);
   const to = first && target(projectId, first);
