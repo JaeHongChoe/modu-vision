@@ -39,6 +39,9 @@ export const trainingState = {
   noModel: '아직 사용할 수 있는 모델이 없습니다.',
   causeLabel: '원인',
   nextLabel: '할 일',
+  /** 배운 것이 없거나 제안할 박스가 없는 모델로 끝난 학습. 할 일은 앞 문장에 있으므로 사실만 말한다 */
+  sameAgain:
+    '사진·이름표·학습 조건을 바꾸지 않으면 다시 학습해도 결과가 거의 달라지지 않습니다.',
   checkDataFirst: '다시 학습하기 전에 아래에서 사진과 이름표의 학습 조건을 확인하십시오.',
   causes: {
     gpu_unavailable: {

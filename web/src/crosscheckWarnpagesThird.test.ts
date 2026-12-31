@@ -38,11 +38,14 @@ it('다음 쪽이 있는 답, 없는 답, 통보 경고와 다른 프로젝트�
   await a.rows();
   await a.rows('q');
   await b.rows('q');
-  await a.project({ ...both, passCopyIssues: { waiting: 21, inPassFolder: 21, items, next: 20 } });
+  await a.project({
+    ...both,
+    passCopyIssues: { missing: 0, waiting: 21, inPassFolder: 21, items, next: 20 },
+  });
   expect(a.at()).toEqual([copy, notice]);
   await a.project({
     ...both,
-    passCopyIssues: { waiting: 20, inPassFolder: 20, items, next: null },
+    passCopyIssues: { missing: 0, waiting: 20, inPassFolder: 20, items, next: null },
   });
   expect(a.at()).toEqual([notice]);
   expect(a.at('q')).toEqual([copy, notice]);
@@ -59,7 +62,7 @@ it('진행 중인 빈 답과 이름이 없는 전체 답은 쓰기 경고를 먼
   expect(a.at()).toEqual([copy, notice]);
   await a.project({
     ...both,
-    passCopyIssues: { waiting: 20, inPassFolder: 20, items, next: null },
+    passCopyIssues: { missing: 0, waiting: 20, inPassFolder: 20, items, next: null },
   });
   // 4차 결정 2: 쓰기 뒤에 보낸 빠짐없는 답에 이 사진이 없으면 사본의 표시만 거두고 통보의 표시는 남긴다.
   expect(a.at()).toEqual([notice]);
@@ -75,7 +78,7 @@ it('W13 중지된 프로젝트의 영수증 21건 중 처음 20건만 실은 답
   await a.project({
     stopped: { reason: 'unreadable', inspections: [] },
     passCopyWarning: copy,
-    passCopyIssues: { waiting: 21, inPassFolder: 21, items, next: null },
+    passCopyIssues: { missing: 0, waiting: 21, inPassFolder: 21, items, next: null },
   });
   expect(a.at()).toEqual([copy]);
 });

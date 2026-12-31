@@ -1,7 +1,7 @@
 import { countWaiting } from '../../domain/waitingCount';
 import { PreparingRecords, preparingRecords, waitForRecords } from '../access/recordPreparation';
 import type { ReactNode } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useWaitingQuery } from '../../api/cacheWrite';
 import { Link, useNavigate } from 'react-router-dom';
 import {
   useApi,
@@ -46,7 +46,7 @@ export function AfterSettlement({ projectId }: { projectId: string }) {
   const access = useApi().projectAccess;
   const shared = Boolean(useCapabilities().teamSettings);
   const navigate = useNavigate();
-  const left = useQuery({
+  const left = useWaitingQuery({
     ...waitForRecords,
     queryKey: ['review-queue', projectId, 'disputed'],
     queryFn: () => access!.queue(projectId, { summary: true, kind: 'blocked' }),
@@ -68,7 +68,14 @@ export function AfterSettlement({ projectId }: { projectId: string }) {
         projectId={projectId}
       />
     );
-  if (!left.data) return null;
+  if (!access) return null;
+  // 읽지 않은 장수에서 다음으로 가는 단추는 나오지 않는다 (LG12)
+  if (!left.data)
+    return (
+      <p className="small muted" role="status">
+        {RN.disputesReading}
+      </p>
+    );
   const { first, total } = disputes(left.data.items);
   const to = first && target(projectId, first);
   const go = () => {
@@ -141,7 +148,7 @@ export function NextRun({
   takes: (act: string) => boolean;
 }) {
   const navigate = useNavigate();
-  const next = nextRun(useInspections(projectId).data ?? [], run);
+  const next = nextRun(useInspections(projectId, 'available', run.id).data ?? [], run);
   if (!next) return null;
   return (
     <Button

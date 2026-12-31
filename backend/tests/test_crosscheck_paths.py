@@ -49,6 +49,13 @@ def until(predicate, seconds=20):
         time.sleep(.05)
 
 
+def publish(path, data):
+    """Puts a photo under its final name in one step, as a sender does for a watch with ``rename``: one without a completion
+    signal gives no pass by itself."""
+    (path.parent / "next.tmp").write_bytes(data)
+    os.replace(path.parent / "next.tmp", path)
+
+
 @pytest.fixture
 def watching(tmp_path, monkeypatch):
     """A real server with one registered input folder and one output folder. Inference is a stand-in."""
@@ -68,14 +75,15 @@ def watching(tmp_path, monkeypatch):
     with TestClient(app, headers={"X-Vision-Token": app.state.api_token}) as api:
         _, base, project = goodbad(app, api, "실시간 검사")
 
-        def start():
+        def start(publication="rename"):
+            """By default with a completion signal: a photo taken in without one never passes by itself."""
             started = api.post(base + "/models/model/inspections/watch",
-                               json={"folder": "cam", "quietSeconds": .1, "copyTo": "sorted"})
+                               json={"folder": "cam", "quietSeconds": .1, "copyTo": "sorted", "publication": publication})
             assert started.status_code == 202, started.text
             return base + "/inspections/" + started.json()["id"]
 
         def drop(name, value, note=None):
-            (inbox / name).write_bytes(shade(value, note))
+            publish(inbox / name, shade(value, note))
 
         def copies():
             # A copy is written under a hidden temporary name first; that is no copy yet.

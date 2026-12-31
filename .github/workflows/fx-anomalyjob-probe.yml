@@ -1,0 +1,201 @@
+name: Anomaly job probe
+
+"on":
+  push:
+    branches: ['ci/w-fx-anomalyjob-1']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: anomalyjob-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  recipes:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {part: f40, arm: before, args: '40 28 12 null fast'}
+          - {part: f32, arm: before, args: '32 20 12 null fast'}
+          - {part: f160, arm: before, args: '160 112 12 null fast'}
+          - {part: p40, arm: before, args: '40 28 12 null precise'}
+          - {part: p160, arm: before, args: '160 112 4 null precise'}
+          - {part: s40, arm: before, args: '40 28 6 {"model":"yolox_s"} fast'}
+          - {part: f40, arm: after, args: '40 28 12 null fast'}
+          - {part: f32, arm: after, args: '32 20 12 null fast'}
+          - {part: f160, arm: after, args: '160 112 12 null fast'}
+          - {part: p40, arm: after, args: '40 28 12 null precise'}
+          - {part: p160, arm: after, args: '160 112 4 null precise'}
+          - {part: s40, arm: after, args: '40 28 6 {"model":"yolox_s"} fast'}
+          - {part: seg, arm: after, args: '40 28 12 null fast segmentation'}
+    env:
+      CUDA_VISIBLE_DEVICES: ''
+      MODU_GETITUNE_PYTHON: ${{ github.workspace }}/.team-engine/bin/python
+      MODU_GETITUNE_PRETRAINED: '0'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: '3.13'
+          cache: pip
+          cache-dependency-path: build/ci/requirements-ubuntu-py313-cpu.lock
+      - run: bash scripts/ci/install-backend.sh
+      - run: bash scripts/ci/install-engine.sh training
+      - name: Trainings, each in a project of its own
+        env:
+          ARGS: ${{ matrix.args }}
+          ARM: ${{ matrix.arm }}
+        run: |
+          if [[ "$ARM" == before ]]; then
+            python - <<'PY'
+          p = "backend/engine/getitune_fit.py"; s = open(p).read()
+          a = "    if detection and not recipe[\"pretrained\"] and \"warmStart\" not in advanced:\n        return max(int"
+          assert s.count(a) == 1; open(p, "w").write(s.replace(a, a.replace("if detection", "if False and detection")))
+          PY
+          fi
+          export PYTHONPATH="$PWD"
+          mkdir "$RUNNER_TEMP/a"
+          python backend/tests/probe_fx_anomalyjob.py "$RUNNER_TEMP/a" $ARGS
+  specs:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {part: pre, config: http, spec: prelabel, only: '', times: 1}
+          - {part: compare, config: http, spec: compare-unseen, only: 'detection', times: 1}
+          - {part: oriented, config: http, spec: oriented, only: '회전 박스: 그리고', times: 1}
+    env:
+      LC_ALL: C.UTF-8
+      CUDA_VISIBLE_DEVICES: ''
+      MODU_GETITUNE_PRETRAINED: '0'
+      MODU_GETITUNE_PYTHON: ${{ github.workspace }}/.team-engine/bin/python
+      MODU_ANOMALY_PYTHON: ${{ github.workspace }}/.team-engine/bin/python
+      MODU_ANOMALY_WEIGHTS: ${{ github.workspace }}/.weights-none
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: '3.13'
+          cache: pip
+          cache-dependency-path: build/ci/requirements-ubuntu-py313-cpu.lock
+      - run: bash scripts/ci/install-backend.sh
+      - run: bash scripts/ci/install-engine.sh training
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - working-directory: web
+        run: |
+          npm ci
+          bash ../scripts/ci/install-browser.sh install --with-deps chromium
+          sudo apt-get install -y --no-install-recommends fonts-noto-cjk
+      - run: bash scripts/ci/feature-weights.sh resnet18.a1.safetensors
+      - name: The spec, more than once
+        working-directory: web
+        env:
+          SPEC: ${{ matrix.spec }}
+          CONFIG: ${{ matrix.config }}
+          ONLY: ${{ matrix.only }}
+          TIMES: ${{ matrix.times }}
+        run: |
+          set +e
+          export MV_E2E_PYTHON="$(python -c 'import sys; print(sys.executable)')" MODU_ANOMALY_WEIGHTS="$RUNNER_TEMP/weights/resnet18.a1.safetensors"
+          if [[ "$CONFIG" == team ]]; then command=(bash scripts/team-e2e.sh "e2e-team/$SPEC.spec.ts"); else
+            command=(npx playwright test -c playwright.http.config.ts "e2e-http/$SPEC.spec.ts"); fi
+          [[ -n "$ONLY" ]] && command+=(-g "$ONLY")
+          node ../scripts/ci/redact.mjs "${command[@]}" --repeat-each="$TIMES" --reporter=list > "$RUNNER_TEMP/out.log" 2>&1
+          cat "$RUNNER_TEMP/out.log"
+          grep -E "^ *(✓|✘|ok|x) |Error: |passed|failed|학습하지" "$RUNNER_TEMP/out.log" | cut -c1-230 | sed 's/^/RESULT /'
+          exit 0
+  backend:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {part: 0, files: 'automatic_training'}
+          - {part: 1, files: 'every_candidate_sees_the_region_of_its_search_2026_12_25 operating_model crosscheck_life_2026_12_30 held_out_outlook_2026_12_22 pass_line_for_several_kinds_2026_12_29 stand_in_training_weights later_results_2026_12_25 review_realdata_fixes_2026_12_18 search_after_a_failed_candidate product_training_workflow upright_everywhere_2026_12_22'}
+          - {part: 2, files: 'crosscheck_lineorig_round2_2026_12_22 crosscheck_labelask_2026_12_22 crosscheck_integration_repairs_2026_12_27 found_miss_needs_two_2026_12_29 pass_line_2026_12_23 split_record_2026_12_22 evaluation_orientation_2026_12_22 region_hidden search_the_server_chooses crosscheck_regionalign_2026_12_22 no_training_fetches_a_file evaluation_after_a_move_2026_12_25 quality_default_classifier v2_oriented'}
+          - {part: 3, files: 'v2_training_options field_photos_mark_a_whole_search_2026_12_25 crosscheck_explain_merge_2026_12_28 evaluation_identity_2026_12_29 one_press_one_thing_2026_12_29 second_start only_the_learned_good_class_passes_2026_12_26 no_read_adds_a_file_to_a_designated_model_2026_12_25 api_v2_prelabel api_v2_audit_contract v2_evaluation_charts getitune_cuda result_input_sizes yolox_scratch_start'}
+          - {part: 4, files: 'candidate_before_its_answer training_rounds_engine acceptance_guards_2026_12_30 division_2026_12_29 native_training_threads review_joins_third_2026_12_29 v2_model_manifests crosscheck_mutation_2026_12_17 good_label_readers_2026_12_24 v2_model_kinds api_v2_report_cover acceptance_model_import isolated_worker_imports review_firstuser_2026_12_19'}
+          - {part: 5, files: 'missed_evidence every_page_answers_as_the_doors_2026_12_26 model_files_unreadable_2026_12_27 crosscheck_rounds_sixth_2026_12_26 life_sentences_2026_12_30 result_facts_2026_12_30 evaluation_proves_its_photos_2026_12_25 inspection_region crosscheck_regionalign_round2_2026_12_22 designation_reasons_2026_12_25 anomalib_catalogue missed_count_surfaces same_photos_same_split_2026_12_27'}
+          - {part: 6, files: 'label_requests getitune_journey sample_project crosscheck_openmarks_2026_12_30 join_labels_2026_12_26 published_evaluations unseen_spatial same_name_2026_12_25 crosscheck_fixes patch_classification training_from_nothing'}
+          - {part: 7, files: 'ended_name_of_the_good_label_2026_12_26 crosscheck_lineorig_2026_12_22 quality_real_data crosscheck_resultpage_2026_12_30 label_meaning_2026_12_30 release_lock_pass stored_misses_2026_12_24 label_names_2026_12_25 dense_auto polish_safety training_memory_2026_12_27'}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: '3.13'
+          cache: pip
+          cache-dependency-path: build/ci/requirements-ubuntu-py313-cpu.lock
+      - run: bash scripts/ci/install-backend.sh
+      - name: The files, two processes
+        env:
+          FILES: ${{ matrix.files }}
+        run: |
+          set +e
+          export PYTHONPATH="$PWD"
+          one() { n=$1; shift; python -m pytest -q -rfE --tb=short -p no:cacheprovider --basetemp "$RUNNER_TEMP/t$n" "$@" > "$RUNNER_TEMP/$n.log" 2>&1
+            grep -E "^FAILED|^ERROR|^E  |passed|failed" "$RUNNER_TEMP/$n.log" | cut -c1-230 | sed 's/^/RESULT /'; }
+          a=(); b=(); i=0
+          for f in $FILES; do if (( i++ % 2 )); then a+=("backend/tests/test_$f.py"); else b+=("backend/tests/test_$f.py"); fi; done
+          one a "${a[@]}" & one b "${b[@]}" & wait
+          exit 0
+  web:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - working-directory: web
+        run: |
+          set +e
+          npm ci
+          for part in typecheck lint test; do
+            npm run "$part" > "$RUNNER_TEMP/$part.log" 2>&1; echo "RESULT $part exit $?"
+            tail -40 "$RUNNER_TEMP/$part.log" | sed 's/^/RESULT /'
+          done
+          exit 0
+  pages:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - working-directory: web
+        env:
+          LC_ALL: C.UTF-8
+        run: |
+          set +e
+          npm ci
+          bash ../scripts/ci/install-browser.sh install --with-deps chromium
+          sudo apt-get install -y --no-install-recommends fonts-noto-cjk
+          npx playwright test e2e/training-failure-wording.spec.ts e2e/training-state.spec.ts e2e/train.spec.ts e2e/prelabel.spec.ts e2e/adopt.spec.ts e2e/contracts.spec.ts --reporter=list > "$RUNNER_TEMP/out.log" 2>&1
+          grep -E "^ *(✓|✘|ok|x) |Error: |passed|failed" "$RUNNER_TEMP/out.log" | cut -c1-230 | sed 's/^/RESULT /'
+          exit 0

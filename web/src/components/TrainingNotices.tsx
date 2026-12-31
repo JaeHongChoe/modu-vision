@@ -128,6 +128,7 @@ export function FailureReason({
           <b>{S.nextLabel}</b> {next}
         </p>
       )}
+      {learned && <p>{S.sameAgain}</p>}
       {/* 배운 것이 없는 학습은 위의 두 줄이 서버가 보낸 전부다 */}
       {!learned && <FailureDetail detail={failure?.detail} />}
     </div>

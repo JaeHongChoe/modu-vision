@@ -569,6 +569,7 @@ export function UpgradeComparisonCard() {
   const approval = sent?.closed && listed(sent.report)?.approval;
   if (sent && approval && !sent.approval) setSent({ ...sent, approval });
   const approve = (report: Report, newest: boolean) => {
+    if (data?.projectConflict || report.approvalUnavailable) return null;
     const put = (open: boolean) => {
       setForms((all) => [
         ...all.filter((other) => other.id !== report.id),
@@ -620,6 +621,11 @@ export function UpgradeComparisonCard() {
           {(data.unreadable ?? 0) > 0 && (
             <p role="alert" className="prelabel-note warn">
               {M.unreadable(data.unreadable ?? 0)}
+            </p>
+          )}
+          {data.projectConflict && !latest?.notices?.includes(data.projectConflict) && (
+            <p role="alert" className="prelabel-note warn">
+              {data.projectConflict}
             </p>
           )}
           {(data.unreadableProjects ?? []).length > 0 && (

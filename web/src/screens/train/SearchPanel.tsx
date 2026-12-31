@@ -29,6 +29,7 @@ import { Pill } from '../../components/Tag';
 import { useToast } from '../../components/Toast';
 import { WarningBox } from '../../components/Warning';
 import { PassLineNote } from './StartChecks';
+import { reviewText } from '../../domain/reviewCount';
 import { trainingTask } from '../../domain/tasks';
 import {
   candidateTitle,
@@ -700,7 +701,7 @@ function Candidate({
             {M.candidateValidation(
               c.validation.missed,
               c.validation.falseRejects,
-              c.validation.review,
+              reviewText(c.validation),
               c.validation.wrong,
               classification,
             )}

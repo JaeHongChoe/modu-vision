@@ -2,6 +2,7 @@ import { defineConfig } from '@playwright/test';
 import { OPENED, OPENED_ENV, OPENED_PREFIX, OPENED_TEAM } from './e2e-http/opened';
 
 const opened = { baseURL: process.env[OPENED_ENV + 'MV_TEAM_URL'] };
+const teamKey = process.env.MV_TEAM_TEST_SPKI;
 
 export default defineConfig({
   testDir: 'e2e-team',
@@ -12,7 +13,13 @@ export default defineConfig({
   // 넘긴 일이 있다. 기다리는 시간만 늘린다 (playwright.http.config.ts와 같은 값).
   expect: { timeout: 15_000 },
   workers: 1,
-  use: { baseURL: process.env.MV_TEAM_URL, ignoreHTTPSErrors: true },
+  use: {
+    baseURL: process.env.MV_TEAM_URL,
+    // 화면을 바로 옮길 때 인증서 오류를 매번 넘기다가 Chromium의 재시도 한도에 닿을 수 있다.
+    // 팀 서버의 임시 공개 키를 미리 허용한다. 별도 인증서인 사내 로그인 시험과 API 요청에는 기존 설정을 쓴다.
+    launchOptions: { args: teamKey ? [`--ignore-certificate-errors-spki-list=${teamKey}`] : [] },
+    ignoreHTTPSErrors: true,
+  },
   projects: [
     // 제품이 나가는 값 그대로인 서버
     { name: 'team', testIgnore: OPENED_TEAM, grepInvert: new RegExp(OPENED) },

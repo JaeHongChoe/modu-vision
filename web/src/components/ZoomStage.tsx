@@ -71,6 +71,16 @@ export interface StageHandle {
    * 받지 못했던 부분이 다 오면 originalNotSeen이 풀리고, 또 받지 못하면 그대로다.
    */
   retryOriginal: () => boolean;
+  /**
+   * 이 배율에 필요한 해상도의 그림이 더 올 것이 없다: 그려진 그림이 모자라는데 받을 원본이 없거나, 받은 원본도 모자란다.
+   * 이 배율로는 기다려도 본 것으로 세지 않는다. 받지 못한 원본은 values()의 originalNotSeen이 말한다.
+   */
+  nothingSharper: () => boolean;
+  /**
+   * 아직 답이 없는 원본 사진을 청한 때 (performance.now). 청하지 않았거나 답이 왔으면 null이다.
+   * 조각으로 받는 원본은 청한 때가 조각마다 달라 null이다.
+   */
+  originalAskedAt: () => number | null;
 }
 
 export interface ZoomStageProps {
@@ -761,11 +771,13 @@ export function ZoomStage({
     state: 'loading' | 'ready' | 'failed';
     /** 받은 원본 사진의 긴 변 (원본보다 작을 수 있다) */
     side: number;
+    /** 청한 때 (performance.now) */
+    askedAt?: number;
   } | null>(null);
   const detailState = detail?.key === detailKey ? detail.state : 'idle';
   useEffect(() => {
     if (needsDetail && detailSrc && detailState === 'idle')
-      setDetail({ key: detailKey, state: 'loading', side: 0 });
+      setDetail({ key: detailKey, state: 'loading', side: 0, askedAt: performance.now() });
   }, [needsDetail, detailSrc, detailState, detailKey]);
 
   /* 조각: 움직임이 멈춘 뒤 보이는 자리만 받는다. 새 단계가 다 올 때까지 이전 단계를 아래에 둔다. */
@@ -927,6 +939,14 @@ export function ZoomStage({
         : detailState === 'ready' &&
           Boolean(view && size && !Z.needsDetail(view.scale, dpr, size, detail?.side ?? 0))));
 
+  const nothingSharper =
+    drawn &&
+    natural !== null &&
+    needsOriginal &&
+    !sharp &&
+    !tiles &&
+    !(needsDetail && detailSrc && (detailState === 'idle' || detailState === 'loading'));
+
   /* 받지 못한 원본을 다시 받는다 */
   const wanting = tilesLoading || detailState === 'loading';
   const retry = useRef<() => boolean>(() => false);
@@ -938,7 +958,8 @@ export function ZoomStage({
       setLost({ ...lost, asking: new Set([...lost.asking, ...asked]) });
       setTileState((s) => new Map([...s].filter(([, state]) => state !== 'failed')));
     }
-    if (askDetail) setDetail({ key: detailKey, state: 'loading', side: 0 });
+    if (askDetail)
+      setDetail({ key: detailKey, state: 'loading', side: 0, askedAt: performance.now() });
     return askTiles || askDetail;
   };
   const partOnly = needsDetail && sharp;
@@ -1012,6 +1033,10 @@ export function ZoomStage({
   }, [view, vp, drawn, sharp, zoomed, gridKey, dpr]); // eslint-disable-line react-hooks/exhaustive-deps
 
   /* 화면에 내주는 값. 본 시간은 마지막으로 센 때까지의 것이다 (많아야 0.1초 적다) */
+  const nothingSharperRef = useRef(nothingSharper);
+  nothingSharperRef.current = nothingSharper;
+  const originalAskedAt = useRef<number | null>(null);
+  originalAskedAt.current = detailState === 'loading' ? (detail?.askedAt ?? null) : null;
   const facts = useRef({ adjust, originalNotSeen });
   facts.current = { adjust, originalNotSeen };
   const values = useCallback((askedScale?: number) => {
@@ -1038,6 +1063,8 @@ export function ZoomStage({
       nextPart,
       fit: toFit,
       retryOriginal,
+      nothingSharper: () => nothingSharperRef.current,
+      originalAskedAt: () => originalAskedAt.current,
     }),
     [values, goTo, backToLast, nextPart, toFit, retryOriginal],
   );

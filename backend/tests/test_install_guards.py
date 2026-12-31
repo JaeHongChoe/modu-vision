@@ -468,7 +468,9 @@ exit 1
                 refused = run(service, "teamctl", "stop")
                 assert refused.returncode != 0
                 assert all(text in refused.stderr for text in
-                           ("백업이 진행", "다시 시작", "systemctl --user status modu-team-backup.service", "deploy/teamctl stop"))
+                           ("백업이 진행", "다시 시작", "systemctl --user status modu-team-backup.service",
+                            "deploy/backup --stop-service", "실행한 터미널", "deploy/teamctl stop"))
+                assert refused.stderr.strip() in (ROOT / "docs/deploy.md").read_text(encoding="utf-8")
         finally:
             (tmp / "reached").unlink(missing_ok=True)
         assert backup.wait(timeout=30) == 0

@@ -96,7 +96,8 @@ function defaultsOf(task: string, anomaly: boolean): Record<string, DefaultValue
   return {
     inputSize: SIZES[task]?.[1] ?? 224,
     epochs: 30,
-    patience: 5,
+    // 처음부터 학습하는 검출은 최대 회차까지 기다린다 (서버 training_options.py)
+    patience: task === 'detection' ? 30 : 5,
     batchSize: 8,
     learningRate: 0.001,
     augmentation: 'standard',
@@ -131,6 +132,7 @@ function rfdetrEntry(base: CatalogueModel, installed: boolean): CatalogueModel {
   return {
     ...base,
     model: 'rfdetr_nano_obb',
+    patienceWithWeights: null,
     displayName: DISPLAY.rfdetr_nano_obb ?? null,
     typicalUse: '실제 사진의 회전 박스 후보 검토',
     engineAvailable: installed,
@@ -197,6 +199,7 @@ function patchEntry(model: string, base: CatalogueModel, task: string): Catalogu
   return {
     ...base,
     model,
+    patienceWithWeights: null,
     synthesis: SYNTHESIS_SCHEMA,
     displayName: DISPLAY[model] ?? null,
     typicalUse:
@@ -266,7 +269,7 @@ export function fakeCatalogue(kind: TaskKind, rfdetr = false): TrainingCatalogue
         inputSize: SIZES[task] as number[],
         seed: [0, 2147483647],
         epochs: [1, 200],
-        patience: [1, 50],
+        patience: task === 'detection' ? [1, 200] : [1, 50],
         batchSize: [2, 32],
         learningRate: [0.000001, 0.1],
         augmentation: ['none', 'standard', 'strong'],
@@ -281,6 +284,7 @@ export function fakeCatalogue(kind: TaskKind, rfdetr = false): TrainingCatalogue
     ...(task === 'segmentation' ? { synthesis: SYNTHESIS_SCHEMA } : {}),
     displayName: DISPLAY[model] ?? null,
     defaults: defaultsOf(task, anomaly),
+    ...(task === 'detection' ? { patienceWithWeights: 10 } : {}),
     typicalUse: {
       classification: '사진 전체의 종류 분류',
       detection: '불량 박스 위치',

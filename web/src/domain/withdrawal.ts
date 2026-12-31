@@ -9,10 +9,15 @@
  *    잠시 되살리는 일은 있어도 먼저 거두지는 않는다.
  * 4. 쓰기가 남긴 경고는 그 순간의 말이다. 쓰기의 답은 같은 사진의 다른 검사에 남은 사본도 말할 수 있고 어느 검사인지는
  *    싣지 않으므로, 프로젝트 전체를 읽은 답(운영 현황)만 거둔다. 그 가운데 사본의 표시는 사본의 목록을 끝까지 실은 답에 그
- *    사진이 어떤 상태로도 없을 때만 거둔다. 프로젝트의 경고가 없는 답이라도 목록에 그 사진이 있으면 남는다.
- * 5. 읽은 경고는 그 종류의 경고를 싣지 않은 답이 거둔다. 사본의 경고는 끝까지 실은 목록에 그 검사나 사진이 없어도 거둔다.
+ *    사진의 취소된 사본이 없을 때만 거둔다. 프로젝트의 경고가 없는 답이라도 목록에 취소된 사본이 있으면 남는다.
+ * 5. 읽은 경고는 그 종류의 경고를 싣지 않은 답이 거둔다. 사본의 경고는 끝까지 실은 목록에서 그 검사나 사진의 취소된 사본이
+ *    합격 폴더에 없어도 거둔다. 다른 까닭으로 목록에 있는 사진은 표시를 붙들지 않는다.
  *    취소 통보의 경고에는 목록이 없어, 다른 사진의 통보가 남아 있으면 통보가 끝난 사진의 표시도 남을 수 있다.
+ *    수와 목록이 서로 맞지 않는 답은 사본의 것이든 통보의 것이든 어떤 표시도 거두지 않는다.
  * 6. 알 수 없다는 안내도 그 답이 도착한 뒤에 보낸, 알 수 있다고 한 읽기만 거둔다.
+ * 7. 프로젝트의 사본 수는 이 창이 아는 것보다 적게 말하지 않는다. 그 수를 말한 답의 수와 목록이 맞지 않거나, 답이 세지 않은
+ *    사본의 경고가 새로 생겼거나, 답이 적은 사본과 그 답을 물은 뒤에 다시 확인된 사진을 합하면 그 수보다 많을 때는 모르는
+ *    것으로 한다. 같은 사진을 다시 확인한 것만으로는 합이 늘지 않으므로 맞는 수를 내리지 않는다.
  */
 export const WARNING_FIELDS = ['passCopyWarning', 'correctionWarning'] as const;
 export type WarningField = (typeof WARNING_FIELDS)[number];
@@ -21,6 +26,7 @@ export type Warned = Partial<Record<WarningField, string | null>>;
 /** 경고가 딸린 곳. 앞부분이 같으면 그 안에 있다. */
 export const place = {
   project: (project: string) => project,
+  runs: (project: string) => `${project}/run`,
   run: (project: string, run: string) => `${project}/run/${run}`,
   photo: (project: string, run: string, photo: number) => `${project}/run/${run}/photo/${photo}`,
   lines: (project: string) => `${project}/line`,
@@ -35,8 +41,16 @@ export interface Withdrawal {
   text: string;
   from: 'act' | 'read';
 }
-/** at: 경고를 싣거나 다시 확인한 마지막 답이 도착한 순번 */
-type Kept = Withdrawal & { at: number };
+/**
+ * at: 경고를 싣거나 다시 확인한 마지막 답이 도착한 순번.
+ * since: 경고가 이곳에 처음 생긴 순번. 쓰기의 답은 올 때마다 새 일이다.
+ * heard: 이곳의 경고를 직접 말한 마지막 읽기가 도착한 순번. 쓰기만 말했으면 0이다.
+ */
+type Kept = Withdrawal & { at: number; since: number; heard: number };
+/** 답이 말한 사본의 수(말하지 않았으면 null)와, 그 답의 수와 목록이 서로 맞는가 */
+export type Copies = { count: number | null; clear: boolean };
+/** 프로젝트를 읽은 마지막 답의 사본 수, 그 답을 물은 순번, 답이 번호로 말한 사본마다 그 사진 */
+type Counted = Copies & { began: number; named: readonly string[] };
 
 export class WithdrawalBook {
   private clock = 0;
@@ -44,6 +58,11 @@ export class WithdrawalBook {
   private shown: readonly Withdrawal[] = [];
   /** 알 수 없다는 마지막 답이 도착한 순번 */
   private unsure = new Map<string, number>();
+  private counted = new Map<string, Counted>();
+  /** 수와 목록이 맞지 않는 답이 잇달아 온 횟수 */
+  private unclear = new Map<string, number>();
+  /** 마지막 수를 믿을 수 없게 된 때의 순번. 믿을 수 있게 될 때까지 그대로이므로 바로 다시 묻는 것은 한 번이다. */
+  private doubted = new Map<string, number>();
   private listeners = new Set<() => void>();
 
   subscribe = (listener: () => void) => {
@@ -54,6 +73,71 @@ export class WithdrawalBook {
   snapshot = () => this.shown;
   /** 마지막으로 읽은 답이 경고를 알 수 없는 상태였는가 */
   unknown = (project: string) => this.unsure.has(project);
+
+  /**
+   * 마지막 답의 사본 수에 들지 않은 사본의 경고 가운데 가장 늦게 생긴 것의 순번. 없거나 아직 센 답이 없으면 0이다.
+   * 그 답을 물은 뒤에 생겼고, 그 답이 번호로 말하지도 않은 경고이다. 쓰기의 경고는 번호가 같아도 새 일로 본다.
+   */
+  uncounted = (project: string) => {
+    const last = this.counted.get(project);
+    if (!last) return 0;
+    return this.kept.reduce(
+      (newest, { field, place: at, from, since }) =>
+        field === 'passCopyWarning' &&
+        at !== project &&
+        inside(at, project) &&
+        since > last.began &&
+        !(from === 'read' && last.named.some((one) => inside(one, at)))
+          ? Math.max(newest, since)
+          : newest,
+      0,
+    );
+  };
+  /**
+   * 프로젝트의 합격 폴더에 남은 사본의 수를 그대로 말해도 되는지를 정하는 한 곳. 그 수를 적는 모든 문장이 답의 수를 직접
+   * 읽지 않고 이것을 묻는다(화면은 withdrawalHooks.ts의 usePassFolderCopies). null이면 마지막 답의 수를 지금의 수로 말할
+   * 수 없어 다시 세는 중이고, 0이면 남은 사본이 없거나 답이 수를 말하지 않았다.
+   */
+  copies = (project: string): number | null =>
+    this.recount(project) ? null : (this.counted.get(project)?.count ?? 0);
+  /** 다시 세어야 하면 그 까닭이 생긴 순번. 그 뒤에 보낸 읽기가 답한다. 셀 것이 없으면 0이다. */
+  recount = (project: string) => Math.max(this.uncounted(project), this.doubted.get(project) ?? 0);
+  /** 다시 물은 답도 수와 목록이 맞지 않았는가 */
+  unsettled = (project: string) => (this.unclear.get(project) ?? 0) > 1;
+
+  /**
+   * 마지막 답이 번호로 말한 사본과, 그 답을 물은 뒤에 도착한 읽기가 말한 다른 사진의 수. 사진을 모르는 검사는 한 장으로
+   * 센다. 그 답이 거둘 수 없는 읽은 표시는 모두 여기에 든다. newest는 그 읽기 가운데 가장 늦게 도착한 것의 순번이다.
+   */
+  private known(project: string, last: Counted) {
+    const later = this.kept.filter(
+      (item) =>
+        item.field === 'passCopyWarning' &&
+        item.from === 'read' &&
+        item.heard > last.began &&
+        inside(item.place, place.runs(project)),
+    );
+    const photos = later.map((item) => item.place);
+    const others = photos.filter(
+      (at) =>
+        ![...last.named, ...photos].some((one) => one.startsWith(at + '/')) &&
+        !last.named.includes(at),
+    );
+    return {
+      copies: last.named.length + others.length,
+      newest: Math.max(0, ...later.map((item) => item.heard)),
+    };
+  }
+  private weigh(project: string) {
+    const last = this.counted.get(project);
+    if (!last) return;
+    const { copies, newest } = this.known(project, last);
+    if (last.clear && (last.count === null || copies <= last.count)) this.doubted.delete(project);
+    else if (!this.doubted.has(project))
+      this.doubted.set(project, last.clear ? newest : last.began);
+  }
+  private said = (project: string) =>
+    [this.copies(project), this.recount(project), this.unsettled(project)].join();
 
   /** 읽기를 보내기 직전의 순번 */
   begin = () => ++this.clock;
@@ -66,21 +150,28 @@ export class WithdrawalBook {
   /**
    * `began`에 보낸 읽기의 답. `known`이 거짓이면 경고가 없어도 거두지 않는다.
    * `named`는 답이 번호로 말한 사진의 경고이다. 답은 일부만 말할 수 있으므로 여기에 없는 사진은 거두지 않는다.
-   * `listed`는 사본의 목록을 끝까지 실은 답에만 있고, 그 목록에 어떤 상태로든 적힌 사진들이다.
+   * `listed`는 사본의 목록을 끝까지 실은 답에만 있고, 그 목록에서 합격이 취소된 사본이 있는 사진들이다. `inPass`는 그
+   * 가운데 사본이 합격 폴더에 있는 사진이며 읽은 표시를 붙든다. 나머지는 쓰기가 남긴 표시만 붙든다.
+   * `copies`는 프로젝트의 사본 수이다. `clear`가 거짓이면 수와 목록이 맞지 않아 어떤 표시도 거두지 않는다.
    */
   read(
     began: number,
     answers: readonly (readonly [string, Warned])[],
     known = true,
     named: readonly (readonly [string, Warned])[] = [],
-    listed: readonly string[] | null = null,
+    listed: { inPass: readonly string[]; other: readonly string[] } | null = null,
+    copies: Copies = { count: 0, clear: true },
   ) {
     const arrived = ++this.clock;
+    const projects = [...new Set(answers.map(([scope]) => scope.split('/')[0]!))];
+    const before = projects.map(this.said).join();
     let changed = false;
     for (const [scope, answer] of answers) {
       changed = this.keep(scope, answer, 'read', arrived) || changed;
       const whole = !scope.includes('/');
       if (whole) {
+        this.counted.set(scope, { ...copies, began, named: named.map(([at]) => at) });
+        this.unclear.set(scope, copies.clear ? 0 : (this.unclear.get(scope) ?? 0) + 1);
         const said = this.unsure.get(scope);
         if (!known) this.unsure.set(scope, arrived);
         else if (said !== undefined && said < began) this.unsure.delete(scope);
@@ -91,13 +182,18 @@ export class WithdrawalBook {
         const copyOfAct = item.from === 'act' && item.field === 'passCopyWarning';
         const complete = listed !== null;
         const may =
-          known && item.at < began && (item.from === 'read' || whole) && (complete || !copyOfAct);
+          known &&
+          item.at < began &&
+          (item.from === 'read' || whole) &&
+          (complete || !copyOfAct) &&
+          copies.clear;
         const onList =
           complete && item.field === 'passCopyWarning' && item.place.startsWith(scope + '/run/')
-            ? listed.some((at) => inside(at, item.place))
+            ? [...listed.inPass, ...(copyOfAct ? listed.other : [])].some((at) =>
+                inside(at, item.place),
+              )
             : null;
-        const said = Boolean(answer[item.field]);
-        const holds = onList === null ? said : onList && (said || copyOfAct);
+        const holds = onList ?? Boolean(answer[item.field]);
         if (holds) item.at = arrived;
         return holds || !may;
       });
@@ -106,7 +202,8 @@ export class WithdrawalBook {
       changed = true;
     }
     for (const [at, answer] of named) changed = this.keep(at, answer, 'read', arrived) || changed;
-    if (changed) this.changed();
+    projects.forEach((project) => this.weigh(project));
+    if (changed || projects.map(this.said).join() !== before) this.changed();
   }
 
   private keep(at: string, answer: Warned | null | undefined, from: Kept['from'], time: number) {
@@ -115,10 +212,24 @@ export class WithdrawalBook {
       const text = answer?.[field];
       if (!text) continue;
       const prior = this.kept.find((k) => k.field === field && k.place === at && k.from === from);
-      if (!prior) this.kept = [...this.kept, { field, place: at, text, from, at: time }];
+      if (!prior)
+        this.kept = [
+          ...this.kept,
+          {
+            field,
+            place: at,
+            text,
+            from,
+            at: time,
+            since: time,
+            heard: from === 'read' ? time : 0,
+          },
+        ];
       else {
         prior.at = time;
-        if (prior.text === text) continue;
+        if (from === 'read') prior.heard = time;
+        if (from === 'act') prior.since = time;
+        else if (prior.text === text) continue;
         prior.text = text;
       }
       changed = true;

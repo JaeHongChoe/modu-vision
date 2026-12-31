@@ -21,7 +21,7 @@ from backend.api.v2 import carried, decision_records, inspection, record_recover
 from backend.team_server import make_app
 from backend.tests.test_carried_decisions import run_id
 from backend.tests.test_copy_folders_follow_2026_12_23 import PASS, REVIEW
-from backend.tests.test_crosscheck_paths import shade, until
+from backend.tests.test_crosscheck_paths import publish, shade, until
 from backend.tests.test_crosscheck_verdict import (  # noqa: F401  (stored_evaluation_pass: autouse fixture)
     allow_exception, decide, stand_in, stored_evaluation_pass,
 )
@@ -71,8 +71,23 @@ class Older:
         self.file = self.root / "run.sqlite"
 
     def keep(self):
-        with closing(sqlite3.connect(self.file)) as now, closing(sqlite3.connect(self.older)) as kept:
-            now.backup(kept)
+        for file in ("run.sqlite", "intake.sqlite"):
+            if (self.root / file).is_file():
+                with (closing(sqlite3.connect(self.root / file)) as now,
+                      closing(sqlite3.connect(self.older.with_name(f"older-{file}"))) as kept):
+                    now.backup(kept)
+        shutil.copy(self.older.with_name("older-run.sqlite"), self.older)
+
+    def whole_older_folder(self):
+        """Both files of a live inspection as they were kept. With the older inspection file alone, the intake still knows the
+        photos that came since: they are judged again or told as lost, and keep numbers of their own."""
+        shutil.copy(self.older, self.file)
+        self.older_intake()
+
+    def older_intake(self):
+        for rest in ("-wal", "-shm"):
+            (self.root / f"intake.sqlite{rest}").unlink(missing_ok=True)
+        shutil.copy(self.older.with_name("older-intake.sqlite"), self.root / "intake.sqlite")
 
     def upload(self):
         self._of(self.client.post(self.part.base + "/models/model/inspections/upload", files=[
@@ -96,7 +111,7 @@ class Older:
         self.client.post(self.part.watch + "/cancel").raise_for_status()
         until(lambda: inspection.ledger().get(run_id(self.part.watch)).state == "aborted", 30)
         self._of(self.client.post(self.part.base + "/models/model/inspections/watch",
-                                  json=dict(folder="cam1", quietSeconds=.1, copyTo="sorted")))
+                                  json=dict(folder="cam1", quietSeconds=.1, publication="rename", copyTo="sorted")))
         until(lambda: self.rows() and self.rows()[0][2], 30)   # the photo that was in the folder already
         assert len(self.rows()) == 1 and carried.idle(30)
         if admitted:
@@ -113,7 +128,7 @@ class Older:
         return self
 
     def drop(self, name, value):
-        (self.plant.place / "cam1" / name).write_bytes(shade(value))
+        publish(self.plant.place / "cam1" / name, shade(value))
 
     def state(self):
         return inspection.ledger().get(self.name).state
@@ -140,18 +155,19 @@ class Older:
         return sorted((path.name.split("-", 2)[2], path.parent.name) for path in (self.plant.place / "out").glob("*/*.png")
                       if path.name.startswith(self.name) and not path.name.startswith("."))
 
-    def comes_back(self, how):
-        """The older file, for the running loop or at a start of the service."""
+    def comes_back(self, how, *, whole=False):
+        """The older file, for the running loop or at a start of the service. ``whole``: with its intake (``whole_older_folder``),
+        which is put back while the service stands still."""
         assert carried.idle(30)
         self.before = len(self.model.judged)
         if how == "loop":
             back = []
-            self.plant.restarted(lambda: back.append(a_folder(self.file)))
+            self.plant.restarted(lambda: (whole and self.older_intake(), back.append(a_folder(self.file))))
             until(lambda: self.name in unstarted.unreadable_inspections(self.part.project), 60)
             back[0]()
             shutil.copy(self.older, self.file)
         else:
-            self.plant.restarted(lambda: shutil.copy(self.older, self.file))
+            self.plant.restarted(lambda: self.whole_older_folder() if whole else shutil.copy(self.older, self.file))
 
     def judged_again(self, count, *, completed=False):
         until(lambda: self.name not in unstarted.unreadable_inspections(self.part.project), 60)
@@ -173,7 +189,8 @@ class Older:
                     counts=client.get(self.run).json()["counts"], line=line, copy=self.copied(page["name"]))
 
     def copied(self, name):
-        """The folder the copy of this photo lies in. A folder inspection is copied now, when it has ended."""
+        """The folder the copy of this photo lies in. A folder inspection is copied now, when it has ended. None: it has no copy,
+        as a photo whose stored file is not the one that was judged."""
         if self.state() == "running" and not self.sorted():
             return None
         if self.sorted():
@@ -184,11 +201,15 @@ class Older:
         sent = self.client.post(self.run + "/copy", json={"folder": "sorted"})
         if sent.status_code == 409 and sent.json()["code"] == "needs_review":
             return None   # not while a photo waits for a person
+        left = [row["name"] for row in sent.raise_for_status().json()["notCopied"]]
 
         def new():
             made = [folder for folder in set(out.iterdir()) - known if not folder.name.startswith(".")]
             return [path for folder in made for path in folder.rglob("*.png")]
-        until(lambda: len(new()) == len(self.rows()), 30)
+        until(lambda: len(new()) == len(self.rows()) - len(left), 30)
+        if name in left:
+            assert not [path for path in new() if path.name.endswith(name)]
+            return None
         copy, = [path.parent.name for path in new() if path.name.endswith(name)]
         return copy
 
@@ -259,7 +280,7 @@ def test_a_new_photo_gets_no_number_that_the_record_knows(older, same, how):
     record, picture = older.record(), (older.root / "2").read_bytes()
     if not same:
         (older.plant.place / "cam1" / "two.png").unlink()
-    older.comes_back(how)
+    older.comes_back(how, whole=not same)
     if not same:
         older.drop("other.png", 160)
     older.judged_again(2)

@@ -18,6 +18,7 @@ import { isPatchModel, isExperimentalModel } from '../api/training';
 import { missCounts as MC, training as M } from '../messages';
 import { classReview } from '../messages.routing';
 import { modelName, optionValueLabel } from './modelNames';
+import { ownReviews, reviewText } from './reviewCount';
 import { by, unsure } from './comparisonOrder';
 
 /**
@@ -459,18 +460,6 @@ export function differenceFrom(
   return value == null || base == null ? null : value - base;
 }
 
-/** 사람이 확인할 사진이 비교한 사진의 몇 %인가. 서버가 장수를 주지 않았으면 비율도 없다 (V20) */
-export const reviewShare = (
-  review: number | null | undefined,
-  total: number,
-): number | string | null => {
-  if (review == null) return null;
-  if (total <= 0 || review <= 0) return 0;
-  if (review >= total) return 100;
-  const rounded = Math.round((review / total) * 100);
-  return rounded === 0 ? '1% 미만' : rounded === 100 ? '99% 초과' : rounded;
-};
-
 type ComparisonInput = Pick<
   ModelListItem,
   'splitDigest' | 'inputFormatBlocked' | 'filesUnreadable'
@@ -671,7 +660,8 @@ export function metricLine(split: 'val' | 'test', m: MetricSummary | null): stri
   if (m.missed != null) parts.push(M.metricMissed(m.missed));
   if (m.missedLocations) parts.push(MC.locationsShort(m.missedLocations));
   if (m.falseRejects != null) parts.push(M.metricFalse(m.falseRejects));
-  if (m.review != null) parts.push(M.metricReview(m.review));
+  // 학습이 남긴 평가의 review는 보류를 넣지 않은 모델의 재검이다.
+  if (m.review != null) parts.push(reviewText({ modelReview: m.review }));
   if (m.wrong != null) parts.push(M.metricWrong(m.wrong));
   if (m.correct != null && m.missed == null && m.wrong == null)
     parts.push(M.metricCorrect(m.correct));
@@ -738,7 +728,7 @@ export function listedFigures(item: ModelListItem) {
     falseRejects: m.falseRejects ?? (same ? use.cells?.goodRejected : null) ?? null,
     falseOf: same ? use.good : null,
     // 자동 합격 보류로 사람에게 보낸 사진은 빼고 센다. 다시 평가한 기록의 review에는 그 사진이 들어 있다.
-    review: (same ? use.review : null) ?? m.review ?? null,
+    review: (same ? use.review : null) ?? ownReviews(m) ?? m.review ?? null,
     wrong,
     missedLocations: m.missedLocations ?? null,
     earlierMissed: m.earlierMissed ?? null,
@@ -746,6 +736,21 @@ export function listedFigures(item: ModelListItem) {
 }
 
 /** 카탈로그의 기본값을 칸에 보일 문장으로. 서버가 정하는 값(null)이나 없는 값은 null이다. */
+/**
+ * 처음부터 학습하는 검출 모델은 찾은 것이 없는 동안 멈추지 않도록 최대 회차까지 기다린다
+ * (backend/engine/getitune_fit.py의 default_patience). 최대 회차를 직접 넣으면 그 값을 따른다.
+ */
+export function defaultPatience(
+  model: Pick<CatalogueModel, 'defaults' | 'patienceWithWeights'>,
+  fromNothing: boolean,
+  epochs: string | undefined,
+): DefaultValue | undefined {
+  if (model.patienceWithWeights == null) return model.defaults?.patience;
+  if (!fromNothing) return model.patienceWithWeights;
+  const typed = Number(epochs?.trim() || NaN);
+  return Number.isInteger(typed) && typed > 0 ? typed : model.defaults?.epochs;
+}
+
 export function defaultText(key: string, value: DefaultValue | undefined): string | null {
   if (value === undefined || value === null) return null;
   if (Array.isArray(value)) return settingValue(key, value);

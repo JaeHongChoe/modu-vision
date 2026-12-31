@@ -529,6 +529,41 @@ def test_patch_catalogue_describes_the_projects_annotation_method(server, task, 
         assert "실제 사진 시험에서는 기본 모델보다 낫다는 근거를 얻지 못했습니다." in item["typicalUse"]
 
 
+@pytest.mark.parametrize("task", ["classification", "detection", "segmentation"])
+def test_the_shown_patience_is_the_one_a_start_from_nothing_uses(server, monkeypatch, task):
+    """getitune_fit.default_patience: a detector from nothing runs all its rounds, one with its file waits 10."""
+    from backend.tests.test_api_v2_segmentation import sample
+
+    _, api = server
+    pid = create(api, "기다릴 회차", task)
+    base = f"/api/v2/projects/{pid}"
+    if task == "classification":
+        imported(api, pid)
+    else:
+        job = api.post(base + "/imports", files=[f for i in range(12) for f in sample(i)]).json()
+        assert wait(api, pid, job["id"])["state"] == "done"
+
+    def shown():
+        rows = {m["model"]: m for m in api.get(base + "/training/catalogue").json()["models"]}
+        return {name: rows[name] for name in opts.MODELS[task]}
+
+    monkeypatch.setattr(opts, "starts_from_file", lambda model: False)
+    nothing = shown()
+    monkeypatch.setattr(opts, "starts_from_file", lambda model: True)
+    file = shown()
+    for name in nothing:
+        if task == "detection":
+            # The number shown must be one that the same dialog accepts.
+            assert nothing[name]["ranges"]["patience"] == nothing[name]["ranges"]["epochs"] == [1, 200]
+            assert nothing[name]["defaults"]["patience"] == nothing[name]["defaults"]["epochs"]
+            assert file[name]["defaults"]["patience"] == 10
+            assert nothing[name]["patienceWithWeights"] == file[name]["patienceWithWeights"] == 10
+        else:
+            assert nothing[name]["ranges"]["patience"] == [1, 50]
+            assert nothing[name]["defaults"]["patience"] == file[name]["defaults"]["patience"]
+            assert nothing[name].get("patienceWithWeights") is None
+
+
 @pytest.mark.parametrize("source", ["classification_rows", "live", "validation_rows"])
 def test_an_all_good_candidate_misses_the_recorded_defect(tmp_path, monkeypatch, source):
     import json

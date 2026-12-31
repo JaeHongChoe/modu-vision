@@ -153,12 +153,11 @@ export function ReviewView({ project, results: R }: ReviewProps) {
             (evidence.validation?.misses ?? (evidence.field ? undefined : evidence.misses))
           : undefined;
   const held = folderPassHeld(evidence, project.activeModelId);
-  const missedNow =
-    R.dense?.next === 'boxLimit'
-      ? undefined
-      : R.evaluationFacts === undefined
-        ? legacyMissedDefects
-        : R.evaluationFacts?.missed;
+  const missedNow = R.dense?.incomplete
+    ? undefined
+    : R.evaluationFacts === undefined
+      ? legacyMissedDefects
+      : R.evaluationFacts?.missed;
   const verdict = decisionVerdict({
     forbidden: inspectionBlock(R.dense ?? null) !== null || pretrainedForbids(R.dense ?? null),
     missed: missedNow,
@@ -429,9 +428,7 @@ export function ReviewView({ project, results: R }: ReviewProps) {
             <p role="note">{M.temperatureAtBound}</p>
           )}
           {R.dense && <DenseReadingView reading={R.dense} unit={W.unit.detection} />}
-          {R.dense && R.dense.next !== 'boxLimit' && (
-            <p className="small muted">{W.readingGuide}</p>
-          )}
+          {R.dense && !R.dense.incomplete && <p className="small muted">{W.readingGuide}</p>}
           {/* 검증 점수만으로 선별한 사진 수는 판정 기준을 적용한 결과와 분리합니다. */}
           {R.detection?.sortingSummary && <p>{R.detection.sortingSummary}</p>}
           {facts}
@@ -867,7 +864,7 @@ function WrongCard({
  * 서버의 평가 사실이 없는 옛 결과만 위치 수(곳)를 쓴다.
  */
 function decisionMissed(R: Results, missed: number | undefined): Missed | null {
-  if (R.dense?.next === 'boxLimit' || R.unreadResults?.includes('training')) return null;
+  if (R.dense?.incomplete || R.unreadResults?.includes('training')) return null;
   const facts = R.evaluationFacts;
   const object = R.dense?.object;
   if (!facts && object && object.total > 0)

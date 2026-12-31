@@ -73,6 +73,17 @@ def scratch_detection_settings(model, detection, recipe, advanced):
     return {SCRATCH_PATIENCE_KEY: max(int(recipe["epochs"]), 1)}
 
 
+def default_patience(detection, segmentation, recipe, advanced):
+    """Rounds without improvement before a training stops when nobody chose a number; None keeps the engine's own.
+
+    A detector that starts from nothing scores 0 for its first rounds, and the engine's 10 rounds ended it before it
+    found anything (docs/rebuild/anomaly-job-2026-12-31.md). It runs all its rounds; the best one is kept as before.
+    """
+    if detection and not recipe["pretrained"] and "warmStart" not in advanced:
+        return max(int(recipe["epochs"]), 1)
+    return 15 if segmentation and recipe.get("denseDefaults") else recipe.get("patience")
+
+
 SEGMENTATION_PRETRAINED_LR = 0.00006
 
 
@@ -346,7 +357,7 @@ def fit(path, work):
     if cancel.exists():
         return
     callbacks = list(engine.trainer_params.get("callbacks") or [])
-    patience = advanced.get("patience", 15 if segmentation and recipe.get("denseDefaults") else recipe.get("patience"))
+    patience = advanced.get("patience", default_patience(detection, segmentation, recipe, advanced))
     if patience is not None:
         for callback in callbacks:
             if hasattr(callback, "patience"):
@@ -425,7 +436,7 @@ def fit(path, work):
     if recipe.get("autoTile"):
         metadata["autoTile"] = True
     if recipe.get("automaticSetting"):
-        metadata["automaticSetting"] = dict(recipe["automaticSetting"], epochsRun=observed["epochsRun"])
+        metadata["automaticSetting"] = dict(recipe["automaticSetting"], epochsRun=observed["epochsRun"], patience=patience)
     if "tileOverlap" in recipe:
         metadata.update(tileSize=recipe["tileSize"], tileOverlap=recipe["tileOverlap"])
         effective.update(tileOverlap=recipe["tileOverlap"], tileReason="small_defects" if recipe.get("autoTile") else "explicit")

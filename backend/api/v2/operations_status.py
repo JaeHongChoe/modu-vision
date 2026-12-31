@@ -184,6 +184,7 @@ class PassCopyIssue(BaseModel):
     path: str | None = Field(None, description="where the folder a person has to look into is on the server; "
                              "managers and administrators")
     folderChanged: bool = Field(False, description="waiting: the connected folder is not the one the copy was put in")
+    inPassFolder: bool = Field(False, description="This copy is included in the inPassFolder count.")
     # Of a copy that waits: the verdict folder it lies in now (absent: not known) and the one it belongs in. Of one that was
     # ``found``: the folder it was moved to (the pass folder: not yet; absent: it was gone). Of one that was
     # ``replaced``: the folder the file was moved to. Of one that lies ``elsewhere``:
@@ -243,7 +244,7 @@ class PassCopyIssues(BaseModel):
     unlisted: int = 0
     noted: int = 0
     folderChanged: int = Field(0, description="how many of the waiting ones have another folder in the place of theirs")
-    inPassFolder: int = Field(0, description="how many of the waiting ones belong to a photo that is no pass now and still lie "
+    inPassFolder: int = Field(0, description="how many of the waiting ones belong to a photo that is no pass now and may still lie "
                               "in the pass folder")
     moved: int = 0
     # Copies that were gone, or removed from a released folder by hand, as a manager or administrator recorded.
@@ -567,17 +568,20 @@ def watch_sources(project, active, archives, default, *, now, unavailable=None, 
 
 
 def _watch_source(project, root, active, default, now, settings=None):
-    """The state of the watch of one inspection, None when it has none or it ended."""
+    """The state of the watch of one inspection, None when it has none or it ended. One that ended with a wait above the limit
+    that no check has told of comes as ``ended`` until then: only the checks for notices see it (``status``)."""
     # Whether a run watches a folder never changes: a folder inspection is skipped before the job ledger is
     # asked about it.
     with inspection.connection(root) as db:
         if not stored_values.run_spec(db).get("watch"):
             return None
+        overrun = watch_progress.longest(db, root)[1] > watch_progress.limit(settings)
     try:
         state = inspection.registered_job(project, root.name)["state"]
     except inspection.UnlinkedInspection:
         return None
-    if state not in ("accepted", "running", "interrupted", "failed"):
+    ended = state in ("aborted", "completed")
+    if state not in ("accepted", "running", "interrupted", "failed") and not (ended and overrun):
         return None
     intake = watch_journal.snapshot(root)
     with inspection.connection(root) as db:  # read after the ledger state, as before
@@ -596,6 +600,10 @@ def _watch_source(project, root, active, default, now, settings=None):
                     else None)
     last, resumed = activity or (None, None)
     created = datetime.fromisoformat(spec["createdAt"]).timestamp() if spec.get("createdAt") else None
+    if ended:   # nothing is asked of it any more, and no photo is expected
+        row = input_status(root.name, spec["modelId"], active, last, None, default, "ended", now=now)
+        return dict(row, displayName=spec.get("folder"), stopNumber=number, stopReason=None, canResume=False,
+                    duplicateFrames=duplicates, copiesWaiting=None, watchProgress=progress)
     watch_state = "stopped" if error or state in ("failed", "interrupted") else "paused" if paused else "running"
     row = input_status(root.name, spec["modelId"], active, last, resumed or created,
                        options.get("expectedIntervalSeconds") or default, watch_state, now=now)
@@ -695,7 +703,8 @@ def _installation_storage(project, data, now):
     return issues, kept, questions
 
 
-def status(project, *, now=None, state=None, unavailable=None):
+def status(project, *, now=None, state=None, unavailable=None, ended=False):
+    """``ended``: also the watches that ended with a wait nobody was told of (``_watch_source``)."""
     now = time.time() if now is None else now
     state = catalog_state(project) if state is None else state
     active = active_model(project, state)
@@ -709,6 +718,8 @@ def status(project, *, now=None, state=None, unavailable=None):
     needs_label = bool(state.get("normalLabelRequired"))
     watches = watch_sources(project, active, state.get("archivedInspections", {}), default, now=now, unavailable=unavailable,
                             settings=state)
+    if not ended:
+        watches = [row for row in watches if row["state"] != "ended"]
     if any(row.get("copiesWaiting") for row in watches):
         issues.append("copies_not_written")
     if questions is None:
@@ -1209,7 +1220,8 @@ def queue_alerts(project, *, now=None):
     if not (directory / decision_records.FILE).is_file():
         return False
     unavailable = set()
-    current = status(project, now=now, unavailable=unavailable)
+    # ``ended``: a watch that stopped with a wait nobody was told of keeps its project from resting until it is told.
+    current = status(project, now=now, unavailable=unavailable, ended=True)
     waits = bool(unavailable or current["watches"] or current.get("lineKeys", True) or unstarted.omitted_count(project))
     # An unreadable watch says nothing about the end of its pending copies either.
     unavailable.update({(kind, run) for watched, run in unavailable if watched == "watch"

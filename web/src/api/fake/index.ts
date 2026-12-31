@@ -171,6 +171,8 @@ export interface FakeOptions {
   decidedElsewhere: boolean;
   /** 사전 박스: 검증 사진이 부족하다 */
   prelabelInsufficient: boolean;
+  /** 사전 박스: 어느 예산에도 기준값이 없는 모델 */
+  prelabelNone?: boolean;
   /** 사전 박스: 첫 검수가 오래된 사진으로 거절된다 (409 prelabel_stale) */
   prelabelStale: boolean;
   /** 서버 저장 공간이 거의 찼다 (507 disk_nearly_full) */
@@ -262,6 +264,7 @@ export function parseFakeOptions(search: string): FakeOptions {
     stalePolicy: flags.has('stale-policy'),
     decidedElsewhere: flags.has('decided-elsewhere'),
     prelabelInsufficient: flags.has('prelabel-insufficient'),
+    prelabelNone: flags.has('prelabel-none'),
     prelabelStale: flags.has('prelabel-stale'),
     diskFull: flags.has('disk-full'),
     ocrMissing: flags.has('ocr-missing'),
@@ -1690,6 +1693,8 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
       const { required, learned } = orientationOf();
       return {
         ...(opened ? forecast : closedForecast(forecast)),
+        settingsRevision: settingsRevisionOf(r),
+        evaluationId: reevaluations.get(modelId)?.[0]?.id ?? null,
         ...(required
           ? { held: true, evaluationOrientation: required, evaluation: null, daily: null }
           : {}),
@@ -3422,6 +3427,7 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
   const prelabel = createFakePrelabel({
     speedUp: opts.speedUp,
     insufficient: opts.prelabelInsufficient,
+    none: opts.prelabelNone ?? false,
     stale: opts.prelabelStale,
     onJob: (id, jobId) => prelabelLatest.set(id, jobId),
     modelOf: (id) => training.activeOf(id) ?? training.latest(id),

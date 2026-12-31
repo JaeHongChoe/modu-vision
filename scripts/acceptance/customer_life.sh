@@ -64,6 +64,43 @@ ready() {
     fail "no HTTPS answer, status=$(systemctl --user show modu-team -p ExecMainStatus --value)"
     return 1
 }
+RECOVERY_WAIT=30   # seconds a start may need until it prints the way back. The product promises no time.
+recovery() {
+    # $1: the moment before the restart, as journalctl reads it. The four seconds are the least time the server is asked
+    # whether it answers: a command that is printed early does not shorten that look.
+    local since=$1 begun=$SECONDS answered='' found=''
+    while :; do
+        if health >/dev/null; then answered=yes; fi
+        # Without the machine's name (cat). Read whole into a file: a pipe that ends early would look like a missing line.
+        journalctl --user -u modu-team --since "$since" --no-pager -o cat > "$LIFE/journal" || true
+        if grep -Fq 'tools/upgrade --return' "$LIFE/journal"; then found=${found:-$((SECONDS-begun))}; fi
+        if [[ -n $found ]] && ((SECONDS-begun >= 4)); then break; fi
+        if ((SECONDS-begun >= RECOVERY_WAIT)); then break; fi
+        sleep 1
+    done
+    result "after interruption revision=$(health || echo offline)"
+    if [[ -n $answered ]]; then fail "answered before recovery"; fi
+    if [[ -n $found ]]; then
+        result "recovery command in journal after ${found}s"
+        return 0
+    fi
+    result "no recovery command within ${RECOVERY_WAIT}s, $(systemctl --user show modu-team -p ActiveState -p SubState -p ExecMainStatus -p NRestarts | tr '\n' ' ' || true)"
+    journalctl --user --since "$since" --no-pager -o cat > "$LIFE/journal.all" || true
+    result "the command in lines without the unit's name: $(grep -Fc 'tools/upgrade --return' "$LIFE/journal.all" || true)"
+    said < "$LIFE/journal"
+    fail "missing recovery command in journal"
+}
+said() {
+    # What the product said, for a public log: customer_run.py's rule for lines, and of a path only its last name.
+    local lines shown
+    lines=$(cat)
+    shown=$(grep -Eiv 'onnxruntime:Default|RuntimeWarning|://|[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+|password|token|secret|key=|^[[:alnum:]_]+=' <<< "$lines" |
+        sed -E 's/\b[A-Z][A-Z_0-9]*=[^ ]+/[setting]/g; s#/home/[^/ ]+#[home]#g; s#(\[home\])?/([^/ ]+/)+#[path]/#g') || true
+    result "journal since the restart: $(grep -c . <<< "$lines" || true) lines, $(grep -c . <<< "$shown" || true) of them may be shown, the last 40 follow"
+    while IFS= read -r line; do
+        if [[ -n $line ]]; then result "journal: ${line:0:280}"; fi
+    done < <(tail -n 40 <<< "$shown")
+}
 listener() {
     # A directly connected pair, no route beyond this machine. The product refuses loopback webhooks.
     local host peer
@@ -122,8 +159,12 @@ register() {
     MV_TIMEZONE=UTC deploy/install-service --host 127.0.0.1 --port 8443 --origin "$origin" \
         --cert "$MV_DATA/tls/server.crt" --key "$MV_DATA/tls/server.key" >"$LIFE/register" 2>&1 ||
         fail "register exit=$?"
-    # The published unit exits with status 218 on stock Ubuntu 24.04 (docs/deploy.md §3).
-    sleep 3
+    # The published unit exits with status 218 on stock Ubuntu 24.04 (docs/deploy.md §3). A slow machine says so late:
+    # wait for that or for an answer. A server that needs longer than this is waited for by ready.
+    for _ in {1..15}; do
+        if [[ $(systemctl --user show modu-team -p ExecMainStatus --value) == 218 ]] || health >/dev/null; then break; fi
+        sleep 1
+    done
     if [[ $(systemctl --user show modu-team -p ExecMainStatus --value) == 218 ]]; then
         [[ $(git rev-parse HEAD 2>/dev/null || true) == "$old" ]] || fail "new unit failed with status 218"
         result "published unit status=218, retry without ProtectKernelModules as in section 3"
@@ -268,7 +309,7 @@ remove_install() {
     api last
 }
 interruptions() {
-    local code digest started unit="$units/modu-team.service"
+    local code digest started since unit="$units/modu-team.service"
     systemctl --user stop modu-team-backup.timer
     printf '\n# local service choice\n[Service]\nRestartSec=6\n' >> "$unit"
     printf 'MV_TIMEZONE=UTC\n' >> "$config"
@@ -293,14 +334,10 @@ interruptions() {
             [[ $code != 0 && $(systemctl --user show modu-team -p MainPID --value) == "$started" ]] || fail "expected refusal before stop"
         elif [[ $step == kill-* ]]; then
             [[ $code == 247 ]] || fail "not killed by SIGKILL ($code)"
+            since=@$(date +%s.%6N)
             systemctl --user restart modu-team || true
-            sleep 4
-            result "after interruption revision=$(health || echo offline)"
             if [[ $step != kill-backup ]]; then
-                if health >/dev/null; then fail "answered before recovery"; fi
-                if ! journalctl --user -u modu-team --since '-10 sec' --no-pager | grep -F 'tools/upgrade --return' >/dev/null; then
-                    fail "missing recovery command in journal"
-                fi
+                recovery "$since"
                 systemctl --user stop modu-team
                 digest="$PWD/.team-previous/tools/upgrade"
                 if [[ -x $digest ]]; then

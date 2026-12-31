@@ -44,6 +44,14 @@ print(json.dumps(dict(
     pretrained=fit.scratch_detection_settings("yolox_tiny", True, dict(plain, pretrained=True), {}),
     warm=fit.scratch_detection_settings("yolox_tiny", True, plain, {"warmStart": "job_a"}),
     segmentation=fit.scratch_detection_settings("segnext_t", False, plain, {}),
+    waits=dict(
+        scratch=fit.default_patience(True, False, dict(plain, patience=15), {}),
+        pretrained=fit.default_patience(True, False, dict(plain, pretrained=True, patience=15), {}),
+        pretrainedCpu=fit.default_patience(True, False, dict(plain, pretrained=True), {}),
+        warm=fit.default_patience(True, False, plain, {"warmStart": "job_a"}),
+        segmentation=fit.default_patience(False, True, dict(plain, denseDefaults=True), {}),
+        classification=fit.default_patience(False, False, plain, {}),
+    ),
 )))
 """
 
@@ -62,3 +70,6 @@ def test_scratch_yolox_starts_at_reference_prior_and_keeps_its_rate():
     assert result["keyResolves"]
     assert result["scratch"] == {"model.init_args.scheduler.init_args.main_scheduler_callable.init_args.patience": 37}
     assert result["pretrained"] == result["warm"] == result["segmentation"] == {}
+    # A detector from nothing waits through all its rounds; every other training keeps the number it had.
+    assert result["waits"] == dict(scratch=37, pretrained=15, pretrainedCpu=None, warm=None, segmentation=15,
+                                   classification=None)

@@ -1,5 +1,6 @@
 import { useSaveMutation } from './saveMutation';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { storeWrite } from './cacheWrite';
 import { useApi } from './context';
 import { useRelease } from './release';
 import { fullSettings, type LineOriginalSettings, type LineOriginalStatus } from './lineOriginals';
@@ -27,7 +28,7 @@ export function useSaveLineOriginals(projectId: string) {
         expected: fullSettings(v.expected),
       }),
     onSuccess: (settings) => {
-      qc.setQueryData<LineOriginalStatus>([...key(projectId), 'status'], (status) =>
+      storeWrite<LineOriginalStatus>(qc, [...key(projectId), 'status'], (status) =>
         status ? { ...status, settings } : status,
       );
       void qc.invalidateQueries({ queryKey: key(projectId) });

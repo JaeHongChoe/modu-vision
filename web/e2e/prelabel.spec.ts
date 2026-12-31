@@ -1,4 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
+import { prelabelPanel } from '../src/messages.editor';
+import { trainingState } from '../src/messages.trainingState';
+import { look } from './look';
 
 // 사전 박스: 예산 선택, 진행, 편집기 검수와 키보드. 가짜 어댑터 위에서 돈다.
 
@@ -88,6 +91,21 @@ test('검증 사진이 부족하면 만들 수 없다고 장수와 함께 말한
     '확인을 마친 사진이 모두 약 134장 있어야',
   );
   await expect(page.getByRole('button', { name: '사전 박스 만들기' })).toHaveCount(0);
+});
+
+test('제안할 박스가 없는 모델이면 할 일과, 그대로 다시 학습해도 거의 같다는 사실을 말한다', async ({
+  page,
+}) => {
+  await trainedLocation(page, 'fast,prelabel-none');
+  const panel = page.locator('.prelabel-panel');
+  await page.locator('.prelabel-panel > summary').click();
+  await page.getByRole('button', { name: '초안 정확도 맞추기', exact: true }).click();
+  await expect(panel.getByText(prelabelPanel.noProposals, { exact: true })).toBeVisible({
+    timeout: 20_000,
+  });
+  await expect(panel.getByText(trainingState.sameAgain, { exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: /^사전 박스 만들기/ })).toHaveCount(0);
+  await look(page, 'prelabel-none', panel);
 });
 
 test('초안 정확도 맞추기를 중지하면 처리한 검증 사진 수를 알리고 다시 계산할 수 있다', async ({

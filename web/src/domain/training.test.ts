@@ -24,7 +24,6 @@ import {
   hasComparisonGroup,
   rangeKind,
   differenceFrom,
-  reviewShare,
   isKnownSetting,
   isFastClassifier,
   secondsText,
@@ -491,13 +490,7 @@ describe('비교', () => {
       sortComparison([m('a', null, 0, 0, 4), m('b', null, 0, 0, 1)]).map((r) => r.modelId),
     ).toEqual(['b', 'a']);
   });
-  it('재검 비율은 비교한 사진 수에 대한 %이다', () => {
-    expect(reviewShare(63, 66)).toBe(95);
-    expect(reviewShare(0, 0)).toBe(0);
-  });
-  it('비율은 0~100 안이고 개수 차이만 부호를 가진다', () => {
-    expect(reviewShare(-9, 66)).toBe(0);
-    expect(reviewShare(99, 66)).toBe(100);
+  it('개수 차이만 부호를 가진다', () => {
     expect(differenceFrom(1, 3)).toBe(-2);
     expect(differenceFrom(3, 3)).toBe(0);
     expect(differenceFrom(null, 3)).toBeNull();
@@ -661,6 +654,17 @@ describe('서버가 기록한 평가 요약과 기본값', () => {
     expect(defaultText('pretrained', false)).toBe('아니요');
     expect(defaultText('tileSize', null)).toBeNull();
     expect(defaultText('classWeights', undefined)).toBeNull();
+  });
+
+  it('개선 없이 기다릴 회차의 기본값: 처음부터 학습하는 검출은 최대 회차, 나머지는 서버의 값', async () => {
+    const { defaultPatience } = await import('./training');
+    const detector = { defaults: { epochs: 36, patience: 36 }, patienceWithWeights: 10 };
+    expect(defaultPatience(detector, true, undefined)).toBe(36);
+    expect(defaultPatience(detector, true, ' 80 ')).toBe(80);
+    expect(defaultPatience(detector, true, '여덟')).toBe(36);
+    expect(defaultPatience(detector, false, '80')).toBe(10);
+    // 검출이 아닌 모델과 이전 서버: 받은 값 그대로
+    expect(defaultPatience({ defaults: { epochs: 25, patience: 5 } }, true, '80')).toBe(5);
   });
 
   it('후보 시험의 총 시간은 모든 후보에 어림이 있을 때만 합계를 낸다', async () => {

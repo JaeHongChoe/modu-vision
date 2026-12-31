@@ -53,14 +53,27 @@ def pinned(path, content):
 
 
 def judged(root, item, content):
-    """``pinned`` for a photo of an inspection. A watch keeps the digest that each photo had when it was secured. A file with
-    other bytes is not the photo that was judged, whether the caller asks for a content or not."""
-    from . import inspection, photo_tiles
+    """``pinned`` for a photo of an inspection, which keeps the digest of the bytes that were judged. A file with other bytes
+    is not that photo, whether the caller asks for a content or not. The bytes themselves: ``read_as`` with the answer."""
+    from . import photo_tiles
     now = pinned(root / str(item["id"]), content)
-    row = photo_tiles.recorded_digest(root, item)
-    if row and (row[0] is None and inspection.without_photo(item) or row[0] not in (None, now)):
-        raise ApiV2Error(409, "photo_changed", NOT_JUDGED)
+    _only_judged(photo_tiles.recorded_digest(root, item["id"]), now)
     return now
+
+
+def judged_bytes(root, pid, db=None):
+    """The photo that belongs to a verdict, for everything that hands it on beside that verdict (a copy, a report): the bytes
+    that were judged, or 409. ``db``: the open inspection of the caller."""
+    from . import photo_tiles
+    recorded = photo_tiles.recorded_digest(root, pid, db)
+    data = (root / str(pid)).read_bytes()
+    _only_judged(recorded, hashlib.sha256(data).hexdigest())
+    return data
+
+
+def _only_judged(recorded, now):
+    if recorded is not None and recorded != now:   # None: from before the digest was recorded, shown as before
+        raise ApiV2Error(409, "photo_changed", NOT_JUDGED)
 
 
 def read_as(path, content):

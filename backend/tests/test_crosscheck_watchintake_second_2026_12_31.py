@@ -14,6 +14,7 @@ import pytest
 
 from backend.api.v2 import image_cache, inspection, photo_tiles, watch, watch_journal, watch_progress
 from backend.api.v2.errors import ApiV2Error
+from backend.tests.test_crosscheck_paths import watching  # noqa: F401  (shared server fixture)
 
 
 def picture(value, size=8):
@@ -97,7 +98,6 @@ def test_listed_file_changes(camera):
     assert refusal(read) == (409, "photo_changed")
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="Z28 cached digest outlives the row")
 def test_restore_into_open_database(camera):
     read = listed(camera)
     with closing(sqlite3.connect(":memory:")) as backup:
@@ -108,7 +108,6 @@ def test_restore_into_open_database(camera):
     assert refusal(read) == (409, "photo_changed")
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="Z29 no evidence for a judged watch photo")
 @pytest.mark.parametrize("change", ["delete from snapshots", "update snapshots set digest=null"])
 def test_missing_watch_evidence(camera, change):
     c = camera
@@ -121,24 +120,71 @@ def test_missing_watch_evidence(camera, change):
     assert refusal(read) == (409, "photo_changed")
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="Z30 quiet interval inside an unfinished write")
-def test_head_and_tail_with_empty_middle(camera):
-    c = camera
+@pytest.fixture(params=["closed", "open"])
+def default_watch(request, watching, monkeypatch, tmp_path):
+    """A real watch, with passing model and evaluation doubles. Only the release switch varies."""
+    from backend import release_gate
+    from backend.api.v2 import designation
+
+    if request.param == "open":
+        request.getfixturevalue("opened_release")
+    criterion = designation.pass_criterion
+
+    def eligible(*args, **kwargs):
+        return dict(criterion(*args, **kwargs), rule="stored_evaluation")
+
+    monkeypatch.setattr(designation, "pass_criterion", eligible)
+    api, base, project, _, _, copies = watching
     full = picture(90, 320)
     part = full[:65536] + bytes(len(full) - 131072) + full[-65536:]
-    c.path.write_bytes(part)
-    c.scan()
-    if c.j.execute("select whole from arrivals").fetchone()[0] != digest(part):
-        pytest.fail("intermediate file did not reach the completeness check")
-    c.scan(6)
-    c.take()
-    inputs = [watch.secured_bytes(c.root, row[0], row[1]) for row in c.db.execute(
-        "select pid,digest from snapshots join photos on pid=id where result is null")]
-    c.path.write_bytes(full)
-    c.scan(1)
-    c.scan(6)
-    c.take()
-    assert part not in inputs
+    file = tmp_path / "in" / "part.bmp"
+    file.write_bytes(part)
+    observed = []
+    predict = inspection.routes._predict
+
+    def capture(request, project, model, data, name, **kwargs):
+        observed.append(data)
+        return predict(request, project, model, data, name, **kwargs)
+
+    monkeypatch.setattr(inspection.routes, "_predict", capture)
+
+    def begin():
+        result = api.post(base + "/models/model/inspections/watch",
+                          json=dict(folder="cam", quietSeconds=.1, copyTo="sorted")).raise_for_status().json()
+        c.url = base + "/inspections/" + result["id"]
+        c.root = inspection.home(project) / result["id"]
+
+    def rows(count):
+        def read():
+            response = api.get(c.url + "/photos")
+            if response.status_code == 503:
+                return None
+            items = response.raise_for_status().json()["items"]
+            judged = [item for item in items if not item.get("processingError")]
+            return items if len(observed) >= count and len(judged) >= count else None
+        return until(read)
+
+    c = SimpleNamespace(file=file, part=part, full=full, api=api, project=project, begin=begin, rows=rows,
+                        observed=observed, copies=copies, opened=release_gate.automatic_pass())
+    return c
+
+
+def assert_held(c, count):
+    items = c.rows(count)
+    assert len(c.observed) == count
+    actual = [(i["verdict"], i.get("reason"), i["decision"]) for i in items if not i.get("processingError")]
+    assert actual == [("REVIEW", "no_completion_signal", None)] * count
+    assert c.api.get(c.url).raise_for_status().json()["counts"].get("OK", 0) == 0
+    until(lambda: sum(map(len, c.copies().values())) >= count)
+    assert c.copies() == {"재검": ["part.bmp"] * count}
+
+
+def test_head_and_tail_with_empty_middle(default_watch):
+    c = default_watch
+    c.begin()
+    c.rows(1)
+    assert c.observed == [c.part]
+    assert_held(c, 1)
 
 
 def previous_release(c):
@@ -172,7 +218,6 @@ def test_upgrade_and_reopen(camera, queued):
     assert (c.root / "1").read_bytes() == picture(3)
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="Z31 old pending rows have no ticket")
 def test_upgrade_during_handoff(camera):
     c = camera
     c.path.write_bytes(picture(4))
@@ -187,7 +232,6 @@ def test_upgrade_during_handoff(camera):
     assert p["seen"] == p["unsecured"] + p["unjudged"] == 1, p
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="Z32 newer intake loses a handed-off photo on restore")
 def test_older_run_without_camera_file(camera):
     c = camera
     with closing(sqlite3.connect(":memory:")) as backup:
@@ -206,7 +250,6 @@ def test_older_run_without_camera_file(camera):
     assert p["seen"] == p["lost"] + p["unjudged"] == 1, p
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="Z33 a new name resets the wait")
 def test_renamed_each_look(camera):
     c = camera
     c.path.write_bytes(picture(6))
@@ -218,7 +261,6 @@ def test_renamed_each_look(camera):
     assert p["seen"] == p["unsecured"] == 1 and p["behind"], p
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="Z34 comparison before first record of reused name")
 def test_stop_after_comparison(camera, monkeypatch):
     c = camera
     listed(c)
@@ -247,7 +289,6 @@ def test_stop_after_comparison(camera, monkeypatch):
     assert (p["seen"], p["lost"]) == (2, 1), p
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="Z35 close error discards a complete sole copy")
 def test_close_error_with_source_gone(camera, monkeypatch):
     c = camera
     c.path.write_bytes(picture(7))
@@ -269,7 +310,6 @@ def test_close_error_with_source_gone(camera, monkeypatch):
     assert [row[0] for row in c.db.execute("select digest from snapshots")] == [digest(picture(7))]
 
 
-@pytest.mark.xfail(strict=True, raises=sqlite3.OperationalError, reason="Z36 migration exposes ticket before given")
 def test_snapshot_between_migration_commits(camera):
     c = camera
     previous_release(c)
@@ -374,7 +414,6 @@ def test_all_watch_views_refuse(site):
         assert row.status_code == 409 and row.json()["code"] == "photo_changed"
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="Z27 non-watch pictures accept different bytes")
 @pytest.mark.parametrize("mode", ["upload", "folder"])
 def test_batch_views(site, mode):
     path, file, _ = site.start(mode)
@@ -385,10 +424,10 @@ def test_batch_views(site, mode):
 
 
 @pytest.mark.parametrize("mode,live", [
-    pytest.param("watch", True, marks=pytest.mark.xfail(strict=True, raises=AssertionError, reason="Z26 live pass")),
-    pytest.param("watch", False, marks=pytest.mark.xfail(strict=True, raises=AssertionError, reason="Z26 exported pass")),
-    pytest.param("upload", False, marks=pytest.mark.xfail(strict=True, raises=AssertionError, reason="Z27 uploaded pass")),
-    pytest.param("folder", False, marks=pytest.mark.xfail(strict=True, raises=AssertionError, reason="Z27 folder pass")),
+    ("watch", True),
+    ("watch", False),
+    ("upload", False),
+    ("folder", False),
 ])
 def test_only_judged_bytes_in_pass(site, mode, live, monkeypatch):
     from backend.api.v2 import shown
@@ -433,7 +472,6 @@ def test_only_judged_bytes_in_pass(site, mode, live, monkeypatch):
     assert (refused and not sent) or sent == [("합격", digest(picture(10)))], sent
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="Z37 missing decision ledger treated as agreement")
 def test_rehearsal_requires_ledger(camera, monkeypatch):
     monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[2] / "scripts/acceptance"))
     from watch_rehearsal import Rehearsal, verdict
@@ -449,7 +487,6 @@ def test_rehearsal_requires_ledger(camera, monkeypatch):
     assert verdict(result) != 0, result
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="Z38 report thumbnail comes from a replacement")
 def test_miss_report_thumbnail(camera):
     from backend.api.v2 import report_tables
 
@@ -464,7 +501,6 @@ def test_miss_report_thumbnail(camera):
     assert report_tables.thumb(path, c.root) in (None, previous)
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="Z39 kept count survives removal of the whole folder")
 def test_empty_kept_after_manual_retrieval(camera):
     c = camera
     folder = c.root / watch.SPOOL
@@ -494,36 +530,34 @@ def test_watch_status_busy_then_available(site, monkeypatch):
     assert site.api.get(path).raise_for_status().json()["processed"] == 1
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="Z30 intermediate bytes reach inference")
-def test_while_middle_is_still_empty(site):
-    full = picture(90, 320)
-    part = full[:65536] + bytes(len(full) - 131072) + full[-65536:]
-    path, _, _ = site.start("watch")
-    current = site.inbox / "b.bmp"
-    current.write_bytes(part)
-    until(lambda: site.api.get(path).raise_for_status().json()["watchProgress"]["seen"] >= 2)
-    # The sender pauses across more than one look and then writes the missing bytes.
-    time.sleep(1.5)
-    current.write_bytes(full)
-    until(lambda: full in site.judged)
-    assert part not in site.judged
+def test_while_middle_is_still_empty(default_watch):
+    c = default_watch
+    c.begin()
+    c.rows(1)
+    assert c.observed == [c.part]
+    until(lambda: bool(c.copies()))
+    c.file.write_bytes(c.full)
+    c.rows(2)
+    assert c.observed == [c.part, c.full]
+    assert_held(c, 2)
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="Z30 one write counted as a loss before quiet")
-def test_head_and_tail_completed_before_quiet(camera):
-    c = camera
-    full = picture(90, 320)
-    part = full[:65536] + bytes(len(full) - 131072) + full[-65536:]
-    c.path.write_bytes(part)
-    c.scan()
-    c.path.write_bytes(full)
-    c.scan(1)
-    c.scan(6)
-    c.take()
-    p = c.progress()
-    if [r[0] for r in c.db.execute("select digest from snapshots where digest is not null")] != [digest(full)]:
-        pytest.fail("the complete file was not the only inference input")
-    assert (p["seen"], p["lost"], p["unjudged"]) == (1, 0, 1)
+def test_head_and_tail_completed_before_quiet(default_watch, monkeypatch):
+    c = default_watch
+    scan, completed = watch.scan_folder, []
+
+    def finish_after_first_look(*args, **kwargs):
+        result = scan(*args, **kwargs)
+        if not completed and args[1].execute("select 1 from arrivals where done=0").fetchone():
+            completed.append(c.file.read_bytes())
+            c.file.write_bytes(c.full)
+        return result
+
+    monkeypatch.setattr(watch, "scan_folder", finish_after_first_look)
+    c.begin()
+    c.rows(1)
+    assert completed == [c.part] and c.observed == [c.full]
+    assert_held(c, 1)
 
 
 def test_ticket_floor_after_restoring_earlier_counter(camera):
@@ -541,7 +575,6 @@ def test_ticket_floor_after_restoring_earlier_counter(camera):
     assert c.progress()["seen"] == 2
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="Z40 older intake counts a pending ticket already admitted")
 def test_older_intake_before_queue(camera):
     c = camera
     c.path.write_bytes(picture(3))
@@ -559,7 +592,6 @@ def test_older_intake_before_queue(camera):
     assert (p["seen"], p["unjudged"], p["lost"]) == (1, 1, 0), p
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="Z41 clock rollback during a stalled prediction")
 def test_clock_back_with_worker_in_prediction(camera):
     c = camera
     c.path.write_bytes(picture(8))
@@ -574,7 +606,6 @@ def test_clock_back_with_worker_in_prediction(camera):
     assert p["unjudged"] == 1 and p["behind"], p
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="Z42 final delay never reaches the next alert round")
 def test_manual_stop_before_next_notice(camera, monkeypatch):
     from backend.api.v2 import operations_status
 

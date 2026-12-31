@@ -13,7 +13,7 @@ written down first, with the hashes of the photos, the model files and the crite
 
 ``--cause FILE``: check, capture and compare write there why they failed, and ``missing`` puts it into the report.
 
-Exit status: 0 goes on, 4 blocks the switch, 5 means retry the upgrade (busy, no finding to approve).
+Exit status: 0 goes on, 4 blocks the switch, 5 stops without offering approval (busy or duplicate project folders).
 
 What is compared is the model's answer under the criterion in force: verdict, score, and reasons that come from the
 picture. Holds are set aside, because after an upgrade the watch on input change may hold every input until it has seen
@@ -55,7 +55,8 @@ KEEP_REPORTS = 20
 LISTED = 500       # rows without effect on the switch that a report keeps
 STALLED = 900      # seconds without progress after which a project's check of its records counts as hanging
 BLOCKED = 4
-BUSY = 5
+NOT_APPROVABLE = 5
+BUSY = NOT_APPROVABLE
 RETRY_AFTER = 5     # seconds, as in the server's Retry-After for record_file_in_use
 BUSY_LIMIT = 30    # seconds from the start of the first busy request, including time spent in requests
 BUSY_RETRIES = 5
@@ -139,12 +140,53 @@ def tables(db):
 DAMAGED = (OSError, sqlite3.Error, ValueError, KeyError, TypeError, AttributeError)
 
 
-def _operating(folder):
+def _project_name(project, folder):
+    name = project.get("name")
+    if name is None or name == "":
+        return project.get("id") or folder.name
+    if isinstance(name, str) and name.strip():
+        try:
+            name.encode("utf-8")
+            return name
+        except UnicodeError:
+            pass
+    return None
+
+
+class DuplicateProject(ValueError):
+    def __init__(self, folders):
+        self.folders = folders
+        names = ", ".join(f"‘{name}’" for name in folders)
+        super().__init__(f"전환 차단 · 프로젝트 번호가 같은 폴더가 있습니다({names}). "
+                         "원본을 확인하고 사본을 projects 폴더 밖으로 옮긴 뒤 업그레이드를 다시 실행하십시오. "
+                         "이 상태에서는 승인할 수 없습니다.")
+
+
+def _projects(data, failed, copies=None):
+    """Check identity before looking up even the first operating model. A copy can be inactive."""
+    projects = data / "projects"
+    groups = {}
+    for folder in sorted(projects.iterdir()) if projects.is_dir() else ():
+        if folder.is_symlink() or not (folder / "project.json").is_file():
+            continue
+        try:
+            project = json.loads(data_names.read(data, folder.relative_to(data) / "project.json"))
+            groups.setdefault(project["id"], []).append((folder, project))
+        except DAMAGED as exc:
+            failed.append((folder.name, type(exc).__name__))
+    duplicates = [folder.name for group in groups.values() if len(group) > 1 for folder, _ in group]
+    if duplicates:
+        if copies is None:
+            raise DuplicateProject(duplicates)
+        copies.extend(duplicates)
+    return [group[0] for group in groups.values() if len(group) == 1]
+
+
+def _operating(folder, project):
     """The project of this folder when it has an operating model, or None."""
     catalogue, legacy = folder / "v2" / "catalog.sqlite", folder / "v2" / "state.json"
-    if folder.is_symlink() or not (folder / "project.json").is_file() or not (legacy.is_file() or catalogue.is_file()):
+    if not (legacy.is_file() or catalogue.is_file()):
         return None
-    project = json.loads((folder / "project.json").read_text(encoding="utf-8"))
     state = None
     if catalogue.is_file():
         with readonly(catalogue) as db:
@@ -154,20 +196,20 @@ def _operating(folder):
         state = json.loads(legacy.read_text(encoding="utf-8"))
     if state.get("activeModelId") and not legacy.is_file():
         raise ValueError("state.json")
-    return dict(project=project["id"], name=project.get("name") or project["id"], folder=folder, task=project.get("task"),
+    return dict(project=project["id"], name=_project_name(project, folder) or folder.name, folder=folder, task=project.get("task"),
                 model=state["activeModelId"], state=state) if state.get("activeModelId") else None
 
 
-def in_use(data, unread=None):
+def in_use(data, unread=None, *, copies=None):
     """[{project, name, folder, task, model, state}] of every project with an operating model.
 
     Every project whose settings cannot be read is named: in ``unread``, the list of a caller that goes on without it,
-    or in the ValueError that stops a comparison, which must not leave out a model in use."""
+    or in the ValueError that stops a comparison, which must not leave out a model in use.
+    Only the overview supplies ``copies``: duplicate folders cannot be pinned or approved, even if readable."""
     found, failed = [], []
-    projects = data / "projects"
-    for folder in sorted(projects.iterdir()) if projects.is_dir() else ():
+    for folder, project in _projects(data, failed, copies):
         try:
-            target = _operating(folder)
+            target = _operating(folder, project)
         except DAMAGED as exc:
             failed.append((folder.name, type(exc).__name__))
             continue
@@ -218,21 +260,32 @@ def _stored(body):
 
 def _each(target, rows, read, source):
     """What ``read`` makes of every record. One that cannot be read is left out and named in ``target``."""
-    unnamed = 0
-    for identifier, body in rows:
+    for position, identifier, body in rows:
         try:
             found = read(json.loads(body))
         except DAMAGED:
-            # The same ledger may be scanned again without the model filter. Count its unnamed rows once.
-            if not identifier:
-                unnamed += 1
-                identifier = (source, unnamed)
-            if isinstance(identifier, bytes):
-                identifier = identifier.decode("utf-8", "replace")
-            target.setdefault("unread", set()).add(identifier)
+            # The fallback may scan the same table again. A number, even a nonempty one,
+            # can belong to two rows (SQLite distinguishes TEXT from BLOB).
+            target.setdefault("unread", {})[source, position] = identifier
             continue
         if found:
             yield found
+
+
+def _record_number(identifier):
+    """Display the number of each unread row without losing the original bytes."""
+    if not identifier:
+        return "번호 없음"
+    try:
+        text = identifier.decode("utf-8")
+    except UnicodeDecodeError:
+        pass
+    else:
+        # Reserve the escaped form and the unnamed marker. A literal replacement character
+        # must not match a lossy approval made before we kept the bytes.
+        if text.isprintable() and not text.startswith("바이트[") and text != "번호 없음" and "\ufffd" not in text:
+            return text
+    return f"바이트[{identifier.hex(' ')}]"
 
 
 def judged(target, model):
@@ -268,7 +321,7 @@ def judged(target, model):
         # Only the two fields may be invalid text. The reader needs the database path as text.
         where, values = (("where case when json_valid(body) then coalesce(json_extract(body,'$.modelId')=?, 1) else 1 end",
                           (model,)) if model else ("", ()))
-        query = f"select cast(id as blob),cast(body as blob) from decisions {where} order by at desc,id desc"
+        query = f"select rowid,cast(id as blob),cast(body as blob) from decisions {where} order by at desc,id desc"
         yield from _each(target, db.execute(query, values), read, "decisions")
 
 
@@ -286,7 +339,7 @@ def registered(target):
     with readonly(path) as db:
         if "photos" in tables(db):
             db.text_factory = bytes
-            yield from _each(target, db.execute("select id,body from photos order by added desc,id desc"), read, "photos")
+            yield from _each(target, db.execute("select rowid,cast(id as blob),body from photos order by added desc,id desc"), read, "photos")
 
 
 def _take(rows, recent, held):
@@ -379,7 +432,7 @@ def select(data):
             folder=target["folder"].name, basis=basis, photos=photos,
             notPassed=sum(row.get("recordedVerdict") in ("NG", "REVIEW") for row in stored),
             waiting=sum(bool(row.get("waiting")) for row in stored),
-            unread=sorted("번호 없음" if isinstance(item, tuple) else str(item) for item in target.get("unread", ()))))
+            unread=sorted(_record_number(item) for item in target.get("unread", {}).values())))
     return chosen, blocks
 
 
@@ -637,7 +690,10 @@ def recount_notices(data, pending=None):
         if folder.is_symlink() or not (folder / "project.json").is_file():
             continue
         project = json.loads(data_names.read(data, folder.relative_to(data) / "project.json"))
-        name = " ".join((project.get("name") or project.get("id") or folder.name).split())
+        name = _project_name(project, folder)
+        if name is None:
+            yield f"프로젝트 폴더 ‘{folder.name}’에서 프로젝트 이름을 읽을 수 없습니다. 프로젝트 설정을 확인하십시오."
+        name = " ".join((name or folder.name).split())
         directory = folder / "v2"
         if not os.path.lexists(directory / decision_records.FILE):
             inspections = directory / "inspections"
@@ -659,24 +715,38 @@ def recount_notices(data, pending=None):
 def _model_name(folder, target):
     # Only on the new side. Do not open a writable catalogue or migrate the old installation for a display name.
     from backend.api.v2.display_names import model_name
+    from backend.api.v2.training_options import ModelDescription
     path = folder / "v2/catalog.sqlite"
-    entry = None
-    if path.is_file():
-        with readonly(path) as db:
-            if "jobs" in tables(db):
-                row = db.execute("select body from jobs where id=?", (target["model"],)).fetchone()
-                if row:
-                    entry = json.loads(row[0])
-    if entry is None and (folder / "v2/state.json").is_file():
-        state = json.loads((folder / "v2/state.json").read_text(encoding="utf-8"))
-        entry = state.get("jobs", {}).get(target["model"])
-    return model_name(target["task"], entry or {})
+    try:
+        row = None
+        if path.is_file():
+            with readonly(path) as db:
+                if "jobs" in tables(db):
+                    row = db.execute("select body from jobs where id=?", (target["model"],)).fetchone()
+        entry = {}
+        if row:
+            entry = json.loads(row[0])
+        elif (folder / "v2/state.json").is_file():
+            state = json.loads((folder / "v2/state.json").read_text(encoding="utf-8"))
+            entry = state.get("jobs", {}).get(target["model"], {})
+        if not isinstance(entry, dict):
+            return None
+        # Apply the rename endpoint's input contract, including its Unicode names.
+        if entry.get("displayName") is not None:
+            name = ModelDescription(name=entry["displayName"]).name
+            name.encode("utf-8")  # JSON can contain a lone surrogate.
+            return name.strip() or None
+        return model_name(target["task"], entry)
+    except (*DAMAGED, OverflowError, RecursionError):
+        # Only the label is optional. The checks of model availability and its answers run separately.
+        return None
 
 
 def compare(data, before):
-    ask = Answers(data) if any(target["photos"] for target in before["models"]) else None
     current = {target["project"]: target for target in in_use(data)}
+    ask = Answers(data) if any(target["photos"] for target in before["models"]) else None
     blocks, models, rows = list(before["blocks"]), [], []
+    notices = []
     for target in before["models"]:
         folder = data / "projects" / target["folder"]
         active = current.get(target["project"])
@@ -718,10 +788,14 @@ def compare(data, before):
                                  name=photo["name"], before=old, after=new, stored=photo["stored"]))
         if target["photos"] and judged_both < LEAST * len(target["photos"]):
             blocks.append(block("too_few", target))
+        name = _model_name(folder, target)
+        if name is None:
+            notices.append(f"{target['name']} · 운영 모델의 표시 이름을 읽을 수 없습니다. 모델 목록을 확인하십시오.")
+            name = "표시 이름을 읽을 수 없는 운영 모델"
         models.append(dict(
             {key: target[key] for key in ("project", "name", "folder", "task", "model", "basis", "notPassed", "waiting",
                                           "modelSha256", "criterion")},
-            modelName=_model_name(folder, target), photos=len(target["photos"]), judged=judged_both,
+            modelName=name, photos=len(target["photos"]), judged=judged_both,
             unchanged=counts["same"], newPass=counts["new_pass"],
             heldCandidates=held_candidates, lostPass=counts["lost_pass"], changed=counts["changed"], notCompared=counts["not_compared"],
             unread=target.get("unread", []), neitherJudged=counts["both_none"], scoreMoved=len(moved), scoreMovedMost=max(moved, default=0),
@@ -734,7 +808,7 @@ def compare(data, before):
     keep = sum(row["what"] in ("new_pass", "not_compared") for row in rows)
     # The comparison's requests go first: they already know when to retry a busy project.
     pending = []
-    notices = list(recount_notices(data, pending))
+    notices.extend(recount_notices(data, pending))
     if ask:
         from backend import inspection_device
 
@@ -883,9 +957,10 @@ def finish(data, following, facts):
     folder = data / REPORTS
     identifier = f"{datetime.now(timezone.utc):%Y%m%dT%H%M%S%fZ}-{following[:12]}"
     changes, notices = [], []
-    approval = approval_for(data, following, facts["blocks"], facts=facts, changes=changes, notices=notices,
-                            identifier=identifier)
-    blocked = facts["blocks"] or unread_records(facts)
+    duplicates = facts.get("duplicateProjects")
+    approval = None if duplicates else approval_for(
+        data, following, facts["blocks"], facts=facts, changes=changes, notices=notices, identifier=identifier)
+    blocked = duplicates or facts["blocks"] or unread_records(facts)
     if approval:
         changes.clear()
     if blocked and approval:
@@ -913,6 +988,8 @@ def finish(data, following, facts):
     print("\n".join(summary(report)))
     if result == "blocked":
         print(f"보고서: {folder / (identifier + '.json')}")
+    if duplicates:
+        return NOT_APPROVABLE
     return BLOCKED if result == "blocked" else 0
 
 
@@ -939,7 +1016,7 @@ def basis_text(model):
 def summary(report):
     warning = " · 장치 확인 필요" if any(line.startswith(DEVICE_WARNING) for line in report.get("notices", ())) else ""
     lines = [f"업그레이드 전후 판정 대조 · {report['next'][:12]}{warning}"]
-    if not report["models"] and not report["blocks"]:
+    if not report["models"] and not report["blocks"] and not report.get("duplicateProjects"):
         lines.append("운영 모델을 지정한 프로젝트가 없어 대조할 판정이 없습니다.")
     for row in report.get("unread") or ():
         lines.append(f"- {row['name']} · {records_text(row['records'])}")
@@ -1034,10 +1111,17 @@ def approval(data, identifier):
         return None
 
 
+def _check_projects(data, report):
+    if report.get("duplicateProjects"):
+        raise DuplicateProject(report["duplicateProjects"])
+    _projects(data, [])  # Also refuse an older report while a copy is present.
+
+
 def approve(data, identifier, by, reason, *, accounts=None, actor=None):
     """Record that an administrator, who has just proved the password, accepts exactly these findings, and what the
     report could not say: the records nobody could read, and that nothing was compared at all."""
     report, reason = load(data, identifier), " ".join(reason.split())
+    _check_projects(data, report)
     if len(reason) < 10 or len(reason) > 1000:
         raise ValueError("승인 사유를 10자 이상 1,000자 이하로 적으십시오.")
     if report["result"] != "blocked":
@@ -1090,6 +1174,7 @@ def approve_in_terminal(data, identifier):
     print("\n".join(summary(report)))
     if any(path.stem > identifier for path in report_files(data)):
         print(NEWER_REPORT)
+    _check_projects(data, report)
     if not sys.stdin.isatty():
         raise ValueError("승인은 서버 터미널에서 관리자가 직접 하십시오.")
     accounts = AccountStore(data / "accounts" / "accounts.sqlite")
@@ -1182,6 +1267,8 @@ def main():
     os.umask(0o077)
     data, rest = args.data.resolve(), args.rest
     try:
+        if args.action == "compare":
+            before = json.loads(Path(rest[0]).read_text(encoding="utf-8"))
         if args.action in ("capture", "compare") and "MODU_UPGRADE_COMPARISON" not in os.environ and in_use(data):
             # The library path only counts when a process starts.
             os.execve(sys.executable, [sys.executable, *sys.argv], environment(data, Path.cwd()))
@@ -1196,9 +1283,9 @@ def main():
         elif args.action == "capture":
             write_json(Path(rest[1]), capture(data, rest[0]))
         elif args.action == "compare":
-            before = json.loads(Path(rest[0]).read_text(encoding="utf-8"))
             return finish(data, before["next"], compare(data, before))
         elif args.action == "missing":
+            _projects(data, [])
             try:
                 cause = args.cause.read_text(encoding="utf-8")
             except (AttributeError, FileNotFoundError):  # no such option, or a run that was ended from outside
@@ -1213,6 +1300,13 @@ def main():
                     break
         else:
             approve_in_terminal(data, rest[0])
+    except DuplicateProject as exc:
+        if args.action == "approve":
+            print(exc, file=sys.stderr)
+            return NOT_APPROVABLE
+        following = before["next"] if args.action == "compare" else rest[0]
+        return finish(data, following, dict(models=[], blocks=[], rows=[], rowsTotal=0,
+                                            duplicateProjects=exc.folders, notices=[str(exc)]))
     except Exception as exc:
         if args.cause and args.action != "missing":
             args.cause.write_text(cause_of(exc), encoding="utf-8")

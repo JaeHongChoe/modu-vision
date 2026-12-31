@@ -75,7 +75,6 @@ for (const viewport of [
       const said = await todo(page).innerText();
       await page.evaluate(() => (window as unknown as { letThrough: () => void }).letThrough());
       await expect(todo(page)).toContainText('재검 7장');
-      test.fail(true, 'LG1');
       expect(said).not.toContain(NONE);
     });
 
@@ -98,7 +97,6 @@ for (const viewport of [
       const said = await todo(page).innerText();
       await context.setOffline(false);
       await expect(todo(page)).toContainText('재검 12장');
-      test.fail(true, 'LG2');
       expect(said).toContain('재검 12장');
     });
 
@@ -119,7 +117,6 @@ for (const viewport of [
       const said = await todo(page).innerText();
       await context.setOffline(false);
       await expect(todo(page)).toContainText('재검 12장');
-      test.fail(true, 'LG2');
       expect(said).toContain('재검 12장');
     });
 
@@ -240,7 +237,6 @@ for (const viewport of [
       await capture(page, 'reject-checks');
       const said = await todo(page).innerText();
       expect(said).not.toContain('불러오지 못했습니다');
-      test.fail(true, 'LG9');
       expect(said).not.toContain(NONE);
     });
 
@@ -273,7 +269,6 @@ for (const viewport of [
       await expect(again).toBeVisible();
       await capture(page, 'after-retry');
       const kept = await again.isChecked();
-      test.fail(true, 'LG10');
       expect(kept).toBe(true);
     });
 
@@ -290,8 +285,142 @@ for (const viewport of [
       await page.waitForTimeout(1_500);
       await capture(page, 'two-states');
       const count = await failed.count();
-      test.fail(true, 'LG11');
       expect(count).toBe(0);
+    });
+
+    // -------------------------------------------------------------- 네 번째 읽기: 이웃 사례
+
+    test('LG9 이웃: 두 번째 확인을 읽지 못한 검사자에게 없다고 하지 않고, 다시 시도하면 확인이 나온다', async ({
+      page,
+    }) => {
+      await page.addInitScript(() => {
+        let faults: Window['runFaults'];
+        Object.assign(window, { broken: true });
+        Object.defineProperty(window, 'runFaults', {
+          get: () => faults,
+          set: (value: Window['runFaults']) => {
+            faults = value;
+            value.api.projectAccess!.queue = async (_, options) => {
+              if (options?.kind === 'line') return { items: [] };
+              if ((window as unknown as { broken: boolean }).broken) throw new Error('연결 끊김');
+              return {
+                items: [
+                  {
+                    id: 'second/inspection/r-7/1',
+                    kind: 'second',
+                    source: 'inspection',
+                    decision: 'NG',
+                    confirmsReject: true,
+                    claimedBy: null,
+                    run: 'r',
+                    photoId: '7',
+                    group: { total: 4, mine: 0, rejected: 0, runCount: 4 },
+                  },
+                ],
+              };
+            };
+          },
+        });
+      });
+      await openFaultApp(page, '/p/recent-screw/operate?fake=fast&role=inspector');
+      await expect(todo(page)).toContainText('두 사람 확인 목록을 불러오지 못했습니다.');
+      await page.waitForTimeout(1_000);
+      await expect(todo(page)).not.toContainText(NONE);
+      await capture(page, 'second-failed');
+      await page.evaluate(() => Object.assign(window, { broken: false }));
+      await todo(page).getByRole('button', { name: '다시 시도' }).click();
+      await expect(
+        todo(page).getByRole('button', { name: '불합격 두 번째 확인 4장 시작' }),
+      ).toBeVisible();
+      await expect(todo(page)).not.toContainText(NONE);
+    });
+
+    test('LG9 이웃: 기록을 정리하는 동안 검사자에게 없다고도, 앞서 받은 장수도 말하지 않는다', async ({
+      page,
+    }) => {
+      await page.addInitScript(() => {
+        let faults: Window['runFaults'];
+        Object.assign(window, { filling: true });
+        Object.defineProperty(window, 'runFaults', {
+          get: () => faults,
+          set: (value: Window['runFaults']) => {
+            faults = value;
+            const { api } = value;
+            // 화면이 쓰는 오류의 형식을 가짜 서버의 거절에서 얻는다.
+            const refusal = api.getProject('no-such-project').then(
+              () => null,
+              (error: Error) => error.constructor as new (code: string, said: string) => Error,
+            );
+            api.projectAccess!.queue = async (_, options) => {
+              if (options?.kind === 'line') return { items: [] };
+              const Refusal = (await refusal)!;
+              if ((window as unknown as { filling: boolean }).filling)
+                throw new Refusal('records_preparing', '준비 중');
+              return {
+                items: [
+                  {
+                    id: 'second/inspection/r-7/1',
+                    kind: 'second',
+                    source: 'inspection',
+                    decision: 'NG',
+                    confirmsReject: true,
+                    claimedBy: null,
+                    run: 'r',
+                    photoId: '7',
+                    group: { total: 4, mine: 0, rejected: 0, runCount: 4 },
+                  },
+                ],
+              };
+            };
+          },
+        });
+      });
+      const filling = (value: boolean) =>
+        page.evaluate((now) => Object.assign(window, { filling: now }), value);
+      const preparing = todo(page).getByText(/이전 결정 기록을 정리하는 중입니다/);
+      const row = todo(page).getByRole('button', { name: '불합격 두 번째 확인 4장 시작' });
+      await openFaultApp(page, '/p/recent-screw/operate?fake=fast&role=inspector');
+      await expect(preparing).toBeVisible();
+      await expect(todo(page)).not.toContainText(NONE);
+      await filling(false);
+      await expect(row).toBeVisible({ timeout: 10_000 });
+      await filling(true);
+      // 두 번째 확인은 30초마다 다시 읽는다.
+      await expect(preparing).toBeVisible({ timeout: 35_000 });
+      await expect(row).toHaveCount(0);
+      await expect(todo(page)).not.toContainText(NONE);
+      await capture(page, 'second-preparing');
+    });
+
+    test('LG10 이웃: 두 번 잇달아 실패하고 그사이 전체로 바꾸지 않았으면 고른 종류가 그대로다', async ({
+      page,
+    }) => {
+      await today(page, ['preparing', 'fail', 'fail', 'ready']);
+      await page.getByRole('radio', { name: '다시 확인 1장' }).check({ force: true });
+      const retry = page.getByRole('button', { name: '다시 시도' }).first();
+      await expect(retry).toBeVisible({ timeout: 10_000 });
+      await retry.click();
+      await expect.poll(() => calls(page)).toBe(3);
+      await expect(retry).toBeVisible();
+      await retry.click();
+      await expect(page.getByRole('radio', { name: '다시 확인 2장' })).toBeChecked();
+      await expect(page.locator('.queue-row')).toHaveCount(2);
+      await page.getByRole('radio', { name: '전체 3장' }).check({ force: true });
+      await expect(page.locator('.queue-row')).toHaveCount(3);
+    });
+
+    test('LG11 이웃: 목록을 읽지 못하게 되면 확인하지 못했다는 안내가 돌아온다', async ({
+      page,
+    }) => {
+      await today(page, ['preparing', 'fail'], true);
+      const note = page
+        .locator('.held-note')
+        .filter({ hasText: '기록 정리 시험' })
+        .filter({ hasText: '확인하지 못했습니다' });
+      await expect(page.getByText(/이전 결정 기록을 정리하는 중입니다/)).toBeVisible();
+      await expect(note).toHaveCount(0);
+      await expect(note).toHaveCount(1, { timeout: 10_000 });
+      await expect(page.getByText(/이전 결정 기록을 정리하는 중입니다/)).toHaveCount(0);
     });
   });
 

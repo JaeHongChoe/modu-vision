@@ -1,5 +1,6 @@
 import { useCallback, useSyncExternalStore } from 'react';
-import { useIsMutating, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useIsMutating, useQuery, useQueryClient } from '@tanstack/react-query';
+import { storeWrite, useMutation } from './cacheWrite';
 import { useApi } from './context';
 import { useSiteApi } from './siteHooks';
 import type { ReaderRequest, Transcript } from './reading';
@@ -140,8 +141,7 @@ export function useTranscriptActions(
   const edit = useSyncExternalStore(subscribe, currentEdit, currentEdit);
   const setEdit = (next: Edit | null) => qc.setQueryData(mutationKey, next);
   const set = (t: Transcript) => {
-    void qc.cancelQueries({ queryKey: key });
-    qc.setQueryData<Transcript>(key, (old) => (old && old.revision > t.revision ? old : t));
+    storeWrite<Transcript>(qc, key, (old) => (old && old.revision > t.revision ? old : t));
   };
   const stale = () => qc.invalidateQueries({ queryKey: key });
   return {

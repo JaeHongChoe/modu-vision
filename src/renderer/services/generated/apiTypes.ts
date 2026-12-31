@@ -2742,6 +2742,7 @@ export type InspectionCopy = {
   };
   regionHeld?: number;
   restoredHeld?: number;
+  notCopied?: Array<NotCopied>;
 };
 
 export type InspectionDevice = {
@@ -3859,6 +3860,12 @@ export type NewUser = {
   display_name?: string | null;
 };
 
+export type NotCopied = {
+  id: number;
+  name: string;
+  message: string;
+};
+
 export type NotDelivered = {
   requestKey: string;
   decisionId: string;
@@ -4122,6 +4129,7 @@ export type PassCopyIssue = {
   file?: string | null;
   path?: string | null;
   folderChanged?: boolean;
+  inPassFolder?: boolean;
   place?: string | null;
   target?: string | null;
   cause?: "name_taken" | "other_file" | "not_comparable" | null;
@@ -5398,6 +5406,8 @@ export type RoutingForecast = {
   fastest?: Array<"add_defects_and_retrain" | "retrain_without_misses" | "confirm_defects" | "finish_pass_candidates">;
   progress?: PassProgress | null;
   notShown?: "automatic_pass_not_offered" | null;
+  settingsRevision?: string | null;
+  evaluationId?: string | null;
 };
 
 export type RunRequest = {
@@ -6362,6 +6372,7 @@ export type UpgradeComparisons = {
   references: Array<UpgradeReference>;
   unreadableProjects?: Array<string>;
   reports: Array<UpgradeReport>;
+  projectConflict?: string | null;
   unreadable?: number;
   kept?: UpgradeKeptCopy | null;
 };
@@ -6463,6 +6474,7 @@ export type UpgradeReport = {
   withoutComparison?: boolean;
   notices?: Array<string>;
   approval?: UpgradeApproval | null;
+  approvalUnavailable?: boolean;
 };
 
 export type UpgradeUnreadRecords = {

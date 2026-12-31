@@ -17,7 +17,8 @@ import { useFilesChangedNotice } from './FilesChangedNotice';
 import { useDeliveryFailures } from './DeliveryFailures';
 import { useFailedMailAlerts } from './FailedMailAlerts';
 import { type ReactNode } from 'react';
-import { useMutation, type UseQueryResult } from '@tanstack/react-query';
+import { type UseQueryResult } from '@tanstack/react-query';
+import { useMutation } from '../../api/cacheWrite';
 import { Link } from 'react-router-dom';
 import { ApiError, useApi, type Project } from '../../api';
 import { useLineOriginalStatus } from '../../api/lineOriginalsHooks';
@@ -27,6 +28,7 @@ import { formatDateTime, formatUnix } from '../../domain/format';
 import { result } from '../../messages';
 import { overview as M } from '../../messages.operation';
 import { ReadFailure } from '../StorageReadNotice';
+import { useTellsStatusFailure } from '../statusFailure';
 import { operatePath } from './paths';
 import { PassChanges, changeTitle } from './PassChanges';
 import { NoticeGroup, type Notice } from './NoticeGroup';
@@ -64,6 +66,7 @@ export function OperationalNotices({
 }) {
   const api = useApi();
   const copy = M.deliveryFailures;
+  useTellsStatusFailure(project.id, status.isError);
   const retry = useMutation({
     mutationFn: (id: number) => api.retryOperationalAlert(project.id, id),
     onSettled: () => status.refetch(),

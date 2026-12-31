@@ -299,6 +299,12 @@ test('오늘을 열어 둔 동안 다른 사람이 추가한 프로젝트와 바
     };
     await refresh();
     const name = '위치 확인 ' + tag;
+    // 새 프로젝트가 들어온 목록. 만들기 전부터 기다려야 먼저 온 답을 놓치지 않는다.
+    const arrived = person.waitForResponse(async (r) => {
+      if (new URL(r.url()).pathname !== '/api/v2/projects' || !r.ok()) return false;
+      if (r.request().method() !== 'GET') return false;
+      return (await r.json()).items.some((p: { name: string }) => p.name === name);
+    });
     const created = await send(page, '/api/v2/projects', 'POST', {
       name,
       task: 'detection',
@@ -318,6 +324,12 @@ test('오늘을 열어 둔 동안 다른 사람이 추가한 프로젝트와 바
     const row = person.getByRole('button', { name: "'" + name + "' 열기" });
     const more = person.getByRole('button', { name: "'" + name + "' 더보기" });
     await setRole('manager');
+    await arrived;
+    // 이어하기는 운영 중인 프로젝트부터 다섯 개만 보인다. 같은 서버에 그런 프로젝트가 이미 다섯이면
+    // 모델이 없는 새 프로젝트는 '프로젝트 모두 보기'를 눌러야 나온다.
+    const showAll = person.getByRole('button', { name: /^프로젝트 모두 보기/ });
+    await expect(row.or(showAll).first()).toBeVisible();
+    if (!(await row.isVisible())) await showAll.click();
     await expect(row).toBeVisible();
     await more.click();
     await person.getByRole('menuitem', { name: '이름 변경' }).click();

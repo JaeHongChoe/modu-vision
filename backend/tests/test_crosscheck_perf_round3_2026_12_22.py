@@ -19,6 +19,7 @@ from backend.engine import inspection_session, model_files
 from backend.engine.getitune_runtime import Classifier
 from backend.tests.test_acceleration import fake_openvino, finish, url  # noqa: F401
 from backend.tests.test_api_v2 import png, server  # noqa: F401
+from backend.tests.test_crosscheck_paths import until
 from backend.tests.test_crosscheck_perf_2026_12_20 import graph
 from backend.tests.test_crosscheck_perf_round2_2026_12_22 import defect, judged, require
 from backend.tests.test_inspection_runs import terminal
@@ -569,7 +570,8 @@ def quiet_watch(tmp_path, tmp_path_factory, monkeypatch):
 
 def test_stop_during_quiet_period(quiet_watch):
     api, folder, base, run = quiet_watch
-    assert (folder / "part.png").stat().st_nlink == 2
+    # The photo is on record before its copy is made.
+    until(lambda: (folder / "part.png").stat().st_nlink == 2)
     (folder / "part.png").unlink()
     api.post(run + "/cancel").raise_for_status()
     ended = terminal(api, run)
