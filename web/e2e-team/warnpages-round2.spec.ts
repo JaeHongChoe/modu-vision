@@ -477,6 +477,7 @@ test('최신과 이전 보고서의 승인 칸은 서로의 사유와 비밀번�
   await fold.getByRole('button', { name: M.approve }).click();
   await expect(b.form).toHaveCount(1);
   await expect(a.form).toHaveCount(0);
+  await expect(card.getByText(M.reportChanged)).toHaveCount(0);
   await card.getByRole('button', { name: M.approve }).click();
   await b.reason.fill(OLDER);
   await olderPassword.fill('입력 시험');
@@ -537,4 +538,16 @@ test('최신과 이전 보고서의 승인 칸은 서로의 사유와 비밀번�
   await newestPassword.fill('입력 시험');
   await a.submit.click();
   await expect.poll(() => sends).toEqual([older.id, newest.id, older.id, next.id]);
+
+  // 그사이 다른 사람이 이전 보고서를 승인했으면 그 칸만 없어지고 그 승인이 보인다.
+  await expect(a.reason).toHaveValue(NEWEST);
+  await olderPassword.fill('입력 시험');
+  await expect(b.submit).toBeEnabled();
+  Object.assign(older, { approval: { at: older.at, by: '다른 관리자', reason: OLDER } });
+  await b.submit.click();
+  await expect(b.form).toHaveCount(0);
+  await expect(fold).toContainText('승인 다른 관리자');
+  await expect(a.form).toHaveCount(1);
+  await expect(a.reason).toHaveValue(NEWEST);
+  await expect(card.getByText(M.reportChanged)).toHaveCount(0);
 });
