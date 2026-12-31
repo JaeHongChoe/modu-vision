@@ -147,9 +147,10 @@ def view(db, root, state, intake=None, *, running, now=None):
     ``watch_journal.snapshot``, read before ``db``."""
     from . import watch
     now = time.time() if now is None else now
-    counts = watch.waiting_counts(db, intake)
+    clock = watch.clock(root)
+    counts = watch.waiting_counts(db, intake, late=clock.still("run", clock.debt("run")))
     met, seconds, oldest = pace(root), limit(state), counts.pop("oldest")
-    waited = 0 if oldest is None else max(now, watch.clock(root).last or now) - oldest
+    waited = 0 if oldest is None else clock.ahead_of(now) - oldest
     behind = bool(running and waited > seconds)
     if behind and waited > (_late.get(str(root)) or (None, 0))[1]:
         _late[str(root)] = oldest, waited

@@ -100,7 +100,7 @@ describe.each(['inspector', 'viewer', 'labeller'] as const)('%s의 결과 화면
     const html = page(role, { changes: [change], evaluations: [again] });
     expect(html).toContain('학습 후 사진 2장의 이름표나 파일이 바뀌었습니다.');
     expect(html).toContain(M.testUse(40, 40));
-    expect(html).toContain('놓친 불량 1장 · 과검출 2장 · 재검 3장');
+    expect(html).toContain('놓친 불량 1장 · 과검출 2장 · 사람이 확인할 사진 3장');
   });
 
   it('바뀐 사진이 없거나 학습 자료 기록이 없는 이전 모델이면 아무것도 더하지 않는다', () => {

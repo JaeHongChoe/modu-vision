@@ -64,6 +64,7 @@ STOPPED = ("다른 프로그램이 검사 파일을 사용하고 있거나 서�
 UNREADABLE = (sqlite3.Error, ValueError, TypeError, AttributeError, KeyError)
 _CLOSED = ("unable to open", "disk i/o", "readonly", "read-only")   # it is there and does not open (rights, a folder in its place)
 ROUNDS = 2                # in how many rounds of the loop in a row a file did not open before it counts as unreadable
+BUSY_SECONDS = 10         # so long at most a pass stands that cannot be asked, because somebody writes its inspection
 ROOM_BYTES = 1 << 20      # what has to fit beside an inspection file before a full disk counts as over (``require_room``)
 CORRECTION_SECONDS = 60   # how long a project whose ledger is back waits at most for the corrections of its told passes
 SAY_AGAIN_SECONDS = 600    # after this a wait that goes on is in the log again, then after twice as long, and so on
@@ -76,6 +77,7 @@ _since = {}         # project store -> when a request first found its settings u
 _inspections = {}   # project store -> {inspection: when its file was found unreadable}
 _looked = {}        # that file -> its time and size when the follow-up loop read it last: it is read again when it changes
 _waiting = {}       # project store -> {inspection: [since when its file does not open, in how many rounds]}
+_busy = {}          # project store -> {(inspection, photo): since when every look at it met somebody who writes the file}
 _unwritten = {}     # project store -> {inspection: dict(since=, reason=, say=, pause=): it cannot store what it judges (``wait``)}
 _nameless = {}      # project store -> in how many rounds its ``project.json`` could not be read (``project_of``)
 _ledgers = {}       # project store -> dict(rounds=, stamp=): its decision ledger cannot be read
@@ -240,7 +242,7 @@ def removal_read(request):
     """Only the assistant's catalogue preview needs these reads to reach the
     removal card. Never use a request header as authority for this exception."""
     from . import approval_revision
-    return (approval_revision.previewing.get() and approval_revision.scoped()
+    return (approval_revision.removal_preview()
             and request.scope["route"].name in ("get_project", "list_photos"))
 
 
@@ -265,7 +267,8 @@ def admitted(request, project, actor, open_routes):
     # Only whole-project removal can proceed without this ledger. Return the real
     # settings so access.enforce still checks the caller's role on both routes.
     route = request.scope["route"].name
-    if (reason == START and ledger_lost(project)
+    from . import carried
+    if (reason == START and (ledger_lost(project) or carried.comparison_failed(project))
             and (removal_read(request) or route == "delete_project" or route == "removal_holds" and "run" not in request.query_params
                  and request.query_params.get("includeProject", "").lower() == "true")):
         return state
@@ -281,7 +284,7 @@ def forget(app):
     """A start of the service begins: nothing of an earlier one in this process counts."""
     root = Path(app.state.project_dir).resolve()
     with _guard:
-        for known in (_resume, _omitted, _summary_faults, _starts, _since, _inspections, _waiting, _unwritten, _nameless,
+        for known in (_resume, _omitted, _summary_faults, _starts, _since, _inspections, _waiting, _busy, _unwritten, _nameless,
                       _ledgers, _suspects, _checked, _corrected, _roles, _read, _marks):
             for key in [key for key in known if Path(key).resolve().is_relative_to(root)]:
                 known.pop(key)
@@ -685,6 +688,24 @@ def waited_for(project, run):
     """The file of this inspection does not open, and the round it is waited for is not over: nothing is concluded yet."""
     with _guard:
         return run in _waiting.get(_key(project), {})
+
+
+def busy(project, run, pid):
+    """Somebody writes the file of this inspection at this moment (``record_wait.busy``: a lock that a later try can outlast,
+    never a file that is lost, damaged or does not open), so that the pass of this photo cannot be compared with it. True:
+    that says nothing about the pass, and it is asked again. False: no look at this photo has found the file free since
+    ``BUSY_SECONDS``, however often it was tried, and a pass that nobody can confirm for so long is a re-check."""
+    with _guard:
+        since = _busy.setdefault(_key(project), {}).setdefault((run, pid), time.monotonic())
+    return time.monotonic() - since < BUSY_SECONDS
+
+
+def not_busy(project, run, pid):
+    """The photo could be asked: the next writer is another one."""
+    kept = _busy.get(_key(project))
+    if kept and (run, pid) in kept:
+        with _guard:
+            kept.pop((run, pid), None)
 
 
 def wait(project, run, exc):

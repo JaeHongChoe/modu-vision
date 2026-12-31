@@ -362,7 +362,13 @@ def test_removal_is_refused_after_any_change_of_the_project(session, prelabel_pr
         submit(client, rid, card).raise_for_status()
         end = wait(client, rid, "failed", "done")
     assert seen == ["delete_project"], end["events"][-1]
-    assert (end["events"][-1]["status"], end["events"][-1]["text"]) == (412, project_removal.CHANGED)
+    # These changes reach the final removal check. The project starts with three
+    # inspection re-checks and one line re-check, none waiting for a second person.
+    undecided = {line_decision: 5, photo_verdict: 3, model: 4, tag: 4, inspection: 5}
+    expected = project_removal.CHANGED
+    if change in undecided:
+        expected += f" 미전송 정정 통보 0건입니다. 두 번째 확인 대기 0장입니다. 판정하지 않은 재검 {undecided[change]}장입니다."
+    assert (end["events"][-1]["status"], end["events"][-1]["text"]) == (412, expected)
     assert Path(it.project["project_dir"]).is_dir()
 
 

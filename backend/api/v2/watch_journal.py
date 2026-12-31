@@ -38,11 +38,7 @@ def open_for(root, run, ended=None):
         if not _ready(db):
             _create(db, run, watch)
         watch._ensure_publications(db)
-        if "given" not in {row[1] for row in db.execute("pragma table_info(intake)")}:
-            db.execute("alter table intake add column given integer not null default 0")
-        if "unknown" not in {row[1] for row in db.execute("pragma table_info(intake)")}:
-            db.execute("alter table intake add column unknown integer not null default 0")
-        _agree(db, run, watch)
+        _agree(root, db, run, watch)
         watch.no_later_than_now(root, run, db)
         return db
     except BaseException:
@@ -79,19 +75,46 @@ def _create(db, run, watch):
     db.execute("insert into intake values(1,0,0,0)")   # counted and stored in ``_agree``: nobody reads it before
 
 
-def _agree(db, run, watch):
-    """An older ``run.sqlite`` can come back beside this file, from a copy that knows fewer photos. What was handed over to
-    the lost part is found in the folder again: its row says "finished", and no record of the inspection has its key."""
+def _agree(root, db, run, watch):
+    """One of the two files can come back older than the other: from a backup of a running service, which copies the intake
+    first, or by hand. The tickets say what each of them knows, and every photo is counted once:
+
+    - The inspection does not know a photo that was handed over to it. Its row waits again: the file is judged when it is still
+      in the folder, and is told as lost with its name and time when it is not (``_scan``). A photo whose name another one has
+      by now is told as lost at once.
+    - The intake still waits with a photo that the inspection has: that one is finished here."""
     queue = db.execute("select key from watch_superseded").fetchall()
     columns = {table: {row[1] for row in run.execute(f"pragma table_info({table})")} for table in ("snapshots", "watch_skips")}
     known = {row[0] for table, there in columns.items() if "arrival" in there
              for row in run.execute(f"select arrival from {table} where arrival is not null")}
     waiting = {row[0] for row in queue}
-    gone = [(name,) for name, key in db.execute("select name,key from arrivals where done=1 and key is not null")
-            if key not in known and key not in waiting]
+    gone = [row for row in db.execute("select * from arrivals where done=1 and key is not null")
+            if row["key"] not in known and row["key"] not in waiting]
+    for row in gone:
+        name, seen = watch.handed_over(row["name"]), row["due"] if row["seen"] is None else row["seen"]
+        if row["signature"] and name == row["name"]:
+            # The number of a ticket says what an earlier reading knew. One of an earlier version has none.
+            key = row["key"] if row["key"].startswith("t") else watch._ticket(db)
+            db.execute("""update arrivals set done=0,ticket=?,key=null,seen=?,due=?,attempts=0,previous_digest=null,spool=null,
+                          digest=null,linked=null,cause=null,returned=null,unread=null,absent=null,keeping=null,whole=null,
+                          ends=null,unknown=null where name=?""", (key, seen, seen, name))
+            continue
+        db.execute("""insert into watch_superseded(name,signature,seen,reason,at,key,restore_hold,driftSeen)
+                      values(?,?,?,?,?,?,?,?)""", (name, None, seen, watch.REPLACED, watch.clock(root).now(), row["key"],
+                                                   row["restore_hold"], row["driftSeen"]))
+        waiting.add(row["key"])
+        if name != row["name"]:
+            db.execute("delete from arrivals where name=?", (row["name"],))
+        else:
+            db.execute("update arrivals set key=null where name=?", (name,))
     if gone:
-        db.executemany("delete from arrivals where name=?", gone)
         db.execute("delete from arrival_seen where name=''")   # they came at some moment since the start of the watch
+    for name, ticket in db.execute("select name,ticket from arrivals where done!=1 and ticket is not null").fetchall():
+        if ticket in known:   # a copy it still names is tidied with the others (``clean_spool``)
+            digest = run.execute("""select digest from snapshots where arrival=?1 or pid=
+                                    (select original_pid from watch_skips where arrival=?1)""", (ticket,)).fetchone()
+            db.execute("""update arrivals set done=1,key=ticket,previous_digest=?,spool=null,digest=null,linked=null,returned=null,
+                          unread=null,keeping=null where name=?""", (digest and digest[0], name))
     seen = (run.execute("select count(*) from photos").fetchone()[0] + len(waiting - known)
             + (watch._skipped(run) if columns["watch_skips"] else 0)
             + db.execute("select count(*) from arrivals where done!=1").fetchone()[0])
@@ -123,7 +146,8 @@ def snapshot(root):
     path = root / FILE
     if not path.is_file():
         return None
-    limit = record_wait.seconds(root.parent.parent, 30)
+    limit, clock = record_wait.seconds(root.parent.parent, 30), watch.clock(root)
+    before = clock.debt("intake")
     with closing(read_form.open_file(path, timeout=limit) if read_form.active() else
                  sqlite3.connect(path.resolve().as_uri() + "?mode=rw", uri=True, timeout=limit)) as db:
         db.execute("begin")
@@ -134,10 +158,11 @@ def snapshot(root):
         seen, given, unknown = db.execute(
             f"select seen,{'given' if named else 0},{'unknown' if asks else 'null'} from intake").fetchone()
         noted = db.execute("select 1 from sqlite_master where name='watch_kept'").fetchone()
-        return dict(seen=seen, given=given, unknown=unknown,
+        found = dict(seen=seen, given=given, unknown=unknown,
                     kept=db.execute("select count(*) from watch_kept").fetchone()[0] if noted else None, marker=watch.waiting_for_marker(db),
                     # (ticket, has it a copy, first seen, was its marker taken back)
                     waiting=[tuple(row) for row in db.execute(
                         f"select {'ticket' if named else 'null'},spool is not null,coalesce(seen,due),done=2 from arrivals where done!=1")],
                     queue=[(key, bool(lost), since) for key, lost, since in db.execute(
                         f"select key,{watch.LOST},seen from watch_superseded")])
+        return dict(found, late=clock.still("intake", before))   # how much too late these times are (``watch._Clock``)

@@ -26,7 +26,9 @@ from backend.tests import (
 from backend.tests import test_one_verdict_at_every_exit as exits
 from backend.tests.assistant_every_tool import BASE, call_every
 from backend.tests.test_api_v2 import create
-from backend.tests.test_crosscheck_verdict import decide, goodbad, stored_evaluation_pass  # noqa: F401  (autouse fixture)
+from backend.tests.test_crosscheck_verdict import (  # noqa: F401  (autouse fixture)
+    decide, goodbad, stored_evaluation_pass, terminal, upload,
+)
 from backend.tests.test_crosscheck_verdict_second_2026_12_19 import reviewers  # noqa: F401  (fixture)
 from backend.tests.test_earlier_good_name_by_a_photo_2026_12_26 import MODEL, OLD, site  # noqa: F401  (fixture)
 from backend.tests.test_edge_labels_2026_12_27 import confirmed_line  # noqa: F401  (fixture)
@@ -870,7 +872,7 @@ def at_rest(monkeypatch):
 
 
 @pytest.mark.parametrize("damage", ["body", *(
-    pytest.param(name, marks=pytest.mark.xfail(raises=Finding, strict=True, reason=number))
+    pytest.param(name)
     for name, number in (("decisions", "W14"), ("notice_pass_due", "W14"), ("body, no index", "W14"),
                          ("earlier ledger", "W15")))])
 def test_a_project_with_a_damaged_ledger_can_be_deleted(at_rest, reviewers, monkeypatch, damage):  # noqa: F811
@@ -894,7 +896,6 @@ def test_a_project_with_a_damaged_ledger_can_be_deleted(at_rest, reviewers, monk
 
 
 @pytest.mark.parametrize("table", ["outbox", "failed_alerts", "mail_outbox", "mail_route"])
-@pytest.mark.xfail(raises=Finding, strict=True, reason="W19")
 def test_the_assistant_deletes_what_the_page_deletes(at_rest, session, reviewers, monkeypatch, table):  # noqa: F811
     from backend.tests.test_assistant_decision_preview import start_journey
     from backend.tests.test_team_assistant import wait
@@ -924,7 +925,6 @@ def _restored_by_the_index(case):
 
 
 @pytest.mark.parametrize("way", ["assistant", "page"])
-@pytest.mark.xfail(raises=Finding, strict=True, reason="W16")
 def test_open_work_that_was_not_shown_is_not_deleted_in_silence(at_rest, session, reviewers, monkeypatch, way):  # noqa: F811
     """``assistant``: the card says unknown, and at the approval one photo waits for a decision. ``page``: the dialog said
     that nothing is left. The deletion is refused with the new number, or its answer tells the person."""
@@ -951,7 +951,6 @@ def test_open_work_that_was_not_shown_is_not_deleted_in_silence(at_rest, session
 
 
 @pytest.mark.parametrize("change", ["$.verdict", "$.fieldOpenedAt"])
-@pytest.mark.xfail(raises=Finding, strict=True, reason="W17")
 def test_a_restored_decision_that_is_changed_before_the_approval_is_noticed(at_rest, session, reviewers, monkeypatch, change):  # noqa: F811
     case = owed_without_receiver(exits.Case(reviewers, monkeypatch))
     spoil(case.project, case.id)
@@ -966,7 +965,6 @@ def test_a_restored_decision_that_is_changed_before_the_approval_is_noticed(at_r
 
 
 @pytest.mark.parametrize("order", ["store unreadable", "history full", "caution told", "pixels", "notice delivered"])
-@pytest.mark.xfail(raises=Finding, strict=True, reason="W18")
 def test_the_first_approval_stands_when_no_person_changed_anything(at_rest, session, reviewers, monkeypatch, order):  # noqa: F811
     from backend.api.v2 import duplicate_labels
     case = exits.Case(reviewers, monkeypatch).by_person()
@@ -1010,7 +1008,6 @@ def test_the_first_approval_stands_when_no_person_changed_anything(at_rest, sess
     assert end["type"] != "error", end
 
 
-@pytest.mark.xfail(raises=Finding, strict=True, reason="W18")
 def test_what_a_start_prepares_does_not_change_the_card(tmp_path):
     """``input_answers.prepare_all`` keeps answers for the first save, one project after another, behind every start."""
     from backend.api.v2 import input_answers, photo_pages
@@ -1110,7 +1107,6 @@ def test_the_recount_table_changes_no_number_of_the_preview(at_rest, reviewers, 
 
 
 @pytest.mark.parametrize("form", ["NG", "REVIEW"])
-@pytest.mark.xfail(raises=Finding, strict=True, reason="W20")
 def test_the_correction_of_a_removal_speaks_the_words_of_every_notice(at_rest, reviewers, monkeypatch, form):  # noqa: F811
     """A record of an earlier version keeps its spelling. The receiver knows 합격, 재검 and 불합격."""
     case = owed_without_receiver(exits.Case(reviewers, monkeypatch))
@@ -1122,3 +1118,151 @@ def test_the_correction_of_a_removal_speaks_the_words_of_every_notice(at_rest, r
     assert first["verdict"] == PASS
     if last["verdict"] not in ("재검", "불합격"):
         raise Finding(last["verdict"])
+
+
+# ------------------------------------------------------------------ G. fifth reading: one page of the ledger, the numbers that fell
+
+def _owed_with_receiver(case):
+    """The receiver has a pass and answers. The reject that a person gave afterwards could not be delivered at first."""
+    case.by_person()
+    assert exits.notice(case) == PASS
+    case.receiver.status = 503
+    decide(case.api, case.run, case.summary, 1, "NG", 1, override=True).raise_for_status()
+    assert carried.idle(30)
+    case.receiver.status = 204
+    return case
+
+
+def _steps(case, rounds=3):
+    """The dialog and its approval, as often as the page offers them. Returns the refusals."""
+    said = []
+    for _ in range(rounds):
+        assert carried.idle(30)
+        answer = _confirmed(case, seen_before(case))
+        if answer.status_code == 200:
+            break
+        said.append((answer.status_code, answer.json()["code"] if "json" in answer.headers["content-type"] else None))
+    return said
+
+
+@pytest.mark.parametrize("table", ["outbox", "failed_alerts", "mail_outbox", "mail_route", "mail_failed", "mail_accepted"])
+def test_a_correction_the_server_knows_is_sent_or_named(at_rest, reviewers, monkeypatch, table):  # noqa: F811
+    """The decision can be read and the receiver answers; only the page of a queue is damaged."""
+    case = _owed_with_receiver(exits.Case(reviewers, monkeypatch))
+    _page(case, table)
+    shown = seen_before(case)
+    _steps(case)
+    if not case.receiver.directory.parent.exists():
+        words = [n["verdict"] for n in told(case)]
+        if words[-1] == PASS and case.id not in shown["correctionIds"]:
+            raise Finding(table, words, shown["correctionMessage"], recorded(case)["correctionIds"])
+
+
+@pytest.mark.parametrize("table", ["mail_outbox", "mail_route", "mail_failed", "mail_accepted"])
+def test_the_dispatcher_sends_that_correction_from_the_same_ledger(at_rest, reviewers, monkeypatch, table):  # noqa: F811
+    """The control of W22: a damaged mail table does not keep the notice from the receiver."""
+    case = _owed_with_receiver(exits.Case(reviewers, monkeypatch))
+    _page(case, table)
+    decision_records.deliver(case.receiver.directory)
+    assert [n["verdict"] for n in told(case)] == [PASS, "불합격"]
+
+
+@pytest.mark.parametrize("receiver, table", [
+    *(("off", name) for name in ("drift_fill", "ledger_identity", "live_copy_returns", "restored_numbers", "trend_lookup_fill")),
+    *(("on", name) for name in ("alert_first_failure", "hook_revision"))])
+def test_one_damaged_page_of_the_ledger_leaves_a_way_out(at_rest, reviewers, monkeypatch, receiver, table):  # noqa: F811
+    """Three approvals of what is shown, then the step that the refusal of a waiting correction names, then two more."""
+    make = owed_without_receiver if receiver == "off" else _owed_with_receiver
+    case = make(exits.Case(reviewers, monkeypatch))
+    _page(case, table)
+    said = _steps(case)
+    if case.receiver.directory.parent.exists():
+        with contextlib.closing(TestClient(case.api.app, base_url=ORIGIN, raise_server_exceptions=False)) as browser:
+            browser.headers.update(case.api.headers)
+            browser.cookies.update(case.api.cookies)
+            said.append(("notice off", browser.put(case.base + "/decision-webhook", json=dict(url=None)).status_code))
+        said += _steps(case, 2)
+    if case.receiver.directory.parent.exists():
+        raise Finding(receiver, table, said)
+
+
+@pytest.mark.parametrize("table", ["decision_revisions", "manual_alert_round", "notice_told"])
+def test_a_settlement_that_fails_is_a_refusal_with_a_sentence(at_rest, reviewers, monkeypatch, table):  # noqa: F811
+    case = _owed_with_receiver(exits.Case(reviewers, monkeypatch))
+    _page(case, table)
+    said = _steps(case, 1)
+    if said and said[0][0] == 500:
+        raise Finding(table, said)
+
+
+def test_a_smaller_number_of_other_corrections_is_shown_first(at_rest, reviewers, monkeypatch):  # noqa: F811
+    """The dialog names photos 1 and 2. Before the approval both are a pass again, 3 (told as a pass) and 4 are rejected."""
+    api, _, base, project = reviewers
+    case = exits.Case(reviewers, monkeypatch)
+    case.run = upload(api, base, ["a.png", "b.png", "c.png", "d.png"])
+    case.summary = terminal(api, case.run)
+
+    def say(photo, word, revision):
+        decide(api, case.run, case.summary, photo, word, revision, override=revision > 0, visibleMs=600).raise_for_status()
+    for photo in (1, 2, 3):
+        say(photo, "OK", 0)
+    for _ in range(4):
+        case.receiver.deliver(due=True)
+    assert Counter(n["verdict"] for n in case.receiver.sent)[PASS] == 3
+    api.put(base + "/decision-webhook", json=dict(url=None)).raise_for_status()
+    say(1, "NG", 1)
+    say(2, "NG", 1)
+    assert carried.idle(30)
+    shown = seen_before(case)
+    names = [f"{case.root.name}-{photo}" for photo in (1, 2, 3)]
+    assert shown["correctionIds"] == names[:2]
+    say(1, "OK", 2)
+    say(2, "OK", 2)
+    say(3, "NG", 1)
+    say(4, "NG", 0)
+    assert carried.idle(30)
+    now = seen_before(case)
+    assert now["correctionIds"] == names[2:]
+    answer = _confirmed(case, shown)
+    if answer.status_code == 200:
+        raise Finding(shown["correctionIds"], answer.json()["removed"]["correctionIds"])
+    assert answer.status_code == 409, answer.text
+
+
+def test_the_assistant_says_that_a_correction_waits(at_rest, session, reviewers, monkeypatch):  # noqa: F811
+    case = _owed_with_receiver(exits.Case(reviewers, monkeypatch))
+    case.receiver.status = 503
+    rid, card = _card(session, case)
+    end = _approve(session, rid, card)
+    page = _confirmed(case, seen_before(case))
+    assert page.json()["code"] == "corrections_pending" and "통보" in page.json()["message"]
+    assert end["type"] == "error" and case.root.exists()
+    if "통보" not in end["text"]:
+        raise Finding(end["status"], end["text"])
+
+
+def test_a_queue_that_cannot_be_read_gives_a_card_that_can_be_approved(at_rest, session, reviewers, monkeypatch):  # noqa: F811
+    """The rows of the queue are damaged and their number is not: nothing is owed, so no sentence says that something is
+    unknown. ``web/src/assistant/removal.ts`` shows no approval for such a card."""
+    case = exits.Case(reviewers, monkeypatch).by_person()
+    assert exits.notice(case) == PASS and carried.idle(30)
+    with decision_records.connection(case.receiver.directory) as db:
+        db.execute("delete from mes.outbox")
+        db.execute("insert into mes.outbox(body) values(?)", (json.dumps(dict(type="backup_failed", message="x" * 60)),))
+    file = case.receiver.directory / decision_records.FILE
+    with closing(sqlite3.connect(file)) as db:
+        db.execute("pragma wal_checkpoint(truncate)")
+        size, = db.execute("pragma page_size").fetchone()
+        page, = db.execute("select rootpage from sqlite_master where name='outbox'").fetchone()
+    for end in ("-wal", "-shm"):
+        file.with_name(file.name + end).unlink(missing_ok=True)
+    data, at = bytearray(file.read_bytes()), (page - 1) * size
+    cells = int.from_bytes(data[at + 5:at + 7], "big")
+    data[at + cells:at + size] = b"\xee" * (size - cells)
+    file.write_bytes(data)
+    decision_records.forget(case.receiver.directory)
+    _, card = _card(session, case)
+    removal = card["target"]["removal"]
+    known = all(isinstance(removal[key], int) for key in ("decisions", "pending", "failed"))
+    if not known and not removal["correctionMessage"]:
+        raise Finding({key: removal[key] for key in ("decisions", "pending", "failed", "undeliveredCorrections", "correctionMessage")})

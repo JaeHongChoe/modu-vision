@@ -97,7 +97,6 @@ def test_listed_file_changes(camera):
     assert refusal(read) == (409, "photo_changed")
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="Z28 cached digest outlives the row")
 def test_restore_into_open_database(camera):
     read = listed(camera)
     with closing(sqlite3.connect(":memory:")) as backup:
@@ -108,7 +107,6 @@ def test_restore_into_open_database(camera):
     assert refusal(read) == (409, "photo_changed")
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="Z29 no evidence for a judged watch photo")
 @pytest.mark.parametrize("change", ["delete from snapshots", "update snapshots set digest=null"])
 def test_missing_watch_evidence(camera, change):
     c = camera
@@ -172,7 +170,6 @@ def test_upgrade_and_reopen(camera, queued):
     assert (c.root / "1").read_bytes() == picture(3)
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="Z31 old pending rows have no ticket")
 def test_upgrade_during_handoff(camera):
     c = camera
     c.path.write_bytes(picture(4))
@@ -187,7 +184,6 @@ def test_upgrade_during_handoff(camera):
     assert p["seen"] == p["unsecured"] + p["unjudged"] == 1, p
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="Z32 newer intake loses a handed-off photo on restore")
 def test_older_run_without_camera_file(camera):
     c = camera
     with closing(sqlite3.connect(":memory:")) as backup:
@@ -206,7 +202,6 @@ def test_older_run_without_camera_file(camera):
     assert p["seen"] == p["lost"] + p["unjudged"] == 1, p
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="Z33 a new name resets the wait")
 def test_renamed_each_look(camera):
     c = camera
     c.path.write_bytes(picture(6))
@@ -218,7 +213,6 @@ def test_renamed_each_look(camera):
     assert p["seen"] == p["unsecured"] == 1 and p["behind"], p
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="Z34 comparison before first record of reused name")
 def test_stop_after_comparison(camera, monkeypatch):
     c = camera
     listed(c)
@@ -247,7 +241,6 @@ def test_stop_after_comparison(camera, monkeypatch):
     assert (p["seen"], p["lost"]) == (2, 1), p
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="Z35 close error discards a complete sole copy")
 def test_close_error_with_source_gone(camera, monkeypatch):
     c = camera
     c.path.write_bytes(picture(7))
@@ -269,7 +262,6 @@ def test_close_error_with_source_gone(camera, monkeypatch):
     assert [row[0] for row in c.db.execute("select digest from snapshots")] == [digest(picture(7))]
 
 
-@pytest.mark.xfail(strict=True, raises=sqlite3.OperationalError, reason="Z36 migration exposes ticket before given")
 def test_snapshot_between_migration_commits(camera):
     c = camera
     previous_release(c)
@@ -374,7 +366,6 @@ def test_all_watch_views_refuse(site):
         assert row.status_code == 409 and row.json()["code"] == "photo_changed"
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="Z27 non-watch pictures accept different bytes")
 @pytest.mark.parametrize("mode", ["upload", "folder"])
 def test_batch_views(site, mode):
     path, file, _ = site.start(mode)
@@ -385,10 +376,10 @@ def test_batch_views(site, mode):
 
 
 @pytest.mark.parametrize("mode,live", [
-    pytest.param("watch", True, marks=pytest.mark.xfail(strict=True, raises=AssertionError, reason="Z26 live pass")),
-    pytest.param("watch", False, marks=pytest.mark.xfail(strict=True, raises=AssertionError, reason="Z26 exported pass")),
-    pytest.param("upload", False, marks=pytest.mark.xfail(strict=True, raises=AssertionError, reason="Z27 uploaded pass")),
-    pytest.param("folder", False, marks=pytest.mark.xfail(strict=True, raises=AssertionError, reason="Z27 folder pass")),
+    ("watch", True),
+    ("watch", False),
+    ("upload", False),
+    ("folder", False),
 ])
 def test_only_judged_bytes_in_pass(site, mode, live, monkeypatch):
     from backend.api.v2 import shown
@@ -433,7 +424,6 @@ def test_only_judged_bytes_in_pass(site, mode, live, monkeypatch):
     assert (refused and not sent) or sent == [("합격", digest(picture(10)))], sent
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="Z37 missing decision ledger treated as agreement")
 def test_rehearsal_requires_ledger(camera, monkeypatch):
     monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[2] / "scripts/acceptance"))
     from watch_rehearsal import Rehearsal, verdict
@@ -449,7 +439,6 @@ def test_rehearsal_requires_ledger(camera, monkeypatch):
     assert verdict(result) != 0, result
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="Z38 report thumbnail comes from a replacement")
 def test_miss_report_thumbnail(camera):
     from backend.api.v2 import report_tables
 
@@ -464,7 +453,6 @@ def test_miss_report_thumbnail(camera):
     assert report_tables.thumb(path, c.root) in (None, previous)
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="Z39 kept count survives removal of the whole folder")
 def test_empty_kept_after_manual_retrieval(camera):
     c = camera
     folder = c.root / watch.SPOOL
@@ -541,7 +529,6 @@ def test_ticket_floor_after_restoring_earlier_counter(camera):
     assert c.progress()["seen"] == 2
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="Z40 older intake counts a pending ticket already admitted")
 def test_older_intake_before_queue(camera):
     c = camera
     c.path.write_bytes(picture(3))
@@ -559,7 +546,6 @@ def test_older_intake_before_queue(camera):
     assert (p["seen"], p["unjudged"], p["lost"]) == (1, 1, 0), p
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="Z41 clock rollback during a stalled prediction")
 def test_clock_back_with_worker_in_prediction(camera):
     c = camera
     c.path.write_bytes(picture(8))
@@ -574,7 +560,6 @@ def test_clock_back_with_worker_in_prediction(camera):
     assert p["unjudged"] == 1 and p["behind"], p
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="Z42 final delay never reaches the next alert round")
 def test_manual_stop_before_next_notice(camera, monkeypatch):
     from backend.api.v2 import operations_status
 

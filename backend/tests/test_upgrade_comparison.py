@@ -580,10 +580,11 @@ def test_failed_read_only_probe_never_tries_a_writing_probe(tmp_path, monkeypatc
     assert comparison.environment(tmp_path, tmp_path)["MODU_PATCH_ORT_DEVICE"] == "cpu"
 
 
-def comparison_run(data, *, blocks=(), unread=(), judged=8):
+def comparison_run(data, *, blocks=(), unread=(), judged=8, photos=10):
     from backend.tests.test_release_lock_upgrade import model
 
-    facts = dict(models=[model(photos=10, judged=judged, unread=list(unread), notCompared=10 - judged)],
+    facts = dict(models=[model(photos=photos, judged=judged, unread=list(unread), notCompared=photos - judged,
+                              modelName="첫 번째 분류")],
                  blocks=list(blocks), rows=[], rowsTotal=0)
     status = comparison.finish(data, NEXT, facts)
     return status, comparison.recent(data)[0]
@@ -634,7 +635,11 @@ def test_older_approval_holds_only_for_a_run_without_gaps(tmp_path):
     path = tmp_path / comparison.REPORTS / (first["id"] + ".approval.json")
     comparison.write_json(path, approved, tmp_path)
     assert comparison_run(tmp_path, blocks=[finding()], unread=["r1"], judged=10)[0] == comparison.BLOCKED
-    assert comparison_run(tmp_path, blocks=[finding()], judged=9)[0] == comparison.BLOCKED
+    status, latest = comparison_run(tmp_path, blocks=[finding()], judged=9)
+    assert status == comparison.BLOCKED
+    notice = "\n".join(latest["notices"])
+    assert "이전 버전의 관리 화면" in notice and "대조한 사진 수" in notice
+    assert f'--approve-comparison "$PWD" {latest["id"]}' in notice
     assert comparison_run(tmp_path, blocks=[finding()], judged=10)[0] == 0
 
 
@@ -657,3 +662,107 @@ def test_terminal_names_a_newer_report_before_accepting_an_earlier_one(tmp_path,
         monkeypatch.setattr("builtins.input", answer_prompt)
         comparison.approve_in_terminal(tmp_path, selected["id"])
         assert comparison.approval(tmp_path, selected["id"])["report"] == selected["id"]
+
+
+@pytest.mark.parametrize("judged, photos, allowed", [(98, 100, True), (8, 100, False), (9, 12, False), (7, 9, False)])
+def test_both_the_compared_and_the_uncompared_photos_must_fit_one_approval(tmp_path, judged, photos, allowed):
+    _, first = comparison_run(tmp_path, blocks=[finding()])
+    comparison.approve(tmp_path, first["id"], "admin", REASON)
+    status, later = comparison_run(tmp_path, judged=judged, photos=photos)
+    assert status == (0 if allowed else comparison.BLOCKED)
+    if not allowed:
+        notice = "\n".join(later["notices"])
+        assert "부품 · 첫 번째 분류" in notice
+        assert ("줄었습니다" if judged < 8 else "늘었습니다") in notice
+
+
+def test_a_disappeared_project_keeps_both_names_in_the_warning(tmp_path):
+    _, first = comparison_run(tmp_path, blocks=[finding()])
+    comparison.approve(tmp_path, first["id"], "admin", REASON)
+    status = comparison.finish(tmp_path, NEXT, dict(models=[], blocks=[], rows=[], rowsTotal=0, deviceBefore="cpu"))
+    assert status == comparison.BLOCKED
+    assert "부품 · 첫 번째 분류에서 대조한 사진이 승인 당시 8장에서 0장으로 줄었습니다." in comparison.recent(tmp_path)[0]["notices"]
+
+
+def test_more_unnumbered_records_than_approved_stop_the_switch(tmp_path):
+    _, first = comparison_run(tmp_path, unread=["번호 없음"] * 2)
+    comparison.approve(tmp_path, first["id"], "admin", REASON)
+    for count in (1, 2, 3):
+        status, later = comparison_run(tmp_path, unread=["번호 없음"] * count)
+        assert status == (0 if count <= 2 else comparison.BLOCKED)
+        if count > 2:
+            assert "읽지 못한 기록이 1건" in "\n".join(later["notices"])
+
+
+@pytest.mark.parametrize("count", [-1, True, 1.5, "8", [], None])
+def test_unknown_counts_are_never_applied_and_the_file_is_named(tmp_path, count):
+    _, first = comparison_run(tmp_path, blocks=[finding()])
+    approved = comparison.approve(tmp_path, first["id"], "admin", REASON)
+    path = tmp_path / comparison.REPORTS / (first["id"] + ".approval.json")
+    approved["covers"][-1] = json.dumps(["judged", [["p", "m", count]]])
+    comparison.write_json(path, approved, tmp_path)
+    assert comparison.approval(tmp_path, first["id"]) is None
+    for blocks, expected in [([finding()], comparison.BLOCKED), ([], 0)]:
+        status, later = comparison_run(tmp_path, blocks=blocks, judged=10)
+        assert status == expected
+        assert path.name in "\n".join(comparison.summary(later))
+    _, other = comparison_run(tmp_path, blocks=[finding()])
+    comparison.approve(tmp_path, other["id"], "admin", REASON)
+    status, later = comparison_run(tmp_path, blocks=[finding()])
+    assert status == 0 and later["approval"]["report"] == other["id"]
+    assert path.name in "\n".join(later["notices"])
+
+
+def test_an_unread_number_must_match_the_bytes_even_at_the_same_count(tmp_path, monkeypatch):
+    from backend.api.v2 import upgrade_comparisons
+    from backend.tests.test_crosscheck_upgrade_merge_2026_12_28 import _comparison_project, _fake_answers
+
+    data, photos = _comparison_project(tmp_path, count=1)
+    _fake_answers(monkeypatch, {photos[0]["name"]: answer("NG")})
+
+    def run(*numbers):
+        with closing(sqlite3.connect(data / "projects/p1/v2/catalog.sqlite")) as db, db:
+            db.execute("delete from photos where body='{'")
+            db.executemany("insert into photos values(cast(? as text),99,'{')", [(n,) for n in numbers])
+        facts = comparison.compare(data, comparison.capture(data, NEXT))
+        status = comparison.finish(data, NEXT, facts)
+        return status, comparison.recent(data)[0]
+
+    status, first = run(b"\xff1")
+    assert status == comparison.BLOCKED
+    comparison.approve(data, first["id"], "admin", REASON)
+    assert run(b"\xff1")[0] == 0
+    for other in (b"\xfe1", "바이트[ff 31]", "\ufffd1"):
+        assert run(other)[0] == comparison.BLOCKED
+    status, pair = run(b"\xff1", b"\xfe1")
+    assert status == comparison.BLOCKED
+    assert "읽을 수 없어 제외한 기록 2건(바이트[fe 31], 바이트[ff 31])" in "\n".join(comparison.summary(pair))
+    status, later = run(b"\xff1", b"\xfe1", "바이트[ff 31]", "\ufffd1", "번호 없음", None)
+    assert "읽을 수 없어 제외한 기록 6건" in "\n".join(comparison.summary(later))
+    assert status == comparison.BLOCKED
+    group, = upgrade_comparisons._report(data, later).unreadRecords
+    assert group.total == len(set(group.records)) == 6
+    assert {"바이트[ff 31]", "바이트[fe 31]", "번호 없음"} <= set(group.records)
+    assert comparison.approve(data, later["id"], "admin", REASON)["unread"][0]["records"] == group.records
+
+
+@pytest.mark.parametrize("body", ['{"displayName":[1]}', '{"created_at":1e100}', 'null', '{"displayName":"\\ud800"}'])
+def test_a_bad_display_name_neither_ends_the_check_nor_excuses_a_missing_model(tmp_path, monkeypatch, body):
+    from backend.tests.test_crosscheck_upgrade_merge_2026_12_28 import _comparison_project, _fake_answers
+
+    data, photos = _comparison_project(tmp_path, count=1)
+    with closing(sqlite3.connect(data / "projects/p1/v2/catalog.sqlite")) as db, db:
+        db.execute("create table jobs(id text primary key,body text)")
+        db.execute("insert into jobs values('m1',?)", (body,))
+    name = photos[0]["name"]
+    _fake_answers(monkeypatch, {name: answer("NG")})
+    before = comparison.capture(data, NEXT)
+    checked = comparison.compare(data, before)
+    assert checked["models"][0]["modelName"] == "표시 이름을 읽을 수 없는 운영 모델"
+    assert checked["models"][0]["judged"] == 1 and not checked["blocks"]
+    assert "운영 모델의 표시 이름을 읽을 수 없습니다" in "\n".join(checked["notices"])
+    _fake_answers(monkeypatch, {name: dict(kind="none", reason="model_missing")}, passes_value=None)
+    assert comparison.finish(data, NEXT, comparison.compare(data, before)) == comparison.BLOCKED
+    stopped = comparison.recent(data)[0]
+    assert {"not_compared", "pass_unknown"} <= {row["kind"] for row in stopped["blocks"]}
+    assert stopped["rows"][0]["after"]["reason"] == "model_missing"

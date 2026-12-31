@@ -347,7 +347,7 @@ test('검사 영역: 그려 저장하면 서버가 판을 올리고 운영 모�
   const summary = exported.getByTestId('result-region');
   await expect(summary).toContainText(`놓친 불량 ${measurement?.missed}장`);
   await expect(summary).toContainText(`과검출 ${measurement?.falseRejects}장`);
-  await expect(summary).toContainText(`재검 ${measurement?.review}장`);
+  await expect(summary).toContainText(`사람이 확인할 사진 ${measurement?.review}장`);
   const readiness = exported.locator('.usebar');
   await expect(readiness).toContainText(
     `현재 영역에서 다시 평가한 시험 사진 ${measurement!.evaluated}`,

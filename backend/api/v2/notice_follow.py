@@ -121,6 +121,14 @@ def _create(db):
     # The other names are for a ledger that an earlier version with these tables left: opened here too, they would count
     # what is judged from now on as changed by the upgrade.
     _open(db, CHANGES[0])
+    # Before delivery receipts existed a withdrawn pass could already have
+    # reached the receiver. Unknown is not a confirmed re-check. These are
+    # not changes made by this upgrade, so do not include them in its count.
+    # No known verdict: do not invent an offer to a newly registered address.
+    db.execute("""insert or ignore into mes.notice_told(id,verdict,sure)
+        select id,'',0
+        from (select id,case when json_valid(body) then body end as body from mes.decisions)
+        where coalesce(json_extract(body,'$.sorting'),0)=0""")
     for table, row, pixels in (
             ("photo_decisions", "new", "new.pixels"), ("photo_decisions", "old", "old.pixels"),
             ("line_words", "new", "new.pixels"), ("line_words", "old", "old.pixels"),
@@ -588,6 +596,8 @@ def _differing(directory, db, rows):
     stops, modes, found, waits = pass_stops.Stops(project, state, db), {}, {}, set()
     with stops.originals():
         for identifier, verdict, sure, oid, body in rows:
+            if verdict == "" and not sure and oid is None:
+                continue   # no delivery history: keep the warning, do not replay the ledger
             if oid is not None and db.execute("select 1 from mes.outbox where id=?", (oid,)).fetchone():
                 continue   # the newest notice is on its way and will say what stands then
             item = record_recovery.readable(body)
@@ -719,6 +729,7 @@ def _queue(directory, looked, identifiers, page, place, *, only=None):
                 if passes and restored_passes.hold(db, identifier):
                     continue
                 restored_passes.let_go(db, identifier)
+                decision_records.correction_warnings(db, changed={identifier: passes})
                 if not passes and identifier in sure and before[identifier] in KNOWN and before[identifier] not in PASS:
                     continue   # it was held, and the receiver holds the re-check
                 known = (unread_notices.read(bodies[identifier]) or {}).get("decisionId") == identifier

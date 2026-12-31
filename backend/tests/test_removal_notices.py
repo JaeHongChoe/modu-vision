@@ -114,6 +114,8 @@ def test_real_assistant_approval_and_delivery(manual_sender, session, reviewers,
     assert fields(reply["removal"]) == fields(preview) == fields(recorded(case))
     assert preview["correctionMessage"] in result["events"][-1]["text"]
     if kind == "settled":
+        for row in (preview, card["target"]["removal"], reply["removal"], recorded(case)):
+            assert (row["secondChecks"], row["undecided"]) == (0, 1)
         assert [n["verdict"] for n in told(case)] == [exits.PASS, exits.REVIEW]
 
 
@@ -343,3 +345,106 @@ def test_real_watch_setting_change_names_the_item(controlled_index, session, rev
     event = result["events"][-1]
     assert result["state"] == "failed" and event["status"] == 412 and case.root.exists()
     assert "변화 감지 보류 설정" in event["text"] and "그 밖의 프로젝트 설정" not in event["text"]
+
+
+@pytest.mark.parametrize("shown,current,allowed", [
+    (None, None, True), (None, 0, True), (None, 1, False),
+    (0, None, False), (1, None, False), (2, 1, True), (1, 2, False), (1, 1, True),
+])
+def test_three_removal_statements(shown, current, allowed):
+    for key in ("undeliveredCorrections", "secondChecks", "undecided"):
+        before = project_removal.statements(decision_records.CorrectionLoss(0), (0, 0))
+        before[key] = shown
+        now = {**before, key: current}
+        assert project_removal.accepts_statements(before, now) == allowed
+
+
+@pytest.mark.parametrize("damage", ["decisions", "notice_pass_due", "older", "outbox", "failed_alerts", "mail_outbox", "mail_route"])
+def test_approve_unknown_from_both_previews(controlled_index, session, reviewers, monkeypatch, damage):
+    """The approval goes through the assistant. The same project's page showed the same losses."""
+    from backend.tests.test_crosscheck_notices_2026_12_30 import _no_words_told, _page
+
+    case = owed_without_receiver(exits.Case(reviewers, monkeypatch))
+    if damage == "older":
+        _no_words_told(case)
+    else:
+        _page(case, damage)
+    seen = seen_before(case)
+    assert carried.idle(30)
+    if damage == "older":
+        assert case.api.get(case.base).status_code == 503
+    rid, _, card = pending(session, "delete_project", dict(project_id=case.project["id"]))
+    assert seen["undeliveredCorrections"] is None
+    reply = removal(session[1], rid, card)
+    result = wait(session[1], rid, "done", "failed")
+    assert result["state"] == "done", result["events"][-1]
+    line = recorded(case)
+    assert line["unreadableParts"]
+    event = next(e["result"] for e in result["events"] if "deleted" in e.get("result", {}))
+    for key in ("secondChecks", "undecided", "undeliveredCorrections", "correctionMessage"):
+        assert seen[key] == card["target"]["removal"][key] == reply["removal"][key] == event[key] == line[key]
+    assert project_removal.statement_text(line) in result["events"][-1]["text"]
+
+
+def test_open_work_requires_one_new_dialog(controlled_index, reviewers, monkeypatch):
+    from backend.tests.test_crosscheck_notices_2026_12_30 import _one_undecided
+
+    case = owed_without_receiver(exits.Case(reviewers, monkeypatch))
+    shown = seen_before(case)
+    _one_undecided(case)
+    refusal = confirm(case, shown)
+    assert refusal.status_code == 409
+    fresh = refusal.json()["details"]
+    assert fresh["undecided"] == 1
+    receipt = confirm(case, fresh).raise_for_status().json()["removed"]
+    for key in ("secondChecks", "undecided", "undeliveredCorrections"):
+        assert fresh[key] == receipt[key] == recorded(case)[key]
+
+
+def test_removal_counts_only_the_damaged_action_on_the_run_mode_read(reviewers, monkeypatch):
+    from types import SimpleNamespace
+
+    from backend.tests.test_secondcheck_undo_2026_12_24 import set_action
+
+    api, _, base, project = reviewers
+    case = SimpleNamespace(api=api, base=base, project=project)
+    case.run = exits.upload(case.api, case.base, ["one.png", "two.png"])
+    summary = exits.terminal(case.api, case.run)
+    for pid in (1, 2):
+        exits.stand.decide(case.api, case.run, summary, pid, "OK", 0, visibleMs=700).raise_for_status()
+    assert carried.idle(30)
+    set_action(case.project, case.run, 2, 1, "{")
+    opened = []
+    connect = sqlite3.connect
+
+    def trace(path, *args, **kwargs):
+        if exits.run_id(case.run) + "/run.sqlite" in str(path):
+            opened.append(path)
+        return connect(path, *args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(sqlite3, "connect", trace)
+        assert project_removal.open_work(case.project) == (0, 1)
+    assert len(opened) <= 2
+    shown = seen_before(case)
+    receipt = confirm(case, shown).raise_for_status().json()["removed"]
+    for item in (shown, receipt, recorded(case)):
+        assert (item["undeliveredCorrections"], item["secondChecks"], item["undecided"]) == (0, 0, 1)
+
+
+def test_watch_rollover_keeps_material_history():
+    state = dict(driftHoldNumber=1, driftHoldHistory=[dict(event="placed", number=n)
+                                                     for n in range(drift_watch.HISTORY_LIMIT)])
+    before = approval_revision.revision(state)
+    for cause in ("store", "ledger", "store"):
+        drift_watch._record(state, event="restarted", modelId="m", cause=cause, backupAt=None)
+        assert approval_revision.revision(state) == before
+    state["driftHoldHistory"][0]["number"] = -1
+    assert approval_revision.revision(state) != before
+
+
+def test_unrecognized_notice_verdict_never_passes():
+    from backend.api.v2 import notice_body
+
+    for word, expected in (("OK", "합격"), ("NG", "불합격"), ("REVIEW", "재검"), ("?", "재검")):
+        assert notice_body.decision(dict(verdict=word))["verdict"] == expected

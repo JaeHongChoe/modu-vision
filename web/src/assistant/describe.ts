@@ -6,7 +6,7 @@ import { projectChanges } from './projectChanges';
 import { keyChange, revokedKey, webhookChange } from './deliveryApproval';
 import { savedThresholds, settingsChange } from './settingsApproval';
 import { cardName, unnamedModel } from './cardNames';
-import { lifecycle } from '../messages.lifecycle';
+import { lifecycle, removalStatement } from '../messages.lifecycle';
 import { record } from '../messages.record';
 import { copyReceipt } from './operationApproval';
 import { comparisonSummary, modelSummary } from './modelSummary';
@@ -119,8 +119,7 @@ export function describeStep(step: StepItem, labels: Labels, statusInBadge = fal
       break;
     }
     case 'delete_project':
-      if (typeof r.correctionMessage === 'string' && r.correctionMessage)
-        lines.push(r.correctionMessage);
+      lines.push(removalStatement(r));
       if (r.complete !== true) {
         return {
           title,

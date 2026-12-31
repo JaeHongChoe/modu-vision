@@ -174,10 +174,19 @@ it('확인을 기다리는 사본 정리와 쓰지 못한 사본을 출력 폴�
   }).map((alert) => alert.text);
   expect(alerts).toHaveLength(3);
   expect(alerts[0]).toContain(
-    '출력 폴더 ‘보관함’에 검사 사본을 쓰지 못했습니다. 출력 폴더를 열거나 쓸 수 없습니다. 쓰기 제한을 적용한 서비스가 시작된 뒤 폴더를 만들거나 연결했다면 서비스를 다시 시작해야 쓸 수 있습니다. 기다리는 사본 7장.',
+    '출력 폴더 ‘보관함’에 검사 사본을 쓰지 못했습니다. 출력 폴더를 열거나 쓸 수 없습니다. 폴더 경로와 공유 연결, 서비스 계정의 쓰기 권한을 확인하십시오. 기다리는 사본 7장.',
   );
   expect(alerts[1]).toContain('지울 사본 1,250장');
   expect(alerts[2]).toContain('가장 최근 백업');
+  const stopReason =
+    '출력 폴더 ‘보관함’에 검사 사본을 쓰지 못했습니다. 공유 폴더와의 연결이 끊겼습니다. 공유 서버와 출력 폴더의 연결 상태를 확인하십시오.';
+  const [specific] = inputAlerts({
+    activeModelId: null,
+    watches: [{ ...row, stopReason }],
+    lineKeys: [],
+  });
+  expect(specific?.text).toContain(`${stopReason} 기다리는 사본 7장.`);
+  expect(specific?.text).not.toContain('다시 시작');
 });
 
 it('저장 문제의 알림은 문제의 이름으로 구분하고, 폴더마다 있는 알림만 폴더를 붙인다', () => {

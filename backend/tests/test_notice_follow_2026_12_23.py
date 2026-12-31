@@ -247,6 +247,7 @@ TABLE = {
         ("the same picture rejected", OWN, rejected_elsewhere, True),
         ("the same picture rejected, a person's pass", PERSON, rejected_elsewhere, True)],
     "release": [("no pass of the model alone any more", OWN, closed("AUTOMATIC_PASS"), False)],
+    "completion_signal": [],   # how the photo came in is in its record from the first moment: it never was a pass
     "line_offered": [("no answer to a line any more", line_pass, closed("LINE"), False)],
 }
 ROWS = [pytest.param(*row[1:], id=f"{name}: {row[0]}") for name, rows in TABLE.items() for row in rows]

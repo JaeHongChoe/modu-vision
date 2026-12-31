@@ -368,11 +368,11 @@ it('모델 조치가 있으면 검사자의 지금 할 일에 불합격 두 번�
     '불합격 두 번째 확인 4장',
   );
 });
-it.fails('LG9 모델 조치가 없어도 검사자의 지금 할 일에 불합격 두 번째 확인이 나온다', () => {
+it('LG9 모델 조치가 없어도 검사자의 지금 할 일에 불합격 두 번째 확인이 나온다', () => {
   expect(todo(0, { items: [rejectCheck] })).toContain('불합격 두 번째 확인 4장');
 });
 
-it.fails('LG12 이견 정리 뒤 남은 장수를 읽는 동안 읽는 중이라고 말한다', () => {
+it('LG12 이견 정리 뒤 남은 장수를 읽는 동안 읽는 중이라고 말한다', () => {
   const cache = still();
   const html = view(cache, <AfterSettlement projectId="p" />);
   const blank = view(cache, null);

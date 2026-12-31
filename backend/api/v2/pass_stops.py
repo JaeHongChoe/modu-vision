@@ -135,6 +135,8 @@ def basis(recipe, item):
     of its upload: later than the photo by the upload, and a stop is missed only where a hold ended in between; the published
     version and those before it knew no hold, so none ended before their inspections were made. Without an assignment
     nothing says the time, and ``createdAt`` is not taken for it."""
+    from . import watch
+
     frozen = recipe.get("policyState")
     received = item.get("receivedAt")
     if received is None:
@@ -145,7 +147,8 @@ def basis(recipe, item):
     return dict(receivedAt=received, task=recipe.get("task"), createdAt=recipe.get("createdAt"),
                 designationRevision=recipe.get("designationRevision"), normalRevision=frozen.get("normalRevision", 0),
                 passRuleRevision=frozen.get("passRuleRevision", 0), modelFingerprint=item.get("modelFingerprint"),
-                region=inspection_region.digest_of(frozen.get(inspection_region.KEY)))
+                region=inspection_region.digest_of(frozen.get(inspection_region.KEY)),
+                withoutSignal=watch.without_signal(recipe))
 
 
 def arrival(recipe, item):
@@ -228,6 +231,7 @@ class Stops:
         # no answer to compare at the end (``once``, ``asked_again``).
         self.others = {}
         self._originals = None
+        self._busy = set()   # the inspections whose file somebody was writing when it was asked (``unstarted.busy``)
 
     @property
     def unread(self):
@@ -296,11 +300,20 @@ class Stops:
     def momentary(self, record, why):
         """Is ``why`` only the drift watch without an answer for a moment, or the field evidence that is being counted with
         other settings (``field_reviews.recounting``), so that what was given of this pass stays (``drift_watch.momentary``)?
+        Or that its inspection could not be read here because somebody was writing it (``unstarted.busy``)?
         Not where a person rejected the picture elsewhere, for a photo and a line answer alike:
         ``CONDITIONS`` names the watch first, and a person's reject never waits for it. Not for a record that is no pass, whatever its reason was."""
         return (record.get("verdict") == verdicts.LABEL["OK"]
-                and (why == field_evidence.CHECK_RUNNING or drift_watch.momentary(self.state, why))
+                and (why == field_evidence.CHECK_RUNNING or drift_watch.momentary(self.state, why)
+                     or why == record_recovery.UNAVAILABLE and self._being_written(record))
                 and not self.rejected(record))
+
+    def _being_written(self, record):
+        from . import unstarted
+
+        run, _, pid = str(record.get("decisionId") or "").rpartition("-")
+        run = record.get("runId") or run
+        return run in self._busy and unstarted.busy(self.project, run, int(pid))
 
     def inspection(self, run):
         """What is wrong with the file of an inspection, or None. It holds every pass that was given there."""
@@ -579,7 +592,12 @@ def _repeated(stops, given):
 def _inspection_there(stops, given):
     """The inspection the photo was judged in is there and can be read. (One a person deleted was read and archived
     before: its records stay as they were.)"""
-    return record_recovery.UNAVAILABLE if _inspection(stops, given.photo[0]) == record_recovery.UNAVAILABLE else None
+    from . import unstarted
+
+    if _inspection(stops, given.photo[0]) == record_recovery.UNAVAILABLE:
+        return record_recovery.UNAVAILABLE
+    unstarted.not_busy(stops.project, *given.photo)
+    return None
 
 
 def _inspection(stops, run):
@@ -599,7 +617,8 @@ def _inspection(stops, run):
                 unstarted.inspection_unreadable(stops.project, run, exc)
             return record_recovery.UNAVAILABLE
         found = carried.follows(stops.project, run, stops.ledger, opened=stops._opened,
-                                waits=() if "behind" in stops._known else (.02, .1))
+                                waits=() if "behind" in stops._known else (.02, .1),
+                                busy=lambda: stops._busy.add(run))
         if found == record_recovery.BEHIND:
             stops.once("behind", lambda: True)   # a ledger that was put back differs from many: waited for once
         return found
@@ -852,6 +871,12 @@ def _release(stops, given):
     return None if release_gate.automatic_pass() else release_gate.AUTOMATIC_PASS_CODE
 
 
+def _signal(stops, given):
+    """A watch without a completion method cannot know that the file it read was complete: such a pass needs a person."""
+    from . import watch
+    return watch.NO_SIGNAL if given.judged and given.judged.get("withoutSignal") else None
+
+
 def _line_offered(stops, given):
     """This release answers no line, so no line pass of an earlier version leaves it, whoever gave it."""
     return None if release_gate.line() else release_gate.LINE_CODE
@@ -904,6 +929,8 @@ CONDITIONS = (
     Condition("rejected_elsewhere", _of(LINE, PHOTO, by=(OWN, PERSON)), _rejected, every=False, ends=LASTS),
     # Last: every reason above is one a person can act on.
     Condition("release", _of(LINE, PHOTO, by=(OWN,)), _release, every=True, ends=LASTS),
+    # After the release: while that is closed, nothing about the way of taking photos in would open a pass.
+    Condition("completion_signal", _of(PHOTO, by=(OWN,)), _signal, every=False, ends=LASTS),
     Condition("line_offered", _of(LINE, by=(OWN, REPEATED, PERSON)), _line_offered, to_line=True, every=False,   # it has no file
               ends=LASTS),
 )
@@ -951,7 +978,7 @@ REASONS = {
         "anomaly_review_band",
         "anomaly_no_reject", "suspected_capture_fault", "low_confidence", "too_large", "processing_failed", "unreadable",
         "replaced_before_inspection", "removed_before_inspection", "stopped_before_inspection", "stopped_without_copy",
-        "kept_photo_unused", "secured_copy_changed", "automatic_pass_suspended", "automatic_pass_override_revoked", "unverified_empty_detection", "box_limit",
+        "kept_photo_unused", "secured_copy_changed", "no_completion_signal", "automatic_pass_suspended", "automatic_pass_override_revoked", "unverified_empty_detection", "box_limit",
         "outside_inspection_region", "independent_defect_missed", "no_independent_defect_check", "calibration_defect_missed",
         "model_evidence_unavailable", "legacy_model_inputs", "legacy_model_reviewed", "engine_error", "training_history_unavailable",
         "model_not_ready", "inference_busy", "commissioning_closed", "timeout", *INPUT_GUIDANCE), RECORD),

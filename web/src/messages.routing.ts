@@ -83,6 +83,7 @@ export const routing = {
   title: '사람이 확인할 양',
   loading: '재검 예상량을 계산하는 중…',
   failed: '재검 예상량을 계산하지 못했습니다.',
+  changing: '설정이 바뀌는 중입니다. 잠시 후 다시 시도하십시오.',
   preparing: '이전 결정 기록을 정리하는 중입니다. 잠시 후 다시 시도하십시오.',
   volumeExample: '검사량 예시',
   volumeRecent: (days: number) => `최근 14일 중 운영 검사 ${ko(days)}일 평균`,

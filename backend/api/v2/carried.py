@@ -2042,7 +2042,7 @@ def end_carried_passes(project, deleted=()):
     return list(dict.fromkeys(stricter))
 
 
-def follows(project, run, ledger, *, waits=(), opened=None):
+def follows(project, run, ledger, *, waits=(), opened=None, busy=None):
     """Does the ledger follow this inspection (``sync``)? None: its change mark is the one the ledger noted. Otherwise
     ``record_recovery.UNAVAILABLE``: the file cannot be read, or ``BEHIND``: one of the two is an older copy. The start's
     comparison is asked for then (``ready``), which reads the inspections again whose marks differ.
@@ -2050,7 +2050,8 @@ def follows(project, run, ledger, *, waits=(), opened=None):
     Both files are written in one transaction, yet are read here one after the other: a decision between the two readings
     looks like a difference. So a difference is looked at again after each of ``waits``. Never wait on a locked file:
     the caller may hold the ledger its writer needs to commit. ``ledger``: a connection with the ledger
-    attached; when it is the one that writes the inspection, the mark from before its transaction counts as well."""
+    attached; when it is the one that writes the inspection, the mark from before its transaction counts as well.
+    ``busy``: called when the file cannot be read only because somebody writes it at this moment."""
     from . import unstarted
 
     path = store.v2_dir(project) / "inspections" / run / "run.sqlite"
@@ -2079,6 +2080,8 @@ def follows(project, run, ledger, *, waits=(), opened=None):
         except sqlite3.OperationalError as exc:
             if record_wait.busy(exc):
                 record_wait.later(path)
+                if busy is not None:
+                    busy()
                 return record_recovery.UNAVAILABLE
             unstarted.inspection_unreadable(project, run, exc)
             return record_recovery.UNAVAILABLE
@@ -2705,6 +2708,11 @@ def known(directory):
     return key in _built, key in _stale, key in _checking and checking(dict(project_dir=str(directory.parent))) is not None
 
 
+def comparison_failed(project):
+    with _guard:
+        return _key(project) in _failed
+
+
 def ready(project):
     """Has this process compared the project's records with its inspections, and does that still hold?"""
     return _compared(project) and checking(project) is None
@@ -2857,9 +2865,13 @@ def ensure(project, *, stop=None, announce=False):
     if not store.v2_dir(project).is_dir():
         return
 
-    def progress(done, total, recount=None):
-        if stop is not None and done < total and stop():
+    def check_stop():
+        if stop is not None and stop():
             raise Stopped()
+
+    def progress(done, total, recount=None):
+        if done < total:
+            check_stop()
         if announce:
             with _guard:
                 _checking[key] = dict(done=done, total=total)
@@ -2886,7 +2898,8 @@ def ensure(project, *, stop=None, announce=False):
         try:
             from . import drift_watch, inspection
             # A rule is counted once, after the last record: nothing between here and ``finish`` reads what it counted.
-            with decision_records.field_evidence.together(progress=recount_progress):
+            with decision_records.field_evidence.together(progress=recount_progress) as recount:
+                recount.check_stop = check_stop
                 # Before anything reads the ledger: a row that cannot be read is kept apart, and a re-check stands there.
                 if record_recovery.set_aside(store.v2_dir(project), decision_records.FILE, inspection.home(project), project.get("id")):
                     _unindexed.clear()   # the indexes over the ledger can be made now

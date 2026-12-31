@@ -425,7 +425,7 @@ export const overview = {
   checkSpace: '저장 공간 확인 (새 탭)',
   statusLoading: '검사 입력 상태와 운영 알림을 확인하는 중입니다.',
   statusFailed:
-    '운영 상태를 불러오지 못했습니다. 자동 합격 기준, 검사 입력 상태와 운영 알림을 확인하지 못했습니다.',
+    '운영 상태를 불러오지 못했습니다. 자동 합격 기준, 합격 취소의 경고, 검사 입력 상태와 운영 알림을 확인하지 못했습니다.',
   reloadStatus: '운영 상태 다시 불러오기',
   runsFailed: '검사 목록을 읽지 못해 확인 대기 장수와 실시간 검사 상태를 확인할 수 없습니다.',
   restoration: {
@@ -1367,12 +1367,21 @@ export const overview = {
     },
     copyQuestion: (name: string, count: number) =>
       `출력 폴더 ‘${name}’의 사본 정리가 확인을 기다립니다. 지울 사본 ${num(count)}장. 관리자가 관리 → 저장 공간에서 답해야 합니다.`,
-    copiesWaiting: (name: string, cause: 'full' | 'unavailable', count: number) =>
-      `출력 폴더 ‘${name}’에 검사 사본을 쓰지 못했습니다. ${
+    copiesWaiting: (
+      name: string,
+      cause: 'full' | 'unavailable',
+      count: number,
+      stopReason?: string | null,
+    ) => {
+      const prefix = `출력 폴더 ‘${name}’에 검사 사본을 쓰지 못했습니다.`;
+      const waiting = `기다리는 사본 ${num(count)}장.`;
+      if (cause === 'unavailable' && stopReason?.startsWith(prefix)) return waiting;
+      const remedy =
         cause === 'full'
           ? '출력 폴더가 있는 디스크의 여유 공간이 부족합니다.'
-          : '출력 폴더를 열거나 쓸 수 없습니다. 쓰기 제한을 적용한 서비스가 시작된 뒤 폴더를 만들거나 연결했다면 서비스를 다시 시작해야 쓸 수 있습니다.'
-      } 기다리는 사본 ${num(count)}장.`,
+          : '출력 폴더를 열거나 쓸 수 없습니다. 폴더 경로와 공유 연결, 서비스 계정의 쓰기 권한을 확인하십시오.';
+      return `${prefix} ${remedy} ${waiting}`;
+    },
     resumeLine: '라인 입력 재개',
     resumeFailed: '검사 입력을 재개하지 못했습니다.',
     resumeUnknown: '입력 재개 결과를 확인하지 못했습니다.',

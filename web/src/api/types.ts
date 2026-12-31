@@ -415,6 +415,8 @@ export interface DatasetPage {
 
 /** 프로젝트를 지운 결과: 서버가 지운 양 (영구 삭제) */
 export interface DeleteProjectResult {
+  secondChecks?: number | null;
+  undecided?: number | null;
   name: string;
   undeliveredCorrections?: number | null;
   correctionIds?: string[];
@@ -902,6 +904,8 @@ export interface JudgeResult {
 export class ApiError extends Error {
   readonly code: string;
   readonly details: string[];
+  /** 서버가 답한 HTTP 상태. 답이 오지 않았으면 없다. */
+  status?: number;
   constructor(code: string, message: string, details: string[] = []) {
     super(message);
     this.name = 'ApiError';
@@ -1010,7 +1014,10 @@ export interface Reevaluation {
     wrong?: number | null;
     missed?: number | null;
     falseRejects?: number | null;
+    /** 사람이 확인할 사진 전체. 부르는 말은 domain/reviewCount가 정한다 */
     review?: number | null;
+    modelReview?: number | null;
+    recordedReview?: number | null;
   } | null;
 }
 
@@ -1244,7 +1251,7 @@ export interface Api {
     input: ReviewedCriterionChange,
     approvalRevision?: string,
   ): Promise<void>;
-  operationsStatus(projectId: string): Promise<OperationsStatus>;
+  operationsStatus(projectId: string, signal?: AbortSignal): Promise<OperationsStatus>;
   /** 폴더 감시를 지연으로 알리는 기준(초). expected가 지금 값과 다르면 서버가 거절한다 (watch_limit_changed). */
   saveWatchLimit(projectId: string, input: WatchLimitChange): Promise<WatchLimit>;
   retryOperationalAlert(projectId: string, deliveryId: number): Promise<void>;

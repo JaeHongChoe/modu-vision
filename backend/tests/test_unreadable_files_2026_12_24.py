@@ -626,6 +626,83 @@ def test_a_locked_inspection_file_is_no_damaged_project(plant, monkeypatch):  # 
     not_now(plant, ends)
 
 
+@contextmanager
+def being_written(plant, monkeypatch):  # noqa: F811
+    """Another connection writes the inspection file of the first project. Nobody waits long for it."""
+    connect = sqlite3.connect
+    writer = connect(inspection.home(plant.odd.project) / run_id(plant.odd.run) / "run.sqlite", isolation_level=None)
+    with monkeypatch.context() as patch:
+        patch.setattr(sqlite3, "connect", lambda path, *args, **kwargs: connect(path, *args, **dict(kwargs, timeout=.2)))
+        writer.execute("begin exclusive")
+        try:
+            yield
+        finally:
+            writer.execute("rollback")
+            writer.close()
+
+
+def test_a_file_that_is_being_written_ends_no_pass_until_that_lasts(plant, told, by_hand, monkeypatch):  # noqa: F811
+    """R800: the copy lay in the review folder for as long as somebody wrote the inspection."""
+    odd, before = plant.odd, len(told.verdicts(plant.odd.run))
+    with being_written(plant, monkeypatch):
+        for _ in range(3):
+            by_hand.round()
+            assert plant.folder(odd) == PASS
+        assert told.verdicts(odd.run)[before:] == []
+        monkeypatch.setattr(unstarted, "BUSY_SECONDS", 0)   # it has lasted too long: nobody can confirm the pass
+        by_hand.round()
+        assert plant.folder(odd) == REVIEW
+        until(lambda: told.verdicts(odd.run)[before:] == [REVIEW], 30)
+    by_hand.gate.open = True
+    until(lambda: plant.folder(odd) == PASS and told.verdicts(odd.run)[before:] == [REVIEW, PASS], 30)
+    plant.works(odd)
+
+
+def test_a_notice_waits_while_the_inspection_is_being_written(plant, told, monkeypatch):  # noqa: F811
+    """R797: the receiver heard first that the file of the inspection is lost, and that a backup is to be restored."""
+    directory, identifier = store.v2_dir(plant.odd.project), run_id(plant.odd.run) + "-1"
+    with decision_records.connection(directory) as db:
+        notice = json.loads(db.execute("select body from mes.decisions where id=?", (identifier,)).fetchone()[0])
+    with being_written(plant, monkeypatch):
+        assert decision_records._published(directory, notice) is None
+        with monkeypatch.context() as patch:
+            patch.setattr(unstarted, "BUSY_SECONDS", 0)
+            late = decision_records._published(directory, notice)
+        assert (late["verdict"], late["reasons"]) == (REVIEW, ["inspection_unavailable"])
+    assert decision_records._published(directory, notice)["verdict"] == PASS
+    assert not unstarted._busy.get(str(directory))   # that look found the file free: the next writer is another one
+
+
+def test_the_limit_of_a_busy_file_is_not_started_again_by_a_retry(plant, told, by_hand, monkeypatch):  # noqa: F811
+    """Each look meets a writer, and between the looks nobody writes."""
+    odd, before, looks = plant.odd, len(told.verdicts(plant.odd.run)), 0
+    monkeypatch.setattr(unstarted, "BUSY_SECONDS", 3)
+    began = time.monotonic()
+    while plant.folder(odd) == PASS:
+        assert time.monotonic() - began < 30
+        with being_written(plant, monkeypatch):
+            by_hand.round()
+        looks += 1
+        time.sleep(.3)
+    assert time.monotonic() - began >= 3 and looks > 2
+    by_hand.gate.open = True
+    until(lambda: plant.folder(odd) == PASS and told.verdicts(odd.run)[-1:] == [PASS], 30)
+    assert told.verdicts(odd.run)[before:] in ([], [REVIEW, PASS])   # the receiver may have been asked for in a pause
+
+
+LOST = {"no file": lambda file: file.unlink(), "no database": lambda file: file.write_bytes(b"no database" * 1000)}
+
+
+@pytest.mark.parametrize("what", LOST)
+def test_a_lost_or_damaged_file_is_not_taken_for_a_busy_one(plant, told, monkeypatch, what):  # noqa: F811
+    directory, identifier = store.v2_dir(plant.odd.project), run_id(plant.odd.run) + "-1"
+    with decision_records.connection(directory) as db:
+        notice = json.loads(db.execute("select body from mes.decisions where id=?", (identifier,)).fetchone()[0])
+    LOST[what](inspection.home(plant.odd.project) / run_id(plant.odd.run) / "run.sqlite")
+    said = decision_records._published(directory, notice)
+    assert (said["verdict"], said["reasons"]) == (REVIEW, ["inspection_unavailable"]) and not unstarted._busy.get(str(directory))
+
+
 def test_the_log_has_what_a_comparison_raised_after_the_start_stopped_waiting_for_it(plant, monkeypatch):  # noqa: F811
     go = threading.Event()
 

@@ -24,7 +24,7 @@ from backend.tests.test_api_v2 import create
 from backend.tests.test_crosscheck_allowed_folders_2026_12_20 import (  # noqa: F401
     REG, ROOTS, add_as_admin, allow, client_for, isolated, local, register, shared,
 )
-from backend.tests.test_crosscheck_paths import returns, shade, stop, until
+from backend.tests.test_crosscheck_paths import publish, returns, shade, stop, until
 from backend.tests.test_crosscheck_verdict import (  # noqa: F401
     allow_exception, decide, goodbad, model_pass, passed, stand_in, stored_evaluation_pass,
 )
@@ -214,7 +214,7 @@ def line(local, monkeypatch):
     _, base, project = goodbad(api.app.core, api, "회수 시험")
     assert allow_exception(api, base).status_code == 200
     started = api.post(base + "/models/model/inspections/watch",
-                       json=dict(folder="검사", copyTo="검사", quietSeconds=.1))
+                       json=dict(folder="검사", copyTo="검사", quietSeconds=.1, publication="rename"))
     assert started.status_code == 202, started.text
     run = base + "/inspections/" + started.json()["id"]
     try:
@@ -225,7 +225,7 @@ def line(local, monkeypatch):
 
 
 def deliver(share):
-    (share / "in" / "part.png").write_bytes(shade(200))
+    publish(share / "in" / "part.png", shade(200))
     folder = share / "out" / "합격"
     until(lambda: len(list(folder.glob("*.png"))) == 1)
     return next(folder.glob("*.png"))
@@ -638,7 +638,7 @@ def test_restart_after_publish_before_recheck(tmp_path, monkeypatch):
         _, base, project = goodbad(api.app.core, api, "재시작 시험")
         assert allow_exception(api, base).status_code == 200
         started = api.post(base + "/models/model/inspections/watch",
-                           json=dict(folder="검사", copyTo="검사", quietSeconds=.1))
+                           json=dict(folder="검사", copyTo="검사", quietSeconds=.1, publication="rename"))
         assert started.status_code == 202
         run = base + "/inspections/" + started.json()["id"]
         confirm, take_back = live_copies.StagedCopy.confirm, live_copies.take_back
@@ -659,7 +659,7 @@ def test_restart_after_publish_before_recheck(tmp_path, monkeypatch):
         with monkeypatch.context() as patch:
             patch.setattr(live_copies.StagedCopy, "confirm", reject_after_publish)
             patch.setattr(live_copies, "take_back", fail_recheck)
-            (share / "in" / "part.png").write_bytes(shade(200))
+            publish(share / "in" / "part.png", shade(200))
             assert cut.wait(30)
             until(lambda: not inspection._workers)
         assert rejected == [200]
@@ -667,7 +667,7 @@ def test_restart_after_publish_before_recheck(tmp_path, monkeypatch):
     with client_for(data) as api:
         try:
             api.post(run + "/watch/resume").raise_for_status()
-            (share / "in" / "ng.png").write_bytes(shade(20))
+            publish(share / "in" / "ng.png", shade(20))
             until(lambda: len(list((share / "out" / "불합격").glob("*.png"))) >= 1)
             assert passed(api, run) == 0
             photos = api.get(run + "/photos").json()["items"]
@@ -699,16 +699,16 @@ def _watch_on_two_devices(base):
         register(api, share)
         _, base_url, project = goodbad(api.app.core, api, "출력 연결")
         started = api.post(base_url + "/models/model/inspections/watch",
-                           json=dict(folder="검사", copyTo="검사", quietSeconds=.1))
+                           json=dict(folder="검사", copyTo="검사", quietSeconds=.1, publication="rename"))
         assert started.status_code == 202
         run = base_url + "/inspections/" + started.json()["id"]
         try:
-            (share / "in" / "ng1.png").write_bytes(shade(10))
+            publish(share / "in" / "ng1.png", shade(10))
             until(lambda: len(list(out.rglob("*.png"))) == 1)
             second = mount()
             assert first.st_dev != second.st_dev and first.st_ino == second.st_ino
             assert not list(out.iterdir())
-            (share / "in" / "ng2.png").write_bytes(shade(20))
+            publish(share / "in" / "ng2.png", shade(20))
             until(lambda: list(out.rglob("*.png")) or api.get(run).json()["state"] in ("failed", "interrupted"))
             if list(out.rglob("*.png")):
                 root = inspection.home(project) / started.json()["id"]

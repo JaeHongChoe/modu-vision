@@ -567,17 +567,20 @@ def watch_sources(project, active, archives, default, *, now, unavailable=None, 
 
 
 def _watch_source(project, root, active, default, now, settings=None):
-    """The state of the watch of one inspection, None when it has none or it ended."""
+    """The state of the watch of one inspection, None when it has none or it ended. One that ended with a wait above the limit
+    that no check has told of comes as ``ended`` until then: only the checks for notices see it (``status``)."""
     # Whether a run watches a folder never changes: a folder inspection is skipped before the job ledger is
     # asked about it.
     with inspection.connection(root) as db:
         if not stored_values.run_spec(db).get("watch"):
             return None
+        overrun = watch_progress.longest(db, root)[1] > watch_progress.limit(settings)
     try:
         state = inspection.registered_job(project, root.name)["state"]
     except inspection.UnlinkedInspection:
         return None
-    if state not in ("accepted", "running", "interrupted", "failed"):
+    ended = state in ("aborted", "completed")
+    if state not in ("accepted", "running", "interrupted", "failed") and not (ended and overrun):
         return None
     intake = watch_journal.snapshot(root)
     with inspection.connection(root) as db:  # read after the ledger state, as before
@@ -596,6 +599,10 @@ def _watch_source(project, root, active, default, now, settings=None):
                     else None)
     last, resumed = activity or (None, None)
     created = datetime.fromisoformat(spec["createdAt"]).timestamp() if spec.get("createdAt") else None
+    if ended:   # nothing is asked of it any more, and no photo is expected
+        row = input_status(root.name, spec["modelId"], active, last, None, default, "ended", now=now)
+        return dict(row, displayName=spec.get("folder"), stopNumber=number, stopReason=None, canResume=False,
+                    duplicateFrames=duplicates, copiesWaiting=None, watchProgress=progress)
     watch_state = "stopped" if error or state in ("failed", "interrupted") else "paused" if paused else "running"
     row = input_status(root.name, spec["modelId"], active, last, resumed or created,
                        options.get("expectedIntervalSeconds") or default, watch_state, now=now)
@@ -695,7 +702,8 @@ def _installation_storage(project, data, now):
     return issues, kept, questions
 
 
-def status(project, *, now=None, state=None, unavailable=None):
+def status(project, *, now=None, state=None, unavailable=None, ended=False):
+    """``ended``: also the watches that ended with a wait nobody was told of (``_watch_source``)."""
     now = time.time() if now is None else now
     state = catalog_state(project) if state is None else state
     active = active_model(project, state)
@@ -709,6 +717,8 @@ def status(project, *, now=None, state=None, unavailable=None):
     needs_label = bool(state.get("normalLabelRequired"))
     watches = watch_sources(project, active, state.get("archivedInspections", {}), default, now=now, unavailable=unavailable,
                             settings=state)
+    if not ended:
+        watches = [row for row in watches if row["state"] != "ended"]
     if any(row.get("copiesWaiting") for row in watches):
         issues.append("copies_not_written")
     if questions is None:
@@ -747,13 +757,13 @@ def save_watch_limit(project_id: str, request: Request, body: watch_progress.Wat
     return watch_progress.WatchLimit(seconds=body.seconds)
 
 
-def _copies_of_stopped(project):
+def _copies_of_stopped(project, *, offset=0):
     from . import live_copies
 
     if unstarted.ledger_lost(project):
-        return live_copies.left_by_receipts(project)
+        return live_copies.left_by_receipts(project, offset=offset)
     try:
-        return live_copies.issues(project)
+        return live_copies.issues(project, offset=offset)
     except (OSError, sqlite3.Error, ValueError, KeyError, TypeError, ApiV2Error):
         return None   # the ledger is damaged as well: the reason of the project says what to do
 
@@ -846,7 +856,7 @@ def operations_status(project_id: str, request: Request) -> OperationsStatus:
                 result["disputedMissCount"] = disputed_misses(db, model, state)
             result["dailyRejections"] = daily_rejections(db, time.time())[1]
             result["passesChanged"] = notice_follow.changes(db)
-            if db.execute("select 1 from mes.notice_corrections limit 1").fetchone():
+            if decision_records.correction_warnings(db):
                 result["correctionWarning"] = decision_records.CORRECTION_WARNING
             if release_gate.line() and (window := line_commissioning.current(db)):
                 result["lineCommissioning"] = dict(keyName=window["keyName"], openedAt=window["openedAt"],
@@ -895,6 +905,8 @@ def list_pass_copies(project_id: str, request: Request, offset: Annotated[int, Q
     """The next page of the operation status's ``passCopyIssues``."""
     from . import access, live_copies
 
+    if stopped := getattr(request.state, "project_stopped", None):
+        return _copies_of_stopped(request.state.scoped_project, offset=offset) if stopped.projectId else None
     project = routes._project(request)
     role = access.role(store.metadata(project)[0], getattr(request.state, "team_actor", None))
     return live_copies.issues(project, paths=role in ("admin", "manager"), offset=offset)
@@ -1051,7 +1063,7 @@ STORAGE_MESSAGES = {
 }
 COPIES_WAIT = {
     "full": "출력 폴더가 있는 디스크의 여유 공간이 부족합니다.",
-    "unavailable": "출력 폴더를 열거나 쓸 수 없습니다. 쓰기 제한을 적용한 서비스가 시작된 뒤 폴더를 만들거나 연결했다면 서비스를 다시 시작해야 쓸 수 있습니다.",
+    "unavailable": inspection.COPY_UNAVAILABLE,
 }
 
 
@@ -1068,9 +1080,13 @@ def _storage_notices(current):
             f"폴더에 있는 사본 {row['total']:,}장. 관리 → 저장 공간의 검사 사본 정리에서 답하십시오.")
     for source in current.get("watches", ()):
         if row := source.get("copiesWaiting"):
+            message = f"출력 폴더 ‘{row['name']}’에 검사 사본을 쓰지 못했습니다. {COPIES_WAIT[row['cause']]}"
+            # Only a known copy failure belongs here, never an unrelated stop or a raw system error.
+            if row["cause"] == "unavailable" and source.get("stopReason") in (
+                    inspection.copy_failure(row["name"], cause) for cause in inspection.COPY_FAILURES):
+                message = source["stopReason"]
             found["copies_not_written", source["id"]] = "copies_not_written", (
-                f"출력 폴더 ‘{row['name']}’에 검사 사본을 쓰지 못했습니다. {COPIES_WAIT[row['cause']]} "
-                f"기다리는 사본 {row['count']:,}장.")
+                f"{message} 기다리는 사본 {row['count']:,}장.")
     return found
 
 
@@ -1203,7 +1219,8 @@ def queue_alerts(project, *, now=None):
     if not (directory / decision_records.FILE).is_file():
         return False
     unavailable = set()
-    current = status(project, now=now, unavailable=unavailable)
+    # ``ended``: a watch that stopped with a wait nobody was told of keeps its project from resting until it is told.
+    current = status(project, now=now, unavailable=unavailable, ended=True)
     waits = bool(unavailable or current["watches"] or current.get("lineKeys", True) or unstarted.omitted_count(project))
     # An unreadable watch says nothing about the end of its pending copies either.
     unavailable.update({(kind, run) for watched, run in unavailable if watched == "watch"

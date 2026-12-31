@@ -4,7 +4,7 @@ import { useRemovalSummary } from '../api/lifecycleHooks';
 import { useRelease } from '../api/release';
 import { FEW_PHOTOS } from '../domain/resultOutcome';
 import {
-  correctionWarning,
+  removalStatement,
   projectRemovalWork,
   readingHolds,
   removalWarning,
@@ -123,6 +123,10 @@ export function StartScreen() {
     !reviewQueue.loaded &&
     !reviewQueue.preparingProjects?.length &&
     reviewQueue.missing.every((item) => !item.noPhoto && !item.checking);
+  // 확인 목록이 이전 기록을 정리하는 중이라고 답한 프로젝트는 그 문장 하나로 말한다 (LG11). 세지 못했다는 사실(queue.uncounted)은
+  // 다음 할 일과 보류를 고를 때 그대로 쓴다.
+  const preparing = new Set(reviewQueue.preparingProjects?.map((p) => p.id));
+  const uncounted = queue.uncounted.filter((p) => !preparing.has(p.projectId));
   const hasProjects = (projects.data?.length ?? 0) > 0;
   const account = useAccount();
   const teamSettings = Boolean(useCapabilities().teamSettings);
@@ -203,7 +207,7 @@ export function StartScreen() {
       <LeftOutNote leftOut={reviewQueue.leftOut} />
       <WatchBehindToday />
       <FieldNoticeLine notices={queue.notices} projects={projects.data ?? []} />
-      {queue.uncounted.map(({ projectId, name }) => (
+      {uncounted.map(({ projectId, name }) => (
         <p className="held-note" key={projectId} role="status">
           <Pill tone="warn">{H.passUnknown}</Pill>
           <strong className="note-line">{name}</strong>
@@ -247,24 +251,25 @@ export function StartScreen() {
         </div>
       )}
       <UnsavedAnswers projects={projects.data ?? []} />
-      {access
-        ? !combined && (
-            <TodayQueue
-              queue={reviewQueue}
-              inspectionTotals={queue.summarized && !teamSettings ? queue.entries : []}
-              {...(queue.summarized
-                ? { held: queue.held, uncounted: queue.uncounted }
-                : summaryUnknown
-                  ? { held: null }
-                  : {})}
-            />
-          )
-        : queue.entries.length > 0 && (
-            <ReviewBlock
-              entries={queue.entries}
-              {...(queue.summarized ? { held: queue.held } : {})}
-            />
-          )}
+      {access ? (
+        <TodayQueue
+          covered={combined}
+          queue={reviewQueue}
+          inspectionTotals={queue.summarized && !teamSettings ? queue.entries : []}
+          {...(queue.summarized
+            ? { held: queue.held, uncounted: queue.uncounted }
+            : summaryUnknown
+              ? { held: null }
+              : {})}
+        />
+      ) : (
+        queue.entries.length > 0 && (
+          <ReviewBlock
+            entries={queue.entries}
+            {...(queue.summarized ? { held: queue.held } : {})}
+          />
+        )
+      )}
       <ExpertAnswers answers={answers} />
       <TrainingAlerts projects={projects.data ?? []} />
       {projects.isPending && !firstPage && (
@@ -296,6 +301,7 @@ export function StartScreen() {
           pending={pending}
           summaryFailed={summaryUnknown}
           uncounted={queue.uncounted}
+          preparing={preparing}
           next={queue.next}
           held={queue.held}
           passAuthority={queue.passAuthority}
@@ -673,6 +679,7 @@ function ResumeBlock({
   pending,
   summaryFailed,
   uncounted,
+  preparing,
   next,
   held,
   passAuthority,
@@ -688,6 +695,8 @@ function ResumeBlock({
   summaryFailed: boolean;
   /** 요약은 왔지만 이번에 세지 못한 프로젝트 */
   uncounted: HomeState['uncounted'];
+  /** 이전 기록을 정리하는 중이라고 위에서 이미 말한 프로젝트 */
+  preparing: ReadonlySet<string>;
   next: Next;
   /** 프로젝트 요약의 자동 합격 보류 여부 (근거가 있는 프로젝트만) */
   held: PassHolds;
@@ -769,6 +778,7 @@ function ResumeBlock({
     summaryFailed || uncounted.some((u) => u.projectId === p.id);
   const unconfirmed = (p: ProjectSummary) =>
     unread(p) &&
+    (summaryFailed || !preparing.has(p.id)) &&
     (p.activeModelId || p.resumeAt === 'result') &&
     p.task !== 'reading' &&
     p.task !== 'enhancement';
@@ -1064,21 +1074,38 @@ function ResumeBlock({
         onConfirm={() => {
           const target = deleting;
           if (!target || !preview.data) return;
+          const seen = preview.data;
           remove.mutate(
-            { id: target.id, seen: preview.data },
+            { id: target.id, seen },
             {
               onSuccess: (r) => {
                 const index = shown.findIndex((p) => p.id === target.id);
                 const next = shown[index + 1] ?? shown[index - 1];
                 setFocus({ id: next?.id ?? '', removed: target.id });
                 const title = M.deleted(r.name, r.photos, r.models);
-                const message =
-                  r.correctionMessage || correctionWarning(r.undeliveredCorrections, true);
-                if (message) showReceipt({ title, message });
-                else toast(title);
+                const message = removalStatement(r);
+                if (
+                  r.correctionMessage ||
+                  r.undeliveredCorrections !== 0 ||
+                  r.secondChecks !== 0 ||
+                  r.undecided !== 0
+                )
+                  showReceipt({ title, message });
+                else toast(title + ' ' + message);
               },
               onError: (err) => {
-                toast(err instanceof ApiError ? err.message : M.deleteFailed);
+                if (
+                  !(err instanceof ApiError) ||
+                  err.code === 'unreachable' ||
+                  /^http-5/.test(err.code)
+                ) {
+                  showReceipt({
+                    title: `‘${seen.name}’ 프로젝트의 삭제 결과를 확인하지 못했습니다.`,
+                    message: removalStatement(seen, 'lost'),
+                  });
+                  return;
+                }
+                toast(err.message || M.deleteFailed);
                 const row = everything.find((p) => p.id === target.id);
                 if (row && err instanceof ApiError && err.code === 'project_removal_changed')
                   reviewRemoval(row);
