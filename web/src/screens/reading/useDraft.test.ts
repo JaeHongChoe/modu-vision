@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { emptyDraft, type ReadingDraft } from '../../domain/reading';
-import { fromServer, toServer } from './useDraft';
+import { answersFor, emptyDraft, type ReadingDraft } from '../../domain/reading';
+import { fromServer, toServer } from './windowDraft';
 
 describe('서버에 두는 영역 초안', () => {
   const draft: ReadingDraft = {
@@ -33,4 +33,19 @@ describe('서버에 두는 영역 초안', () => {
     expect(back.enhanced).toBe(emptyDraft().enhanced);
     expect(fromServer({})).toEqual(emptyDraft());
   });
+});
+
+it('예전 순서만 있는 정답은 다시 열어도 확인이 필요하고 영역을 따라간다', () => {
+  const draft = fromServer({
+    regions: [
+      { id: 'first', box: [0, 0, 20, 10] },
+      { id: 'last', box: [0, 20, 20, 30] },
+    ],
+    calibration: [{ photoId: 'p', texts: ['A', 'B', 'C'] }],
+  });
+  const moved = answersFor(draft, [...draft.regions].reverse());
+  const back = fromServer(toServer({ ...draft, ...moved }));
+  expect(back.checkAnswers).toBe(true);
+  expect(back.answerRegionIds).toEqual(['last', 'first']);
+  expect(back.calibration[0]?.texts).toEqual(['B', 'A', 'C']);
 });
