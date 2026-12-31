@@ -400,8 +400,8 @@ def test_open_photo_boundary(project):
     assert original in content
     file.write_bytes(content.replace(original, b"{" + b" " * (len(original) - 1)))
     rows = read(project)["items"]
-    assert [item["photoId"] for item in rows] == ["1", "3"]
-    assert rows[1]["reason"] == "stored_unreadable"
+    assert [item["photoId"] for item in rows] == ["2", "1", "3"] and rows[0]["reason"] == "stored_unreadable"
+    assert rows[2]["reason"] == "stored_unreadable"
 
 
 class Observation(AssertionError):
@@ -409,7 +409,6 @@ class Observation(AssertionError):
 
 
 @pytest.mark.parametrize("name", ["home_summary", "review_queue"])
-@pytest.mark.xfail(strict=True, raises=Observation, reason="Y12 assistant cannot tell incomplete and empty answers apart")
 def test_assistant_knows_a_project_is_uncounted(name):
     from backend.assistant import collection_pages
     from backend.assistant.runtime import Runtime
@@ -433,7 +432,6 @@ def test_assistant_knows_a_project_is_uncounted(name):
         raise Observation(answer(missing))
 
 
-@pytest.mark.xfail(strict=True, raises=Observation, reason="Y14 line and inspection snapshots together say no work")
 def test_handoff_between_line_and_inspection(project, monkeypatch):
     put(project, photo(1, "합격"))
     assert read(project, summary=True)["counts"] == {"inspection": 1}
@@ -510,11 +508,10 @@ def test_unfinished_single_and_today(project, monkeypatch):
     monkeypatch.setattr(queue.carried, "require_ready", lambda _: None)
     monkeypatch.setattr(queue, "visible_projects", lambda _: ())
     answer = queue._today(project, SimpleNamespace(state=SimpleNamespace()))
-    assert answer["unavailable"] == {"p": "unavailable"}
+    assert answer["unavailable"] == {"p": "records_preparing"}
     assert not answer["items"] and not answer["counts"] and not answer.get("modelStops")
 
 
-@pytest.mark.xfail(strict=True, raises=Observation, reason="Y15 a damaged sample outside the index is also a model hold")
 def test_dirty_illegible_pass_once(project):
     put(project, photo(1, "합격"))
     with ledger.connection(store.v2_dir(project)) as db:
@@ -529,7 +526,6 @@ def test_dirty_illegible_pass_once(project):
         raise Observation((ids, count))
 
 
-@pytest.mark.xfail(strict=True, raises=Observation, reason="Y16 unreadable record leaves an unqualified empty list")
 def test_no_empty_answer_for_unreadable_pass(project):
     put(project, photo(1, "합격"))
     with ledger.connection(store.v2_dir(project)) as db:

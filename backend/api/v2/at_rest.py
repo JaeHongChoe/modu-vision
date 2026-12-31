@@ -6,7 +6,12 @@ another state. The loops of the service and the first page ask here before they 
 
 The state of a file tells one content from another only when the file was left alone for a while before it was read
 (``SETTLED``): two writes can fall into one step of the clock of the file system. Until then nobody rests on it, and the
-project is looked at as if nothing had been kept. A look too many is made then, and never one too few."""
+project is looked at as if nothing had been kept. A look too many is made then, and never one too few.
+
+This holds where the file system stamps a time to two seconds or finer. On a coarser one, two writes of the same size with
+more than ``SETTLED`` between them can bear one time.
+
+The state of a store of SQLite is asked in one place (``store_mark``), whoever keeps something that was read from it."""
 import os
 import threading
 import time
@@ -28,11 +33,22 @@ def mark(path):
     return file.st_dev, file.st_ino, file.st_size, file.st_mtime_ns, file.st_ctime_ns
 
 
+def store_mark(path):
+    """The same for a store of SQLite, None where there is none: its file together with its log (``-wal``). What was committed
+    stands in the log alone until it is moved into the file, so the file by itself says nothing of the last commits. An empty
+    log holds nothing: a reader alone can leave one."""
+    file = mark(path)
+    if file is None:
+        return None
+    log = mark(f"{path}-wal")
+    return file, None if isinstance(log, tuple) and not log[2] else log
+
+
 def records(directory):
     """The settings, the ledger and the store of the change watch of one project. ``directory``: its ``v2`` folder."""
     folder = str(directory)
-    return (mark(os.path.join(os.path.dirname(folder), "project.json")), *(mark(f"{folder}/{name}") for name in (
-        "catalog.sqlite", "catalog.sqlite-wal", LEDGER, LEDGER + "-wal", "drift-watch.sqlite")))
+    return (mark(f"{os.path.dirname(folder)}/project.json"),
+            *(store_mark(f"{folder}/{name}") for name in ("catalog.sqlite", LEDGER, "drift-watch.sqlite")))
 
 
 def tree(folder, depth=3):
@@ -61,8 +77,7 @@ def inspections(directory):
         return ()
     except OSError:
         return (object(),)
-    return tuple((name, *(mark(f"{home}/{name}/{file}") for file in (
-        "run.sqlite", "run.sqlite-wal", "intake.sqlite", "intake.sqlite-wal"))) for name in names)
+    return tuple((name, *(store_mark(f"{home}/{name}/{file}") for file in ("run.sqlite", "intake.sqlite"))) for name in names)
 
 
 def by_heart(directory):
@@ -78,8 +93,13 @@ def by_heart(directory):
 def everything(directory):
     """What a summary of the project is read from: its records, its inspections and the files of its models."""
     parent = os.path.dirname(str(directory))
-    return (records(directory), mark(f"{directory}/line-ledger.json"), mark(f"{directory}/state.json"),
-            inspections(directory), tree(f"{parent}/models"))
+    return (records(directory), mark(f"{parent}/labelsets.json"), mark(f"{directory}/line-ledger.json"),
+            mark(f"{directory}/state.json"), inspections(directory), tree(f"{parent}/models"))
+
+
+def before_reading(directory):
+    """``(now(), everything(directory))``, for whoever reads the project next and keeps what comes of it."""
+    return now(), everything(directory)
 
 
 _jobs = (None, {})
@@ -96,7 +116,7 @@ def jobs():
     from . import inspection
 
     ledger, at = inspection.ledger(), now()
-    marks = mark(ledger.path), mark(f"{ledger.path}-wal")
+    marks = store_mark(ledger.path)
     kept = _jobs
     if kept[0] == marks:
         return kept[1]
@@ -109,9 +129,10 @@ def jobs():
     return found
 
 
-def settled(marks, at):
-    """Was every one of these files left alone for ``SETTLED`` when its state was read? ``at``: ``now()`` just before that."""
-    limit = at - SETTLED
+def settled(marks, at, after=None):
+    """Was every one of these files left alone for ``SETTLED`` when its state was read? ``at``: ``now()`` just before that.
+    ``after``: another time than ``SETTLED``."""
+    limit = at - (SETTLED if after is None else after)
 
     def old(value):
         if value is None or isinstance(value, (str, bool)):
@@ -148,7 +169,16 @@ class Resting:
     def holds(self, directory, marks, also=None):
         with self._guard:
             kept = self._kept.get(str(directory))
-        return bool(kept and kept[0] == marks and kept[1] == also and time.monotonic() < kept[2])
+            if kept and kept[0] == marks and kept[1] == also and time.monotonic() < kept[2]:
+                return True
+        self.drop(directory)
+        return False
+
+    def drop(self, directory):
+        """The project is looked at now. When that look fails, nobody rests on what an earlier one found, also where the
+        project gets back to the state of that time."""
+        with self._guard:
+            self._kept.pop(str(directory), None)
 
     def keep(self, directory, marks, at, until, also=None):
         """``marks``, read at ``at`` (``now``): from before the work that found nothing to do. ``until``: when time alone makes

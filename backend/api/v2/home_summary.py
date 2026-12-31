@@ -236,6 +236,18 @@ def model_action(project, state, model_id, designated, latest, last_inspected=No
     return "start_inspection"
 
 
+def _held_without_evaluation(facts, state):
+    """Whether the passes are held for a reason that no stored evaluation could take away."""
+    if not facts.get("automaticPassSuspended"):
+        return False
+    if facts.get("regionHeld") or state.get("normalLabelRequired"):
+        return True
+    if facts.get("fieldReason"):
+        return facts["fieldReason"] != "stored_evaluation_required"
+    # Without a reason of its own the gate is open, and only the criterion holds.
+    return not (facts.get("fieldConfig") or facts.get("enhancement"))
+
+
 def _runs(project, actor, state, archives, required, moment):
     """The inspections that the first page counts, under what holds a pass at this moment (``held_now.Moment``)."""
     runs, names = [], {}
@@ -314,22 +326,32 @@ def summarize(project, actor=None):
     else:
         stage, action = "model", "train_model"
     reject_held = held = notice = config = authority = pass_reason = criterion = None
-    unknown = False
+    unknown = awaited = False
     training_hold = None
     if designated and project["task"] in ("anomaly", "classification", "detection", "segmentation"):
         policy_state = store.without_photos(state, counts)
         with evaluation_jobs.only_looking():
             try:
                 facts = inspection.run_policy(project, designated, policy_state)
+                # A list may trust the date of a training note for display. Certification
+                # needs actual digests. Ask for them even if the note is newer than the files.
+                # Until then only an allowance is unknown: a stop on record stays as the policy gave it.
+                if facts and (facts.get("passCriterion") or {}).get("certification", {}).get("reason") == "no_evaluation":
+                    root = model_binding.folder(project, designated)
+                    if listed_files.unchanged_since_note(root):
+                        listed_files.digests(root)
+                        awaited = True
+                    awaited = awaited or listed_files.awaited(root)
+                    unknown = awaited and not _held_without_evaluation(facts, policy_state)
             except NotKnownYet as pending:
                 facts, unknown = None, not pending.failed
-        if facts is None:
+        if facts is None or awaited:
             shared_cards.not_kept()
         # Without a policy an inspection leaves every pass to a person, so the page says "held".
         held = None if unknown else True if facts is None else facts.get("automaticPassSuspended")
         facts = facts or {}
         reject_held = facts.get("automaticRejectHeld")
-        criterion = facts.get("passCriterion") or {}
+        criterion = {} if awaited else facts.get("passCriterion") or {}
         pass_reason = criterion.get("reason") if held is False else None
         if held:
             training_hold = operations_status.training_hold(project, policy_state, designated)

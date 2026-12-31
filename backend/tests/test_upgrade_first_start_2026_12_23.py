@@ -223,3 +223,17 @@ def test_the_second_check_is_off_or_every_pass(both, now, before, words):
     settings(data, secondCheckPercent=now)
     found, = upgrade_return.losses(data)
     assert upgrade_changes.sentence(found).endswith(": " + words)
+
+
+def test_comparison_neither_retries_moves_nor_contacts_a_receiver(monkeypatch, tmp_path):
+    from backend.api.v2 import decision_records
+
+    monkeypatch.setenv("MODU_UPGRADE_COMPARISON", "1")
+    project = {"project_dir": str(tmp_path)}
+    monkeypatch.setattr(live_copies, "settle", lambda *a, **kw: pytest.fail("scheduled a move"))
+    monkeypatch.setattr(decision_records, "connection", lambda *a: pytest.fail("claimed a notice"))
+    assert live_copies.retry_withdrawals(project) == live_copies.retry_waiting(project) == 0
+    assert not decision_records.deliver(tmp_path)
+    assert not decision_records._deliver_one(tmp_path, correction=1)
+    with pytest.raises(OSError):
+        live_copies._rename("old", -1, "new", -1)

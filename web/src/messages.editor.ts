@@ -51,6 +51,8 @@ export const saveState = {
   saved: (time: string) => `저장됨 · ${time}`,
   failed: (file: string, reason: string) => `${file}: ${reason}`,
   retry: '다시 저장',
+  /** 저장의 답도, 저장되었는지 다시 읽은 답도 받지 못했다 */
+  unknown: '변경 사항이 저장되었는지 확인하지 못했습니다. ‘다시 저장’을 누르십시오.',
   dismissConflict: '확인',
   openConflict: '변경된 사진 열기',
   retryBeforeTrain: '저장하지 못한 박스가 있습니다. ‘다시 저장’을 누른 뒤 학습으로 이동하십시오.',

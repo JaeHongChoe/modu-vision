@@ -36,7 +36,6 @@ def told(data):
 
 # ---------------------------------------------------------------- the two sentences of the report
 
-@om(15, "a project without inspections is told that its records are short")
 def test_a_project_that_never_inspected_is_not_told_that_records_are_gone(tmp_path):
     from backend.main import create_app
 
@@ -46,14 +45,12 @@ def test_a_project_that_never_inspected_is_not_told_that_records_are_gone(tmp_pa
     assert not [line for line in told(tmp_path) if "판정 기록이 부족" in line]
 
 
-@om(16, "every later update says the same removal again")
 def test_a_later_update_does_not_say_again_what_an_earlier_one_removed(tmp_path, monkeypatch):
     previous(project(tmp_path, "기록"), monkeypatch)
     assert [line for line in told(tmp_path) if "현장 근거에서 제외했습니다" in line]
     assert not [line for line in told(tmp_path) if "현장 근거에서 제외했습니다" in line]
 
 
-@om(12, "the sentence reads as if defects were lost")
 def test_the_sentence_says_why_and_that_misses_still_count(tmp_path, monkeypatch):
     previous(project(tmp_path, "기록"), monkeypatch)
     text = " ".join(line for line in told(tmp_path) if line.startswith("기록 · "))
@@ -129,7 +126,6 @@ def test_a_look_before_the_recount_never_shows_the_old_credits(tmp_path, monkeyp
     assert (tmp_path / ledger.FILE).read_bytes() == before
 
 
-@om(13, "the recount shows no progress, so a large ledger ends every upgrade after 15 minutes")
 def test_a_long_recount_shows_that_it_moves(tmp_path, monkeypatch):
     """The comparison of an upgrade gives up after STALLED seconds without a change of these two numbers."""
     directory = project(tmp_path, "p1")
@@ -188,10 +184,18 @@ OF_SERVER = sorted(path for path in LISTED if "{" not in path) + ["/health"]
 WAITS = ("/api/v2/projects", "/api/v2/server/disk-usage")   # 프로젝트 목록, 관리 → 저장 공간
 
 
+def begun(here, asking=None):
+    """Wait for the recount as long as anybody can still begin it, however slow the machine is: the request that asks for the
+    project, or the comparison it left behind. Over without a recount is a failure, slow is none."""
+    while not here.began.wait(.1):
+        over = not (asking and asking.is_alive()) and carried.idle(0)
+        assert not over or here.began.is_set(), "the request and its comparison ended without a recount"
+
+
 def asked(here, paths, limit=15):
     """The status and the seconds of each page, or None for one that had no answer after ``limit`` seconds."""
     here.api.get(here.base + "/photos")
-    assert here.began.wait(20)
+    begun(here)
     answers = {}
 
     def ask(path):
@@ -247,8 +251,7 @@ def test_an_inspection_and_a_line_hear_what_is_going_on(held_recount):
 
 # ---------------------------------------------------------------- the device of the comparison
 
-@pytest.mark.parametrize("service", [
-    pytest.param("cuda:0", marks=om(14, "R759: both runs fell back to the CPU and nobody is told")), "cpu"])
+@pytest.mark.parametrize("service", ["cuda:0", "cpu"])
 def test_a_comparison_on_another_device_than_the_service_says_so(tmp_path, monkeypatch, service):
     data, photos = _comparison_project(tmp_path)
     monkeypatch.setattr("deploy.prepared.require_prepared", lambda *_, **__: None)
@@ -330,7 +333,6 @@ def test_a_return_that_does_not_match_its_seal_is_not_resumed(returning, change)
     assert tree(returning.volume) == before
 
 
-@om(17, "an interrupted return is called an interrupted restore")
 @pytest.mark.parametrize("entry", ["deploy/backup", "deploy/install-service", "deploy/install"])
 def test_a_half_returned_upgrade_names_the_return(returning, entry):
     """The accounts are aside, not lost, and no backup is to be restored over them."""
@@ -355,7 +357,6 @@ def test_a_retry_in_the_middle_of_a_copy_starts_on_half_of_it(prepared):  # noqa
     assert result.returncode == 0 and "started 1 accounts" in result.stdout
 
 
-@om(11, "the refusal does not say to stop the service before the folder is put back")
 def test_the_refusal_says_to_stop_the_service_before_the_folder_is_put_back(prepared):  # noqa: F811
     prepared.data.rename(prepared.tmp / "moved-away")
     result = prepared.start()
@@ -363,7 +364,6 @@ def test_the_refusal_says_to_stop_the_service_before_the_folder_is_put_back(prep
     assert "중지" in result.stderr, result.stderr
 
 
-@om(11, "the service starts by itself on restored accounts and keys nobody looked at")
 def test_a_restore_beside_a_service_that_keeps_trying_asks_to_stop_it(prepared):  # noqa: F811
     """The disk is gone and the service tries every five seconds. Five seconds after the restore it would run by itself,
     with the line keys and accounts of the day of the backup, which docs/deploy.md has a person look at first."""

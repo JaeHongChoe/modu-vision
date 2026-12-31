@@ -44,6 +44,7 @@ import {
   type QueryFilters,
   type UseQueryResult,
 } from '@tanstack/react-query';
+import { statusQuery } from '../../api/statusReads';
 import { useOperationDay } from '../../api/operationDay';
 import { inputAlerts, inputZone, lineKeyNames, type InputClock } from './inputAlerts';
 import { lineChangeUnconfirmed } from '../../api/line';
@@ -174,8 +175,7 @@ function Overview({ project, outage }: { project: Project; outage: React.ReactNo
   const api = useApi();
   const cache = useQueryClient();
   const status = useQuery({
-    queryKey: ['operations-status', project.id],
-    queryFn: () => api.operationsStatus(project.id),
+    ...statusQuery(api, project.id),
     refetchInterval: 15_000,
   });
   // 두 요청 사이에 다른 담당자가 지정할 수 있다. 이전 모델의 합격 상태를 현재 상태로 표시하지 않는다.
@@ -880,6 +880,15 @@ function Todo({
       <h2 id="op-todo" className="h3">
         {M.todo.title}
       </h2>
+      {!secondPreparing &&
+        second.read &&
+        second.query.isFetchedAfterMount &&
+        second.query.isSuccess &&
+        second.query.data.modelWarnings?.[project.id] === 'model_files_unconfirmed' && (
+          <p className="small" role="status">
+            {modelHold.fileWarning}
+          </p>
+        )}
       {stops.map((stop) => (
         <ModelHoldLine key={stop.reason} stop={stop} />
       ))}
@@ -902,7 +911,7 @@ function Todo({
           {M.loading}
         </p>
       ) : stops.length ? (
-        available > 0 && (
+        available > 0 ? (
           <div className="op-todo-row">
             <div>
               <p className="op-big">{M.todo.review(available)}</p>
@@ -918,6 +927,8 @@ function Todo({
               </Link>
             )}
           </div>
+        ) : second.lists.length ? null : (
+          <p className="small muted">{modelHold.unavailable}</p>
         )
       ) : total > 0 && first ? (
         <div className="op-todo-row">

@@ -314,7 +314,7 @@ export function AssistantPanel({
             {run.removal && (
               <div
                 className={run.removal.complete ? 'tl-card' : 'tl-card ending warn'}
-                role={run.removal.complete ? 'status' : 'alert'}
+                role={run.removal.complete || run.removal.correctionMessage ? 'status' : 'alert'}
               >
                 <h3>
                   {run.removal.name ? L.removal.project(run.removal.name) : L.unnamed.project}
@@ -326,6 +326,9 @@ export function AssistantPanel({
                       ? L.removal.done
                       : L.removal.leftover}
                 </p>
+                {run.removal.correctionMessage && (
+                  <p role="alert">{run.removal.correctionMessage}</p>
+                )}
               </div>
             )}
             {!view && !run.removal && !run.loading && !explainOnly && !providerBlocked && (

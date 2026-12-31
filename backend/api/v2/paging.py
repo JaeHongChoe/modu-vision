@@ -1,6 +1,6 @@
 """Bounded collections under the installation's project root."""
-import copy
 import os
+import pickle
 import sqlite3
 from contextlib import ExitStack
 from itertools import islice
@@ -26,15 +26,30 @@ def _load(directory, listed):
     marks = tuple((at_rest.mark(f"{directory}/{name}"), os.path.islink(f"{directory}/{name}")) for name in names)
     kept = _manifests.get(str(directory))
     if kept and kept[0] == marks:
-        return copy.deepcopy(kept[1])
+        return pickle.loads(kept[1])   # a copy of its own for each reader
     project = _load_project_unfenced(directory, listed=True)
     # A source that is an intake version is refused by what stands in a record of that version.
     source = project.get("source_dataset_dir")
     if at_rest.settled(marks, at) and not (source and Path(source).expanduser().resolve().name == "source"):
         if len(_manifests) >= KEEP:   # projects that are gone are never asked for again
             _manifests.clear()
-        _manifests[str(directory)] = marks, copy.deepcopy(project)
+        _manifests[str(directory)] = marks, pickle.dumps(project)
     return project
+
+
+def listed(project):
+    """This project as a list has it: read once more, after the state of its files was taken. The one that a request names was read
+    before, and an answer could be kept beside files it was not read from."""
+    from backend.api.routes_project import IncompleteProject
+
+    directory = Path(project["project_dir"]).resolve()
+    before = at_rest.before_reading(directory / "v2")
+    try:
+        again = store.ListedProject(_load(directory, True), directory)
+    except (IncompleteProject, ValueError, HTTPException, OSError):
+        return project
+    again.before = before
+    return again
 
 
 Limit = Annotated[int, Query(ge=1, le=500)]
@@ -51,7 +66,7 @@ def visible_projects(request):
     from . import photo_pages, unstarted
     from .access import visible
     route = getattr(getattr(request, "scope", {}).get("route"), "name", None)
-    first_page = route in ("home_summary", "list_projects")
+    first_page = route in ("home_summary", "list_projects", "review_queue")   # the last one for 오늘
     registry = request.app.state.context_registry
     root = Path(request.app.state.project_dir).resolve()
     actor = getattr(request.state, "team_actor", None)
@@ -88,17 +103,20 @@ def visible_projects(request):
                 if first_page and record_wait.gone():
                     raise shared_cards.Gone   # nobody waits for the rest of the projects
                 directory = root / path
-                if directory.parent != root or directory.is_symlink() or not store.is_v2_project(directory):
+                if directory.parent != root or os.path.islink(directory) or not store.is_v2_project(directory):
                     continue
                 with ExitStack() as card:
                     project, shown = None, False
                     try:
+                        # Before anything of it is read, or an answer could be kept beside files it was not read from.
+                        before_it = at_rest.before_reading(directory / "v2") if first_page else None
                         try:
                             project = _load(directory, first_page)
                         except IncompleteProject as exc:
                             project = exc.project  # still listed; opening it says what is missing
                         if first_page and directory.name != "..":
                             project = store.ListedProject(project, directory)
+                            project.before = before_it
                             if route == "home_summary":
                                 project.storage = storage
                                 card.callback(setattr, project, "storage", None)

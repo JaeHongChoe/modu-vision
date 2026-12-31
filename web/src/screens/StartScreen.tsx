@@ -4,7 +4,7 @@ import { useRemovalSummary } from '../api/lifecycleHooks';
 import { useRelease } from '../api/release';
 import { FEW_PHOTOS } from '../domain/resultOutcome';
 import {
-  correctionWarning,
+  removalStatement,
   projectRemovalWork,
   readingHolds,
   removalWarning,
@@ -52,7 +52,7 @@ import { Button } from '../components/Button';
 import { FormError } from '../components/FormError';
 import { Card } from '../components/Card';
 import { MenuButton } from '../components/MenuButton';
-import { ConfirmDialog } from '../components/Dialogs';
+import { ConfirmDialog, Drawer } from '../components/Dialogs';
 import { useToast } from '../components/Toast';
 import { PageHeading } from '../components/PageHeading';
 import { usePageTitle } from '../usePageTitle';
@@ -121,6 +121,7 @@ export function StartScreen() {
     readFailed &&
     reviewQueue.failed &&
     !reviewQueue.loaded &&
+    !reviewQueue.preparingProjects?.length &&
     reviewQueue.missing.every((item) => !item.noPhoto && !item.checking);
   const hasProjects = (projects.data?.length ?? 0) > 0;
   const account = useAccount();
@@ -152,6 +153,8 @@ export function StartScreen() {
     (p) => !named.has(p.id),
   );
   const [drafting, setDrafting] = useState(false);
+  // 마지막 프로젝트를 삭제하면 이어하기 목록도 사라진다. 정정 안내는 그 밖에 둔다.
+  const [receipt, setReceipt] = useState<{ title: string; message: string }>();
 
   return (
     <section className="screen home" aria-labelledby="h1">
@@ -276,8 +279,19 @@ export function StartScreen() {
           </p>
         </section>
       )}
+      <Drawer
+        open={!!receipt}
+        title={receipt?.title ?? ''}
+        closeLabel={common.close}
+        onOpenChange={(open) => {
+          if (!open) setReceipt(undefined);
+        }}
+      >
+        <p role="alert">{receipt?.message}</p>
+      </Drawer>
       {hasProjects && (
         <ResumeBlock
+          showReceipt={setReceipt}
           projects={projects.data ?? []}
           pending={pending}
           summaryFailed={summaryUnknown}
@@ -654,6 +668,7 @@ function PassFlag({
 type Next = HomeState['next'];
 
 function ResumeBlock({
+  showReceipt,
   projects: everything,
   pending,
   summaryFailed,
@@ -667,6 +682,7 @@ function ResumeBlock({
   above,
   passShown,
 }: {
+  showReceipt: (receipt: { title: string; message: string }) => void;
   projects: ProjectSummary[];
   pending: boolean;
   summaryFailed: boolean;
@@ -1048,24 +1064,38 @@ function ResumeBlock({
         onConfirm={() => {
           const target = deleting;
           if (!target || !preview.data) return;
+          const seen = preview.data;
           remove.mutate(
-            { id: target.id, seen: preview.data },
+            { id: target.id, seen },
             {
               onSuccess: (r) => {
                 const index = shown.findIndex((p) => p.id === target.id);
                 const next = shown[index + 1] ?? shown[index - 1];
                 setFocus({ id: next?.id ?? '', removed: target.id });
-                toast(
-                  [
-                    M.deleted(r.name, r.photos, r.models),
-                    correctionWarning(r.undeliveredCorrections, true),
-                  ]
-                    .filter(Boolean)
-                    .join(' '),
-                );
+                const title = M.deleted(r.name, r.photos, r.models);
+                const message = removalStatement(r);
+                if (
+                  r.correctionMessage ||
+                  r.undeliveredCorrections !== 0 ||
+                  r.secondChecks !== 0 ||
+                  r.undecided !== 0
+                )
+                  showReceipt({ title, message });
+                else toast(title + ' ' + message);
               },
               onError: (err) => {
-                toast(err instanceof ApiError ? err.message : M.deleteFailed);
+                if (
+                  !(err instanceof ApiError) ||
+                  err.code === 'unreachable' ||
+                  /^http-5/.test(err.code)
+                ) {
+                  showReceipt({
+                    title: `‘${seen.name}’ 프로젝트의 삭제 결과를 확인하지 못했습니다.`,
+                    message: removalStatement(seen, 'lost'),
+                  });
+                  return;
+                }
+                toast(err.message || M.deleteFailed);
                 const row = everything.find((p) => p.id === target.id);
                 if (row && err instanceof ApiError && err.code === 'project_removal_changed')
                   reviewRemoval(row);

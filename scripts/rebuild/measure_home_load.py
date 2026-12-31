@@ -3,7 +3,8 @@
     python -m scripts.rebuild.measure_home_load run --out DIR --sizes 50,100 --clients 1,3,6 --seconds 45 [--detail]
 
 ``--detail`` also counts statements, connections, opened files and the stacks of the busy threads. That costs time, so the
-times come from a run without it. Only inference is replaced, and all data lies in a temporary folder of its own.
+times come from a run without it. ``--status 0,2,10`` asks for the operations status of one project that many times a second
+while an inspection of that project runs and writes. Only inference is replaced, and all data lies in a temporary folder of its own.
 """
 import argparse
 import collections
@@ -44,14 +45,15 @@ def instrument(out, detail):
 
     async def measured(call, *args, **kwargs):
         name = getattr(kwargs.get("function"), "__name__", "")
-        if name not in ("home_summary", "list_projects"):
+        today = name == "review_queue" and kwargs["arguments"].get("includeOtherProjects")
+        if name not in ("home_summary", "list_projects", "operations_status") and not today:
             return await threadpool(call, *args, **kwargs)
         asked = time.monotonic()
         number = kwargs["arguments"]["request"].headers.get("x-load-id")
 
         @functools.wraps(call)
         def inside(*a, **k):
-            cost = collections.Counter()
+            cost = collections.Counter(status=1) if name == "operations_status" else collections.Counter()
             token = current.set(cost)
             began, cpu = time.monotonic(), time.thread_time()
             log.write(json.dumps(dict(began=number)) + "\n")
@@ -69,6 +71,47 @@ def instrument(out, detail):
         return await threadpool(inside, *args, **kwargs)
     fastapi.routing.run_in_threadpool = measured
 
+    def longest(cost, key, since):
+        if cost is not None:
+            cost[key] = max(cost[key], time.monotonic() - since)
+
+    # How long one answer keeps a database: open from ``connect`` to ``close``, and its longest transaction in it.
+    class Watched(sqlite3.Connection):
+        cost = since = None
+
+        def told(self, sql):
+            word = sql.split(None, 1)[0].lower() if sql.strip() else ""
+            if word == "begin":
+                self.since = time.monotonic()
+            elif word in ("commit", "rollback", "end"):
+                self.ended()
+
+        def ended(self):
+            if self.since is not None:
+                longest(self.cost, "transaction " + self.name, self.since)
+                self.since = None
+
+        def close(self):
+            if self.cost is not None:
+                self.ended()
+                longest(self.cost, "open " + self.name, self.opened)
+                self.cost = None
+            super().close()
+    connect = sqlite3.connect
+
+    def watched(database, *a, **k):
+        cost = current.get()
+        if cost is None or not cost["status"]:
+            return connect(database, *a, **k)
+        made = connect(database, *a, **dict(k, factory=type("Watched", (Watched, k.get("factory", sqlite3.Connection)), {})
+                                            if "factory" in k else Watched))
+        # The ledger is attached to an empty database.
+        made.name = "ledger" if database == ":memory:" else Path(str(database).partition("?")[0]).name
+        made.cost, made.opened = cost, time.monotonic()
+        made.set_trace_callback(made.told)
+        return made
+    sqlite3.connect = watched
+
     holders, original_lock = {}, store.project_lock
 
     class Timed:
@@ -84,6 +127,7 @@ def instrument(out, detail):
             got = self.lock.acquire(*a, **k)
             waited = time.monotonic() - began
             if got:
+                self.since = time.monotonic()
                 holders[id(self.lock)] = sys._getframe(2 if sys._getframe(1).f_code.co_name == "__enter__" else 1).f_code.co_qualname
             if cost is not None:
                 cost["locks"] += 1
@@ -95,8 +139,12 @@ def instrument(out, detail):
         def __enter__(self):
             return self.acquire()
 
-        def __exit__(self, *exc):
+        def release(self):
+            longest(current.get(), "held project_lock", self.since)
             self.lock.release()
+
+        def __exit__(self, *exc):
+            self.release()
     store.project_lock = lambda project: Timed(original_lock(project))
 
     def processor():
@@ -173,7 +221,13 @@ def serve(args):
     from backend.tests.test_crosscheck_verdict import goodbad, held_pass, terminal, upload
 
     inspection.routes._model = lambda *a, **k: {}
-    inspection.routes._predict = lambda request, project, model, body, name, **k: held_pass(name)
+    writes = threading.Event()
+
+    def predict(request, project, model, body, name, **k):
+        if writes.is_set():
+            time.sleep(.05)   # as a graphics processor would take, so that the inspection goes on writing
+        return held_pass(name)
+    inspection.routes._predict = predict
     instrument(data / "server.jsonl", args.detail)
     made = []
     make = team_server.make_app
@@ -183,7 +237,26 @@ def serve(args):
         import httpx
         api, there = httpx.Client(base_url=args.origin, verify=False, timeout=600), 0
         turn = loops()
+
+        def inspect():
+            """One inspection of 100 photos after the other in the project that the status is asked of."""
+            own = httpx.Client(base_url=args.origin, verify=False, timeout=600)
+            own.headers.update(sign_in(own, args.origin))
+            base = "/api/v2/projects/" + own.get("/api/v2/projects", params=dict(limit=1)).json()["items"][0]["id"]
+            while writes.is_set():
+                run = upload(own, base, [f"{time.time_ns()}-{n}.png" for n in range(100)])
+                while writes.is_set() and own.get(run).json().get("state") not in ("completed", "aborted", "failed", "needs_review"):
+                    time.sleep(1)
         for line in sys.stdin:
+            if line.strip() == "inspect":
+                writes.set()
+                threading.Thread(target=inspect, daemon=True, name="load-inspect").start()
+                print("inspect", flush=True)
+                continue
+            if line.strip() == "rest":
+                writes.clear()
+                print("rest", flush=True)
+                continue
             if not line.strip().isdigit():
                 turn(line.strip() == "loops")
                 print(line.strip(), flush=True)
@@ -252,6 +325,16 @@ def load(args):
         return closed(args, httpx, cookies)
     end, rows, guard = time.monotonic() + args.seconds, [], threading.Lock()
 
+    today = ""
+    if args.today:   # it names one project, as the page does, and tells of all
+        named = first.get("/api/v2/projects", params=dict(limit=1)).json()["items"][0]["id"]
+        today = f"projects/{named}/review?summary=true&includeOtherProjects=true"
+
+    def ask(api, route, number):
+        if route != "today":
+            return api.get("/api/v2/" + route, params=dict(limit=args.limit), headers={"x-load-id": number})
+        return api.get("/api/v2/" + today, headers={"x-load-id": number})
+
     def page(who, route, leaves):
         api, n = httpx.Client(base_url=args.origin, verify=False, cookies=cookies[who % len(cookies)], timeout=args.patience if leaves else args.longest), 0
         while (began := time.monotonic()) < end:
@@ -259,8 +342,10 @@ def load(args):
             number = f"{args.name}-{who}-{route}-{n}"
             row = dict(id=number, route=route, leaves=leaves)
             try:
-                answer = api.get("/api/v2/" + route, params=dict(limit=args.limit), headers={"x-load-id": number})
+                answer = ask(api, route, number)
                 body = answer.json()
+                if route == "today" and answer.status_code == 200:
+                    body = dict(items=[1, *body["otherProjects"]], uncounted=body["unavailable"])
                 row.update(status=answer.status_code, items=len(body.get("items", ())), uncounted=len(body.get("uncounted", ())),
                            stopped=len(body.get("stoppedProjects", ())))
             except httpx.TimeoutException:
@@ -277,11 +362,34 @@ def load(args):
             one, n = listed[n % len(listed)], n + 1
             first.patch(f"/api/v2/projects/{one['id']}", json=dict(name=f"부하 쓰기 {args.name} {n}")).raise_for_status()
             time.sleep(args.writes)
+    def status():
+        """At fixed moments, whether the one before was answered or not: many people, not one patient client."""
+        named = first.get("/api/v2/projects", params=dict(limit=1)).json()["items"][0]["id"]
+        apis = [httpx.Client(base_url=args.origin, verify=False, cookies=one, timeout=args.longest) for one in cookies]
+
+        def one(n, due):
+            row = dict(id=f"{args.name}-0-status-{n}", route="status", leaves=False)
+            try:
+                row.update(status=apis[n % len(apis)].get(f"/api/v2/projects/{named}/operations-status",
+                                                          headers={"x-load-id": row["id"]}).status_code)
+            except httpx.TimeoutException:
+                row.update(status="left")
+            with guard:
+                rows.append(dict(row, seconds=time.monotonic() - due, at=time.time()))
+        with ThreadPoolExecutor(64) as pool:
+            due, n = time.monotonic(), 0
+            while due < end:
+                time.sleep(max(0, due - time.monotonic()))
+                n += 1
+                pool.submit(one, n, due)
+                due += 1 / args.rate
     writes = threading.Thread(target=writer)
     if args.writes:
         writes.start()
     pages = [threading.Thread(target=page, args=(who, route, who >= args.clients - args.leaving))
-             for who in range(args.clients) for route in ("projects", "home")]
+             for who in range(args.clients) for route in ("projects", "home", *(["today"] if args.today else []))]
+    if args.rate:
+        pages.append(threading.Thread(target=status))
     for one in pages:
         one.start()
     for one in pages:
@@ -304,12 +412,22 @@ def tell(name, size, clients, leaving, rows, served, before, after, took, now):
     out = dict(name=name, size=size, clients=clients, leaving=leaving, load=round(os.getloadavg()[0], 1),
                cores=round((after["cpu"] - before["cpu"]) / took, 2), drained=round(now, 1),
                threads=after["threads"], mb=after["mb"], files=after["files"])
-    for route, endpoint in (("projects", "list_projects"), ("home", "home_summary")):
+    for route, endpoint in (("projects", "list_projects"), ("home", "home_summary"), ("today", "review_queue"),
+                            ("status", "operations_status")):
         mine = [row for row in rows if row["route"] == route]
+        if not mine:
+            continue
         told = sorted(row["seconds"] for row in mine if row["status"] == 200 and not row["leaves"])
         inside = [row for row in served if row["route"] == endpoint and str(row["id"]).startswith(name + "-")]
         after_left = [row["ended"] - kept[row["id"]]["at"] for row in inside if kept.get(row["id"], {}).get("status") == "left"]
         some = lambda key: round(statistics.median([row.get(key, 0) for row in inside] or [0]), 3)
+        if route == "status":
+            keys = sorted({key for row in inside for key in row if key.startswith(("open ", "transaction ", "held "))})
+            out[route] = dict(answers=len(told), median=round(statistics.median(told), 3) if told else None,
+                              worst=round(told[-1], 2) if told else None, other=sorted({str(row["status"]) for row in mine if row["status"] != 200}),
+                              wall=some("wall"), cpu=some("cpu"), lock_wait=some("lock_wait"), locks=some("locks"),
+                              kept={key: [some(key), round(max(row.get(key, 0) for row in inside), 3)] for key in keys})
+            continue
         out[route] = dict(
             answers=len(told), median=round(statistics.median(told), 2) if told else None, worst=round(told[-1], 2) if told else None,
             other=sorted({str(row["status"]) for row in mine if row["status"] not in (200, "left")}),
@@ -397,11 +515,15 @@ def run(args):
             time.sleep(5)
             print(f"{size} projects, nobody asks: {(usage(server.pid)['cpu'] - idle) / 5:.2f} cores", flush=True)
             plans = [(int(n), 0) for n in args.clients.split(",") if n] + [tuple(map(int, plan.split("-"))) for plan in args.leaving.split(",") if plan]
-            for clients, leaving in plans:
-                name = f"{size}p{clients}c{leaving}l"
+            if args.status and not args.calm:
+                tell_server("inspect", "inspect")
+                time.sleep(5)
+            for clients, leaving, rate in [(*plan, float(rate)) for plan in plans for rate in (args.status or "0").split(",")]:
+                name = f"{size}p{clients}c{leaving}l" + (f"{rate:g}s" if args.status else "")
                 before, began, started = usage(server.pid), time.monotonic(), time.time()
                 subprocess.run([*me, "load", "--origin", origin, "--clients", str(clients), "--leaving", str(leaving), "--seconds",
-                                str(args.seconds), "--name", name, "--limit", str(args.limit), "--persons", str(args.persons), "--closed", str(args.closed), "--writes", str(args.writes), "--longest", str(args.longest), "--out", out / f"{name}.jsonl"],
+                                str(args.seconds), "--name", name, "--limit", str(args.limit), "--persons", str(args.persons), "--closed", str(args.closed), "--writes", str(args.writes), "--longest", str(args.longest), "--out", out / f"{name}.jsonl",
+                                "--rate", str(rate), *(["--today"] if args.today else [])],
                                check=True, env=env, cwd=REPO)
                 after, took, ended = usage(server.pid), time.monotonic() - began, time.time()
                 # What a given-up request goes on doing: wait until no list is computed any more.
@@ -424,6 +546,8 @@ def run(args):
                 with open(out / "results.jsonl", "a", encoding="utf-8") as log:
                     log.write(json.dumps(told, ensure_ascii=False) + "\n")
                 print(json.dumps(told, ensure_ascii=False), flush=True)
+            if args.status and not args.calm:
+                tell_server("rest", "rest")
             if args.detail and (stacks := data / "server.jsonl.stacks").exists():
                 shutil.copy(stacks, out / f"stacks-{size}.json")
     finally:
@@ -442,12 +566,14 @@ def main():
     parser.add_argument("command", choices=("run", "serve", "load"))
     for name, kind, usual in (("out", str, None), ("data", str, None), ("port", int, 8931), ("origin", str, None), ("name", str, "x"),
                               ("sizes", str, "50,100,200,300"), ("seconds", float, 45), ("every", float, 3), ("patience", float, 2), ("longest", float, 60),
-                              ("limit", int, 500), ("persons", int, 1), ("closed", int, 0), ("writes", float, 0), ("settle", float, 5), ("there", int, 0),
+                              ("limit", int, 500), ("persons", int, 1), ("closed", int, 0), ("writes", float, 0), ("rate", float, 0), ("status", str, ""), ("settle", float, 5), ("there", int, 0),
                               ("keep", str, None), ("cores", str, "")):
         parser.add_argument("--" + name, type=kind, default=usual)
     parser.add_argument("--clients", default="1,3,6")
     parser.add_argument("--leaving", default="6-2")
     parser.add_argument("--detail", action="store_true")
+    parser.add_argument("--today", action="store_true", help="each page asks for the work of today as well")
+    parser.add_argument("--calm", action="store_true", help="with --status: no inspection runs")
     parser.add_argument("--still", action="store_true", help="without the background's rounds over all projects")
     args = parser.parse_args()
     if args.command == "load":

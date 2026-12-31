@@ -1554,11 +1554,24 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
         ? Object.keys(r.dataset.photos).length
         : r.dataset.photos.length;
     const models = r.project.status === 'trained' ? 1 : 0;
+    const unknown = scene.has('holds-unavailable');
+    const lost = scene.has('undelivered-corrections');
+    const correctionIds = lost ? ['inspection-1', 'inspection-2'] : [];
+    const correctionMessage = unknown
+      ? '수신처에 전달되지 않는 판정 정정 통보가 몇 건인지 확인할 수 없습니다.'
+      : lost
+        ? `수신처에 전달되지 않는 판정 정정 통보가 2건 있습니다. 판정 번호 ${correctionIds.join(', ')}.`
+        : '';
     return {
       name: r.project.name,
       photos,
       models,
-      undeliveredCorrections: scene.has('undelivered-corrections') ? 2 : 0,
+      secondChecks: unknown ? null : 0,
+      undecided: unknown ? null : 0,
+      undeliveredCorrections: unknown ? null : lost ? 2 : 0,
+      correctionIds,
+      correctionMessage:
+        correctionMessage && correctionMessage + ' 변경된 판정을 수신처에 직접 알려 주십시오.',
     };
   }
 
@@ -2701,6 +2714,7 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
       const at = '2026-12-01T05:10:00Z';
       const read = scene.has('notice-refresh') ? ++noticeRead : 0;
       return {
+        passCopyWarning: scene.has('pass-copy-leaving') ? COPY_LEFT : null,
         dailyRejections: scene.has('daily-rejections')
           ? '오늘 검사한 20장 중 18장이 불합격입니다. 촬영 조건과 모델을 확인하십시오.'
           : null,
@@ -3557,7 +3571,6 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
       ...counts,
       excluded: 0,
       holds: await site.removalHolds(id),
-      undeliveredCorrections: scene.has('holds-unavailable') ? null : counts.undeliveredCorrections,
     };
   };
   if (scene.has('daily-rejections')) {
@@ -3638,6 +3651,13 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
       }),
     });
   }
+  if (scene.has('pass-copy-leaving') && api.field) {
+    const recheck = api.field.recheckPasses;
+    api.field.recheckPasses = async (projectId, holdId) => ({
+      ...(await recheck(projectId, holdId)),
+      passCopyWarning: COPY_LEFT,
+    });
+  }
   const calibration = createFakeCalibration(
     (id) => (records.has(id) ? (training.designations(id).activeModelId ?? null) : null),
     scene.has('reject-stop'),
@@ -3645,6 +3665,10 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
   );
   return { ...api, prelabel, site, organize, trainingInsight, calibration };
 }
+
+/** 서버의 문장 (backend/api/v2/live_copies.py WITHDRAW_WARNING) */
+const COPY_LEFT =
+  '합격 폴더에서 사본을 옮기지 못했습니다. 합격 폴더에 남은 사본을 출하에 사용하지 마십시오. 서버가 다시 시도합니다. 운영 현황에서 확인하십시오.';
 
 /** team-people 장면의 맡길 수 있는 사람 (가상의 계정) */
 const FAKE_PEOPLE = [

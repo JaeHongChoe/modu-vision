@@ -747,13 +747,13 @@ def save_watch_limit(project_id: str, request: Request, body: watch_progress.Wat
     return watch_progress.WatchLimit(seconds=body.seconds)
 
 
-def _copies_of_stopped(project):
+def _copies_of_stopped(project, *, offset=0):
     from . import live_copies
 
     if unstarted.ledger_lost(project):
-        return live_copies.left_by_receipts(project)
+        return live_copies.left_by_receipts(project, offset=offset)
     try:
-        return live_copies.issues(project)
+        return live_copies.issues(project, offset=offset)
     except (OSError, sqlite3.Error, ValueError, KeyError, TypeError, ApiV2Error):
         return None   # the ledger is damaged as well: the reason of the project says what to do
 
@@ -846,7 +846,7 @@ def operations_status(project_id: str, request: Request) -> OperationsStatus:
                 result["disputedMissCount"] = disputed_misses(db, model, state)
             result["dailyRejections"] = daily_rejections(db, time.time())[1]
             result["passesChanged"] = notice_follow.changes(db)
-            if db.execute("select 1 from mes.notice_corrections limit 1").fetchone():
+            if decision_records.correction_warnings(db):
                 result["correctionWarning"] = decision_records.CORRECTION_WARNING
             if release_gate.line() and (window := line_commissioning.current(db)):
                 result["lineCommissioning"] = dict(keyName=window["keyName"], openedAt=window["openedAt"],
@@ -895,6 +895,8 @@ def list_pass_copies(project_id: str, request: Request, offset: Annotated[int, Q
     """The next page of the operation status's ``passCopyIssues``."""
     from . import access, live_copies
 
+    if stopped := getattr(request.state, "project_stopped", None):
+        return _copies_of_stopped(request.state.scoped_project, offset=offset) if stopped.projectId else None
     project = routes._project(request)
     role = access.role(store.metadata(project)[0], getattr(request.state, "team_actor", None))
     return live_copies.issues(project, paths=role in ("admin", "manager"), offset=offset)
@@ -1017,6 +1019,7 @@ def notice(project, kind, row, now):
 
 
 BEHIND_MESSAGE = "폴더 감시의 판정이 밀렸습니다. 들어온 사진이 정한 시간 안에 판정되지 않고 있습니다."
+LATE_MESSAGE = "폴더 감시에서 정한 시간보다 오래 기다린 사진이 있었습니다. 그 사진의 처리는 끝났습니다."
 
 
 def behind_notices(project, current, now):
@@ -1025,15 +1028,17 @@ def behind_notices(project, current, now):
     found, between = {}, set()
     for row in current["watches"]:
         told = row.get("watchProgress")
-        if not told or row["state"] != "running" or not told["oldestWaitingAt"]:
+        if not told:
             continue
         key = "watch_behind", row["id"]
-        if told["behind"]:
+        if told["behind"] or told["lateSince"]:
             found[key] = None, dict(
                 type="watch_behind", time=timestamp(now), project=project["id"], inputType="watch", inputId=row["id"],
-                modelId=row["modelId"], oldestWaitingAt=told["oldestWaitingAt"], waiting=told["unsecured"] + told["unjudged"],
-                lost=told["lost"], limitSeconds=told["behindLimitSeconds"], message=BEHIND_MESSAGE)
-        elif now - datetime.fromisoformat(told["oldestWaitingAt"]).timestamp() > told["behindLimitSeconds"] / 2:
+                modelId=row["modelId"], oldestWaitingAt=told["oldestWaitingAt"] if told["behind"] else told["lateSince"],
+                waiting=told["unsecured"] + told["unjudged"], lost=told["lost"], limitSeconds=told["behindLimitSeconds"],
+                message=BEHIND_MESSAGE if told["behind"] else LATE_MESSAGE)
+        elif (row["state"] == "running" and told["oldestWaitingAt"]
+              and now - datetime.fromisoformat(told["oldestWaitingAt"]).timestamp() >= told["behindLimitSeconds"] / 2):
             between.add(key)
     return found, between
 
@@ -1048,7 +1053,7 @@ STORAGE_MESSAGES = {
 }
 COPIES_WAIT = {
     "full": "출력 폴더가 있는 디스크의 여유 공간이 부족합니다.",
-    "unavailable": "출력 폴더를 열거나 쓸 수 없습니다.",
+    "unavailable": inspection.COPY_UNAVAILABLE,
 }
 
 
@@ -1065,9 +1070,13 @@ def _storage_notices(current):
             f"폴더에 있는 사본 {row['total']:,}장. 관리 → 저장 공간의 검사 사본 정리에서 답하십시오.")
     for source in current.get("watches", ()):
         if row := source.get("copiesWaiting"):
+            message = f"출력 폴더 ‘{row['name']}’에 검사 사본을 쓰지 못했습니다. {COPIES_WAIT[row['cause']]}"
+            # Only a known copy failure belongs here, never an unrelated stop or a raw system error.
+            if row["cause"] == "unavailable" and source.get("stopReason") in (
+                    inspection.copy_failure(row["name"], cause) for cause in inspection.COPY_FAILURES):
+                message = source["stopReason"]
             found["copies_not_written", source["id"]] = "copies_not_written", (
-                f"출력 폴더 ‘{row['name']}’에 검사 사본을 쓰지 못했습니다. {COPIES_WAIT[row['cause']]} "
-                f"기다리는 사본 {row['count']:,}장.")
+                f"{message} 기다리는 사본 {row['count']:,}장.")
     return found
 
 
@@ -1216,18 +1225,28 @@ def queue_alerts(project, *, now=None):
         active["inspection", "cpu"] = (fallback["since"], dict(
             type="inspection_on_cpu", project=project["id"], time=fallback["since"], message=fallback["message"]))
     active.update(server_certificate.alerts(project["id"], now))
+    _queue(project, directory, now, current, active, unavailable)
+    for row in current["watches"]:   # told, or nobody to tell
+        if (row.get("watchProgress") or {}).get("lateSince"):
+            root = inspection.home(project) / row["id"]
+            with unstarted.logged(root, "The longest wait stays for the next check"), inspection.connection(root) as db:
+                watch_progress.reported(db, root, row["watchProgress"]["lateSeconds"] + 1)
+    return waits
+
+
+def _queue(project, directory, now, current, active, unavailable):
     with decision_records.connection(directory) as db:
         _queue_rejections(db, project["id"], now)
         listens = alert_retries.webhook_enabled(db) or decision_records.held_after_restore(db)
         if not alert_mail.changed(db, active, unavailable) and not (listens and _stopped(db) != {
                 key: last for key, (last, _) in active.items()}):
-            return waits   # connection commits any daily alert and its delivery marker together
+            return   # connection commits any daily alert and its delivery marker together
         if not db.in_transaction:
             db.execute("begin immediate")
         alert_mail.queue(db, active, {**{(kind, row["id"]): row.get("displayName") for kind, row in stopped_inputs(current)},
                                      **{("watch_behind", row["id"]): row.get("displayName") for row in current["watches"]}}, unavailable)
         if not listens:
-            return waits
+            return
         prior = _stopped(db)
         for key in prior.keys() - active.keys() - unavailable:
             db.execute("delete from mes.input_stopped where kind=? and id=?", key)
@@ -1236,4 +1255,3 @@ def queue_alerts(project, *, now=None):
                 continue
             db.execute("insert or replace into mes.input_stopped values(?,?,?)", (*key, last_photo))
             db.execute("insert into mes.outbox(body) values(?)", (json.dumps(body, ensure_ascii=False),))
-    return waits

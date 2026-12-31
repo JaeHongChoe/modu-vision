@@ -49,7 +49,8 @@ def team_default(state):
 
 def visible(project, actor):
     from . import unstarted
-    if not store.is_v2_project(Path(project["project_dir"])):
+    # Who lists the projects has looked at the folder already.
+    if not isinstance(project, store.ListedProject) and not store.is_v2_project(Path(project["project_dir"])):
         return False
     return bool(role(unstarted.roles(project), actor))
 
@@ -76,7 +77,7 @@ def enforce(request: Request):
     if project:
         from . import unstarted
         from .photo_pages import connection, metadata
-        state = unstarted.admitted(request, project, actor, ("operations_status", "project_start_check"))
+        state = unstarted.admitted(request, project, actor, ("operations_status", "list_pass_copies", "project_start_check"))
         if state is None:
             return   # the route answers with what keeps the project from being read
         assigned = role(state, actor)

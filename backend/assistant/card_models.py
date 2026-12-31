@@ -1,5 +1,7 @@
 """Identify trained models on the operator's card, never in the provider's context."""
 
+from collections import Counter
+
 from backend.api.v2 import designation, display_names, photo_pages, store
 
 
@@ -21,10 +23,9 @@ def lines(project, ids):
         return describe(project, state, ids)
 
 
-def described(project, state, mid):
+def described(state, mid, name):
     """A trained model as its page names it: name, start of the training and what it is used for."""
     job = state["jobs"][mid]
-    name = display_names.model_reference(project, mid, entry=job)
     when = display_names.local_timestamp(job.get("created_at"), seconds=True) or "시각 미확인"
     if mid == state.get("activeModelId"):
         use = "현재 운영 모델"
@@ -37,16 +38,18 @@ def described(project, state, mid):
 
 
 def named(project, state, ids):
-    """``{id: text}`` of the models that are still known. The number is added only where nothing else tells two apart."""
+    """Distinguish namesakes across the project, including models outside this card."""
+    if not ids:
+        return {}
     among = display_names.trained_models(state)
+    names = {mid: display_names.model_reference(project, mid, entry=state["jobs"][mid]) for mid in among}
+    counts = Counter(names.values())
     texts = {}
     for mid in ids:
-        if mid not in among:
+        if mid not in names:
             continue
-        text = described(project, state, mid)
-        started = int(state["jobs"][mid].get("created_at") or 0)
-        twins = [other for other in among if other != mid and int(state["jobs"][other].get("created_at") or 0) == started]
-        if any(described(project, state, other) == text for other in twins):
+        text = described(state, mid, names[mid])
+        if counts[names[mid]] > 1:
             text += f" · 모델 번호 {display_names.model_number(mid, among)}"
         texts[mid] = text
     return texts

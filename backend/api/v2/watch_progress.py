@@ -42,9 +42,19 @@ class WatchProgress(BaseModel):
     finishedPerMinute: float | None = None
     # Contents that were gone before the server had its own copy. Names and times: ``replacedPhotos``.
     lost: int = Field(ge=0)
+    # Photos not counted in ``lost`` although one before them may be gone: the file changed before it was secured, and nothing
+    # in it says whether it was whole before (still being written) or not. Only without a completion method. Null: not counted.
+    lostUnknown: int | None = None
+    # Copies of photos that the server did not remove although no photo names them, because it cannot confirm that they are not
+    # needed. A person looks at them. Null: not counted.
+    keptCopies: int | None = None
     behindLimitSeconds: int
     # The watch runs, and its oldest waiting photo is older than the limit.
     behind: bool
+    # The longest wait above the limit since the last check for notices, also of a photo that is finished: when that photo
+    # was first seen, and for how long it waited. Null when no photo waited longer than the limit.
+    lateSince: str | None = None
+    lateSeconds: int | None = None
 
 
 def limit(state):
@@ -69,7 +79,7 @@ class Pace:
         self._note(self._finished, count)
 
     def _note(self, events, count):
-        if count > 0:
+        if count:
             with self._lock:
                 events.append((time.monotonic(), count))
                 while events[0][0] < time.monotonic() - PACE_SECONDS:
@@ -81,7 +91,7 @@ class Pace:
         if observed < PACE_FROM:
             return None, None
         with self._lock:
-            return tuple(round(sum(count for at, count in events if at >= now - observed) * 60 / observed, 1)
+            return tuple(round(max(0, sum(count for at, count in events if at >= now - observed)) * 60 / observed, 1)
                          for events in (self._seen, self._finished))
 
 
@@ -103,6 +113,35 @@ def end(root, own):
         del _paces[str(root)]
 
 
+# (first seen, seconds) of the longest wait above the limit that a reading of this inspection met since the last check.
+_late = {}
+
+
+def finished(db, since, now):
+    """In the transaction that ends the wait of a photo, whatever became of it. The next check for notices is told of it,
+    also when nothing waits any more. A wait below the least limit is nobody's news."""
+    if since is None or now - since <= 60:
+        return
+    db.execute("create table if not exists watch_waits(id integer primary key check(id=1), since real, seconds real)")
+    db.execute("""insert into watch_waits values(1,?,?) on conflict(id) do update set since=excluded.since,seconds=excluded.seconds
+                  where excluded.seconds>seconds""", (since, now - since))
+
+
+def longest(db, root):
+    kept = (db.execute("select since,seconds from watch_waits").fetchone()
+            if db.execute("select 1 from sqlite_master where name='watch_waits'").fetchone() else None)
+    return max((tuple(row) for row in (kept, _late.get(str(root))) if row), key=lambda row: row[1], default=(None, 0))
+
+
+def reported(db, root, seconds):
+    """A check for notices told of the waits up to this length."""
+    if (_late.get(str(root)) or (None, 0))[1] <= seconds:
+        _late.pop(str(root), None)
+    if db.execute("select 1 from sqlite_master where name='watch_waits'").fetchone():
+        db.execute("delete from watch_waits where seconds<=?", (seconds,))
+        db.commit()
+
+
 def view(db, root, state, intake=None, *, running, now=None):
     """``db``: the open file of the inspection. ``state``: the project's settings, for the limit. ``intake``:
     ``watch_journal.snapshot``, read before ``db``."""
@@ -110,10 +149,15 @@ def view(db, root, state, intake=None, *, running, now=None):
     now = time.time() if now is None else now
     counts = watch.waiting_counts(db, intake)
     met, seconds, oldest = pace(root), limit(state), counts.pop("oldest")
+    waited = 0 if oldest is None else max(now, watch.clock(root).last or now) - oldest
+    behind = bool(running and waited > seconds)
+    if behind and waited > (_late.get(str(root)) or (None, 0))[1]:
+        _late[str(root)] = oldest, waited
+    since, late = longest(db, root)
     seen, finished = met.rates() if met else (None, None)
 
     def at(value):
         return None if value is None else datetime.fromtimestamp(value, timezone.utc).isoformat()
     return dict(counts, oldestWaitingAt=at(oldest), lastLookAt=at(met.last_look if met else None),
                 receivedPerMinute=seen, finishedPerMinute=finished, behindLimitSeconds=seconds,
-                behind=bool(running and oldest is not None and now - oldest > seconds))
+                behind=behind, lateSince=at(since) if late > seconds else None, lateSeconds=int(late) if late > seconds else None)

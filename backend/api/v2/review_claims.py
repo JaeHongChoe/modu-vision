@@ -137,6 +137,9 @@ def active_claim(state, item, at=None):
         return {}
     if (at or utc_now()) >= expires_at(claim):
         return {}
+    from .shared_cards import personal, until
+    personal()   # its owner is shown the item, and nobody else
+    until(expires_at(claim).timestamp())   # an answer that says who holds it is another one from then on
     return claim
 
 

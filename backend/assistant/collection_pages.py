@@ -89,6 +89,9 @@ def check(name, args, raw, result, scoped):
     places = raw.get("places", len(rows)) if name == "home_summary" else len(rows)
     if type(places) is not int or not len(rows) <= places <= limit:
         raise HTTPException(502, "조회한 프로젝트 수를 확인할 수 없습니다.")
+    if places > len(rows):
+        # Said on a page that is not full as well: its missing rows are not an empty list.
+        result["placesWithoutNumbers"] = places - len(rows)
     if places == limit:
         # A full page may be the last one. This is where to check, not a claim of more rows.
         result["nextOffset"] = args.get("offset", 0) + places

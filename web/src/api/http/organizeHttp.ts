@@ -9,13 +9,14 @@ import type {
 } from '../generated';
 import { ApiError, type Photo } from '../types';
 import { UNLABELED } from '../../domain/dataset';
+import { SERVER_PAGE } from '../serverPage';
 import { filenameOf, type Http } from './client';
 import { labelNameOf, photoFromServer } from './mapping';
 import type { ServerPhoto } from './serverTypes';
 
 const base = (projectId: string) => `/projects/${encodeURIComponent(projectId)}`;
 /** 칸 방식에서 맞는 사진을 이어 받는 한 쪽의 크기 (서버 최대) */
-const PAGE = 500;
+const PAGE = SERVER_PAGE;
 
 function photoOf(raw: Record<string, unknown>): Photo {
   const p = raw as unknown as ServerPhoto;

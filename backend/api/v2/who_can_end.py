@@ -8,7 +8,7 @@ word is taken for somebody else's here, and nothing in here ends a hold.
 from contextlib import nullcontext
 from functools import cached_property
 
-from . import access, decision_records, display_names, opinions, store, verdicts
+from . import access, decision_records, display_names, opinions, shared_cards, store, verdicts
 
 NOBODY_ELSE = ("지금 합격을 더 확인할 수 있는 다른 사람이 없습니다. 이 프로젝트의 사진을 판정할 수 있는 사람을 한 명 더 지정하거나, "
                "불량이면 불합격으로 판정하십시오.")
@@ -36,6 +36,7 @@ class Ending:
     @cached_property
     def able(self):
         """The accounts that can decide on the photos of this project now, or None where nobody signs in."""
+        shared_cards.not_kept()   # an account is changed without a file of the project
         accounts = getattr(getattr(getattr(self.request, "app", None), "state", None), "team_accounts", None)
         return None if accounts is None else {
             user["username"] for user in accounts.users(enabled_only=True)

@@ -658,7 +658,7 @@ def test_exact_head_gate_passes_only_for_a_successful_full_regression_on_that_co
     assert 'has not run' in related.gate_decision([], sha)[1]
     assert related.gate_decision([{**ok, 'status': 'in_progress', 'conclusion': None}], sha)[0] is False
     assert related.gate_decision([{**ok, 'conclusion': 'failure'}], sha)[0] is False
-    assert related.gate_decision([{**ok, 'conclusion': 'cancelled'}, ok], sha)[0] is True
+    assert related.gate_decision([{**ok, 'conclusion': 'cancelled'}, ok], sha)[0] is False   # the newest run decides
 
 
 def _commits(repo, names):

@@ -5,7 +5,6 @@ from contextlib import asynccontextmanager, closing, contextmanager, suppress
 from contextvars import ContextVar
 from itertools import count
 import logging
-import os
 import re
 import sqlite3
 import sys
@@ -17,10 +16,12 @@ from starlette.concurrency import run_in_threadpool
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 
+from . import at_rest
+
 READ_SECONDS = 5
 PROJECT_SECONDS = 1.5
 PAGE_SECONDS = 4.5
-ROOM = 6   # requests for home, and as many for the list of projects, that hold a thread of the service at the same time
+ROOM = 6   # requests for home, as many for the list of projects and as many for 오늘, that hold a thread of the service at the same time
 _rooms = WeakKeyDictionary()   # event loop -> {path: its semaphore}
 _pragmas = count()
 HELD_SECONDS = 2   # a transaction that writes to the ledger for longer is named in the log (``Ledger``)
@@ -83,7 +84,8 @@ def reading(scope):
         path.endswith("/review") and Request(scope).query_params.get("includeOtherProjects", "").lower()
         in ("true", "1", "on", "yes", "y", "t"))
     page = _Reading(across)
-    page.room = path if path in ("/api/v2/home", "/api/v2/projects") else None
+    # 오늘 asks for all projects, whichever of them its address names.
+    page.room = None if not across else path if path in ("/api/v2/home", "/api/v2/projects") else "/review"
     token = _current.set((monotonic() + PAGE_SECONDS if across else None, {}, page))
     try:
         yield page
@@ -141,7 +143,7 @@ def seconds(directory, usual):
 
 @contextmanager
 def before_inspections(directory):
-    """Leave the project its remaining file wait while home reads the ledger.
+    """Leave the project its remaining file wait while home reads the ledger, or waits for the computation of another page.
 
     The shared page deadline and the fast retry for a recently busy file
     still apply. A retry cannot restore time already spent on inspections.
@@ -241,8 +243,9 @@ class _Reading:
             rooms = _rooms.setdefault(asyncio.get_running_loop(), {})
             room = rooms.setdefault(self.room, asyncio.Semaphore(ROOM))
             if not await self._enter(room):
-                from .shared_cards import Gone
-                return await JSONResponse({"code": Gone().code}, 503)(scope, asked, send)   # to a closed connection
+                from .held_now import PREPARING
+                # Also to a connection that was closed, which nobody reads.
+                return await JSONResponse(dict(code="records_preparing", message=PREPARING), 503)(scope, asked, send)
             try:
                 await self._answer(app, scope, asked, send)
             finally:
@@ -250,11 +253,13 @@ class _Reading:
 
     async def _enter(self, room):
         """Wait for a place without a thread of the service, so that however many pages count, everything else is answered.
-        False: the client left meanwhile. The time spent here is part of the time that the page has."""
+        False: the client left meanwhile, or no place came in the time that the page has (``PAGE_SECONDS``). The time spent
+        here is part of it."""
         turn, left = asyncio.create_task(room.acquire()), asyncio.create_task(self.left.wait())
         entered = False
         try:
-            await asyncio.wait((turn, left), return_when=asyncio.FIRST_COMPLETED)
+            await asyncio.wait((turn, left), timeout=max(0, self.began + PAGE_SECONDS - monotonic()),
+                               return_when=asyncio.FIRST_COMPLETED)
             entered = turn.done() and not self.gone.is_set()
             return entered
         finally:
@@ -291,14 +296,6 @@ _ledger_files = {}
 _ledger_writers = Counter()
 
 
-def _file_stamp(path):
-    try:
-        st = os.stat(path)
-        return st.st_dev, st.st_ino, st.st_size, st.st_ctime_ns, st.st_mtime_ns
-    except OSError:
-        return None
-
-
 def _ledger_path(db):
     return next((p for _, name, p in sqlite3.Connection.execute(db, "pragma database_list") if name == "mes"), None)
 
@@ -314,7 +311,7 @@ def ledger_intact(db):
 def _observed(path):
     """Under _lock. A commit can already be visible while its writer is
     about to record the stamp. Use bodies for that look only."""
-    stamp = _file_stamp(path)
+    stamp = at_rest.store_mark(path)
     known = _ledger_files.setdefault(path, stamp)
     if known is None:
         return False
@@ -374,7 +371,7 @@ class Ledger(sqlite3.Connection):
             path, self._writing = self._writing, None
             with _lock:
                 if _ledger_files.get(path) is not None and (self._ddl or self.total_changes != self._changes):
-                    _ledger_files[path] = _file_stamp(path)
+                    _ledger_files[path] = at_rest.store_mark(path)
                 _ledger_writers[path] -= 1
                 if not _ledger_writers[path]:
                     del _ledger_writers[path]

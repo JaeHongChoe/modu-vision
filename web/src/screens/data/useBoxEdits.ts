@@ -7,12 +7,14 @@ import {
   prelabelKeys,
   type PhotoPrelabel,
   useApi,
-  useReloadEditedPhoto,
+  useFoundAnnotation,
+  useReadPhotoInTime,
   useSaveAnnotation,
   type Annotation,
   type Box,
   type Dataset,
   type DetectionDataset,
+  type Photo,
 } from '../../api';
 import { isUnknownOutcome } from '../../api/unknownOutcome';
 import { withoutDirection } from '../../domain/boxEdit';
@@ -44,6 +46,8 @@ export type PhotoState = { boxes: Box[]; reviewed: boolean };
  * 그 변경까지 확인한 것으로 보지 않는다.
  */
 type BoxEdit = PhotoState & { confirming?: boolean };
+/** 답을 잃어 저장되었는지 모르는 요청 */
+type Attempt = { edit: BoxEdit; sent: Annotation };
 
 export type SaveStatus =
   | { kind: 'idle' }
@@ -80,7 +84,8 @@ export function useBoxEdits({
   const owner = useAccount()?.id;
   const { record: recover, restored } = useBoxRecovery(projectId, owner);
   const save = useSaveAnnotation(projectId);
-  const reread = useReloadEditedPhoto(projectId);
+  const readPhoto = useReadPhotoInTime(projectId);
+  const putFound = useFoundAnnotation(projectId);
   const [edits, setEdits] = useState<Record<string, BoxEdit>>({});
   const editsRef = useRef(edits);
   const histories = useRef(new Map<string, History<PhotoState>>());
@@ -88,7 +93,8 @@ export function useBoxEdits({
   const inflight = useRef(new Map<string, Promise<boolean>>());
   // 저장할 때 다시 읽은 리비전을 쓰면 다른 사진의 충돌로 갱신된 뒤 남아 있던 편집이 남의 박스를 덮어쓴다.
   const bases = useRef(new Map<string, Annotation>());
-  const unanswered = useRef(new Map<string, { edit: BoxEdit; sent: Annotation }>());
+  // 같은 리비전으로 보낸 것을 새것부터 모두 둔다. 마지막 것만 두면 앞서 저장된 내 박스가 남의 변경으로 보인다.
+  const unanswered = useRef(new Map<string, Attempt[]>());
   const historyRevisions = useRef(new Map<string, number | undefined>());
   /** 사진마다의 저장 상태. 나중에 바뀐 것이 뒤에 있다. */
   const [states, setStates] = useState(() => new Map<string, SaveStatus>());
@@ -112,8 +118,6 @@ export function useBoxEdits({
   stripRef.current = stripDirection;
   const mutateRef = useRef(save.mutateAsync);
   mutateRef.current = save.mutateAsync;
-  const rereadRef = useRef(reread.mutateAsync);
-  rereadRef.current = reread.mutateAsync;
   const sayRef = useRef(say);
   sayRef.current = say;
   /** 이름이 바뀐 것을 아는 종류와, 이름이 바뀐 것으로 보이는 종류 (옛 이름 → 새 이름) */
@@ -169,7 +173,7 @@ export function useBoxEdits({
           reviewed: edit.confirming ?? edit.reviewed,
           stored: base.boxes,
           revision: base.revision ?? null,
-          sent: unanswered.current.get(photoId)?.sent,
+          sent: unanswered.current.get(photoId)?.[0]?.sent,
         });
         // 남긴 박스는 이 변경 전의 것이다. 다시 남길 때까지 떠나기 전에 묻는다.
         kept.current.delete(photoId);
@@ -287,6 +291,15 @@ export function useBoxEdits({
     [setLocal, setStatus],
   );
 
+  /** 답을 잃은 저장 가운데 서버의 박스와 같은 것 */
+  const arrived = useCallback(
+    (photoId: string, fresh: Annotation, size: Photo['original']): Attempt | undefined =>
+      unanswered.current
+        .get(photoId)
+        ?.find(({ sent }) => sameDrawing(sent, fresh, size, renames.current)),
+    [],
+  );
+
   // 다른 사진의 충돌로 목록까지 새로 읽었다면 실패한 초안으로 새 박스를 가리지 않는다.
   const lastRead = useRef(dataset);
   const flushRef = useRef<(photoId: string) => Promise<boolean>>(async () => false);
@@ -305,9 +318,10 @@ export function useBoxEdits({
       const photo = dataset.photos.find((p) => p.id === photoId);
       if (!photo) continue;
       const fresh = dataset.annotations[photoId];
-      const attempt = unanswered.current.get(photoId);
-      if (attempt && fresh && sameDrawing(attempt.sent, fresh, photo.original, renames.current)) {
-        acknowledge(photoId, attempt.edit, fresh);
+      const asked = Boolean(unanswered.current.get(photoId)?.length);
+      const found = fresh && arrived(photoId, fresh, photo.original);
+      if (found) {
+        acknowledge(photoId, found.edit, fresh);
         void flushRef.current(photoId);
         continue;
       }
@@ -318,7 +332,7 @@ export function useBoxEdits({
       forget(photoId);
       renewed(photoId);
       // 충돌 안내에서 사람이 다시 불러오기를 눌러 이미 확인한 오류는 되살리지 않는다.
-      if (attempt && !statesRef.current.has(photoId)) continue;
+      if (asked && !statesRef.current.has(photoId)) continue;
       setStatus(photoId, {
         kind: 'error',
         photoId,
@@ -327,7 +341,7 @@ export function useBoxEdits({
         code: 'revision_conflict',
       });
     }
-  }, [dataset, acknowledge, forget, renewed, setStatus, learnKinds, rebase, carryOver]);
+  }, [dataset, arrived, acknowledge, forget, renewed, setStatus, learnKinds, rebase, carryOver]);
 
   const historyFor = (photoId: string) =>
     bases.current.has(photoId) || historyRevisions.current.get(photoId) === stored(photoId).revision
@@ -335,6 +349,23 @@ export function useBoxEdits({
       : undefined;
 
   const serverBoxes = (photoId: string) => stored(photoId).boxes;
+
+  /**
+   * 기다림이 끝난 뒤에 온 답. 답을 잃은 저장이 그대로 저장되어 있을 때만 그 사진의 박스를 목록에 넣고, 목록이 바뀐 것을
+   * 본 위의 효과가 저장됨으로 맺는다. 그 밖에는 아무것도 바꾸지 않는다: 다른 사진의 더 새로운 저장을 덮을 수 있고,
+   * 다시 보내는 중이면 그 답이 정한다.
+   */
+  const readLate = useCallback(
+    (photoId: string, latest: Dataset) => {
+      const base = bases.current.get(photoId);
+      if (latest.kind !== 'detection' || !base || inflight.current.has(photoId)) return;
+      const fresh = latest.annotations[photoId];
+      const size = latest.photos.find((p) => p.id === photoId)?.original;
+      if (fresh && (fresh.revision ?? 0) > (base.revision ?? 0) && arrived(photoId, fresh, size))
+        void putFound(photoId, fresh);
+    },
+    [arrived, putFound],
+  );
 
   const sendOnce = useCallback(
     async (photoId: string, edit: BoxEdit): Promise<boolean> => {
@@ -376,8 +407,10 @@ export function useBoxEdits({
         ),
         boxes: stripRef.current ? boxes.map(withoutDirection) : boxes,
       };
-      const prior = unanswered.current.get(photoId);
-      unanswered.current.set(photoId, { edit, sent });
+      const prior = unanswered.current.get(photoId) ?? [];
+      const attempts = [{ edit, sent }, ...prior];
+      unanswered.current.set(photoId, attempts);
+      const onLate = (latest: Dataset) => readLate(photoId, latest);
       recover(photoId, {
         boxes,
         reviewed: sent.reviewed,
@@ -386,23 +419,26 @@ export function useBoxEdits({
         sent,
       });
       try {
-        const { annotation: saved } = await mutateRef.current({ photo, annotation: sent });
+        const { annotation: saved } = await mutateRef.current({ photo, annotation: sent, onLate });
         acknowledge(photoId, edit, saved);
         return true;
       } catch (e) {
         let code = e instanceof ApiError ? e.code : null;
         let message = e instanceof Error ? e.message : String(e);
         const unknown = isUnknownOutcome(e);
-        if (!unknown && code !== 'annotation_reload_failed') unanswered.current.delete(photoId);
+        // 거절된 요청은 저장되지 않았다. 그 앞에 답을 잃은 것은 아직 모른다.
+        if (code === 'revision_conflict') unanswered.current.delete(photoId);
+        else if (!unknown && code !== 'annotation_reload_failed')
+          unanswered.current.set(photoId, prior);
         if (unknown || code === 'revision_conflict') {
-          const found = !unknown || (await rereadRef.current(photoId).catch(() => false));
+          const found = !unknown || (await readPhoto(photoId, onLate));
           if (found) {
             const fresh = stored(photoId);
             if ((fresh.revision ?? 0) > (annotation?.revision ?? 0)) {
               const after = qc.getQueryData<Dataset>(keys.dataset(projectId));
               if (after?.kind === 'detection') learnKinds(data, after);
-              for (const attempt of [{ edit, sent }, prior]) {
-                if (attempt && sameDrawing(attempt.sent, fresh, photo.original, renames.current)) {
+              for (const attempt of attempts) {
+                if (sameDrawing(attempt.sent, fresh, photo.original, renames.current)) {
                   acknowledge(photoId, attempt.edit, fresh);
                   return true;
                 }
@@ -410,11 +446,11 @@ export function useBoxEdits({
               code = 'revision_conflict';
               message = M.conflict;
             }
-          }
+          } else message = S.unknown;
         }
         // 서버가 종류를 거절했거나 사진이 바뀌었다: 종류를 다시 읽어, 이름만 바뀌었으면 박스를 두고 새 이름으로 다시 보낸다.
         if (code === 'invalid_box' || code === 'revision_conflict') {
-          if (code === 'invalid_box') await rereadRef.current(photoId).catch(() => false);
+          if (code === 'invalid_box') await readPhoto(photoId, onLate);
           const after = qc.getQueryData<Dataset>(keys.dataset(projectId));
           if (after?.kind === 'detection') {
             learnKinds(data, after);
@@ -452,6 +488,8 @@ export function useBoxEdits({
     [
       recover,
       acknowledge,
+      readPhoto,
+      readLate,
       stored,
       setStatus,
       setLocal,
@@ -735,6 +773,11 @@ export function useBoxEdits({
     },
     /** 저장하려던 변경 대신 다른 사람이 바꾼 박스가 이 사진에 나온 횟수. 늘었으면 그 박스를 본 뒤의 확인만 센다. */
     renewals: (photoId: string) => renewals.current.get(photoId) ?? 0,
-    clearError: (id: string) => setStatus(id, { kind: 'idle' }),
+    /** 사람이 누른 `다시 불러오기`의 늦은 답 */
+    readLate,
+    // 다시 읽은 목록에서 이미 저장됨으로 맺었으면 그대로 둔다.
+    clearError: (id: string) => {
+      if (statesRef.current.get(id)?.kind === 'error') setStatus(id, { kind: 'idle' });
+    },
   };
 }

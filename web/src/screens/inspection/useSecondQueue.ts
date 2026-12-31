@@ -13,8 +13,9 @@ export function useSecondQueue(project: Project) {
   const cache = useQueryClient();
   const navigate = useNavigate();
   const id = project.id;
+  const shared = useCapabilities().teamSettings;
   const enabled = !!(
-    useCapabilities().teamSettings &&
+    shared &&
     api &&
     project.access?.actions.includes('inspect') &&
     project.access.actions.includes('manage')
@@ -40,7 +41,8 @@ export function useSecondQueue(project: Project) {
   const open = useMutation({
     mutationFn: async (item: QueueItem) => {
       const route = target(id, item);
-      if (!enabled || !isInspectionCheck(item) || !route) throw new Error(M.todo.secondError);
+      if (!items.includes(item) || !isInspectionCheck(item) || !route)
+        throw new Error(M.todo.secondError);
       if (!item.claimedBy) await api!.act(id, { item: item.id, action: 'claim' });
       return route;
     },
@@ -49,7 +51,10 @@ export function useSecondQueue(project: Project) {
   });
   const data = read && query.isFetchedAfterMount && query.isSuccess ? query.data : undefined;
   const stops = data?.modelStops?.filter((stop) => stop.projectId === id) ?? [];
-  const items = enabled ? (data?.items.filter(isInspectionCheck) ?? []) : [];
+  // 모델 조치로 목록을 나눌 때는 검사자에게도 서버가 직접 허용한 두 번째 확인을 별도로 보인다.
+  // 첫 의견을 숨기는 사진은 서버가 일반 재검으로 보내므로 이 목록에 들어오지 않는다.
+  const canCheck = enabled || (shared && stops.length > 0 && read);
+  const items = canCheck ? (data?.items.filter(isInspectionCheck) ?? []) : [];
   const photos = stops.length
     ? (data?.items.filter((item) => item.kind === 'inspection' || item.kind === 'blocked') ?? [])
     : [];

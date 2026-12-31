@@ -105,17 +105,24 @@ class RejectHolds(BaseModel):
     pictures: int
 
 
+class ProjectHolds(RejectHolds):
+    secondChecks: int | None = None
+    undecided: int | None = None
+
+
 class RemovalSummary(BaseModel):
     name: str
     excluded: int
     photos: int
     models: int
-    holds: RejectHolds | None
+    holds: ProjectHolds | None
     # What still waits in the project, and whether a model is in operation. None: the records cannot be read.
     undecided: int | None = None
     secondChecks: int | None = None
     operating: bool | None = None
     undeliveredCorrections: int | None = None
+    correctionIds: list[str] = []
+    correctionMessage: str = ""
 
 
 class ArtifactEvent(BaseModel):
@@ -232,14 +239,19 @@ def event(request, action, **details):
     return dict(action=action, actor=inspection.actor(request), at=timestamp(), **details)
 
 
-def file_bytes(path, seen):
+def file_bytes(path, seen, unread=None):
+    """``unread``: takes the paths that are there and cannot be asked, whose size is missing in the sum."""
     try:
         st = path.lstat()
         children = list(path.iterdir()) if stat.S_ISDIR(st.st_mode) else None
-    except (FileNotFoundError, PermissionError):
-        return 0   # gone, or in a folder nobody may enter: what cannot be asked is not counted
+    except FileNotFoundError:
+        return 0
+    except PermissionError:
+        if unread is not None:
+            unread.append(path)
+        return 0
     if children is not None:
-        return sum(file_bytes(child, seen) for child in children)
+        return sum(file_bytes(child, seen, unread) for child in children)
     identity = st.st_dev, st.st_ino
     if not stat.S_ISREG(st.st_mode) or identity in seen:
         return 0
@@ -313,20 +325,24 @@ def pending_model_cleanup(project, jobs):
     return {mid: at for mid, at in deleted.items() if mid in pending}
 
 
-def project_bytes(project, seen, *, include_shared):
+def project_bytes(project, seen, *, include_shared, unread=None):
     """Measured on the files themselves. Only the caches that projects share are found by the settings (``include_shared``): the
     page of the whole server asks no project for them, so it waits for nobody who holds the lock of one (OM10)."""
     root, caches = store.v2_dir(project), ()
     if include_shared:
         state = store.read_state(project)
         caches = model_cache_files(project, (mid for mid, job in state["jobs"].items() if job["kind"] == "training"))
+
+    def total(*paths):
+        return sum(file_bytes(path, seen, unread) for path in paths)
+
     return dict(
-        photos=sum(file_bytes(path, seen) for path in (store.photos_dir(project),store.unlabeled_dir(project),root / "originals")),
-        models=sum(file_bytes(path, seen) for path in (Path(project["models_dir"]), root / "manifests", root / "upright", root / "family-inputs",
-                                                       *root.glob("model-input-segmentation-*"))),
-        runs=sum(file_bytes(path, seen) for path in (inspection.home(project),root / "reports")),
-        linePhotos=file_bytes(root / "line-originals", seen) + file_bytes(root / "line-passes", seen),
-        caches=sum(file_bytes(path, seen) for path in (root / "training", root / ".uploads", root / "label-staging", *caches)),
+        photos=total(store.photos_dir(project), store.unlabeled_dir(project), root / "originals"),
+        models=total(Path(project["models_dir"]), root / "manifests", root / "upright", root / "family-inputs",
+                     *root.glob("model-input-segmentation-*")),
+        runs=total(inspection.home(project), root / "reports"),
+        linePhotos=total(root / "line-originals", root / "line-passes"),
+        caches=total(root / "training", root / ".uploads", root / "label-staging", *caches),
     )
 
 
@@ -355,8 +371,10 @@ def server_disk_usage(request: Request) -> ServerDiskReport:
         except (OSError, ValueError, HTTPException):
             unavailable += 1
             continue
-        for category, size in project_bytes(project, seen, include_shared=False).items():
+        unread = []
+        for category, size in project_bytes(project, seen, include_shared=False, unread=unread).items():
             totals[category] += size
+        unavailable += bool(unread)   # part of it is missing in the sums
     totals["caches"] += file_bytes(image_cache.THUMBNAIL_CACHE_DIR,seen)
     from . import upgrade_space
     report = disk_report(root, totals)
@@ -523,16 +541,12 @@ def verify_cleanup(entry, deleted_at):
 
 @router.get(PROJECT + "/removal-holds", openapi_extra=policy("direct", role="admin"))
 def removal_holds(project_id: str, request: Request, run: str | None = None, includeProject: bool = False) -> RejectHolds | RemovalSummary | None:
-    from .project_removal import ending_holds, open_work, summary
-    project = routes._project(request)
+    from .project_removal import ending_holds, summary
+    project = routes._project(request, removing=includeProject and run is None)
     with store.project_lock(project):
         if includeProject and run is None:
-            from .decision_records import undelivered_on_removal
             state = store.read_state(project)
-            work = open_work(project) or (None, None)
-            return dict(summary(project, state), secondChecks=work[0], undecided=work[1],
-                        operating=bool(state.get("activeModelId")),
-                        undeliveredCorrections=undelivered_on_removal(project, state))
+            return dict(summary(project, state), operating=bool(state.get("activeModelId")))
         return ending_holds(project, store.metadata(project)[0], run)
 
 

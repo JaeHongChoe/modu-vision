@@ -144,7 +144,7 @@ class ProjectListResponse(BaseModel):
 class ProjectDeleted(BaseModel):
     deleted: str
     name: str
-    removed: dict[str, int]
+    removed: dict[str, int | list[str] | str | None]
     recoverable: bool
     complete: bool
     kept: list[str]

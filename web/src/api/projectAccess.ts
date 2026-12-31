@@ -23,6 +23,7 @@ import type {
 import type { QueryClient } from '@tanstack/react-query';
 import { permission, settings } from '../messages.access';
 import { ApiError } from './types';
+import { SERVER_PAGE } from './serverPage';
 import type { Http } from './http/client';
 import type { SettlementState } from './inspection';
 import type { SeenRecord } from '../domain/seenRecord';
@@ -132,9 +133,9 @@ export function forgetVerdicts(cache: QueryClient, id: string) {
   });
 }
 
-type WorkList = Pick<ReviewQueueView, 'modelStops'> & { items: QueueItem[] };
+type WorkList = Pick<ReviewQueueView, 'modelStops' | 'modelWarnings'> & { items: QueueItem[] };
 
-export type TodayReview = Pick<ReviewQueueView, 'modelStops'> & {
+export type TodayReview = Pick<ReviewQueueView, 'modelStops' | 'modelWarnings'> & {
   groups: Record<string, QueueItem[]>;
   unavailable: NonNullable<ReviewQueueView['unavailable']>;
   /** 지금 읽을 수 없어 목록과 건수에 넣지 못한 검사와 사진 */
@@ -198,7 +199,7 @@ export type RaisePreview = {
 
 export interface ProjectAccessApi {
   /** 오늘 화면의 모든 프로젝트에서 확인할 수량과 먼저 열 사진을 한 번에 읽습니다. */
-  today(ids: readonly string[]): Promise<TodayReview>;
+  today(ids: readonly string[], signal?: AbortSignal): Promise<TodayReview>;
   flag(id: string, body: Flag): Promise<unknown>;
   members(id: string): Promise<Snapshot>;
   passCopyHistory?(id: string): Promise<PassCopyRecord[]>;
@@ -235,9 +236,12 @@ export interface ProjectAccessApi {
   act(id: string, action: Action): Promise<unknown>;
   linePhotoUrl?(id: string, decisionId: string): string;
   /** 업그레이드 확인(이전 검사 기록 다시 읽기)이 진행 중인지와 진행 정도. 확인 중에도 답하는 유일한 요청 */
-  startCheck?(
-    id: string,
-  ): Promise<{ running: boolean; done?: number | null; total?: number | null }>;
+  startCheck?(id: string): Promise<{
+    running: boolean;
+    done?: number | null;
+    total?: number | null;
+    recount?: string | null;
+  }>;
   confirmLine?(id: string, decisionId: string, body: LineAnswer): Promise<LineConfirmed>;
   /** 담당자의 이견 정리: 라인 기록에 남길 판정과 사유. 정리할 이견이 없으면 ApiError('nothing_to_settle'). */
   settleLine?(id: string, decisionId: string, body: LineSettlement): Promise<LineDecision>;
@@ -262,7 +266,7 @@ const outdated = () => new ApiError('revision_changed', permission.membersChange
 async function readPassCopyHistory(http: Http, path: string): Promise<PassCopyRecord[]> {
   const records: PassCopyRecord[] = [];
   const invalid = () => new ApiError('invalid_copy_history', settings.copies.failed);
-  const limit = 500;
+  const limit = SERVER_PAGE;
   for (let offset = 0; offset < 10_000; offset += limit) {
     const { history } = await http.get<{ history?: Partial<PassCopyRecord>[] }>(
       `${path}?limit=${limit}&offset=${offset}`,
@@ -375,7 +379,7 @@ export function projectAccessHttp(http: Http): ProjectAccessApi {
       http.get<ReviewPacePage>(
         base(id) + '/review-pace?' + new URLSearchParams({ start, end }).toString(),
       ),
-    async today(ids) {
+    async today(ids, signal) {
       const first = ids[0];
       if (!first) return { groups: {}, unavailable: {} };
       const result = await http.get<
@@ -384,11 +388,12 @@ export function projectAccessHttp(http: Http): ProjectAccessApi {
           unavailable?: TodayReview['unavailable'];
           leftOut?: TodayReview['leftOut'];
         }
-      >(base(first) + '/review?summary=true&includeOtherProjects=true');
+      >(base(first) + '/review?summary=true&includeOtherProjects=true', signal);
       return {
         groups: { ...result.otherProjects, [first]: result.items },
         unavailable: result.unavailable ?? {},
         modelStops: result.modelStops,
+        modelWarnings: result.modelWarnings,
         leftOut: result.leftOut ?? {},
       };
     },

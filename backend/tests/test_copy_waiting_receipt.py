@@ -286,3 +286,58 @@ def test_an_older_ledger_builds_pass_receipts_before_the_warnings(tmp_path):
     decision_records.forget(tmp_path)
     with decision_records.connection(tmp_path) as db:
         assert db.execute("select id from mes.notice_corrections order by id").fetchall() == [("damaged",), ("missing",)]
+
+
+@pytest.mark.parametrize("cause, owed", [
+    ("undone", True), ("rejected elsewhere", True), ("second person", True),
+    ("restore", True), ("no history", True), ("only queued", False),
+    ("confirmed", False), ("still passed", False),
+])
+def test_correction_on_each_page_at_change_and_upgrade(floor, monkeypatch, cause, owed):  # noqa: F811
+    """Each row goes through the same three endpoints before and after rebuilding the index."""
+    from backend import restore_notices
+    from backend.tests.test_crosscheck_longlocks_second_2026_12_30 import Told, end_it
+    from backend.tests.test_waiting_pass_outputs_2026_12_22 import Receiver
+
+    if cause == "only queued":
+        monkeypatch.setattr(decision_records, "deliver", lambda directory: False)
+        directory = Receiver(monkeypatch, floor.project).directory
+        part = floor.copied("sorted")
+        floor.say(part, "OK")
+        floor.say(part, None)
+    else:
+        told = Told(floor, monkeypatch)
+        part, directory = told.part, told.directory
+        if cause != "still passed":
+            end_it(told, cause if cause in ("second person", "rejected elsewhere") else "undone")
+        if cause in ("confirmed", "restore"):
+            told.send(REVIEW)
+        if cause == "restore":
+            restore_notices._tell_again(directory.parents[2])
+            decision_records.forget(directory)
+        if cause == "no history":
+            with decision_records.connection(directory) as db:
+                for name, in db.execute("select name from mes.sqlite_master where type='trigger' "
+                                        "and (sql like '%notice_told%' or sql like '%notice_pass_due%')").fetchall():
+                    db.execute(f"drop trigger mes.{name}")
+            told.reopened("notice_pass_due", "notice_told")
+
+    for rebuild in (False, True):
+        if rebuild:
+            with decision_records.connection(directory) as db:
+                db.execute("drop table mes.notice_corrections")
+            decision_records.forget(directory)
+        assert bool(_read_warning(floor, part, "correctionWarning")) is owed
+    if cause == "second person":
+        from backend.tests.test_copy_folders_follow_2026_12_23 import percent
+        percent(floor.api, floor.base, 0)
+        assert not _read_warning(floor, part, "correctionWarning")
+    elif owed:
+        from backend.api.v2 import notice_follow
+        for _ in range(20):
+            notice_follow._seen.pop(str(directory), None)
+            told.send()
+            if not told.listed():
+                break
+        assert told.told() == (REVIEW, 1)
+        assert not _read_warning(floor, part, "correctionWarning")

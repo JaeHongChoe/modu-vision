@@ -23,7 +23,7 @@ from pydantic import BaseModel
 
 from backend.assistant.catalogue import policy
 from backend.kept_line_photos import which_kept
-from . import decision_records, field_evidence, leaving, line_flights, read_form, record_wait, review_claims, review_counts, routes, store, stored_values, verdicts, waiting_records
+from . import at_rest, decision_records, field_evidence, leaving, line_flights, read_form, record_wait, review_claims, review_counts, routes, store, stored_values, verdicts, waiting_records
 from .decision_records import DecisionRecord
 from .operation_time import midnight_utc, server_zone, zone_name
 from .errors import ApiV2Error
@@ -495,7 +495,8 @@ FILL_REVISION = 12
 #   7: a line pass is none while ``release_gate.line()`` is closed; 8: ``_open_photo``, what the review list shows of a re-check).
 # Revision 2 came with the partial index ``reviewed_photo_page`` too. SQLite keeps that one itself: it needs no fill.
 # 9: both spellings of stored verdicts, and distinct model settings within one intake.
-LOOKUP_REVISION = 9
+# 10: ``UNREAD`` names JSON that is no record as well.
+LOOKUP_REVISION = 10
 # A line decision waits while a chunk holds the ledger, and the line gets its answer within a second.
 FILL_CHUNK = 2000
 FILL_STEP = 100
@@ -511,11 +512,28 @@ FILL_GIVES_WAY = 1.0
 RESCAN_SECONDS = 5
 
 
+FILLING = "Decision index not filled"   # the step under which the page of the operation names it (``unstarted``)
+UNPREPARED = ("이전 결정 기록을 정리하지 못해 확인할 목록과 건수를 표시할 수 없습니다. 서버 관리자가 저장 공간과 기록 파일의 권한을 "
+              "확인해야 합니다. 원인을 없애면 서버가 스스로 다시 정리합니다.")
+
+
+def preparing(directory, message):
+    """What is said while the index of a ledger is not complete. That it is being prepared only while waiting can end it: from an
+    attempt that failed until one succeeds nobody can say when, and the project cannot be answered for."""
+    from . import unstarted
+
+    if unstarted.step_failed(directory, FILLING):
+        return ApiV2Error(503, "storage_unavailable", UNPREPARED)
+    return ApiV2Error(503, "records_preparing", message)
+
+
 BUSY = "busy"   # a request has the project. A line sends one a second, so the next try is soon and not at the next listing.
 
 
 def _help_lookup(project):
     """Give a short, already migrated ledger one turn. Never migrate, create a file or wait for a writer here."""
+    from . import unstarted
+
     directory = store.v2_dir(project)
     path = directory / decision_records.FILE
     lock = store.project_lock(project)
@@ -536,6 +554,7 @@ def _help_lookup(project):
             # Never publish a new lookup ahead of its facts, even on a first start.
             if prepare(db, budget=0, directory=directory) is None:
                 _fill_lookup(db)
+            unstarted.works(directory, FILLING)
     except sqlite3.OperationalError as exc:
         if not record_wait.busy(exc):
             raise
@@ -545,8 +564,9 @@ def _help_lookup(project):
 
 def begin_complete(db, project, deadline=None):
     """Begin a snapshot fit to list or count. Drop it before waiting so the writer can finish."""
-    from . import held_now, shared_cards
+    from . import held_now, shared_cards, unstarted
 
+    helped = False
     if deadline is None:
         deadline = time.monotonic() + FILL_SECONDS
     deadline = record_wait.fill_until(deadline)
@@ -560,28 +580,26 @@ def begin_complete(db, project, deadline=None):
         if record_wait.gone():
             raise shared_cards.Gone
         left = deadline - time.monotonic()
-        if left <= 0:
-            raise ApiV2Error(503, "records_preparing", held_now.PREPARING)
+        # After an attempt that failed the request makes its own, which can find the cause gone. It waits for no other.
+        if left <= 0 or helped and unstarted.step_failed(store.v2_dir(project), FILLING):
+            raise preparing(store.v2_dir(project), held_now.PREPARING)
         if left > FILL_HOLD:
             _help_lookup(project)
+        helped = True
         time.sleep(max(0, min(FILL_PAUSE, deadline - time.monotonic())))
 
 
 def _ledger_stamp(file):
     """A repair can commit on the very same inode after we last finished."""
-    info = file.stat()
-    identity = info.st_dev, info.st_ino, info.st_mtime_ns, info.st_ctime_ns, info.st_size
-    try:
-        wal = file.with_name(file.name + "-wal").stat()
-        identity += (wal.st_ino, wal.st_mtime_ns, wal.st_ctime_ns, wal.st_size)
-    except FileNotFoundError:
-        pass
-    return identity
+    found = at_rest.store_mark(file)
+    if not (found and isinstance(found[0], tuple)):
+        raise FileNotFoundError(file)
+    return found
 
 
 def _fill_step(folder, stop, finished):
     """One turn. Hold the deletion lock only for this step, never for the pause or another project."""
-    from . import carried, drift_days, pass_stops, unstarted
+    from . import carried, drift_days, pass_stops, unstarted, waiting_order
 
     directory = folder / "v2"
     file = directory / decision_records.FILE
@@ -618,7 +636,10 @@ def _fill_step(folder, stop, finished):
                 # Keep the stamp from after our own writes, before the final
                 # check. A concurrent repair either shows here or changes it.
                 after = _ledger_stamp(file)
-                if after[:2] != identity[:2] or not lookup_ready(db) or _dirty_lookup(db):
+                if after[0][:2] != identity[0][:2] or not lookup_ready(db) or _dirty_lookup(db):
+                    return False
+                # The first page after a start does not wait for the order of a large ledger to be read.
+                if not waiting_order.prepared(db, file, time.monotonic() + FILL_HOLD):
                     return False
                 finished[folder] = after
                 # An index already complete at startup took no write lock and needs no pause.
@@ -636,6 +657,8 @@ def _give_way(stop):
 
 def start_filling(app):
     """Visit each unfinished ledger once per round. Keep discovering projects even after the last round."""
+    from . import unstarted
+
     stop = app.state.inspection_shutdown
     root = Path(app.state.project_dir).resolve()
 
@@ -655,6 +678,7 @@ def start_filling(app):
                 for previous in (finished, retry):
                     for gone in previous.keys() - pending:
                         del previous[gone]
+                        unstarted.works(gone / "v2", FILLING)
                 rescan = time.monotonic() + RESCAN_SECONDS
             folders, pending = pending, []
             for folder in folders:
@@ -668,6 +692,8 @@ def start_filling(app):
                 try:
                     done = _fill_step(folder, stop, finished)
                 except Exception as exc:
+                    if not record_wait.busy(exc):   # before the log says it: from here on nobody is told to wait
+                        unstarted.say(folder / "v2", FILLING, exc)
                     if not delay and folder not in waited:
                         logging.getLogger(__name__).exception("Could not index decisions for %s", folder.name)
                     if record_wait.busy(exc):   # somebody writes the ledger: no fault of it
@@ -678,6 +704,8 @@ def start_filling(app):
                     delay = min(300, delay * 2 or RESCAN_SECONDS)
                     retry[folder] = time.monotonic() + delay, delay
                 else:
+                    if done != BUSY and (done is not None or folder in finished):
+                        unstarted.works(folder / "v2", FILLING)
                     if done == BUSY:
                         pending.append(folder)
                         stop.wait(FILL_PAUSE)
@@ -1190,7 +1218,7 @@ def search_decisions(project_id: str, request: Request,
     def ready(progress):
         if progress:
             # A search over part of the records could report a part as absent.
-            raise ApiV2Error(503, "records_preparing", "이전 결정 기록을 정리하는 중입니다. 잠시 후 다시 검색하십시오.")
+            raise preparing(store.v2_dir(project), "이전 결정 기록을 정리하는 중입니다. 잠시 후 다시 검색하십시오.")
 
     @contextmanager
     def looked_through(directory):
