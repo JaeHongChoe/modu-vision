@@ -385,6 +385,9 @@ SNAPSHOTS = [
     ("return", first("/operations-status"), lose("retryingAlerts"), ".retryingAlerts"),
     ("reinstall", first(ADMIN), lose("alerts", "heldAlerts"), "does not say what the queue holds .alerts"),
     ("remove", first("/decision-webhook"), lose("pendingCount"), "does not say what the queue holds .pendingCount"),
+    ("remove", first("/review/settings", POLICY_OF), put(lambda body: body["validationPolicy"]["counts"].update(total=99)), "differs from the answer after the restore .validationPolicy.counts.total"),
+    ("remove", first(ADMIN), put(lambda body: body["alerts"].update(projectsWithIssues=1)), "does not count what it lists .alerts.projectsWithIssues"),
+    ("remove", first("/server/upgrade-readiness"), put(lambda body: body.update(installedRevision="0" * 40)), "two pages say two things of the release .revision"),
 ]
 
 

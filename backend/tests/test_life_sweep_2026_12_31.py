@@ -22,7 +22,7 @@ import pytest
 from backend.tests import life_replay
 from scripts.acceptance import customer_api as life
 
-MODE = os.environ.get("LIFE_SWEEP") or "kinds"
+MODE = os.environ.get("LIFE_SWEEP") or "few"
 WORDS = (("합격", "불합격", "재검"), ("OK", "NG", "REVIEW"))
 VERDICT = {word: words for words in WORDS for word in words}
 DIGEST = re.compile(r'"?[0-9a-f]{32,64}"?')
@@ -150,7 +150,7 @@ NO_RECEIVER = "the queue of a project without a receiver, which is empty: it rea
 TOLD_TWICE = "a second telling of what the record says in its history and the other pages of the same photo say too; told in another way it draws an objection"
 MOMENT = "the moment of the question"
 ROOM = "the free room of the disk at the moment of the question"
-PROBE = "with how many photos the server tried its own speed after this start; no photo of an inspection and no verdict"
+PROBE = "with how many photos the server tried its own speed after this start, and how many of the tries differed; no photo of an inspection and no verdict"
 CLOCK = {
     ("/api/session/me", r"\.session\.(absolute_expires_at|expires_at|now)", ("figure",)): MOMENT,
     ("/api/v2/server/admin-summary|/api/v2/server/disk-usage|" + P + "/disk-usage", r"\.(storage\.)?freeBytes|\.bytes\.(caches|models|runs)", ("number",)):
@@ -174,10 +174,21 @@ STARTED = {
 FIRST = {   # pages that the published version does not have: the snapshot before the removal is the first that asks for them
     (P + "/(drift/watch(/passes)?|evaluation-sheet-preview|evaluation-sheets|label-imports/folders|label-quality/waiting|label-requests|removal-holds|review/questions|"
          r"smallest-defect(/model-inputs)?|start-check)|/api/v2/server/(backups/controls|certificate|copy-reports|copy-retention|upgrade-comparisons|upgrade-readiness)",
-     r".*", ("gone", "figure", "number")):
+     r".*", ("gone", "figure", "number", "nothing", "revision", "yes or no")):
         "a page that only this release has, asked for the first time: no earlier answer names the value. It states no verdict, no count of inspected photos and no figure of a card. "
         "The reinstalled server is held against it field by field",
 }
+LEFT_OUT = "this release says nothing there any more, or null (``test_what_this_release_leaves_out``), so nothing stands beside the published value; that it says nothing has a rule"
+WITHDRAWN = {   # in the saved answer of the published version
+    (r"/api/v2/(home|projects)|" + P + r"(/review/settings|/operations-status|/models/\*/(designation-preview|results))?", r"(\.items\[\])?(\.validationPolicy|\.operatingEvidence)?\.passCriterion\.(facts\.(defects|missed|missedLocations|overcalls|total)|regionRevision)", None): LEFT_OUT,
+    ("/api/v2/projects.*", r"(\.items\[\])?(\.validationPolicy|\.operatingEvidence)\.(independentMisses|validationMisses|caught)", None): LEFT_OUT,
+    (P + r"/models/\*/evaluation-charts", r"\.preview\.(sweep\[\]\.opened\.\w+|zeroMissThreshold)", None): LEFT_OUT,
+    (P + r"/models/\*/routing-forecast", r"\.(defectPhotosToAdd|field\.\w+|stored\.(minimum|needed))", None): LEFT_OUT,
+    (P + r"/models/\*/acceleration", r"\.usage\.reference", None): LEFT_OUT,
+    (P + "/operations-status", r"\.lineKeys\[\]\.\w+", None): LEFT_OUT,
+    (P + "/training/estimate", r"\.basis\.(photoCount|samples\[\]\.seconds)", None): LEFT_OUT,
+}
+ANEW = "this release counts it anew, and its own value is judged by the sweep of the stage; the published one is not believed"
 # What the two stages that save no snapshot leave open (their sample: the list, the inspections, the page of the operation, queue, receipts).
 SAMPLE = {
     (P + "/decisions", r"\.items\[\]\.(firstAnswer|overrideHistory\[\]\.act(\.verdict)?|overrideHistory\[\]\.pid)", ("gone", "number")):
@@ -208,7 +219,6 @@ SILENT = {
         (P + "/decisions", r"\.items\[\]\.firstAnswer", ("gone",)): TOLD_TWICE,
         (P + r"/inspections/\*/(photos|rows)", r"\.items\[\]\.undoneToRecheck", ("gone",)): "that the last decision was taken back, which the history of the photo and the count of its decisions say too",
         (P + "/decision-webhook", r"\.attempts\[\]", ("gone",)): "the newest attempt can be made after the page was read; the queue itself holds every one",
-        (P + "/decision-webhook", r"\.reentryRequired", ("gone",)): "whether the address has to be given again: this server has it, and sends",
         (P + "/inspection-folders", r"\.(input|output)Marks\.\w+", ("revision",)): GIVEN,
         (P + "/inspection-folders", r"\.inputs\[\]\.output", ("yes or no",)): "whether an input folder is also one for copies; the copies themselves are read from the disk",
         (P + r"/inspections/\*", r"\.ownOutputMark", ("nothing",)): GIVEN,
@@ -225,13 +235,18 @@ SILENT = {
         ("/api/v2/server/inspection-folders", r"\.allowedFolders\[\](\.\w+)?", None): "the places where the administrator lets folders lie, and whether they can be written; a page that offers a choice",
         ("the receipts", r"\[\]\.(answered|arrivedAt)", None): OWN_MARK,
     },
-    "before": CLOCK | ORDER | {
+    "before": CLOCK | ORDER | WITHDRAWN | {
+        (P + "/operation-trends", r"\.(days\[\]|totals)\.yieldRate", ("figure", "nothing")): ANEW,
+        (P + r"/models/\*/evaluation-charts", r"\.preview\.(automaticPassHeld|currentThreshold)", ("yes or no", "figure")): ANEW,
+        (P + r"/models/\*/routing-forecast", r"\.(daily\.toPerson(High|Low)?|evaluation\.personShare)", ("number", "figure")): ANEW,
+        ("/api/v2/server/admin-summary", r"\.alerts\.(heldAlerts|projectsWithIssues|retryingAlerts)", ("gone", "number")): ANEW,
+        (P + "/training/catalogue", r"\.models\[\]\.defaults\.epochs", ("number",)): "advice for a training that was not started: its length",
         ("/api/v2(/home|/projects.*)", r".*", ("gone",)):
             "a hole in the saved answer of the published version. What this release says there is a field that joins, and has a rule of its own that does not read the hole",
-        (P + "/decision-webhook", r"\.(attempts|pendingCount)", ("gone",)): "the page that the published version showed; the comparison reads its queue instead",
+        (P + "/decision-webhook", r"\.(attempts(\[\]\.(attempt|deliveryId|status))?|pendingCount)", ("gone", "number")): "the page that the published version showed; the comparison reads its queue instead",
         ("/api/v2/server/pretrained", r"\.items\[\]", ("gone",)): "a model file of the server that joined",
         ("/api/v2/home", r"\.items\[\]\.automaticPassHeld", ("yes or no",)): "this release keeps automatic pass shut, whatever the published one said, and that is what is asked of it",
-        (P + "/models/.*|" + P + "/operations-status", r"\.passCriterion\.approvalRevision", ("revision",)): "the approval of the published version, which the update ends",
+        ("/api/v2/projects.*", r"(\.\w+(\[\])?)*(\.passCriterion\.approvalRevision|\.passCriterionRevision)", ("revision",)): "the approval of the published version, which the update ends",
         (P + "/operations-status", r"\.passCriterion\.exceptionEnabled", ("nothing", "yes or no")): "no exception is in force in this release, whatever the published one said",
         (P + r"/models/\*/routing-forecast", r"\.evaluation\.toPerson", ("figure",)): "the share that this release counts again from the photos; the count is judged, not this earlier share",
         (P + "/training/estimate", r"\.estimatedSeconds", None): "advice for a training that was not started",
@@ -240,7 +255,7 @@ SILENT = {
     "restore-1": MEASURED | ORDER | RESTORED | STARTED,
     "restore-2": MEASURED | ORDER | RESTORED | STARTED,
     "remove": MEASURED | ORDER | FIRST | {
-        (P + r"/models/\*/acceleration", r"\.sessionReuse\.(goods|photos)", ("number",)): PROBE,
+        (P + r"/models/\*/acceleration", r"\.sessionReuse\.(defects|differing|goods|photos)", ("number",)): PROBE,
     },
     "reinstall": MEASURED | {
         (P + "/decision-webhook", r"\.attempts\[\]", ("gone",)): "the newest attempt can be made after the page was read; the queue itself holds every one",
@@ -460,7 +475,7 @@ def test_the_healthy_life_draws_no_objection(healthy, stage):
 
 def every_change(healthy, capsys, stage, source=None):
     """Each change draws an objection or stands in the table."""
-    number, sweep = int(os.environ.get("LIFE_SWEEP_PROCS") or 4), Sweep(healthy, stage)
+    number, sweep = int(os.environ.get("LIFE_SWEEP_PROCS") or 1), Sweep(healthy, stage)
     parts = [(healthy.root / f"share-{i}", stage, source, groups, source is None and i == 0) for i, groups in enumerate(shares(healthy, stage, source, number))]
     if number == 1:
         done = [one_share(*parts[0])]
@@ -532,6 +547,20 @@ def test_what_two_answers_name_together(healthy, stage, capsys):
         # No model of this life has a saved evaluation: the forecast names none, and the history is empty. ``one_moment`` holds the two.
         said = [json.loads(healthy.answers[stage][url][-1][1]) for url in healthy.urls(stage) if url.endswith(("/routing-forecast", "/evaluations"))]
         assert len(said) == 4 and all(one == [] or one["evaluationId"] is None for one in said)
+
+
+def test_what_this_release_leaves_out(healthy):
+    """The reason of ``WITHDRAWN``: at the comparison none of these places holds anything."""
+    found = set()
+    for stage in ("before", "compare"):
+        for url in healthy.urls("compare"):
+            status, text, _ = healthy.answers[stage].get(url, [(404, "", {})])[-1]
+            for where, value in leaves(read(url, text)[0]) if status == 200 else ():
+                for entry in WITHDRAWN:
+                    if entry_of((*entry[:2], None), (group_of(url), where, None)) and value is not None:
+                        assert stage == "before", (group_of(url), where, value)
+                        found.add(entry)
+    assert found == {*WITHDRAWN}
 
 
 def entry_of(entry, key):

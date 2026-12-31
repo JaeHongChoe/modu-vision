@@ -800,6 +800,8 @@ def before_the_removal(target, queue, received):
     for url, own in [(SERVER + "/admin-summary", queue), *((f"/api/v2/projects/{number}/{page}", now) for number, now, _ in each_queue(queue, queue) for page in ("decision-webhook", "operations-status"))]:
         if (answer := page_of(target, urls, url)) and (wrong := notices_told(grouped(url), answer, own, own)):
             yield f"{grouped(url)} does not say what the queue holds {','.join(sorted(wrong))}"
+    for one in sorted(miscounted(page_of(target, urls, SERVER + "/admin-summary") or {})):
+        yield f"{grouped(SERVER + '/admin-summary')} does not count what it lists {one}"
 
 
 def on_the_way(then, before, now, received):
@@ -3488,7 +3490,9 @@ def said_alike(target, urls):
             kept[url] = page_of(target, urls, url)
         return kept[url]
 
-    pairs = [("the backups", (page(SERVER + "/admin-summary") or {}).get("backup"), page(SERVER + "/backups"))]
+    ready = page(SERVER + "/upgrade-readiness") or {}
+    pairs = [("the backups", (page(SERVER + "/admin-summary") or {}).get("backup"), page(SERVER + "/backups")),
+             ("the release", *(dict(revision=ready[name]) if name in ready else None for name in ("installedRevision", "runningRevision")))]
     projects = [url for url in urls if re.fullmatch("/api/v2/projects/[^/?]+", url)]
     for url in projects:
         pairs += told_twice(page, url)
