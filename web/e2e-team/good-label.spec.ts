@@ -155,7 +155,7 @@ test('잘못 고른 양품 이름표를 바로잡으면 놓친 불량의 수를 
     summary.getByText('평가한 뒤 양품 이름표가 바뀌었습니다. 결과 확인에서 다시 평가하십시오.'),
   ).toHaveCount(1);
   // 옛 이름표로 센 예상량은 접힌 곳에도 없다
-  const forecast = page.getByText(/^시험 (\d+장 중 재검|사진에 양품이 없어)/);
+  const forecast = page.getByText(/^시험 (\d+장 중 (재검|사람이 확인할 사진)|사진에 양품이 없어)/);
   await expect(forecast).toHaveCount(0);
   // 채운 단추는 다시 평가 하나다
   await expect(page.locator('#main .btn.primary')).toHaveText(['현재 기준으로 다시 평가']);
@@ -211,7 +211,7 @@ test('잘못 고른 양품 이름표를 바로잡으면 놓친 불량의 수를 
   else await expect(summary).not.toContainText(ban);
   // 접힌 상세에는 새 이름표로 다시 낸 예상량이나 예상하지 못하는 까닭이 있다
   await expect(page.locator('[data-figure="review"]')).toContainText(
-    /시험 (\d+장 중 재검|사진에 양품이 없어)|신규 부품 전부|양품을 가리지 못합니다/,
+    /시험 (\d+장 중 (재검|사람이 확인할 사진)|사진에 양품이 없어)|신규 부품 전부|양품을 가리지 못합니다/,
   );
   await expect(summary).not.toContainText('평가한 뒤 양품 이름표가 바뀌었습니다');
   await expect(page.getByText(/^시험 양품 .*불합격 후보입니다/)).toHaveCount(0);
