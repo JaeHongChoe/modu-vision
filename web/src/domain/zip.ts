@@ -1,5 +1,5 @@
 /**
- * 모델 패키지(zip)를 브라우저에서 읽는다. 서버가 만든 zip의 목록과 metadata.json·LICENCE.txt만 읽고,
+ * 모델 패키지(zip)를 브라우저에서 읽는다. 서버가 만든 zip의 목록과 설정·이용 안내만 읽고,
  * 내려받는 파일은 서버가 준 바이트 그대로다. 저장(stored)과 deflate 항목을 읽는다.
  */
 import type { ModelPackage, PackageContract, PackageFile } from '../api/modelPackage';
@@ -79,6 +79,7 @@ function regionEvidence(region: Record<string, unknown>) {
     'latestEvaluation' | 'approvalBlockedBy'
   > = {};
   if (
+    held === 'inspection_region_hidden' ||
     held === 'inspection_region_changed' ||
     held === 'inspection_region_incomplete' ||
     held === 'inspection_region_normal_changed' ||
@@ -181,9 +182,14 @@ export async function readPackage(modelId: string, blob: Blob): Promise<ModelPac
     };
     let meta: unknown = null;
     try {
-      meta = JSON.parse(await text('metadata.json'));
+      if (entries.some((e) => e.name === 'recipe.json')) {
+        const recipe: unknown = JSON.parse(await text('recipe.json'));
+        if (isRecord(recipe)) meta = { policy: { suspendOK: recipe.suspendOK } };
+      } else {
+        meta = JSON.parse(await text('metadata.json'));
+      }
     } catch {
-      /* metadata.json을 읽지 못하면 규격은 비워 둔다 */
+      /* 설정을 읽지 못하면 규격은 비워 둔다 */
     }
     return {
       ...base,

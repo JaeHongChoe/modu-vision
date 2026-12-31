@@ -1,8 +1,10 @@
+import { training } from '../messages';
 import { describe, expect, it } from 'vitest';
 import { hasTrainedModel, inspectionTask, supportsCalibration, trainingTask } from './tasks';
 import type { CandidateValidation } from '../api/training';
 import {
   bestMarks,
+  firstSearchChoices,
   nextSearchChoice,
   sameSearchChoice,
   searchScores,
@@ -20,10 +22,8 @@ import {
   comparisonGroups,
   hasComparison,
   hasComparisonGroup,
-  isMemoryRefusal,
   rangeKind,
   differenceFrom,
-  reviewShare,
   isKnownSetting,
   isFastClassifier,
   secondsText,
@@ -35,7 +35,53 @@ import {
   comparisonTestCount,
   unreportedTestCount,
   fieldCandidateStatus,
+  shortScratch,
 } from './training';
+
+describe('사전 학습 없이 시작하면서 직접 넣은 회차', () => {
+  const scratch = { photos: 32, labels: 2, rounds: 50, batchSize: 16, minimumSteps: 100 };
+  it('서버의 최소 단계보다 짧을 때만 필요한 회차를 말한다', () => {
+    expect(shortScratch({ epochs: 12 }, scratch)).toEqual({ epochs: 12, needed: 50 });
+    expect(shortScratch({ epochs: 50 }, scratch)).toBeNull();
+    expect(shortScratch({}, scratch)).toBeNull();
+    // 배치를 줄이면 한 회차의 단계가 늘어난다.
+    expect(shortScratch({ epochs: 12, batchSize: 4 }, scratch)).toEqual({ epochs: 12, needed: 13 });
+    expect(shortScratch({ epochs: 13, batchSize: 4 }, scratch)).toBeNull();
+  });
+  it('이름표마다 같은 수를 뽑고 남는 사진은 세지 않는다', () => {
+    const odd = { ...scratch, photos: 25, batchSize: 8 };
+    expect(shortScratch({ epochs: 25 }, odd)).toEqual({ epochs: 25, needed: 34 });
+    expect(shortScratch({ epochs: 34 }, odd)).toBeNull();
+    expect(shortScratch({ epochs: 25 }, { ...odd, photos: 26, labels: 3 })).toEqual({
+      epochs: 25,
+      needed: 34,
+    });
+  });
+  it('이름표마다 분할하고 점검 뒤에는 서버가 센 단계 수를 쓴다', () => {
+    const data = (a: number, b: number) =>
+      ({ kind: 'classification', labels: [{ count: a }, { count: b }] }) as never;
+    const options = { epochs: 50, batchSize: 8 };
+    const half = { ...options, splitRatios: [0.5, 0.5, 0] as [number, number, number] };
+    const warning = { epochs: 50, needed: 100 };
+    expect(shortScratch(half, scratch, data(9, 9))).toBeNull();
+    expect(
+      shortScratch({ ...options, splitRatios: [0.42, 0.58, 0] }, scratch, data(8, 15)),
+    ).toEqual(warning);
+    const checked = { rounds: 50, steps: 50, minimumSteps: 100 };
+    expect(shortScratch(half, scratch, data(9, 9), checked)).toEqual(warning);
+  });
+  it('직접 정한 분할 비율이면 이름표가 있는 사진 수로 다시 센다', () => {
+    const labels = [
+      { id: 'a', name: '양품', photoIds: [], count: 40 },
+      { id: 'b', name: '불량', photoIds: [], count: 40 },
+    ];
+    const dataset = { kind: 'classification', labels } as never;
+    expect(shortScratch({ epochs: 30, splitRatios: [0.5, 0.25, 0.25] }, scratch, dataset)).toEqual({
+      epochs: 30,
+      needed: 34,
+    });
+  });
+});
 
 it('중지 중 취소한 후보가 있어도 완료한 수와 진행률을 부풀리지 않는다', () => {
   const cancelled = { options: {}, state: 'cancelled' as const, jobId: null };
@@ -112,7 +158,30 @@ it('시험 후보는 훈련할 수 있는 일반 모델을 고르고 같은 기�
   expect(nextSearchChoice([base], [first, second])).toEqual(first);
   expect(nextSearchChoice([{ ...base, model: 'patch_only' }], []).model).toBe('patch_only');
 });
-it('분류를 처음 고른 방법과 관계없이 지금의 정상 이름표가 다음 학습 방식을 정한다', () => {
+it('직접 지정은 프로젝트의 기본 모델로 시작한다', () => {
+  const light = {
+    model: 'efficientnet_b0',
+    trainable: true,
+    defaults: { inputSize: 256 },
+    ranges: { inputSize: [128, 224] },
+  };
+  const fast = { model: 'frozen_resnet18', trainable: true, defaults: {}, ranges: {} };
+  expect(firstSearchChoices([light, fast], 'frozen_resnet18')).toEqual([
+    { model: 'frozen_resnet18', inputSize: '' },
+    { model: 'efficientnet_b0', inputSize: '' },
+  ]);
+  const plain = [
+    { model: 'efficientnet_b0', inputSize: '' },
+    { model: 'efficientnet_b0', inputSize: '128' },
+  ];
+  expect(firstSearchChoices([light, fast], 'efficientnet_b0')).toEqual(plain);
+  // 학습할 수 없는 기본 모델과 목록에 없는 기본 모델로는 시작하지 않는다
+  expect(firstSearchChoices([light, { ...fast, trainable: false }], 'frozen_resnet18')).toEqual(
+    plain,
+  );
+  expect(firstSearchChoices([light], undefined)).toEqual(plain);
+});
+it('분류를 처음 고른 방법과 관계없이 지금의 양품 이름표가 다음 학습 방식을 정한다', () => {
   for (const task of ['kinds', 'goodbad'] as const) {
     expect(trainingTask({ task, normalLabel: null })).toBe('kinds');
     expect(trainingTask({ task, normalLabel: null, legacyNormalLabels: ['정상'] })).toBe('goodbad');
@@ -228,6 +297,8 @@ it('자동 학습의 단일 기본 모델을 검증에서 고른 후보로 표�
 
 it('자동 후보에서 타일과 학습률·불량 합성을 기본 설정과 구별한다', () => {
   expect(candidateSettings({})).toBe('');
+  expect(candidateSettings({ pretrained: true })).toBe('');
+  expect(candidateSettings({ pretrained: false })).not.toBe('');
   expect(candidateSettings({ inputMode: 'tile' })).toBe('입력 방식 타일');
   expect(candidateSettings({ tileSize: 512, tileOverlap: 128 })).toBe(
     '타일 크기 512px · 겹침 폭 128px',
@@ -340,6 +411,7 @@ describe('입력을 서버 옵션으로', () => {
   it('종류가 바뀌면 입력한 가중치를 다른 이름에 넘기지 않는다', () => {
     const names = weightNames({
       kind: 'classification',
+      settingsRevision: null,
       photos: {},
       unlabeled: [],
       labels: [
@@ -413,18 +485,12 @@ describe('비교', () => {
     ]);
     expect(rows.map((r) => r.modelId)).toEqual(['c', 'd', 'b', 'a']);
   });
-  it('정상 이름표가 없는 분류는 오분류가 첫 기준이다', () => {
+  it('양품 이름표가 없는 분류는 오분류가 첫 기준이다', () => {
     expect(
       sortComparison([m('a', null, 0, 0, 4), m('b', null, 0, 0, 1)]).map((r) => r.modelId),
     ).toEqual(['b', 'a']);
   });
-  it('재검 비율은 비교한 사진 수에 대한 %이다', () => {
-    expect(reviewShare(63, 66)).toBe(95);
-    expect(reviewShare(0, 0)).toBe(0);
-  });
-  it('비율은 0~100 안이고 개수 차이만 부호를 가진다', () => {
-    expect(reviewShare(-9, 66)).toBe(0);
-    expect(reviewShare(99, 66)).toBe(100);
+  it('개수 차이만 부호를 가진다', () => {
     expect(differenceFrom(1, 3)).toBe(-2);
     expect(differenceFrom(3, 3)).toBe(0);
     expect(differenceFrom(null, 3)).toBeNull();
@@ -483,12 +549,6 @@ describe('비교', () => {
 });
 
 describe('표시', () => {
-  it('GPU 메모리 거절을 알아본다', () => {
-    expect(isMemoryRefusal('GPU 메모리 여유가 부족합니다. 배치 또는 입력 크기를 줄이세요.')).toBe(
-      true,
-    );
-    expect(isMemoryRefusal('이전 모델의 클래스 순서')).toBe(false);
-  });
   it('사용하지 않는 타일과 픽셀 단위를 다른 값에 붙이지 않는다', () => {
     expect(settingValue('inputSize', 256)).toBe('256px');
     expect(settingValue('tileSize', 0)).toBe('사용 안 함');
@@ -545,8 +605,28 @@ describe('서버가 기록한 평가 요약과 기본값', () => {
     expect(metricLine('test', { total: 1050, missed: 26, review: 1001 })).toBe(
       '시험 1,050장: 놓친 불량 26장 · 재검 1,001장',
     );
+    expect(metricLine('test', { total: 4, earlierMissed: 2 })).toBe(
+      '이전 평가 · 시험 4장 · 놓친 불량 2장',
+    );
+    expect(metricLine('test', { total: 4, missed: 2, earlierMissed: 2 })).toBe(
+      '이전 평가 · 시험 4장 · 놓친 불량 2장 · 평가 당시와 같은 모델 파일인지 확인할 수 없습니다.',
+    );
     expect(metricLine('val', null)).toBeNull();
     expect(metricLine('val', { total: null })).toBeNull();
+  });
+
+  it('다시 계산하지 못한 시험 사진 기록은 저장된 놓친 불량을 그대로 두고 그 사실을 붙인다', async () => {
+    const { metricLine } = await import('./training');
+    const line = metricLine('test', { total: 4, missed: 2, wrong: 2, notRecomputed: 1 });
+    expect(line).toBe(
+      '시험 4장: 놓친 불량 2장 · 오분류 2장 · 저장된 기록(사진 1장을 대조하지 못해 다시 계산하지 못함)',
+    );
+    expect(line).not.toContain('미측정');
+    const { operation } = await import('../messages.operation');
+    // 서버가 지정을 거절할 때 쓰는 문장과 같다 (backend/tests/test_held_out_replay_fallback.py).
+    expect(operation.dialog.heldOutNotRecomputed(4, 1)).toBe(
+      '시험 사진 4장 중 1장의 기록을 대조하지 못해 시험 결과를 다시 계산하지 못했고 저장된 결과로 판단했습니다.',
+    );
   });
 
   it('위치를 찾지 못한 불량 사진은 미검과 다른 이름으로 따로 센다 (검출·분할)', async () => {
@@ -574,6 +654,17 @@ describe('서버가 기록한 평가 요약과 기본값', () => {
     expect(defaultText('pretrained', false)).toBe('아니요');
     expect(defaultText('tileSize', null)).toBeNull();
     expect(defaultText('classWeights', undefined)).toBeNull();
+  });
+
+  it('개선 없이 기다릴 회차의 기본값: 처음부터 학습하는 검출은 최대 회차, 나머지는 서버의 값', async () => {
+    const { defaultPatience } = await import('./training');
+    const detector = { defaults: { epochs: 36, patience: 36 }, patienceWithWeights: 10 };
+    expect(defaultPatience(detector, true, undefined)).toBe(36);
+    expect(defaultPatience(detector, true, ' 80 ')).toBe(80);
+    expect(defaultPatience(detector, true, '여덟')).toBe(36);
+    expect(defaultPatience(detector, false, '80')).toBe(10);
+    // 검출이 아닌 모델과 이전 서버: 받은 값 그대로
+    expect(defaultPatience({ defaults: { epochs: 25, patience: 5 } }, true, '80')).toBe(5);
   });
 
   it('후보 시험의 총 시간은 모든 후보에 어림이 있을 때만 합계를 낸다', async () => {
@@ -656,11 +747,21 @@ it('짧은 학습은 분으로 올리지 않고 후보별 초를 더한 뒤 표�
   expect(trainingEstimateSeconds({ estimatedMinutes: 3 })).toBe(180);
   expect(trainingEstimateSeconds({ estimatedMinutes: null })).toBeNull();
   expect(trainingEstimateSeconds({ estimatedSeconds: 0, estimatedMinutes: 1 })).toBeNull();
+  expect(train.estimateRange({ shortest: 120, longest: 325 })).toBe('2분~5분 25초');
   expect(train.recapEstimateValue(10.8)).toBe('약 11초');
   expect(train.estimateBasis(1)).toContain('학습 1번의 기록');
-  expect(train.estimateBasis(2)).toContain('학습 2번의 중앙값');
+  expect(train.estimateBasis(2)).toContain('학습 2번의 최단·최장 시간');
   expect(training.budgetPer(10.8, 4)).toContain('약 43초');
   expect(training.budgetTotal(20.6)).toContain('약 21초');
   expect(totalSeconds([1, 0])).toBeNull();
   expect(totalSeconds([1, NaN])).toBeNull();
+});
+
+it('지정할 때 시험 사진을 다시 쓰면 그 사실을 알린다', () => {
+  expect(training.holdout.designate(5, false)).toBe(
+    '이 모델을 평가하기 위해 따로 둔 시험 사진 5장을 사용했습니다.',
+  );
+  expect(training.holdout.designate(5, true)).toBe(
+    '이 모델을 평가하기 위해 따로 둔 시험 사진 5장을 다시 사용했습니다.',
+  );
 });

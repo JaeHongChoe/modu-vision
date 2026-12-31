@@ -20,13 +20,9 @@ const result: PatchResults = {
   ],
 };
 const show = (change: Partial<PatchResults>) =>
-  renderToStaticMarkup(
-    <PatchSummary
-      project={{ task: 'segmentation', name: '영역' }}
-      facts={{ ...result, ...change }}
-      embedded
-    />,
-  ).split('<div class="score">')[1]!;
+  renderToStaticMarkup(<PatchSummary facts={{ ...result, ...change }} />).split(
+    '<div class="score">',
+  )[1]!;
 
 it('재검이 없어도 양품을 모두 불합격으로 판정했으면 재검 수 옆에 알립니다', () => {
   const text = show({});
