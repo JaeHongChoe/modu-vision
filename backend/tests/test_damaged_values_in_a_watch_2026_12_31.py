@@ -197,7 +197,7 @@ def test_the_copy_round_takes_no_damaged_record_for_a_pass_and_copies_its_neighb
             assert not any(name in files for files in copies().values())   # nobody knows which bytes were judged
     assert api.get(run).raise_for_status().json()["state"] == "running"
     api.post(run + "/cancel").raise_for_status()   # a copy into one folder is made of an inspection that ended
-    until(lambda: api.get(run).json()["state"] in ("aborted", "completed"))
+    until(lambda: api.get(run).raise_for_status().json()["state"] in ("aborted", "completed"))
     answer = api.post(run + "/copy", json={"folder": "sorted"}).raise_for_status().json()
     told = {row["name"]: row["message"] for row in answer["notCopied"]}
     # Of the one without a digest in its record the intake says which bytes were judged.

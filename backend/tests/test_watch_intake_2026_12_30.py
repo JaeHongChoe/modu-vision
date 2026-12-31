@@ -13,6 +13,7 @@ import threading
 import time
 from types import SimpleNamespace
 
+import httpx
 from PIL import Image
 import pytest
 
@@ -30,8 +31,15 @@ def picture(number):
 
 
 def until(reached, seconds=40):
+    """``reached`` until it holds. A status whose record file is in use answers 503 with ``Retry-After``: that is not yet."""
+    def asked():
+        try:
+            return reached()
+        except httpx.HTTPStatusError as exc:
+            if exc.response.status_code != 503 or "Retry-After" not in exc.response.headers:
+                raise
     end = time.monotonic() + seconds
-    while not (found := reached()):
+    while not (found := asked()):
         assert time.monotonic() < end, "it did not happen in time"
         time.sleep(.02)
     return found

@@ -5,9 +5,10 @@ import pytest
 from backend import release_gate
 from backend.api.v2 import decision_records, held_now, pass_stops, store, watch
 from backend.tests import test_one_verdict_at_every_exit as exits
-from backend.tests.test_crosscheck_paths import until, watching  # noqa: F401  (fixture)
+from backend.tests.test_crosscheck_paths import watching  # noqa: F401  (fixture)
 from backend.tests.test_crosscheck_verdict import allow_exception, rows
 from backend.tests.test_crosscheck_verdict import stored_evaluation_pass  # noqa: F401  (autouse fixture)
+from backend.tests.test_watch_intake_2026_12_30 import until
 
 PASS, REVIEW = "합격", "재검"
 
@@ -22,10 +23,10 @@ def test_an_earlier_pass_of_a_watch_names_one_reason_everywhere(watching, monkey
         earlier.setattr(watch, "without_signal", lambda recipe: False)
         run = start(publication=way)
         drop("part.png", 200)
-        until(lambda: api.get(run).json()["processed"] == 1)
+        until(lambda: api.get(run).raise_for_status().json()["processed"] == 1)
         assert rows(api, run)["part.png"][0] == "OK"
         api.post(run + "/cancel").raise_for_status()
-        until(lambda: api.get(run).json()["state"] in ("aborted", "completed"))
+        until(lambda: api.get(run).raise_for_status().json()["state"] in ("aborted", "completed"))
     with decision_records.connection(store.v2_dir(project)) as db:   # and whose record does not say it
         db.execute("update mes.decisions set body=json_remove(body,'$.passBasis.withoutSignal')")
         db.commit()
