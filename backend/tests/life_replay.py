@@ -96,11 +96,12 @@ class Life:
         (root / "url").write_text("https://receiver", encoding="utf-8")
         return root
 
-    def lay(self, stage, urls=None):
-        """The folder of the journey as the stage finds it. ``urls``: the addresses that are asked for."""
+    def lay(self, stage, urls=None, name=None):
+        """The folder of the journey as the stage finds it. ``urls``: the addresses that are asked for. ``name``: of a second folder
+        beside the first, which is made anew each time."""
         run = self.run_of(stage)
         final = stage in ("continue",)   # what is judged there comes after everything that the stage does
-        root = self.folder(stage, run["end" if final else "start"])
+        root = self.folder(name or stage, run["end" if final else "start"])
         for file in ([*root.glob("inspected*"), *root.glob("sample*")] if stage == "continue" else ()):
             file.unlink()
         (root / "acts").write_text(self.text(run["end"]["acts"]), encoding="utf-8")

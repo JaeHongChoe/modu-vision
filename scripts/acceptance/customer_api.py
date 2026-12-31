@@ -771,8 +771,10 @@ def every_photo(*names):
 
 def queue_whole(old, new):
     """What a queue says of itself: its last number is the highest that it gave, and each notice that waits has one text."""
+    if not WHOLE:   # a case that writes no texts and no last number of its own
+        return
     numbers = [{row[0] for row in new.get(name, ())} for name in ("waiting", "bodies", "texts")]
-    if WHOLE and numbers[0] != numbers[1] or new.get("texts") is not None and numbers[2] - numbers[1]:
+    if numbers[0] != numbers[1] or new.get("texts") is not None and numbers[2] - numbers[1]:
         yield "the waiting notices and their texts are not the same ones"
     highest = max([old["last"], *(row[0] for name in ("waiting", "failed", "attempts") for row in new[name])])
     # A restored queue goes on with numbers of its own, that no server gave before: they begin at the moment of its first start.
@@ -4020,7 +4022,7 @@ ADDED = {
 
 
 # An addition that this release says only where there is something to say. Every other one is in every answer of this release.
-SOMETIMES = {".firstAnswer", ".handoutStop", ".kind", ".readAt", ".recordedVerdict", ".rejectSample", ".testCounts", ".unavailableProjects", ".undoneToRecheck", ".passLineNotice",
+SOMETIMES = {".firstAnswer", ".handoutStop", ".kind", ".readAt", ".recordedVerdict", ".rejectSample", ".testCounts", ".undoneToRecheck", ".passLineNotice",
              ".fromNothing"}
 
 

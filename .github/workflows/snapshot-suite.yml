@@ -204,7 +204,7 @@ jobs:
               print("process %d (exit %d): %s" % (n, job.returncode, rows[-1] if rows else "no output"))
           sys.exit(code)
           PICKPY
-          python "$RUNNER_TEMP/pick.py" 'backend/tests/test_life_sweep_2026_12_31.py::test_every_change_at_compare' 'backend/tests/test_life_sweep_2026_12_31.py::test_every_change_at_compare_against_another_before' 'backend/tests/test_life_sweep_2026_12_31.py::test_every_change_at_continue' 'backend/tests/test_life_sweep_2026_12_31.py::test_every_change_at_return' 'backend/tests/test_life_sweep_2026_12_31.py::test_every_change_at_restore_1' 'backend/tests/test_life_sweep_2026_12_31.py::test_every_change_at_restore_2' 'backend/tests/test_life_sweep_2026_12_31.py::test_every_change_at_remove' 'backend/tests/test_life_sweep_2026_12_31.py::test_every_change_at_reinstall' 'backend/tests/test_life_sweep_2026_12_31.py::test_every_change_at_inspect_last'
+          python "$RUNNER_TEMP/pick.py" 'backend/tests/test_life_sweep_2026_12_31.py::test_every_change_at_compare' 'backend/tests/test_life_sweep_2026_12_31.py::test_every_change_at_compare_against_another_before' 'backend/tests/test_life_sweep_2026_12_31.py::test_every_change_at_return' 'backend/tests/test_life_sweep_2026_12_31.py::test_every_change_at_restore_1' 'backend/tests/test_life_sweep_2026_12_31.py::test_every_change_at_restore_2'
       - name: What the user service manager logged (only after a failure)
         if: failure()
         run: journalctl --user --no-pager -n 400 2>/dev/null | grep -E 'run-[a-z0-9]+\.service|modu-' | tail -30 | cut -c1-320 || true

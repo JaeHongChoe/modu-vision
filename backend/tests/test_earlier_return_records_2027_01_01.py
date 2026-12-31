@@ -27,7 +27,8 @@ SHAPES = [dict(phase=phase, **words, **asked) for phase in ("switching", "starti
 
 def block(heading, after=""):
     """The first command block below that heading of the manual, as it is typed."""
-    text = MANUAL.split(heading, 1)[1].split(after, 1)[1]
+    text = MANUAL.partition(heading)[2]
+    text = text.partition(after)[2] if after else text
     found = re.search(r"^( *)```bash\n(.*?)^\1```", text, re.M | re.S)
     return re.sub(f"^{found[1]}", "", found[2], flags=re.M)
 

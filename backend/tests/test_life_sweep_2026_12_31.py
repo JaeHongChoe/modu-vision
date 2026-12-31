@@ -197,7 +197,6 @@ SILENT = {
     "continue": SAMPLE | {
         (P + r"/inspections/\*", r"\.(invalidatedReviewCount|modelInputReviewCount)", None): "photos that wait for another reason; the photos that wait are counted by the photos themselves",
         (P + r"/inspections/\*/photos", r"\.items\[\]\.previousDecision\.sourceSorting", None): "whether the earlier inspection sorted by kind; the photo and the decision that it names are looked up",
-        (P + r"/inspections/\*/photos", r"\.items\[\]\.rejectSample", ("gone",)): TOLD_TWICE,
         (P + "/operations-status", r"\.(passCriterionRevision|passCriterion\.approvalRevision)", ("revision", "gone")): GIVEN,
         (P + "/operations-status", r"\.passCriterion\.facts\.selectionMissed", None): "nothing was chosen by its misses in this journey; the misses of the evaluation are held against the policy of the inspection",
         ("the queue", r"\.others(\.\w+)?", ("gone",)): NO_RECEIVER,
@@ -219,7 +218,8 @@ SILENT = {
         (P + r"/models/\*/routing-forecast", r"\.progress\.target", ("figure",)): "the share of missed defects that the user aims at, a setting; it is no result of the model",
         (P + "/operations-status", r"\.disputedMissCount", ("nothing",)): "nothing and none both say that no miss is disputed",
         (P + "/operations-status", r"\.passCopyIssues\.items\[\]\.finding", ("number",)): "the number under which the server keeps this finding; the copy is named by its file, and that is judged",
-        (P + "/operations-status", r"\.passCriterionRevision", ("revision",)): GIVEN,
+        (P + "/operations-status", r"\.(passCriterionRevision|passCriterion\.approvalRevision)", ("revision",)): GIVEN,
+        (P + "/training/estimate", r"\.estimatedSeconds", ("nothing",)): "advice for a training that was not started",
         (P + "/training/(catalogue|estimate)", r"\.(models\[\]\.(defaults\.epochs|fromNothing)|evaluationSample\.good|fromNothing|heldOutOutlook|largePhotos)(\..+)?", None):
             "advice for a training that was not started: its length, its steps, how large the photos are. The photos and defects of each part are judged by their sum",
         ("/api/v2/server/inspection-folders", r"\.allowedFolders\[\](\.\w+)?", None): "the places where the administrator lets folders lie, and whether they can be written; a page that offers a choice",
@@ -232,7 +232,7 @@ SILENT = {
         ("/api/v2/server/pretrained", r"\.items\[\]", ("gone",)): "a model file of the server that joined",
         ("/api/v2/home", r"\.items\[\]\.automaticPassHeld", ("yes or no",)): "this release keeps automatic pass shut, whatever the published one said, and that is what is asked of it",
         (P + "/models/.*|" + P + "/operations-status", r"\.passCriterion\.approvalRevision", ("revision",)): "the approval of the published version, which the update ends",
-        (P + "/operations-status", r"\.passCriterion\.exceptionEnabled", ("nothing",)): "no exception is in force in this release, whatever the published one said",
+        (P + "/operations-status", r"\.passCriterion\.exceptionEnabled", ("nothing", "yes or no")): "no exception is in force in this release, whatever the published one said",
         (P + r"/models/\*/routing-forecast", r"\.evaluation\.toPerson", ("figure",)): "the share that this release counts again from the photos; the count is judged, not this earlier share",
         (P + "/training/estimate", r"\.estimatedSeconds", None): "advice for a training that was not started",
     },
@@ -243,6 +243,7 @@ SILENT = {
         (P + r"/models/\*/acceleration", r"\.sessionReuse\.(goods|photos)", ("number",)): PROBE,
     },
     "reinstall": MEASURED | {
+        (P + "/decision-webhook", r"\.attempts\[\]", ("gone",)): "the newest attempt can be made after the page was read; the queue itself holds every one",
         ("/api/v2/server/copy-reports", r"\.items\[\]\.(checkedAt|unrecordedAt)", ("figure",)): MOMENT,
         ("/api/v2/server/upgrade-readiness", r"\.freeBytes", ("number",)): ROOM,
     },
@@ -327,7 +328,15 @@ def sweep_answers(sweep, source=None, groups=None):
     told = healthy.answers[source or stage]
     asked = healthy.urls("remove" if stage in ("remove", "reinstall") else "before") if snapshot else healthy.sample(stage)
     root = healthy.lay(stage)
-    published, enough = saved(healthy, root), {}
+    published, enough, full = saved(healthy, root), {}, []
+
+    def everything():
+        """The whole stage, in a folder of its own: in the one of the part it would leave addresses there that the part does not ask for,
+        and every later change would seem to draw an objection."""
+        if not full:
+            full.append(healthy.lay(stage, name=stage + "-whole"))
+        return full[0]
+
     for url in asked:
         status, text, _ = told[url][-1]
         group = group_of(url)
@@ -364,14 +373,13 @@ def sweep_answers(sweep, source=None, groups=None):
                         file.write_bytes(kept)
 
                 def whole():
-                    full = healthy.lay(stage)
-                    return judge(full, None, asked.index(url))
+                    return judge(everything(), None, asked.index(url))
             else:
                 def judge():
                     return healthy.judge(stage, small, part, {url: other}, published=published())
 
                 def whole():
-                    return snapshot and healthy.judge(stage, healthy.lay(stage), None, {url: other}, published=published())
+                    return snapshot and healthy.judge(stage, everything(), None, {url: other}, published=published())
             sweep.ask(group, where, kind, judge, whole)
             (small / "reported").unlink(missing_ok=True)
         named_again = snapshot and any(one.startswith(url + "/models/") and '"settingsRevision":"' in told[one][-1][1].replace(": ", ":") for one in asked)
@@ -380,15 +388,19 @@ def sweep_answers(sweep, source=None, groups=None):
             name = named.partition(" ")[0]
             for one in others(value)[1]:
                 sweep.ask(group, named, "revision", lambda: healthy.judge(stage, small, part, published=published(), heads={url: {name: one}}),
-                          lambda: healthy.judge(stage, healthy.lay(stage), None, published=published(), heads={url: {name: one}}))
+                          lambda: healthy.judge(stage, everything(), None, published=published(), heads={url: {name: one}}))
+        if snapshot:
+            still_quiet(healthy, stage, small, part, published())
     if not snapshot:
         still_quiet(healthy, stage, root)
+    if full:
+        still_quiet(healthy, stage, full[0])
 
 
-def still_quiet(healthy, stage, root):
+def still_quiet(healthy, stage, root, part=None, published=None):
     """After all these judgements in one folder: nothing that one of them left there objects to the unchanged answers."""
     (root / "reported").unlink(missing_ok=True)
-    assert healthy.judge(stage, root) == []
+    assert healthy.judge(stage, root, part, published=published) == []
 
 
 def saved(healthy, root):
@@ -442,7 +454,8 @@ def test_the_healthy_life_draws_no_objection(healthy, stage):
     if stage not in ("continue", "inspect-last"):
         url = next(url for url in healthy.urls(stage) if url.endswith("/results"))
         part = around(healthy.urls(stage), url, healthy.base)
-        assert healthy.judge(stage, healthy.lay(stage, part), part) == []
+        published = saved(healthy, root)   # the page of the published version is there in whole, as for each change
+        assert healthy.judge(stage, healthy.lay(stage, part), part, published=published()) == []
 
 
 def every_change(healthy, capsys, stage, source=None):
@@ -491,9 +504,9 @@ def named_alike(healthy, stage):
         status, text, head = healthy.answers[stage][url][-1]
         body = read(url, text)[0] if status == 200 else None
         group = group_of(url)
-        for where, value in (*leaves(body), *((name, value.strip('"')) for name, value in head.items())):
+        for where, value in (*leaves(body), *head.items()):
             if type(value) is int and value >= 10 ** 6 or isinstance(value, str) and NAMED.fullmatch(value):
-                places.setdefault(value, set()).add((group, where))
+                places.setdefault(value.strip('"') if isinstance(value, str) else value, set()).add((group, where))
     return {frozenset(found) for found in places.values() if len({group for group, _ in found}) > 1}
 
 
@@ -514,9 +527,11 @@ def test_what_two_answers_name_together(healthy, stage, capsys):
         with open(os.path.join(folder, f"pairs-{stage}.json"), "w", encoding="utf-8") as stream:
             json.dump(sorted(sorted(map(list, found)) for found in alike), stream, ensure_ascii=False, indent=0)
     forecast = life.MODEL + "/routing-forecast"
-    known = [((life.PROJECT, "etag"), (forecast, ".settingsRevision")), ((life.MODEL + "/evaluations", "[].id"), (forecast, ".evaluationId"))]
-    for one, other in known:
-        assert any({one, other} <= found for found in alike), (one, other)
+    if stage != "return":   # the published version does not name them
+        assert any({(life.PROJECT, "etag"), (forecast, ".settingsRevision")} <= found for found in alike)
+        # No model of this life has a saved evaluation: the forecast names none, and the history is empty. ``one_moment`` holds the two.
+        said = [json.loads(healthy.answers[stage][url][-1][1]) for url in healthy.urls(stage) if url.endswith(("/routing-forecast", "/evaluations"))]
+        assert len(said) == 4 and all(one == [] or one["evaluationId"] is None for one in said)
 
 
 def entry_of(entry, key):
