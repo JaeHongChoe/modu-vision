@@ -1,5 +1,5 @@
 import { useId, useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery } from '../api/cacheWrite';
 import { Button } from '../components/Button';
 import { ReadFailure } from '../screens/StorageReadNotice';
 import { assistant as M } from '../messages';

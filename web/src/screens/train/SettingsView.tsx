@@ -1,6 +1,9 @@
 import { MaskRecoveryNotice } from '../data/MaskRecoveryNotice';
 import { weak as W } from '../../messages.weak';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import type { HeldOutOutlook } from '../../api/generated';
+import { startChecks as C } from '../../messages.startChecks';
+import { HeldOutNote, PassLineNote } from './StartChecks';
 import { useLocation } from 'react-router-dom';
 import { hasTrainedModel } from '../../domain/tasks';
 import {
@@ -9,6 +12,7 @@ import {
   useDataset,
   isExperimentalModel,
   isOrientedModel,
+  useMeasuredTimes,
   useModels,
   usePreflightTraining,
   useTrainingCatalogue,
@@ -16,6 +20,7 @@ import {
   type Speed,
   type TrainingPreflight,
   type CatalogueModel,
+  type MeasuredTimes,
   type Project,
 } from '../../api';
 import { Button } from '../../components/Button';
@@ -34,20 +39,20 @@ import {
   weightNames,
   defaultText,
   settingValue,
-  isMemoryRefusal,
   rangeKind,
   extraSetting,
   buildTiles,
   defaultTiles,
   resizeTiles,
   tileOverlapRange,
+  shortScratch,
   type FormValues,
   type TileDraft,
 } from '../../domain/training';
 import { synthesisEntry } from '../../domain/checks';
 import { synthesisSpec } from '../../domain/synthesis';
 import { synthetic as SY } from '../../messages.synthetic';
-import { training as M } from '../../messages';
+import { onePress, training as M } from '../../messages';
 import {
   SynthesisTraining,
   synthesisBody,
@@ -56,7 +61,11 @@ import {
   type SynthesisDraft,
 } from './SynthesisTraining';
 import { timing as TM } from '../../messages.timing';
+import { sfTrain as SF } from '../../messages.sfTrain';
+import { rounds as RO } from '../../messages.rounds';
+import '../../styles/curves.css';
 import { RetrySettings } from './RetrySettings';
+import { ShortScratchNote } from './StartChecks';
 
 /** 설정해서 학습 화면의 입력 (다른 구역에 갔다 와도 남도록 화면 위에서 쥔다) */
 export interface SettingsDraft {
@@ -103,12 +112,18 @@ interface Props {
   speed: Speed;
   initializationWarning?: string;
   blockedReason?: string | undefined;
+  /** 첫 학습 전, 기본 비율로 시험 사진이 되는 불량 수 */
+  heldOutOutlook?: HeldOutOutlook | undefined;
   /** 설정으로 학습을 시작한다 */
   onStart: (advanced: AdvancedOptions) => void;
   starting: boolean;
   startError: Error | null;
+  /** 서버가 확인을 요구하며 거절했을 때의 확인 상자. 다른 거절 안내 대신 보인다 */
+  refused?: ReactNode;
   /** 학습·시험이 진행 중이다 */
   busy: boolean;
+  /** 시작 전에 확인이 필요하다. 점검은 그대로 할 수 있고 시작만 막는다 */
+  confirmNeeded?: boolean;
 }
 
 /** 설정해서 학습: 서버 카탈로그가 알려 준 모델·범위로 설정을 그리고, 그 외 값은 서버 기본값으로 둔다. */
@@ -119,13 +134,17 @@ export function SettingsView({
   speed,
   initializationWarning,
   blockedReason,
+  heldOutOutlook,
   onStart,
   starting,
   startError,
+  refused,
   busy,
+  confirmNeeded = false,
 }: Props) {
   const catalogue = useTrainingCatalogue(project.id, true);
   const models = useModels(project.id, true);
+  const measuredTimes = useMeasuredTimes(project.id);
   const dataset = useDataset(project.id);
   const controls = useRef<HTMLFieldSetElement>(null);
   const [showErrors, setShowErrors] = useState(false);
@@ -144,10 +163,22 @@ export function SettingsView({
   }, [draft.values, splitFixed]);
 
   const entries = catalogue.data?.models ?? [];
-  const current: CatalogueModel | undefined =
+  const chosen: CatalogueModel | undefined =
     entries.find((m) => m.model === draft.model) ??
     entries.find((m) => m.model === catalogue.data?.default) ??
     entries[0];
+  // 분류 모델을 사전 학습 없이 처음부터 학습하는 설정이면 서버가 정하는 회차도 달라진다.
+  const scratch =
+    chosen && !(chosen.warmStart && draft.warm) && !(pretrained ?? chosen.defaults?.pretrained)
+      ? chosen.fromNothing
+      : null;
+  const current = useMemo(
+    () =>
+      chosen && scratch
+        ? { ...chosen, defaults: { ...chosen.defaults, epochs: scratch.rounds } }
+        : chosen,
+    [chosen, scratch],
+  );
   const focusSplit = useLocation().state?.focusSplit === true && !splitFixed;
   const focused = useRef(false);
   useEffect(() => {
@@ -193,6 +224,9 @@ export function SettingsView({
   if (current?.pretrainedChoices.includes(true) && pretrained !== undefined && !warm)
     options.pretrained = pretrained;
   if (warm) options.warmStart = warm;
+  const short = scratch
+    ? shortScratch(options, scratch, dataset.data, preflight.data?.fromNothing)
+    : null;
   // 작은 결함용 타일: 서버가 이 모델에 타일 범위를 알려 줄 때만 (회전 모델·패치 모델은 없다)
   const tileable =
     Boolean(current?.ranges.tileSize) &&
@@ -210,8 +244,8 @@ export function SettingsView({
   // 합성 학습은 불량 예시가 부족해도 시작할 수 있도록 별도의 사전 점검을 거칩니다.
   const blocked = !options.synthesis && blockedReason;
   const changed = Object.keys(options).length;
-  // 기본 모델도 설정을 고치면 화면에 선택된 모델로 점검·학습한다. 빈 설정은 기본 학습 경로 그대로 둔다.
-  if (current && changed > 0) options.model = current.model;
+  // 기본 모델도 설정을 고치면 화면에 선택된 모델로 점검·학습한다. 빈 설정과 분할 비율만 정한 설정은 기본 학습 경로 그대로 둔다.
+  if (current && changed > (options.splitRatios ? 1 : 0)) options.model = current.model;
   const hasErrors =
     Object.keys(built.errors).length > 0 || synthesisProblemCode !== null || Boolean(tiles?.error);
   // 모델 교체와 초기화도 설정 변경이다. 앞선 점검이 늦게 끝나도 새 설정의 결과로 보이지 않도록 한다.
@@ -323,9 +357,10 @@ export function SettingsView({
             entries={entries}
             value={current.model}
             defaultModel={catalogue.data?.default ?? ''}
+            measured={measuredTimes.data}
             onChange={(model) => change({ ...EMPTY_DRAFT, model })}
           />
-          {Object.keys(current.ranges).length > 0 ? (
+          {Object.keys(current.ranges).some((key) => !splitFixed || key !== 'splitRatios') ? (
             <Fold
               summary={M.settingsFold}
               open={focusSplit || Object.keys(values).length > 0 || (showErrors && hasErrors)}
@@ -343,7 +378,12 @@ export function SettingsView({
               />
             </Fold>
           ) : (
-            <p className="small muted">{M.fixedSettings}</p>
+            <>
+              <p className="small muted">{M.fixedSettings}</p>
+              {current.ranges.splitRatios && splitFixed && (
+                <p className="small muted">{M.splitFixed}</p>
+              )}
+            </>
           )}
           {tileable && (
             <TiledTraining
@@ -422,18 +462,30 @@ export function SettingsView({
                 </Button>
               </WarningBox>
             )}
+            {short && <ShortScratchNote {...short} />}
             {blocked &&
               (onlyGood && candidate ? (
                 <p role="status">{SY.prepareFirst}</p>
               ) : (
                 <TrainingBlocked projectId={project.id} reason={blocked} />
               ))}
+            {/* 비율을 입력했으면 서버가 그 비율로 계산한 점검 결과의 수만 보인다 */}
+            {values.split && !preflight.data ? (
+              heldOutOutlook?.changeable && <p className="small">{C.heldOut.checkTyped}</p>
+            ) : (
+              <HeldOutNote
+                outlook={preflight.data ? preflight.data.heldOutOutlook : heldOutOutlook}
+                anomaly={project.task === 'anomaly'}
+              />
+            )}
+            <PassLineNote notice={current.passLineNotice} />
             <div className="row">
               <Button
                 variant="primary"
                 disabled={
                   starting ||
                   busy ||
+                  confirmNeeded ||
                   preflight.isPending ||
                   !current.trainable ||
                   checkWeights ||
@@ -474,14 +526,17 @@ export function SettingsView({
               {checkingStart || starting ? M.preflightStartNote : M.memoryNote}
             </p>
             <PreflightResult result={preflight.data ?? null} error={preflight.error} />
-            {refusal && (
+            {refused}
+            {refusal && !refused && (
               <div role="alert">
                 <WarningBox
                   tone="warn"
-                  title={M.refusedTitle}
+                  title={
+                    refusal.code === 'outcome_unknown' ? onePress.unknownTitle : M.refusedTitle
+                  }
                   body={
-                    isMemoryRefusal(refusal.message)
-                      ? M.refusedMemory
+                    refusal.code === 'outcome_unknown'
+                      ? refusal.message
                       : `${refusal.message} ${M.refusedNote}`
                   }
                 />
@@ -516,26 +571,35 @@ function PreflightResult({
       </div>
     );
   if (!result) return null;
-  const mem = result.memory;
-  const numbers = mem
-    ? ([formatGiB(mem.estimatedBytes), formatGiB(mem.limitBytes)] as const)
-    : null;
-  if (result.status === 'insufficient' && numbers)
+  const numbers = (mem: NonNullable<TrainingPreflight['memory']>) => {
+    const format =
+      !mem.fits && formatGiB(mem.estimatedBytes) === formatGiB(mem.limitBytes)
+        ? (bytes: number) => `${bytes.toLocaleString('ko-KR')} B`
+        : formatGiB;
+    return [
+      format(mem.estimatedBytes),
+      format(mem.availableBytes),
+      format(mem.limitBytes),
+    ] as const;
+  };
+  const gpu = result.memory;
+  const host = result.serverMemory;
+  const text = [
+    gpu
+      ? (gpu.fits ? M.preflightFits : M.preflightInsufficient)(...numbers(gpu))
+      : result.device === 'cpu'
+        ? M.preflightCpu(result.device)
+        : M.preflightNotEstimated,
+    host && M.preflightServer(host.fits, ...numbers(host)),
+  ]
+    .filter(Boolean)
+    .join(' ');
+  if (result.status === 'insufficient')
     return (
       <div role="alert">
-        <WarningBox
-          tone="warn"
-          title={M.preflightTitle}
-          body={M.preflightInsufficient(...numbers)}
-        />
+        <WarningBox tone="warn" title={M.preflightTitle} body={text} />
       </div>
     );
-  const text =
-    result.status === 'fits' && numbers
-      ? M.preflightFits(...numbers)
-      : result.status === 'cpu'
-        ? M.preflightCpu(result.device)
-        : M.preflightNotEstimated;
   return (
     <div role="status" className="stack" title={M.preflightDevice(result.device)}>
       <h3>{M.preflightTitle}</h3>
@@ -549,11 +613,14 @@ function ModelChoice({
   entries,
   value,
   defaultModel,
+  measured = {},
   onChange,
 }: {
   entries: CatalogueModel[];
   value: string;
   defaultModel: string;
+  /** 이 서버에서 잰 처리 시간 (모델 종류별). 없는 종류는 카탈로그의 참고 값을 보인다 */
+  measured?: MeasuredTimes | undefined;
   onChange: (m: string) => void;
 }) {
   const basic = entries.filter((m) => !isExperimentalModel(m.model));
@@ -566,6 +633,7 @@ function ModelChoice({
   const unresolved = admin && entries.some(needsLicence);
   const card = (m: CatalogueModel) => {
     const weight = m.weightLicence;
+    const time = measured[m.model];
     const n = modelName(m.model, entries);
     // 이용 허락과 출처는 지원 문의용이라 말풍선으로만 둔다.
     const support = [
@@ -592,8 +660,16 @@ function ModelChoice({
           </b>{' '}
           {m.model === defaultModel && <Pill tone="ok">{M.modelDefault}</Pill>}
           {isExperimentalModel(m.model) && <Pill tone="warn">{M.experimentalTag}</Pill>}
+          {m.passLineNotice && <Pill tone="warn">{M.noPassLine}</Pill>}
         </span>
         <span className="small">{M.modelUse(m.typicalUse)}</span>
+        <span className="small" data-testid="pretrained-file">
+          {m.weightLicence.status === 'unused'
+            ? RO.installed.file.unused
+            : m.pretrainedAvailable
+              ? RO.installed.file.yes
+              : RO.installed.file.no}
+        </span>
         {!m.trainable && (
           <span className="small warn-text">
             {m.engineAvailable
@@ -615,7 +691,16 @@ function ModelChoice({
           </span>
         )}
         <span className="small muted">
-          {m.measurement ? (
+          {time ? (
+            <>
+              {SF.measured(
+                time.medianMs,
+                m.measurement ? formatModelSize(m.measurement.sizeBytes) : null,
+              )}
+              <br />
+              {SF.measuredBasis(time)}
+            </>
+          ) : m.measurement ? (
             <>
               {TM.catalogue(m.measurement.msPerPhoto, formatModelSize(m.measurement.sizeBytes))}
               <br />
@@ -637,6 +722,9 @@ function ModelChoice({
       <legend className="flabel">{M.modelChoice}</legend>
       <div className="model-cards">{basic.map(card)}</div>
       {unresolved && <p className="small muted">{M.licenceNotice}</p>}
+      {entries.some((m) => measured[m.model]) && (
+        <p className="small muted measured-note">{SF.measuredLeftOut}</p>
+      )}
       {experimental.length > 0 && (
         <Fold
           summary={M.experimentalFold(experimental.length)}

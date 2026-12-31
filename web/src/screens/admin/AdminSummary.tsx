@@ -6,16 +6,21 @@ import { useQueryClient } from '@tanstack/react-query';
 import { setupKeys, SummaryListChanged, useAdminSummary } from '../../api/setupHooks';
 import type { AdminSummary as Summary } from '../../api/setup';
 import { Card } from '../../components/Card';
-import { Button } from '../../components/Button';
+import { Button, LinkButton } from '../../components/Button';
 import { LoadingBlock, RetryNotice } from '../../components/StateMessage';
 import { ReadFailure } from '../StorageReadNotice';
 import { Pill } from '../../components/Tag';
 import { trainingGpus } from '../../domain/trainingGpus';
 import { formatEventTime } from '../../domain/format';
+import { siteZoneNote } from '../../messages.sitetime';
 import { diskCapacity } from '../../messages.lifecycle';
 import { backups as B, summary as M } from '../../messages.adminSetup';
 import { operatePath } from '../operation/paths';
+import { CertificateNotice } from './CertificateNotice';
 import { restoreFacts } from './restoreFacts';
+import { AlertProjects } from './AlertProjects';
+import { helpPath } from '../help/manual';
+import { alertLinks, type SummaryLine } from './summaryLinks';
 
 type Tone = 'ok' | 'warn' | 'info';
 
@@ -23,8 +28,8 @@ interface Tile {
   key: string;
   title: string;
   tone: Tone;
-  value: string;
-  details: string[];
+  value: SummaryLine;
+  details: SummaryLine[];
   to?: string;
   openLabel?: string;
   affected?: Summary['alerts']['affectedProjects'];
@@ -88,6 +93,7 @@ export function AdminSummary({ team }: { team: boolean }) {
   return (
     <div className="stack">
       <p className="lead">{M.lead}</p>
+      {team && <CertificateNotice />}
       {team && <RunningVersion />}
       {data.isPending && <LoadingBlock text={M.loading} />}
       {failed && (
@@ -125,10 +131,12 @@ function SummaryTile({ tile, children }: { tile: Tile; children: ReactNode }): R
           <Pill tone={tile.tone}>{M.tone[tile.tone]}</Pill>
         )}
       </div>
-      <p className="summary-value">{tile.value}</p>
+      <p className="summary-value">
+        <Line line={tile.value} />
+      </p>
       {tile.details.map((d) => (
-        <p key={d} className="small muted">
-          {d}
+        <p key={typeof d === 'string' ? d : d.text} className="small muted">
+          <Line line={d} />
         </p>
       ))}
       {tile.unavailable?.length ? (
@@ -147,7 +155,7 @@ function SummaryTile({ tile, children }: { tile: Tile; children: ReactNode }): R
         </details>
       ) : null}
       {tile.affected?.length ? (
-        <details open={tile.affected.length === 1}>
+        <details data-affected open={tile.affected.length === 1}>
           <summary>{M.alerts.projects(tile.affected.length)}</summary>
           <ul>
             {tile.affected.map((project) => (
@@ -176,8 +184,37 @@ function SummaryTile({ tile, children }: { tile: Tile; children: ReactNode }): R
   );
 }
 
+/** 한 줄: 할 일이면 그 일을 하는 칸으로 가는 링크, 프로젝트를 골라야 하면 같은 타일의 목록을 여는 단추 */
+function Line({ line }: { line: SummaryLine }) {
+  if (typeof line === 'string') return line;
+  if ('targets' in line && line.targets)
+    return <AlertProjects text={line.text} targets={line.targets} />;
+  if ('to' in line)
+    return (
+      <Link className="link" to={line.to}>
+        {line.text}
+      </Link>
+    );
+  return (
+    <LinkButton
+      onClick={(e) => {
+        const list = e.currentTarget
+          .closest('.summary-tile')
+          ?.querySelector<HTMLDetailsElement>('details[data-affected]');
+        if (!list) return;
+        list.open = true;
+        list.querySelector('summary')?.focus();
+      }}
+    >
+      {line.text}
+    </LinkButton>
+  );
+}
+
 function gpuTile(gpus: ReturnType<typeof useGpus>): Tile {
   const base = { key: 'gpu', title: M.gpu.title, to: '/admin/gpus' };
+  // 학습에 쓸 GPU를 고르는 일이면 장치 목록 아래의 설정 칸으로 바로 간다.
+  const choose = { ...base, to: '/admin/gpus#gpu-settings' };
   if (gpus.isError) return { ...base, tone: 'warn', value: M.gpu.failed, details: [] };
   const inv = gpus.data;
   if (!inv) return { ...base, tone: 'info', value: '…', details: [] };
@@ -201,9 +238,9 @@ function gpuTile(gpus: ReturnType<typeof useGpus>): Tile {
   if (reported === 0) return { ...base, tone: 'info', value: M.gpu.none, details: [] };
   if (!visible.length) return { ...base, tone: 'info', value: M.gpu.hidden(reported), details: [] };
   if (!allowed)
-    return { ...base, tone: 'warn', value: M.gpu.stopped, details: [M.gpu.paused, M.gpu.resume] };
+    return { ...choose, tone: 'warn', value: M.gpu.stopped, details: [M.gpu.paused, M.gpu.resume] };
   if (!usable)
-    return { ...base, tone: 'warn', value: M.gpu.paused, details: [M.gpu.checkSelection] };
+    return { ...choose, tone: 'warn', value: M.gpu.paused, details: [M.gpu.checkSelection] };
   return {
     ...base,
     tone: 'ok',
@@ -216,6 +253,10 @@ function backupTile(b: Summary['backup']): Tile {
   const base = { key: 'backup', title: M.backup.title, to: '/admin/storage#backup-title' };
   if (!b.teamInstall) return { ...base, tone: 'info', value: M.backup.single, details: [] };
   const details = (b.issues ?? []).map((i) => M.alerts.storage[i] ?? i);
+  for (const item of b.lastWarnings ?? []) {
+    details.push(B.linePhotosMissing(item.project, item.count, item.decisions));
+  }
+  if (b.files?.nextFits === false) details.push(M.backup.lowSpace);
   if (b.historyIncomplete) details.push(M.backup.damaged);
   if (b.restoreIncomplete) details.push(M.backup.restoreDamaged);
   // 백업 기록은 최신순이다. 앞선 성공 이후의 실패와 완료 미확인을 별도로 대조한다.
@@ -238,7 +279,11 @@ function backupTile(b: Summary['backup']): Tile {
       ? M.backup.next(next)
       : b.schedule === 'inactive'
         ? M.backup.off
-        : M.backup.unknown,
+        : b.schedule === 'missing'
+          ? M.backup.missing
+          : b.schedule === 'other'
+            ? M.backup.other
+            : M.backup.unknown,
   );
   const receipt = b.lastRestore;
   if (receipt) {
@@ -265,8 +310,7 @@ function backupTile(b: Summary['backup']): Tile {
       details.push(M.backup.resetCount(receipt.resetItems.length));
     }
   }
-  if (last || next || receipt || seen.size)
-    details.push(M.backup.timeZone(Intl.DateTimeFormat().resolvedOptions().timeZone));
+  if (last || next || receipt || seen.size) details.push(siteZoneNote.short());
   return {
     ...base,
     tone: warn ? 'warn' : 'ok',
@@ -283,7 +327,10 @@ function buildTiles(s: Summary, gpu: Tile, team: boolean, changed: boolean): Til
       key: 'users',
       title: M.users.title,
       tone:
-        s.users.approvalPending || s.users.enabledApprovalPending || s.users.withoutLogin
+        s.users.approvalPending ||
+        s.users.enabledApprovalPending ||
+        s.users.withoutLogin ||
+        s.users.proxyClientAddressMissing
           ? 'warn'
           : s.users.passwordChangeRequired > 0
             ? 'info'
@@ -293,6 +340,7 @@ function buildTiles(s: Summary, gpu: Tile, team: boolean, changed: boolean): Til
           ? M.users.enabled(s.users.active, s.users.administrators)
           : M.users.value(s.users.active, s.users.administrators),
       details: [
+        ...(s.users.proxyClientAddressMissing ? [M.users.proxyAddress] : []),
         ...(s.users.approvalPending ? [M.users.approval(s.users.approvalPending)] : []),
         ...(s.users.enabledApprovalPending
           ? [M.users.enabledApproval(s.users.enabledApprovalPending)]
@@ -319,12 +367,28 @@ function buildTiles(s: Summary, gpu: Tile, team: boolean, changed: boolean): Til
   const st = diskCapacity(s.storage);
   const storageUnknown =
     st.ratio === null || st.lowSpace === null || st.lowSpace !== s.storage.lowSpace;
+  const questions = s.storage.copyQuestions ?? [];
+  const waiting = (changed ? null : s.alerts.copiesWaiting) ?? [];
+  const restriction = team ? (s.writeRestriction ?? 'unknown') : 'applied';
+  const remedy =
+    restriction === 'applied'
+      ? null
+      : {
+          text: M.storage.remedy[restriction === 'unknown' ? 'unknown' : 'server'],
+          to: helpPath('administrator', '서비스-쓰기-제한'),
+        };
+  const storageWarns = storageUnknown || st.lowSpace || questions.length > 0 || waiting.length > 0;
   tiles.push({
     key: 'storage',
     title: M.storage.title,
-    tone: storageUnknown || st.lowSpace ? 'warn' : 'ok',
+    tone: restriction !== 'applied' || storageWarns ? 'warn' : 'ok',
     value: M.storage.value(st.free, st.total),
     details: [
+      ...(team ? [M.storage.restriction[restriction]] : []),
+      // 단추가 설명서로 가면 이 줄은 글로만 둔다: 같은 곳으로 가는 링크를 둘 두지 않는다.
+      ...(remedy ? [storageWarns ? remedy : remedy.text] : []),
+      ...questions.map((q) => M.storage.question(q.name, q.count, q.total)),
+      ...waiting.map((w) => M.storage.waiting(w.name, w.cause, w.count)),
       ...(storageUnknown ? [M.storage.incomplete] : []),
       ...(st.lowSpace
         ? [M.storage.low(st.minimum)]
@@ -332,7 +396,12 @@ function buildTiles(s: Summary, gpu: Tile, team: boolean, changed: boolean): Til
           ? []
           : [M.storage.ok(st.minimum)]),
     ],
-    to: '/admin/storage',
+    ...(questions.length
+      ? { to: '/admin/storage#copy-reports-title', openLabel: M.storage.answer }
+      : remedy && !storageWarns
+        ? // 저장 공간 화면에는 쓰기 제한이 없다. 그것만 확인할 일이면 순서가 있는 설명서로 간다.
+          { to: remedy.to, openLabel: M.storage.remedyOpen }
+        : { to: '/admin/storage' }),
   });
   tiles.push(backupTile(s.backup));
   tiles.push(gpu);
@@ -344,20 +413,35 @@ function buildTiles(s: Summary, gpu: Tile, team: boolean, changed: boolean): Til
   const exclusionsUnknown =
     restoreIncomplete || (lastRestore != null && lastRestore.resetItems == null);
   const checkDelivery = exclusionsUnknown || lastRestore?.resetItems?.includes('webhook');
-  const alertLines = [
+  const go = alertLinks(a);
+  const alertLines: SummaryLine[] = [
     ...(changed ? [M.alerts.changed] : []),
     ...(a.unreadableFolders ? [M.alerts.folders(a.unreadableFolders)] : []),
-    ...(a.storageIssues ?? []).map((i) => M.alerts.storage[i] ?? i),
-    ...(a.suspendedRejectProjects ? [M.alerts.suspended(a.suspendedRejectProjects)] : []),
-    ...(a.failedAlerts ? [M.alerts.failed(a.failedAlerts)] : []),
-    ...(a.blockedMailProjects ? [M.alerts.blockedMail(a.blockedMailProjects)] : []),
-    ...(a.heldAlerts ? [M.alerts.held(a.heldAlerts)] : []),
-    ...(a.retryingAlerts ? [M.alerts.retrying(a.retryingAlerts)] : []),
-    ...(a.stoppedInputs ? [M.alerts.stopped(a.stoppedInputs)] : []),
+    ...(a.storageIssues ?? []).map((i) => go.storage(i, M.alerts.storage[i] ?? i)),
+    ...(a.stoppedProjects
+      ? [go.notices(M.alerts.stoppedProjects(a.stoppedProjects), 'stoppedProjects')]
+      : []),
+    ...(a.copyFolders?.length ? [go.folders(M.alerts.copyFolders(a.copyFolders.length))] : []),
+    ...(a.copyNotices ? [go.notices(M.alerts.copyNotices(a.copyNotices), 'copyNotices')] : []),
+    ...(a.suspendedRejectProjects
+      ? [go.notices(M.alerts.suspended(a.suspendedRejectProjects), 'suspendedRejectProjects')]
+      : []),
+    ...(a.failedAlerts ? [go.notices(M.alerts.failed(a.failedAlerts), 'failedAlerts')] : []),
+    ...(a.blockedMailProjects ? [go.mail(M.alerts.blockedMail(a.blockedMailProjects))] : []),
+    ...(a.heldAlerts ? [go.webhook(M.alerts.held(a.heldAlerts))] : []),
+    ...(a.heldNotices ? [go.notices(M.alerts.heldNotices(a.heldNotices), 'heldNotices')] : []),
+    ...(a.retryingAlerts
+      ? [go.notices(M.alerts.retrying(a.retryingAlerts), 'retryingAlerts')]
+      : []),
+    ...(a.stoppedInputs ? [go.inputs(M.alerts.stopped(a.stoppedInputs))] : []),
   ];
+  // 다른 알림이 있으면 단추는 라인 연동 화면을 열고, 수신 확인은 이 줄이 통보 주소 칸을 연다.
+  const checkLine = (text: string): SummaryLine =>
+    alertLines.length ? { text, to: '/admin/line-keys#webhook-title' } : text;
   tiles.push({
     key: 'alerts',
-    to: '/admin/line-keys',
+    // 복원 뒤 수신 확인만 남았으면 시험 전송이 있는 통보 주소 칸으로 바로 간다.
+    to: checkDelivery && !alertLines.length ? '/admin/line-keys#webhook-title' : '/admin/line-keys',
     openLabel: M.alerts.openSettings,
     title: M.alerts.title,
     tone:
@@ -377,7 +461,9 @@ function buildTiles(s: Summary, gpu: Tile, team: boolean, changed: boolean): Til
           : M.alerts.none(a.projectsChecked ?? 0)),
     details: [
       ...alertLines.slice(1),
-      ...(checkDelivery ? [exclusionsUnknown ? M.alerts.restoreUnknown : M.alerts.restored] : []),
+      ...(checkDelivery
+        ? [checkLine(exclusionsUnknown ? M.alerts.restoreUnknown : M.alerts.restored)]
+        : []),
       ...(!changed && (alertLines.length || a.projectsWithIssues)
         ? [M.alerts.checked(a.projectsChecked ?? 0)]
         : !changed && checkDelivery
@@ -409,7 +495,8 @@ function buildTiles(s: Summary, gpu: Tile, team: boolean, changed: boolean): Til
   return tiles;
 }
 
-function RunningVersion() {
+/** 실행 중인 버전. 모든 화면이 같은 이름으로 보인다. */
+export function useRunningVersion() {
   const [version, setVersion] = useState('');
   useEffect(() => {
     const request = new AbortController();
@@ -427,5 +514,10 @@ function RunningVersion() {
       .catch(() => {});
     return () => request.abort();
   }, []);
+  return version;
+}
+
+function RunningVersion() {
+  const version = useRunningVersion();
   return version ? <p className="small muted">{M.version(version)}</p> : null;
 }

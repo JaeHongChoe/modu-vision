@@ -1,13 +1,22 @@
 import { useRef } from 'react';
 import type { MaskInfo, useSaveMask } from '../../api';
 import { emptyHistory, record, undo, redo, type History } from '../../domain/editHistory';
+import { reviewedAfter } from '../../domain/reviewedState';
+import { decodeMask } from '../../components/maskImage';
+import { REREAD_LIMIT_MS, within } from '../../domain/within';
 
 export interface Snapshot {
   png: string;
   classes: string[];
   reviewed: boolean;
 }
+/** 되돌리기 단계로 남길 서버 마스크. 정한 시간 안에 읽지 못하면 던진다: 저장이 이 읽기를 끝없이 기다리지 않게 한다. */
 async function snapshot(info: MaskInfo): Promise<Snapshot> {
+  const read = await within(REREAD_LIMIT_MS, () => readSnapshot(info));
+  if (!read) throw new Error('현재 영역을 읽지 못했습니다.');
+  return read;
+}
+async function readSnapshot(info: MaskInfo): Promise<Snapshot> {
   const response = await fetch(info.maskUrl, { cache: 'no-store' });
   if (!response.ok) throw new Error('현재 영역을 읽지 못했습니다.');
   const blob = await response.blob();
@@ -33,10 +42,29 @@ export function useMaskProposalHistory(
   save: ReturnType<typeof useSaveMask>,
   notify: (s: string) => void,
   onBusy: (v: boolean) => void,
+  /** 되돌리기·다시 실행으로 확인한 사진이 확인 전이 되었다 */
+  onReopened: () => void,
+  /** 되돌리기·다시 실행이 저장되었다 */
+  onSaved: (id: string, revision: number) => void = () => undefined,
 ) {
   const histories = useRef(new Map<string, { revision: number; history: History<Snapshot> }>());
   const pending = useRef<Snapshot | null>(null);
   const busy = useRef(false);
+  /** 마지막으로 보낸 되돌리기·다시 실행. 답을 잃었어도 서버에 있는 것을 알면 이력과 화면을 맺는다. */
+  const sent = useRef<{
+    photo: string;
+    revision: number;
+    history: History<Snapshot>;
+    reviewed: boolean;
+  }>();
+  const stepSaved = (id: string, from: number, mask: MaskInfo) => {
+    const was = sent.current;
+    if (was?.photo !== id || was.revision !== from) return;
+    sent.current = undefined;
+    histories.current.set(id, { revision: mask.revision, history: was.history });
+    onSaved(id, mask.revision);
+    if (was.reviewed && !mask.reviewed) onReopened();
+  };
   const stored = photo && histories.current.get(photo);
   const history =
     stored && stored.revision === info?.revision ? stored.history : emptyHistory<Snapshot>();
@@ -48,18 +76,28 @@ export function useMaskProposalHistory(
       const res = (forward ? redo : undo)(history, await snapshot(info));
       if (!res) return;
       const { png, classes, reviewed } = res.value;
+      // 답을 잃으면 서버의 마스크가 이 단계 그대로인지 견준다.
+      const raster = await decodeMask('data:image/png;base64,' + png, info.width, info.height);
+      sent.current = {
+        photo,
+        revision: info.revision,
+        history: res.history,
+        reviewed: info.reviewed,
+      };
       const result = await save.mutateAsync({
         photoId: photo,
+        drawing: { raster, classes },
         edit: {
           revision: info.revision,
           base: 'empty',
           strokes: [],
-          reviewed,
+          // 영역과 그 단계의 확인 상태를 함께 되살린다.
+          reviewed: reviewedAfter(info.reviewed, { kind: 'restore', reviewed }),
           pngBase64: png,
           maskClasses: classes,
         },
       });
-      histories.current.set(photo, { revision: result.mask.revision, history: res.history });
+      stepSaved(photo, info.revision, result.mask);
     } catch (e) {
       notify(e instanceof Error ? e.message : '영역을 저장하지 못했습니다.');
     } finally {
@@ -68,6 +106,8 @@ export function useMaskProposalHistory(
     }
   };
   return {
+    stepSaved,
+    savedHere: (id: string, revision: number) => histories.current.get(id)?.revision === revision,
     before: async () => {
       if (info) pending.current = await snapshot(info);
     },
