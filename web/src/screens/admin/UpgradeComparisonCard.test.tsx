@@ -38,6 +38,15 @@ describe('업그레이드 전후 판정 대조', () => {
     data = await fake(true).getUpgradeComparisons();
   });
 
+  it('이전 보고서를 승인할 때만 최신 보고서도 확인하도록 안내한다', () => {
+    expect(page()).not.toContain(M.newerReport);
+    data.reports.push({ ...data.reports[0]!, id: 'earlier' });
+    const html = page();
+    expect(html.split(M.newerReport)).toHaveLength(2);
+    expect(html.indexOf(M.newerReport)).toBeGreaterThan(html.indexOf(M.approve));
+    expect(html.lastIndexOf(M.approve)).toBeGreaterThan(html.indexOf(M.newerReport));
+  });
+
   it('막힌 전환은 바뀐 사진과 승인 단추를 보인다', () => {
     const html = page();
     expect(html).toContain(M.result.blocked);
@@ -161,6 +170,7 @@ describe('업그레이드 전후 판정 대조', () => {
     ['read', []],
     ['reading', [M.rereading]],
     ['failed', [M.notReread]],
+    ['otherSending', [M.otherSending]],
   ] as const)('보고서가 %s이면 승인을 보낼 수 있는지와 그 까닭을 적는다', (reading, said) => {
     const html = renderToStaticMarkup(
       <Approval
@@ -169,9 +179,10 @@ describe('업그레이드 전후 판정 대조', () => {
         open
         setOpen={() => {}}
         onSend={() => {}}
+        onAnswer={() => {}}
       />,
     );
-    for (const line of [M.rereading, M.notReread])
+    for (const line of [M.rereading, M.notReread, M.otherSending])
       expect(html.includes(line)).toBe((said as readonly string[]).includes(line));
     expect(html).toContain(M.reason);
   });

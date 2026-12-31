@@ -236,9 +236,12 @@ export interface ProjectAccessApi {
   act(id: string, action: Action): Promise<unknown>;
   linePhotoUrl?(id: string, decisionId: string): string;
   /** 업그레이드 확인(이전 검사 기록 다시 읽기)이 진행 중인지와 진행 정도. 확인 중에도 답하는 유일한 요청 */
-  startCheck?(
-    id: string,
-  ): Promise<{ running: boolean; done?: number | null; total?: number | null }>;
+  startCheck?(id: string): Promise<{
+    running: boolean;
+    done?: number | null;
+    total?: number | null;
+    recount?: string | null;
+  }>;
   confirmLine?(id: string, decisionId: string, body: LineAnswer): Promise<LineConfirmed>;
   /** 담당자의 이견 정리: 라인 기록에 남길 판정과 사유. 정리할 이견이 없으면 ApiError('nothing_to_settle'). */
   settleLine?(id: string, decisionId: string, body: LineSettlement): Promise<LineDecision>;

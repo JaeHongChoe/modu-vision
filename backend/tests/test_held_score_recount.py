@@ -61,10 +61,17 @@ def test_the_recount_advances_within_a_single_rule_and_keeps_its_receipt(tmp_pat
     monkeypatch.setattr(evidence_check, "large", lambda db: True)
     monkeypatch.setattr(field_tally, "PROGRESS_EVERY", 1)
     seen = []
-    with evidence.together(progress=lambda done, total: seen.append((done, total))), ledger.connection(tmp_path) as db:
+
+    def progress(done, total):
+        seen.append((done, total, evidence.recount_message()))
+
+    with evidence.together(progress=progress), ledger.connection(tmp_path) as db:
         assert evidence.removed_credits(db) == (1, needed)
         assert evidence.read(db, cfg["key"])["caught"] == 0
-    assert any(0 < done < total for done, total in seen), seen
+    assert any(0 < done < total for done, total, _ in seen), seen
+    assert any("판정 기록" in message for _, _, message in seen)
+    assert any("부품 묶음" in message for _, _, message in seen)
+    assert all("집계 기준" in message for _, _, message in seen)
 
 
 def test_a_failed_report_leaves_the_removal_for_the_retry(tmp_path, monkeypatch):

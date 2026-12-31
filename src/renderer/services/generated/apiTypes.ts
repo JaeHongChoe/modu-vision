@@ -5867,6 +5867,7 @@ export type StartCheck = {
   running: boolean;
   done?: number | null;
   total?: number | null;
+  recount?: string | null;
 };
 
 export type StartRequest = {

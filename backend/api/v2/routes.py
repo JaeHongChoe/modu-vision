@@ -637,14 +637,15 @@ def _create_project(request: Request, name: str, task: str, *, staging_root: Pat
 
 class StartCheck(BaseModel):
     """Whether the project's inspections are being read again after an upgrade or a restore, and how far
-    (counted in inspections). While it runs every other request of the project answers 503
+    (inspections, or the unit named by recount). While it runs every other request of the project answers 503
     ``upgrade_check_running``."""
     running: bool
     done: int | None = None
     total: int | None = None
+    recount: str | None = None
 
 
-@router.get("/projects/{project_id}/start-check", openapi_extra=policy('direct'))
+@router.get("/projects/{project_id}/start-check", response_model_exclude_unset=True, openapi_extra=policy('direct'))
 def project_start_check(project_id: str, request: Request) -> StartCheck:
     # Not through ``_project``: this is the one request of the project that answers during the check.
     project = getattr(request.state, "scoped_project", None)
@@ -652,7 +653,7 @@ def project_start_check(project_id: str, request: Request) -> StartCheck:
         raise ApiV2Error(404, "not_found", "프로젝트를 찾을 수 없습니다.")
     from . import carried
     state = carried.checking(project)
-    return dict(running=bool(state), **(state or {}))
+    return dict(running=bool(state), **(state or dict(done=None, total=None)))
 
 
 @router.get("/projects/{project_id}", responses=output.json_response(output.ProjectResponse), openapi_extra=policy('read'))

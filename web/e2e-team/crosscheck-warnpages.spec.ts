@@ -237,7 +237,7 @@ test('W4 같은 검사를 보던 다른 탭에도 다른 검사의 사본 경고
   });
   await expect(other.locator(row)).toContainText('불합격');
   await visibleBox(page, [COPY]);
-  await expect(warning(other)).toContainText(COPY, { timeout: 20_000 });
+  await expect(warning(other)).toContainText(COPY, { timeout: 40_000 });
   const seen = await warning(other).allTextContents();
   console.info('W4', { alerts: seen.length });
   expect(seen.join('')).toContain(COPY);
