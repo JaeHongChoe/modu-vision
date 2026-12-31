@@ -684,14 +684,22 @@ test('같은 검사에서 합격이 취소된 사진에만 표시하고, 게시�
     { ...copy, photoId: 1, target: '불합격' },
     { ...copy, photoId: 2, target: null },
   ];
-  await open(page, {
-    warned: [1],
-    status: (_, answer) =>
-      answer({
+  let release = () => {};
+  const wait = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const project = await open(page, {
+    status: async (_, answer) => {
+      await wait;
+      await answer({
         passCopyWarning: COPY,
         passCopyIssues: { missing: 0, waiting: 2, inPassFolder: 1, items, next: null },
-      }),
+      });
+    },
   });
+  // 검사와 사진을 다시 읽은 답이 표시를 바꾸기 전에 프로젝트의 답만으로 붙은 표시를 본다.
+  await page.route(`**/projects/${project}/inspections/**`, () => new Promise(() => {}));
+  release();
   const row = (n: number) => page.locator(`[data-inspection-row="${n}"]`);
   await expect(warning(page).locator('b')).toHaveText(withdrawal.project(1));
   await expect(row(1).getByText(withdrawal.mark)).toHaveCount(1);

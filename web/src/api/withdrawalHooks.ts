@@ -10,8 +10,8 @@ export const WITHDRAWAL_READ_MS = 30_000;
 /**
  * 프로젝트 전체의 경고(운영 현황의 답)를 읽는 한 곳. 프로젝트의 틀(ProjectWarnings)만 부르며, 다른 화면은 경고 때문에
  * 따로 읽거나 시계를 두지 않는다. 프로젝트의 화면(`page`)을 열 때, 탭이 다시 보일 때, 보이는 동안 마지막 요청을 보낸
- * 때부터 30초마다, 마지막 답에 없던 사본의 경고가 생길 때 새 요청을 보내고, 가고 있는 요청을 기다리지 않는다. 답의 차례는 statusReads.ts가 지키고, 답을 적어 두는
- * 일은 withdrawalWarnings.ts가 한다.
+ * 때부터 30초마다, 마지막 답이 세지 않은 사본의 경고가 생길 때 묻고, 가고 있는 요청을 기다리지 않는다. 답의 차례와
+ * 자리는 statusReads.ts가 지키고, 답을 적어 두는 일은 withdrawalWarnings.ts가 한다.
  */
 export function useWithdrawalStatus(projectId: string, page: string) {
   const api = useApi();
