@@ -3672,14 +3672,29 @@ def waiting(project):
 
 SETTLED_NS = 10 ** 9   # a file that was changed so shortly ago can change again without looking different
 _looked = {}   # {project store: {inspection: how its files lay there when its mark was the one the ledger follows}}
+_unread_settings = {}   # {project store: the inspections whose settings could not be read at the last look}
+
+
+def _settings_unread(db):
+    """``(are the settings that an inspection judged with damaged (``stored_values.recipe``), does a person's pass stand
+    there)``. The settings have no mark of their own. None for the first: they are no JSON at all, and no comparison could read
+    the inspection either."""
+    from . import inspection
+
+    try:
+        spec = stored_values.recipe(json.loads(db.execute("select spec from run").fetchone()[0]))
+        damaged = any(True for _ in inspection._bad_intervals(db, spec))
+    except (ValueError, TypeError):
+        return None, False
+    return damaged, damaged and db.execute("select 1 from photos where decision='OK' limit 1").fetchone() is not None
 
 
 def look_at_inspections(project):
     """In each round of the follow-up loop: was an inspection changed by something else than this server? No reader has to
     meet it, and none waits for this. Only the state of the files is asked; one that is another than at the last look is
-    opened, for its mark alone (``follows``). A mark that the ledger does not follow makes the loop compare the project, so an
-    outside change is known at the latest ``RETRY_SECONDS`` and one round after it was made. The first look of a process
-    reads every mark once. What moves no mark (bytes that were damaged in place) is found by its first reader
+    opened, for its mark (``follows``) and its settings. The loop compares the project for a mark that the ledger does not
+    follow, and for settings that cannot be read any more or can be read again. So an outside change is known at the latest
+    ``RETRY_SECONDS`` and one round after it was made. The first look of a process reads every mark once. What moves no mark (bytes that were damaged in place) is found by its first reader
     (``unreadable_action``). Returns the inspections that were opened."""
     from . import inspection, unstarted
 
@@ -3694,16 +3709,26 @@ def look_at_inspections(project):
     known = _looked[key] = {run: stamp for run, stamp in lie.items() if before.get(run) == stamp}
     if not asked:
         return []
-    deleted = inspection.deleted_run_ids(store.metadata(project)[0])
+    try:
+        deleted = inspection.deleted_run_ids(store.metadata(project)[0])
+    except (ApiV2Error, sqlite3.Error, OSError, ValueError, TypeError):
+        return []   # ``unstarted`` comes to the settings: the rest of the round goes on, and the next one asks again
+    unread = _unread_settings.setdefault(key, set())
     with decision_records.connection(directory) as ledger:
         for run in asked:
             if run not in deleted:
-                mark = _mark(home / run, timeout=0)
+                found = []
+                mark = _mark(home / run, lambda db, found=found: found.extend(_settings_unread(db)), timeout=0)
                 if mark is None:
                     continue   # in use, or damaged, which ``unstarted`` comes to: asked again in the next round
                 noted = ledger.execute("select mark from mes.carry_runs where run=?", (run,)).fetchone()
                 if (noted is None or noted[0] != mark) and follows(project, run, ledger, waits=(.02, .1)) == record_recovery.UNAVAILABLE:
                     continue
+                damaged, stands = found
+                if damaged is not None and damaged != (run in unread):
+                    unread.symmetric_difference_update({run})
+                    if stands or not damaged:
+                        ask_again(directory, run, read=True)
             # Two changes within one tick of the file system leave the same state: a file so new is looked at again.
             if time.time_ns() - max((part[3] for part in lie[run] if part), default=0) > SETTLED_NS:
                 known[run] = lie[run]

@@ -462,12 +462,17 @@ def change_outside(file, change="json_set(result,'$.score','bad')", photo=1):
         db.execute(f"update photos set result={change} where id=?", (photo,))
 
 
+def compared(project_):
+    if not carried.ready(project_):
+        carried.compare(project_)
+        until(lambda: carried.ready(project_), 60)
+    assert carried.idle(30)
+
+
 def a_round(project_):
     """What one round of the loop that follows decisions does about it (``carried.follow_up``). Nobody opens a page."""
     looked = carried.look_at_inspections(project_)
-    if not carried.ready(project_):
-        carried.compare(project_)
-    assert carried.idle(30) and carried.ready(project_)
+    compared(project_)
     return looked
 
 
@@ -522,7 +527,7 @@ def test_a_photo_whose_stored_result_was_damaged_is_in_doubt_everywhere(damaged,
         assert a_round(damaged.project) == [damaged.file.parent.name]
     elif met == "after the list":
         damaged.asks["list"]()
-        assert carried.idle(30)
+        compared(damaged.project)
     else:
         _restart(damaged.project, service=True)
     assert damaged.asks[statement]() == damaged.says[statement]
@@ -560,6 +565,29 @@ def test_a_round_opens_only_what_changed_and_no_decision_of_the_product_is_a_dif
     assert carried.ready(damaged.project) and compared == [] and carried.look_at_inspections(damaged.project) == []
     os.utime(damaged.file)   # the state of the file alone is no difference either
     assert carried.look_at_inspections(damaged.project) == [run] and carried.ready(damaged.project)
+
+
+@KINDS
+@pytest.mark.parametrize("met", ["after a round", "after the list"])
+def test_damaged_settings_of_an_inspection_are_the_same_doubt(damaged, met):
+    """The settings move no mark: the round reads them of a file that changed, and a reader names the photo."""
+    change_outside(damaged.file, "json_remove(result,'$.score')")
+    a_round(damaged.project)
+    assert damaged.asks["list"]()[0] == "합격" and damaged.asks["queue"]() == []
+    with closing(sqlite3.connect(damaged.file)) as db, db:
+        spec, = db.execute("select spec from run").fetchone()
+        db.execute("update run set spec=json_set(spec,'$.policyState.labels',7)")
+    if met == "after a round":
+        a_round(damaged.project)
+    else:
+        assert damaged.asks["list"]() == ("재검", ["stored_unreadable"])
+        compared(damaged.project)
+    assert {name: ask() for name, ask in damaged.asks.items()} == damaged.says
+    a_round(damaged.project)
+    with closing(sqlite3.connect(damaged.file)) as db, db:
+        db.execute("update run set spec=?", (spec,))
+    a_round(damaged.project)
+    assert damaged.asks["list"]()[0] == "합격" and damaged.asks["queue"]() == []
 
 
 @pytest.mark.parametrize("damaged", ["operating"], indirect=True)

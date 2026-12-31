@@ -1690,6 +1690,8 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
       const { required, learned } = orientationOf();
       return {
         ...(opened ? forecast : closedForecast(forecast)),
+        settingsRevision: settingsRevisionOf(r),
+        evaluationId: reevaluations.get(modelId)?.[0]?.id ?? null,
         ...(required
           ? { held: true, evaluationOrientation: required, evaluation: null, daily: null }
           : {}),

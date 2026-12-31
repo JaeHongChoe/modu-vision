@@ -144,6 +144,11 @@ class RoutingForecast(BaseModel):
     notShown: release_answers.NotShown | None = None
     """Set while this release opens no automatic pass: what it still needs, the ways there and what would follow are in no
     field of this answer."""
+    settingsRevision: str | None = None
+    """The settings this answer was computed from: the same value as the ETag of the project."""
+    evaluationId: str | None = None
+    """The newest evaluation in the model's history when this was computed; null when it was never evaluated again. A page
+    that knows of other settings or of another evaluation asks again instead of showing this answer as the present one."""
 
 
 def reject_draw(applied, model_state, percent, model_id=None):

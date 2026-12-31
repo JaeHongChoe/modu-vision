@@ -21,7 +21,7 @@ from backend.engine.class_semantics import class_semantics_record
 from backend.engine.getitune_runtime import Classifier
 from backend.engine.pass_cutoff import learned_good
 from backend.tests.test_api_v2 import create, folder_drop, move_photos, photos, png, wait
-from backend.tests.test_crosscheck_paths import until
+from backend.tests.test_crosscheck_paths import publish, until
 from backend.tests.test_crosscheck_verdict import project_of, terminal
 from backend.tests.test_team_server import ORIGIN, PASSWORD, login
 
@@ -118,9 +118,10 @@ class Site:
                 path.unlink()
 
         def live():
-            sent = api.post(model + "/inspections/watch", json=dict(folder="cam", quietSeconds=.1)).raise_for_status()
+            sent = api.post(model + "/inspections/watch",
+                            json=dict(folder="cam", quietSeconds=.1, publication="rename")).raise_for_status()
             run, path = f"{self.base}/inspections/{sent.json()['id']}", self.inbox / "live.png"
-            path.write_bytes(self.picture())
+            publish(path, self.picture())
             until(lambda: api.get(run).json().get("processed") == 1, 60)
             answer = told(run)
             api.post(run + "/cancel")

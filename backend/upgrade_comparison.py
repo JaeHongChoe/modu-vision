@@ -227,12 +227,26 @@ def _each(target, rows, read, source):
             if not identifier:
                 unnamed += 1
                 identifier = (source, unnamed)
-            if isinstance(identifier, bytes):
-                identifier = identifier.decode("utf-8", "replace")
             target.setdefault("unread", set()).add(identifier)
             continue
         if found:
             yield found
+
+
+def _record_number(identifier):
+    """Lossless text for reports and approvals, after deduplicating the original bytes."""
+    if isinstance(identifier, tuple):
+        return "번호 없음"
+    try:
+        text = identifier.decode("utf-8")
+    except UnicodeDecodeError:
+        pass
+    else:
+        # Reserve the escaped form and the unnamed marker. A literal replacement character
+        # must not match a lossy approval made before we kept the bytes.
+        if text.isprintable() and not text.startswith("바이트[") and text != "번호 없음" and "\ufffd" not in text:
+            return text
+    return f"바이트[{identifier.hex(' ')}]"
 
 
 def judged(target, model):
@@ -286,7 +300,7 @@ def registered(target):
     with readonly(path) as db:
         if "photos" in tables(db):
             db.text_factory = bytes
-            yield from _each(target, db.execute("select id,body from photos order by added desc,id desc"), read, "photos")
+            yield from _each(target, db.execute("select cast(id as blob),body from photos order by added desc,id desc"), read, "photos")
 
 
 def _take(rows, recent, held):
@@ -379,7 +393,7 @@ def select(data):
             folder=target["folder"].name, basis=basis, photos=photos,
             notPassed=sum(row.get("recordedVerdict") in ("NG", "REVIEW") for row in stored),
             waiting=sum(bool(row.get("waiting")) for row in stored),
-            unread=sorted("번호 없음" if isinstance(item, tuple) else str(item) for item in target.get("unread", ()))))
+            unread=sorted(_record_number(item) for item in target.get("unread", ()))))
     return chosen, blocks
 
 
@@ -660,23 +674,32 @@ def _model_name(folder, target):
     # Only on the new side. Do not open a writable catalogue or migrate the old installation for a display name.
     from backend.api.v2.display_names import model_name
     path = folder / "v2/catalog.sqlite"
-    entry = None
-    if path.is_file():
-        with readonly(path) as db:
-            if "jobs" in tables(db):
-                row = db.execute("select body from jobs where id=?", (target["model"],)).fetchone()
-                if row:
-                    entry = json.loads(row[0])
-    if entry is None and (folder / "v2/state.json").is_file():
-        state = json.loads((folder / "v2/state.json").read_text(encoding="utf-8"))
-        entry = state.get("jobs", {}).get(target["model"])
-    return model_name(target["task"], entry or {})
+    try:
+        row = None
+        if path.is_file():
+            with readonly(path) as db:
+                if "jobs" in tables(db):
+                    row = db.execute("select body from jobs where id=?", (target["model"],)).fetchone()
+        entry = {}
+        if row:
+            entry = json.loads(row[0])
+        elif (folder / "v2/state.json").is_file():
+            state = json.loads((folder / "v2/state.json").read_text(encoding="utf-8"))
+            entry = state.get("jobs", {}).get(target["model"], {})
+        if not isinstance(entry, dict):
+            return None
+        name = model_name(target["task"], entry)
+        return name if isinstance(name, str) and name.strip() and name.isprintable() else None
+    except (*DAMAGED, OverflowError, RecursionError):
+        # Only the label is optional. The checks of model availability and its answers run separately.
+        return None
 
 
 def compare(data, before):
     ask = Answers(data) if any(target["photos"] for target in before["models"]) else None
     current = {target["project"]: target for target in in_use(data)}
     blocks, models, rows = list(before["blocks"]), [], []
+    notices = []
     for target in before["models"]:
         folder = data / "projects" / target["folder"]
         active = current.get(target["project"])
@@ -718,10 +741,14 @@ def compare(data, before):
                                  name=photo["name"], before=old, after=new, stored=photo["stored"]))
         if target["photos"] and judged_both < LEAST * len(target["photos"]):
             blocks.append(block("too_few", target))
+        name = _model_name(folder, target)
+        if name is None:
+            notices.append(f"{target['name']} · 운영 모델의 표시 이름을 읽을 수 없습니다. 모델 목록을 확인하십시오.")
+            name = "표시 이름을 읽을 수 없는 운영 모델"
         models.append(dict(
             {key: target[key] for key in ("project", "name", "folder", "task", "model", "basis", "notPassed", "waiting",
                                           "modelSha256", "criterion")},
-            modelName=_model_name(folder, target), photos=len(target["photos"]), judged=judged_both,
+            modelName=name, photos=len(target["photos"]), judged=judged_both,
             unchanged=counts["same"], newPass=counts["new_pass"],
             heldCandidates=held_candidates, lostPass=counts["lost_pass"], changed=counts["changed"], notCompared=counts["not_compared"],
             unread=target.get("unread", []), neitherJudged=counts["both_none"], scoreMoved=len(moved), scoreMovedMost=max(moved, default=0),
@@ -734,7 +761,7 @@ def compare(data, before):
     keep = sum(row["what"] in ("new_pass", "not_compared") for row in rows)
     # The comparison's requests go first: they already know when to retry a busy project.
     pending = []
-    notices = list(recount_notices(data, pending))
+    notices.extend(recount_notices(data, pending))
     if ask:
         from backend import inspection_device
 

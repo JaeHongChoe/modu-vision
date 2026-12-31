@@ -32,10 +32,7 @@ export function ProjectWarnings({ projectId, page }: { projectId: string; page: 
   // 차지하는 높이가 달라지면 사진의 자리를 바로 다시 맞춘다.
   useLayoutEffect(fitNow, [[...sentences, unknown, tell].join('\n')]);
   // 다시 읽지 못했으면 앞의 답에 있던 개수는 지금의 수가 아니다.
-  const copies =
-    !failed && kept.some((item) => item.field === 'passCopyWarning')
-      ? (query.data?.passCopyIssues?.inPassFolder ?? 0)
-      : 0;
+  const copies = failed ? 0 : book.copies(projectId);
   return (
     <div className="project-warnings">
       {/* 위 여백에 놓여 자리를 차지하지 않는다. 답이 와서 없어져도 아래의 사진과 단추가 움직이지 않는다. */}

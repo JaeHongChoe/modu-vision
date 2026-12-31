@@ -1113,7 +1113,7 @@ def delete_project(project_id: str, request: Request, expectedName: str | None =
         tombstone = root / f".deleted-{project['id']}-{uuid.uuid4().hex[:8]}"
         from .inspection import actor
         from .project_removal import guard_removal, write_record
-        settle_removal(project, removed, corrections)
+        settle_removal(project, removed, corrections, state=state)
         with guard_removal(project) as review:
             current = review.corrections if review else corrections_on_removal(project, state)
             final = summary(project, state, current, review=review)
@@ -3784,6 +3784,8 @@ def model_results(project_id: str, model_id: str, request: Request, includeCurre
                 project, model_id, lambda: classification_assessment.read(project, live, model_id, recorded))
             if assessment:
                 result = dict(result, validationPolicy=assessment.policy)
+                if assessment.forecast:
+                    result["settingsForecast"] = dict(assessment.forecast, settingsRevision=_policy_revision(live))
         result = dict(result, operatingEvidence=_operating_evidence(project, model_id, result, live, tell_waiting=tell_waiting))
         if includeCurrentLabels and project["task"] == "classification":
             # Keep frozenResults and every mistake's training answer unchanged. The correction UI

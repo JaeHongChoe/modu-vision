@@ -64,6 +64,8 @@ export interface DenseReading {
   split: 'val' | 'test';
   /** 제목과 경고 띠를 바꿀 만큼 약하다 (찾은 비율이 낮거나, 사전 학습 파일을 쓰지 못한 것이 다음 할 일이다) */
   weak: boolean;
+  /** 박스 수가 한도를 넘어 평가를 마치지 못했다. 다음 할 일이 사전 학습이어도 수치는 없다 */
+  incomplete: boolean;
 }
 
 /** 확인이 필요한 수치를 나누는 참고값이며 자동 합격 기준과는 무관하다. */
@@ -140,22 +142,46 @@ export const registrationHelps = (cause?: PretrainedState | null) =>
   cause !== 'unsupported' &&
   cause !== 'disabled';
 
+/**
+ * 다음 할 일의 순서는 여기 한 곳에서 정한다 (R792). 승인 기록이나 파일이 없거나 서버가 사전 학습을 꺼 두었으면 이름표를 고쳐
+ * 다시 학습해도 운영 검사에 쓸 수 없으므로, 모델이 무엇을 놓쳤든 평가를 마치지 못했든 그것이 먼저다. 사람이 끈 설정과 까닭을 모르는
+ * 경우는 결과가 약할 때만 앞선다. 첫 카드(DecisionStrip)의 까닭과 다음 학습도 이 순서를 따른다.
+ */
+const ALWAYS_FIRST: Partial<Record<PretrainedState, NextStep>> = {
+  approval_missing: 'pretrainedApproval',
+  file_missing: 'pretrainedFile',
+  hash_mismatch: 'pretrainedHash',
+  server_disabled: 'pretrainedServer',
+};
+const FIRST_IF_WEAK: Partial<Record<PretrainedState, NextStep>> = {
+  disabled: 'pretrainedOn',
+  off: 'pretrainedOff',
+};
+export const pretrainingFirst = (
+  state: PretrainedState | null | undefined,
+  weak: boolean,
+): NextStep | null =>
+  (state && (ALWAYS_FIRST[state] ?? (weak ? FIRST_IF_WEAK[state] : undefined))) || null;
+
 export function denseReading(input: DenseInput): DenseReading | null {
   const split = input.split ?? 'val';
-  if (input.incomplete)
+  if (input.incomplete) {
+    const cause = recordedPretraining(input);
     return {
       split,
+      incomplete: true,
       recall: null,
       photoWeak: false,
       photo: null,
       object: null,
       falseMarks: null,
-      pretrained: recordedPretraining(input),
+      pretrained: cause,
       reliable: [],
       unreliable: [],
-      next: 'boxLimit',
+      next: pretrainingFirst(cause, true) ?? 'boxLimit',
       weak: true,
     };
+  }
   let found = 0;
   let missed = 0;
   let falseMarks: number | null = null;
@@ -213,27 +239,11 @@ export function denseReading(input: DenseInput): DenseReading | null {
       : refusal?.reason === 'few_photos';
   const objectWeak = !!object && object.total > 0 && (object.rate ?? 0) < RELIABLE;
   const next: NextStep | null =
-    pretrained === 'approval_missing'
-      ? 'pretrainedApproval'
-      : pretrained === 'file_missing'
-        ? 'pretrainedFile'
-        : pretrained === 'hash_mismatch'
-          ? 'pretrainedHash'
-          : pretrained === 'server_disabled'
-            ? 'pretrainedServer'
-            : pretrained === 'disabled' && (recall || objectWeak || photoWeak)
-              ? 'pretrainedOn'
-              : pretrained === 'off' && (recall || objectWeak || photoWeak)
-                ? 'pretrainedOff'
-                : recall || photoWeak
-                  ? 'recall'
-                  : objectWeak
-                    ? 'checkLocations'
-                    : noisy
-                      ? 'falseMarks'
-                      : null;
+    pretrainingFirst(pretrained, !!recall || objectWeak || photoWeak) ??
+    (recall || photoWeak ? 'recall' : objectWeak ? 'checkLocations' : noisy ? 'falseMarks' : null);
   return {
     split,
+    incomplete: false,
     recall,
     photoWeak,
     photo,

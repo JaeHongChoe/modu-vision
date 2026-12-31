@@ -747,7 +747,9 @@ def watch_copy_label(root, db, pid, limit, *, recipe, project, asker=None, gate=
 def copy_watch_results(root, db, output_fd, *, opened, records=None, recipe=None, project=None, registration=None):
     """Sort each judged photo of a watch once. Which folder is ``watch_copy_label``; how a copy gets there and what is
     on record about it belongs to ``live_copies`` (``finish_earlier_attempt``, ``StagedCopy``, ``record_copy``).
-    ``opened``: the registered folder of ``output_fd``. It raises ``FolderNotConfirmed`` when its mark is gone meanwhile."""
+    ``opened``: the registered folder of ``output_fd``. It raises ``FolderNotConfirmed`` when its mark is gone meanwhile.
+    A photo whose judged bytes nobody has any more gets no copy, and is done; the others are copied, and then it is told."""
+    from .image_cache import judged_bytes
     from .lifecycle import check_space
 
     live_copies.line_outputs_allowed(required=True)
@@ -757,6 +759,7 @@ def copy_watch_results(root, db, output_fd, *, opened, records=None, recipe=None
     # Only copies that follow a verdict are listed; those sorted by class stay where they were put.
     folder = recipe["watch"]["copyTo"] if project is not None and recipe.get("mode") != "sorting" else None
 
+    changed = []
     for pid, photo in db.execute("""select photos.id,photos.name from photos join snapshots on photos.id=snapshots.pid
                                     where result is not null and copied=0""").fetchall():
         def handed_out(staged, pid=pid, gate=None):
@@ -774,10 +777,16 @@ def copy_watch_results(root, db, output_fd, *, opened, records=None, recipe=None
         if not src.is_file():
             live_copies.record_copy(project, db, root, pid, "", None)
             continue
-        check_space(output_fd, required=src.stat().st_size)
+        try:
+            data = judged_bytes(root, pid, db)
+        except ApiV2Error:
+            changed.append(photo)
+            live_copies.record_copy(project, db, root, pid, "", None)
+            continue
+        check_space(output_fd, required=len(data))
         with copy_records.Publication(records, output_fd) as publication:
             with live_copies.StagedCopy(project, db, root, pid, output_fd, folder=folder, opened=opened) as staged:
-                staged.written = copy_file(src, output_fd, staged.stage)
+                staged.written = copy_file(data, output_fd, staged.stage)
                 staged.publication = publication
                 label = handed_out(staged)
                 with child_directory(output_fd, label) as dest:
@@ -797,6 +806,17 @@ def copy_watch_results(root, db, output_fd, *, opened, records=None, recipe=None
                     # A standalone sorter has no move ledger. Keep the place it committed.
                     actual = _copy_folder(output_fd, staged.label, staged.name, staged.written)
                     publication.copies = [(f"{actual}/{staged.name}", staged.written)]
+    if changed:
+        raise ApiV2Error(409, "photo_changed", _not_copied(changed))
+
+
+COPY_CHANGED = "판정한 뒤 파일이 바뀌어 복사하지 않았습니다."
+
+
+def _not_copied(names):
+    more = f" 외 {len(names) - 3:,}장" if len(names) > 3 else ""
+    return (f"다음 사진은 {COPY_CHANGED} {', '.join(f'‘{name}’' for name in names[:3])}{more}. "
+            "서버에 보관한 검사 사진을 바꾼 작업이 있었는지 확인하십시오.")
 
 
 def _copy_folder(output_fd, label, name, written):
@@ -1050,6 +1070,7 @@ def record_stopped(project, root, recipe, writes, *, without_copy=False):
                 data = details = None
                 try:
                     data = watch.secured_bytes(root, row["id"], row["digest"])
+                    carry.record_digest(result, data)
                     details = carry.evidence(data, spec, result, None)
                 except (watch.CopyChanged, watch.Unconfirmed) as exc:
                     result.update(reason=exc.code, processingError=exc.code, **({"keptFile": exc.kept} if exc.kept else {}))
@@ -1064,6 +1085,9 @@ def record_stopped(project, root, recipe, writes, *, without_copy=False):
                     db.execute("update photos set result=? where id=?", (json.dumps(result), row["id"]))
                     if result.get("processingError") == watch.CHANGED:
                         watch.give_up(db, row["id"], row["name"], row["receivedAt"], time.time())
+                    if row["receivedAt"] is not None:   # its wait ends with the stop
+                        ended_at = watch.clock(root).now()
+                        watch_progress.finished(db, row["receivedAt"] - watch.clock(root).owed["run"], ended_at)
                     carried.first_record(project, db, root, spec, row["id"], data)
                     db.commit()
             except Exception as exc:
@@ -1124,13 +1148,15 @@ def hold_pass(result, project, recipe, state, field_config, files):
             # What opens the passes of this model could not be read (``run_policy``): nobody would draw a sample of them,
             # and a miss that is found later would not reach them. Held as on the line.
             result.update(verdict="REVIEW", reason=pass_hold(None), heldModelGood=True)
+        elif watch.without_signal(recipe):
+            result.update(verdict="REVIEW", reason=watch.NO_SIGNAL, heldModelGood=True)
 
 
 def hold_for_drift(result, inherited_pass=False, region_hidden=False, reason=None):
     """No pass while a part of the photo is hidden from the model (named first), or while the drift watch closes the input
     for ``reason``. A pass candidate that something else holds keeps that reason unless a hold stood since it arrived."""
     from . import drift_watch, field_evidence
-    waits = result.get("reason") in ("pass_candidate_held", inspection_region.CHANGED_REASON) and (
+    waits = result.get("reason") in ("pass_candidate_held", inspection_region.CHANGED_REASON, watch.NO_SIGNAL) and (
         region_hidden or reason == field_evidence.DRIFT_HOLD or drift_watch.held_by_watch(result.get("passCriterion")))
     if not failed(result) and (inherited_pass or result.get("verdict") == "OK" or waits
                                or result.get("reason") in field_evidence.DRIFT_REASONS):
@@ -1559,6 +1585,8 @@ def work(request, project, root):
                     result["receivedAt"] = received_at
                     # The files that judged this photo, for every later question about its pass (pass_stops.basis).
                     result["modelFingerprint"] = files.digest if files else None
+                    if data is not None:
+                        carry.record_digest(result, data)
                     # What this photo's arrival read of the holds; kept with the result for its copy.
                     result["driftSeen"] = (json.loads(row["driftSeen"] or "null") if recipe.get("watch")
                                            else recipe.get("driftSeen"))
@@ -1678,7 +1706,8 @@ def work(request, project, root):
                     if result.get("processingError") == watch.CHANGED:
                         watch.give_up(db, row["id"], row["name"], received_at, watch.clock(root).now())
                     if recipe.get("watch"):
-                        watch_progress.finished(db, received_at - watch.clock(root).owed["run"], watch.clock(root).now())
+                        ended_at = watch.clock(root).now()   # before ``owed``, which this can change
+                        watch_progress.finished(db, received_at - watch.clock(root).owed["run"], ended_at)
                     drift_watch.note(db, root.parent.parent, f"{root.name}-{row['id']}", stream=stream,
                                      aside=drift_held and not drift_watch.held(current_state, recipe["modelId"]))
                     carried.first_record(project, db, root, recipe, row["id"], data)
@@ -1956,6 +1985,7 @@ def stage_run(request, project, model_id, sources, folder=None, options=None, bu
         if options:
             designation.require_designated(project, model_id, "watch")
         spec = freeze_policy(project, model_id, folder, defer=True)
+        spec[carry.RECORDS] = True
         spec["receivedAt"] = received
         spec["driftSeen"] = arrived or drift_watch.arrival(store.metadata(project)[0])
         spec["designationRevision"] = watch_designation(store.metadata(project)[0])[1]
@@ -3820,7 +3850,7 @@ def photo_view(db, root, project_id, item, spec=None, *, reviews=None):
         # Computed only when someone opens it, never during the inspection itself.
         item["explanationUrl"] = url.removesuffix("/image") + "/explanation"
     item = {k: v for k, v in item.items() if k not in {"denseScoreMap", "scoreMap", "heatmapOverlay", "classificationCAM",
-                                                       "modelFingerprint", "modelWouldPass"}
+                                                       "modelFingerprint", "modelWouldPass", carry.DIGEST}
             and not (k == "overlayUrl" and str(v).startswith("data:"))}
     if "candidates" in item:
         item["heatmapUrl"] = url + "?size=2048&overlay=true"
@@ -4954,12 +4984,12 @@ def child_directory(parent_fd, name):
 
 
 def copy_file(source, dest_fd, name):
-    """Returns what was written (copy_records.Written), as the file on disk says once it is closed."""
+    """``source``: the bytes, or the file that holds them. Returns what was written (copy_records.Written), as the file on disk says once it is closed."""
     from .lifecycle import DISK_MESSAGE, check_space
 
     content, at = hashlib.sha256(), time.time()
-    with source.open("rb") as stream:
-        check_space(dest_fd, required=os.fstat(stream.fileno()).st_size)
+    with io.BytesIO(source) if isinstance(source, bytes) else source.open("rb") as stream:
+        check_space(dest_fd, required=len(source) if isinstance(source, bytes) else os.fstat(stream.fileno()).st_size)
         try:
             handle = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600, dir_fd=dest_fd)
             made = os.dup(handle)   # held until the end, so that no other file can get its number
@@ -5091,11 +5121,13 @@ def sorted_copy(root, folder, parent_fd, *, project_name, unprocessed, opened, r
     copied = {}
     written, folders = [], {}
     missing = 0
+    changed = []   # their file is no longer the photo that was judged
     passes = []
     files = []   # (photo, file name, photo name, folder), stored before the copy becomes visible
     inside = {}  # verdict folder -> the folder itself (``live_copies.identity``)
     late, snapshot = False, None
     try:
+        from .image_cache import judged_bytes
         from .lifecycle import check_space
 
         check_space(parent_fd)
@@ -5107,27 +5139,34 @@ def sorted_copy(root, folder, parent_fd, *, project_name, unprocessed, opened, r
             prefix = display_names.TRIAL_PREFIX if spec.get("trial") else ""
             for line in plan:
                 pid, name, label, reason = json.loads(line)
-                if label == LABEL["OK"]:
-                    passes.append(pid)
                 src = root / str(pid)
                 if src.is_symlink() or not src.is_file():
                     # A watch may have a review record even when no bytes could be saved.
                     missing += 1
                     continue
+                try:
+                    data = judged_bytes(root, pid, db)
+                except ApiV2Error:
+                    changed.append(dict(id=pid, name=name, message=COPY_CHANGED))
+                    continue
+                if label == LABEL["OK"]:
+                    passes.append(pid)
                 with child_directory(stage_fd, label) as dest:
                     file_name = copy_photo_name(dest, f"{prefix}{pid}-", name)
-                    written.append((label, file_name, copy_file(src, dest, file_name)))
+                    written.append((label, file_name, copy_file(data, dest, file_name)))
                     folders[f"/{label}"] = os.fstat(dest).st_ino
                     inside[label] = live_copies.identity(dest)
                 files.append((pid, file_name, name, label))
                 copied[label] = copied.get(label, 0) + 1
                 region_held += reason in inspection_region.STOPS
                 restored_held += reason == restored_passes.HELD
+            if not copied and changed:
+                raise ApiV2Error(409, "photo_changed", _not_copied([row["name"] for row in changed]))
             if not copied:
                 raise ApiV2Error(409, "copy_originals_missing",
                                  "검사에 저장된 원본 사진이 없어 복사하지 못했습니다. 입력 폴더와 검사 기록을 확인하십시오.")
             # Keep the scope in the published name even when the project or input folder needs shortening.
-            scope = display_names.export_scope(unprocessed, missing)
+            scope = display_names.export_scope(unprocessed, missing, len(changed))
             limit = os.fpathconf(parent_fd, "PC_NAME_MAX")
             minimum = 64 + len(os.fsencode(prefix + scope))
             if 0 <= limit < minimum:
@@ -5168,7 +5207,7 @@ def sorted_copy(root, folder, parent_fd, *, project_name, unprocessed, opened, r
                                              **place)
                     if receipt_key:
                         answer = dict(folder=folder, snapshot=snapshot, copied=copied,
-                                      regionHeld=region_held, restoredHeld=restored_held)
+                                      regionHeld=region_held, restoredHeld=restored_held, notCopied=changed)
                         saved = json.dumps(dict(inputDigest=receipt_key[1], result=answer))
                         db.execute("UPDATE run SET spec=json_set(spec, ?, json(?))",
                                    ("$.copies." + receipt_key[0], saved))
@@ -5206,4 +5245,5 @@ def sorted_copy(root, folder, parent_fd, *, project_name, unprocessed, opened, r
         raise
     if listed:
         live_copies.settle(project)
-    return dict(folder=folder, snapshot=snapshot, copied=copied, regionHeld=region_held, restoredHeld=restored_held)
+    return dict(folder=folder, snapshot=snapshot, copied=copied, regionHeld=region_held, restoredHeld=restored_held,
+                notCopied=changed)

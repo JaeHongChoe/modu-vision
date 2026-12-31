@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { storeWrite, useMutation } from '../../api/cacheWrite';
 import { useApi, type Project } from '../../api';
 import { useRelease } from '../../api/release';
 import type { DriftWatch, WatchSettings } from '../../api/generated';
@@ -262,7 +263,7 @@ function NextStep({
   const qc = useQueryClient();
   const build = useMutation({
     mutationFn: () => field.buildReference(project.id),
-    onSuccess: (data) => qc.setQueryData(['driftWatch', project.id], data),
+    onSuccess: (data) => storeWrite(qc, ['driftWatch', project.id], data),
   });
   const [released, setReleased] = useState(false);
   const result = useRef<HTMLParagraphElement>(null);
@@ -339,7 +340,7 @@ function EarlierPasses({ project, w }: { project: Project; w: DriftWatch }) {
   const send = useMutation({
     mutationFn: () => field.recheckPasses(project.id, hold.holdId),
     onSuccess: (data) => {
-      qc.setQueryData(['driftWatch', project.id], data);
+      storeWrite(qc, ['driftWatch', project.id], data);
       void qc.invalidateQueries({ queryKey: ['operations-status', project.id] });
       setOpen(false);
     },
@@ -459,7 +460,7 @@ function Release({
   const release = useMutation({
     mutationFn: () => field.releaseHold(project.id, note.trim(), w.hold!.holdId),
     onSuccess: (data) => {
-      qc.setQueryData(['driftWatch', project.id], data);
+      storeWrite(qc, ['driftWatch', project.id], data);
       void qc.invalidateQueries({ queryKey: ['operations-status', project.id] });
       setOpen(false);
       setNote('');

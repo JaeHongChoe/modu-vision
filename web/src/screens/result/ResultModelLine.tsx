@@ -4,7 +4,7 @@ import { useTrainingCatalogue, type Project } from '../../api';
 import { useResultModel } from './useResultModel';
 import { useRoutingForecast } from '../../api/routingForecast';
 import { region as regionCopy } from '../../messages.region';
-import { OperatingPill, operatingStopped } from '../operation/FilesChangedNotice';
+import { OperatingState } from './OperatingState';
 import { operatePath } from '../operation/paths';
 import { Pill } from '../../components/Tag';
 import { modelNumber, numberedModelTitle } from '../../domain/modelNames';
@@ -47,7 +47,7 @@ export function ResultTitle({ project, report = true }: { project: Project; repo
       {!activeId ? (
         <Pill tone="warn">{M.notOperating}</Pill>
       ) : (
-        <OperatingPill stopped={operatingStopped(project)} replace={use?.code === 'not_usable'} />
+        <OperatingState project={project} modelId={shownId ?? null} item={shown} />
       )}
       {report && shownId && (
         <ReportButton

@@ -690,15 +690,15 @@ def reserve_run(db, root):
             _run_modes[db] = key, sorting
 
 
-def _sorting(path, unreadable_actions=None):
+def _sorting(path, check_inspection=None):
     try:
         with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=0)) as db:
-            sorting = stored_values.run_spec(db).get("mode") == "sorting"
-            if unreadable_actions is not None:
-                from . import photo_history
-
-                unreadable_actions[path.parent.name] = set() if sorting else photo_history.unreadable(db)
-            return sorting
+            if check_inspection is not None:
+                # Compare the carried mark on the mode read. Removal can then use
+                # the second connection for the original score and action history.
+                db.execute("begin")
+                check_inspection(path.parent.name, db)
+            return stored_values.run_spec(db).get("mode") == "sorting"
     except sqlite3.OperationalError as exc:
         if not record_wait.busy(exc):
             raise
@@ -745,12 +745,10 @@ def sorting_result(record):
         record["verdict"] = f"분류 · {name}"
 
 
-def restore_sorting(record, directory, modes, *, unreadable_actions=None):
-    """Read the frozen mode once per run. Removal also needs the histories on this connection."""
-    if record.get("sorting") or record.get("source") not in ("run", "watch"):
-        return
-    can_restore = "humanVerdict" in record and "modelVerdict" in record
-    if not can_restore and (unreadable_actions is None or record.get("verdict") not in stored_values.PASS):
+def restore_sorting(record, directory, modes, *, check_inspection=None):
+    """Read the frozen run mode for older rows. Never infer the mode from label spelling."""
+    if (record.get("sorting") or record.get("source") not in ("run", "watch")
+            or "humanVerdict" not in record or "modelVerdict" not in record):
         return
     run = record.get("runId") or record["decisionId"].rsplit("-", 1)[0]
     if run not in modes:
@@ -762,10 +760,10 @@ def restore_sorting(record, directory, modes, *, unreadable_actions=None):
         if root.parent.is_symlink() or root.is_symlink() or os.path.islink(path) or not store.run_file(root):
             return
         try:
-            modes[run] = _sorting(path, unreadable_actions)
+            modes[run] = _sorting(path, check_inspection)
         except (sqlite3.Error, TypeError, ValueError, OSError, AttributeError):
             return  # Preserve the original record if a run can no longer be read.
-    if can_restore and modes[run]:
+    if modes[run]:
         sorting_result(record)
 
 
@@ -803,7 +801,7 @@ def derive(db, root, project_id, spec, pid, data=None):
     answers = runs.carry.region_answers(db, pid)
     if withdrawn:
         details = dict(details, regions=[], sourceRun=None)
-    digest = previous.get("photoHash")
+    digest = previous.get("photoHash") or item.get("photoDigest")   # ``photo_tiles.DIGEST``: the bytes that were judged
     if data is not None:
         digest = hashlib.sha256(data).hexdigest()
     elif not digest and not runs.without_photo(item) and store.file_there(root / str(pid)):
@@ -3316,6 +3314,65 @@ class CorrectionLoss:
         return dict(undeliveredCorrections=self.count, correctionIds=list(self.ids), correctionMessage=message)
 
 
+@contextmanager
+def _removal_read(directory, db):
+    """A damaged page can prevent the preview's migration copy. Read whatever
+    original receipts are still accessible, without writing to the file."""
+    if db is not None:
+        yield db
+        return
+    with ExitStack() as stack:
+        try:
+            ledger = stack.enter_context(preview_connection(directory, removal=True))
+        except sqlite3.DatabaseError:
+            ledger = stack.enter_context(preview_connection(directory, as_is=True))
+        yield ledger
+
+
+def _removal_losses(ledger, project, state, pending, unknown):
+    """Do not let one failed read hide a decision found by another. Where a write
+    might fail, name known corrections before asking for authority to remove."""
+    receiver = None
+    try:
+        receiver = bool(ledger.execute("select 1 from mes.hook where url is not null").fetchone())
+    except REMOVAL_ERRORS:
+        unknown.add("통보 수신처")
+    for table in ("outbox", "failed_alerts", "mail_outbox", "mail_route", "mail_failed", "mail_accepted"):
+        try:
+            ledger.execute(f"select count(*) from mes.{table} not indexed").fetchone()
+        except REMOVAL_ERRORS:
+            unknown.add(table)
+    uncertain = set()
+    try:
+        for identifier, body in _corrections(ledger, project, state):
+            if body is None:
+                uncertain.add(identifier)
+                unknown.add("판정 정정 통보")
+            else:
+                pending[identifier] = body
+    except REMOVAL_ERRORS:
+        unknown.add("판정 정정 통보")
+        # A failed join can still leave readable pass receipts. The decision
+        # itself might be missing, so do not send a verdict from a receipt.
+        try:
+            uncertain.update(row[0] for row in ledger.execute("select id from mes.notice_pass_due"))
+        except REMOVAL_ERRORS:
+            unknown.add("합격 통보 기록")
+
+    # Only a removal that depends on a send needs to check the write path.
+    # SQLite checks every b-tree, including the ones used after transport.
+    if receiver and pending:
+        try:
+            if ledger.execute("pragma mes.quick_check(1)").fetchone()[0] != "ok":
+                unknown.add("통보 전송 기록")
+        except REMOVAL_ERRORS:
+            unknown.add("통보 전송 기록")
+    if not receiver or "통보 전송 기록" in unknown:
+        uncertain.update(pending)
+    ids = sorted(key for key in uncertain if isinstance(key, str) and re.fullmatch(r"[a-zA-Z0-9_.:-]{1,128}", key))
+    return receiver, tuple(ids[:CORRECTION_EXAMPLES])
+
+
 def corrections_on_removal(project, state, *, db=None, pending=None):
     """One reading for the preview, approval and receipt. Never repair a row to compute
     the number. Keep the known deliveries even if another decision is unreadable."""
@@ -3338,31 +3395,15 @@ def corrections_on_removal(project, state, *, db=None, pending=None):
         lost_ledger = "loss" in ledger_mark.read(directory, report=False)
         if lost_ledger:
             unknown.add(part)
-        with read_form.reading(), (preview_connection(directory, removal=True) if db is None else nullcontext(db)) as ledger:
-            part = "통보 수신처"
-            receiver = bool(ledger.execute("select 1 from mes.hook where url is not null").fetchone())
-            for table in ("outbox", "failed_alerts", "mail_outbox", "mail_route", "mail_failed", "mail_accepted"):
-                try:
-                    ledger.execute(f"select count(*) from mes.{table} not indexed").fetchone()
-                except REMOVAL_ERRORS:
-                    unknown.add(table)
-            part = "판정 정정 통보"
-            for identifier, body in _corrections(ledger, project, state):
-                if body is None:
-                    unknown.add(part)
-                else:
-                    pending[identifier] = body
-                    if receiver:
-                        continue  # acknowledgement is a condition of removal
-                if len(lost) < CORRECTION_EXAMPLES and identifier not in lost and re.fullmatch(r"[a-zA-Z0-9_.:-]{1,128}", identifier):
-                    lost.append(identifier)
+        with read_form.reading(), _removal_read(directory, db) as ledger:
+            receiver, lost = _removal_losses(ledger, project, state, pending, unknown)
     except REMOVAL_ERRORS:
         unknown.add(part)
     return CorrectionLoss(None if unknown else 0 if receiver else len(pending), tuple(lost), receiver, lost_ledger,
                           tuple(sorted(unknown)))
 
 
-def settle_removal(project, removed, approved=None):
+def settle_removal(project, removed, approved=None, *, state=None):
     """Compare the card before our writes. The lock on the project spans settlement
     and rename. The final ledger reservation checks for changes after settlement."""
     from . import project_removal
@@ -3370,7 +3411,8 @@ def settle_removal(project, removed, approved=None):
     review = project_removal.reviewed_removal.get()
     if review is not None and not review.accepts(now := project_removal.preview(project)):
         raise ApiV2Error(412, "revision_changed", project_removal.CHANGED, details=now.counts())
-    state = store.metadata(project)[0]
+    if state is None:
+        state = store.preview_state(project)
     if approved is None:
         approved = corrections_on_removal(project, state)
     removed.update(approved.fields())
@@ -3382,13 +3424,17 @@ def settle_removal(project, removed, approved=None):
     except REMOVAL_ERRORS as exc:
         if isinstance(exc, ApiV2Error) and exc.code not in ("upgrade_check_failed", "record_file_unreadable"):
             raise
-        # A broken table cannot be repaired by approving the same unknown number again.
-        # Known, deliverable corrections still require acknowledgement above.
         if storage_full(exc, project["project_dir"]):
             raise
-        if approved.count is not None:
-            raise ApiV2Error(409, "project_removal_changed", "정정 통보 내역을 다시 확인한 뒤 삭제를 승인하십시오.",
-                             details=project_removal.summary(project, state)) from exc
+        # An unknown number alone never waives delivery. Only decisions explicitly
+        # named for manual correction can outlive a failed write or acknowledgement.
+        pending = {}
+        now = corrections_on_removal(project, state, pending=pending)
+        if now.receiver and not pending.keys() <= set(approved.ids):
+            raise ApiV2Error(409, "project_removal_changed",
+                             "정정 통보를 전송하지 못했습니다. 판정 번호를 다시 확인하십시오. "
+                             "서버 관리자는 설정에서 통보를 해제할 수 있습니다.",
+                             details=project_removal.summary(project, state, now)) from exc
     if review is not None:
         project_removal.after_settlement(project, review)
 
@@ -3405,10 +3451,14 @@ def _settle_and_send(project, directory, state, approved):
                 # Only project removal can use this fallback. A single inspection still
                 # has to supply its own archived summary and the words it keeps.
                 carried.settle_from_ledger(project, root)
+    if not approved.receiver:
+        return
     with connection(directory) as db:
         db.execute("begin immediate")
         pending = {}
-        current = corrections_on_removal(project, state, db=db, pending=pending)
+        # The write reservation keeps this reading current. A corrupt read can
+        # roll back its transaction, so keep it off the writer's connection.
+        current = corrections_on_removal(project, state, pending=pending)
         from . import project_removal
         if not project_removal.accepts_statements(project_removal.statements(approved, None), project_removal.statements(current, None)):
             raise ApiV2Error(409, "project_removal_changed", "정정 통보 내역이 바뀌었습니다. 다시 확인한 뒤 삭제를 승인하십시오.",
@@ -3467,7 +3517,8 @@ def _deliver_one(directory, *, correction=None):
         if correction is None and not _anything_due(db, time.time()):
             return False
         db.execute("begin immediate")
-        readmit_alerts(db, time.time())
+        if correction is None:
+            readmit_alerts(db, time.time())
         now = time.time()
         # No decision leaves while the project's records are compared with its inspections after an upgrade.
         if correction is None:

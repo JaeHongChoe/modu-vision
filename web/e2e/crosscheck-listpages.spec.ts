@@ -75,7 +75,6 @@ for (const viewport of [
       const said = await todo(page).innerText();
       await page.evaluate(() => (window as unknown as { letThrough: () => void }).letThrough());
       await expect(todo(page)).toContainText('재검 7장');
-      test.fail(true, 'LG1');
       expect(said).not.toContain(NONE);
     });
 
@@ -98,7 +97,6 @@ for (const viewport of [
       const said = await todo(page).innerText();
       await context.setOffline(false);
       await expect(todo(page)).toContainText('재검 12장');
-      test.fail(true, 'LG2');
       expect(said).toContain('재검 12장');
     });
 
@@ -119,7 +117,6 @@ for (const viewport of [
       const said = await todo(page).innerText();
       await context.setOffline(false);
       await expect(todo(page)).toContainText('재검 12장');
-      test.fail(true, 'LG2');
       expect(said).toContain('재검 12장');
     });
 
@@ -240,7 +237,6 @@ for (const viewport of [
       await capture(page, 'reject-checks');
       const said = await todo(page).innerText();
       expect(said).not.toContain('불러오지 못했습니다');
-      test.fail(true, 'LG9');
       expect(said).not.toContain(NONE);
     });
 
@@ -273,7 +269,6 @@ for (const viewport of [
       await expect(again).toBeVisible();
       await capture(page, 'after-retry');
       const kept = await again.isChecked();
-      test.fail(true, 'LG10');
       expect(kept).toBe(true);
     });
 
@@ -290,7 +285,6 @@ for (const viewport of [
       await page.waitForTimeout(1_500);
       await capture(page, 'two-states');
       const count = await failed.count();
-      test.fail(true, 'LG11');
       expect(count).toBe(0);
     });
   });

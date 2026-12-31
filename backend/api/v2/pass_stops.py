@@ -30,7 +30,8 @@ about one photo looks at the history of that photo and says re-check at once. A 
 ledger and open no inspection. The first reader who meets the photo, on whatever page, in a list, a notice or a copy, names
 it (``carried.unreadable_action``), a comparison of that photo in the background writes its record, and everything says the
 same from then on. If the server stops in between, the comparison of its next start does it. Until somebody has met the
-photo the sums can count it as the pass it was. The same holds for a pass whose stored result cannot be read (R796). A result
+photo the sums can count it as the pass it was. The same holds for a pass whose stored result, or whose inspection's
+settings, cannot be read (R796). A result
 that was changed through the database has moved the change mark of its inspection: the follow-up loop sees that by itself in its
 next round (``carried.look_at_inspections``)."""
 from __future__ import annotations
@@ -137,6 +138,8 @@ def basis(recipe, item):
     of its upload: later than the photo by the upload, and a stop is missed only where a hold ended in between; the published
     version and those before it knew no hold, so none ended before their inspections were made. Without an assignment
     nothing says the time, and ``createdAt`` is not taken for it."""
+    from . import watch
+
     frozen = recipe.get("policyState")
     received = item.get("receivedAt")
     if received is None:
@@ -147,7 +150,8 @@ def basis(recipe, item):
     return dict(receivedAt=received, task=recipe.get("task"), createdAt=recipe.get("createdAt"),
                 designationRevision=recipe.get("designationRevision"), normalRevision=frozen.get("normalRevision", 0),
                 passRuleRevision=frozen.get("passRuleRevision", 0), modelFingerprint=item.get("modelFingerprint"),
-                region=inspection_region.digest_of(frozen.get(inspection_region.KEY)))
+                region=inspection_region.digest_of(frozen.get(inspection_region.KEY)),
+                withoutSignal=watch.without_signal(recipe))
 
 
 def arrival(recipe, item):
@@ -486,7 +490,7 @@ class Stops:
             return None
         with self.originals():
             db, spec, item = self._original(run, pid)
-            if stored_values.marks(item):
+            if item is not None and (stored_values.marks(spec) or stored_values.marks(item)):
                 from . import carried
 
                 carried.unreadable_action(db, {pid})
@@ -858,6 +862,12 @@ def _release(stops, given):
     return None if release_gate.automatic_pass() else release_gate.AUTOMATIC_PASS_CODE
 
 
+def _signal(stops, given):
+    """A watch without a completion method cannot know that the file it read was complete: such a pass needs a person."""
+    from . import watch
+    return watch.NO_SIGNAL if given.judged and given.judged.get("withoutSignal") else None
+
+
 def _line_offered(stops, given):
     """This release answers no line, so no line pass of an earlier version leaves it, whoever gave it."""
     return None if release_gate.line() else release_gate.LINE_CODE
@@ -910,6 +920,8 @@ CONDITIONS = (
     Condition("rejected_elsewhere", _of(LINE, PHOTO, by=(OWN, PERSON)), _rejected, every=False, ends=LASTS),
     # Last: every reason above is one a person can act on.
     Condition("release", _of(LINE, PHOTO, by=(OWN,)), _release, every=True, ends=LASTS),
+    # After the release: while that is closed, nothing about the way of taking photos in would open a pass.
+    Condition("completion_signal", _of(PHOTO, by=(OWN,)), _signal, every=False, ends=LASTS),
     Condition("line_offered", _of(LINE, by=(OWN, REPEATED, PERSON)), _line_offered, to_line=True, every=False,   # it has no file
               ends=LASTS),
 )
@@ -957,7 +969,7 @@ REASONS = {
         "anomaly_review_band",
         "anomaly_no_reject", "suspected_capture_fault", "low_confidence", "too_large", "processing_failed", "unreadable",
         "replaced_before_inspection", "removed_before_inspection", "stopped_before_inspection", "stopped_without_copy",
-        "kept_photo_unused", "secured_copy_changed", "automatic_pass_suspended", "automatic_pass_override_revoked", "unverified_empty_detection", "box_limit",
+        "kept_photo_unused", "secured_copy_changed", "no_completion_signal", "automatic_pass_suspended", "automatic_pass_override_revoked", "unverified_empty_detection", "box_limit",
         "outside_inspection_region", "independent_defect_missed", "no_independent_defect_check", "calibration_defect_missed",
         "model_evidence_unavailable", "legacy_model_inputs", "legacy_model_reviewed", "engine_error", "training_history_unavailable",
         "model_not_ready", "inference_busy", "commissioning_closed", "timeout", *INPUT_GUIDANCE), RECORD),

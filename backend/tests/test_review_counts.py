@@ -1,7 +1,9 @@
 """One definition per re-check number: the same photos give the same counts wherever they are shown."""
 import pytest
 
-from backend.api.v2 import home_summary, operation_trends, pass_progress, pass_stops, review_counts, routing_forecast
+from backend.api.v2 import (
+    home_summary, operation_trends, pass_progress, pass_stops, review_counts, routes, routing_forecast, stored_results,
+)
 from backend.api.v2.errors import ApiV2Error
 from backend.tests.test_api_v2 import server  # noqa: F401
 from backend.tests.test_carried_decisions import trends
@@ -88,7 +90,14 @@ def test_the_outlook_joins_the_forecast_with_progress_from_the_same_reading(monk
 
     monkeypatch.setattr(pass_progress, "build", build)
     monkeypatch.setattr(review_counts, "settings", lambda *_: "unchanged")
-    assert review_counts.model_outlook(None, {}, "m") == dict(modelId="m", held=True, progress={"target": .05})
+    # The answer names what it was computed from: the settings of that same reading, and the newest evaluation by its time.
+    monkeypatch.setattr(routes, "_policy_revision", lambda state: "revision of " + state)
+    monkeypatch.setattr(stored_results, "row", lambda *_: dict(evaluations=[
+        dict(id="newest", evaluatedAt=3), dict(id="older", evaluatedAt=1)]))
+    assert review_counts.model_outlook(None, {}, "m") == dict(
+        modelId="m", held=True, progress={"target": .05}, settingsRevision="revision of one reading", evaluationId="newest")
+    monkeypatch.setattr(stored_results, "row", lambda *_: {})
+    assert review_counts.model_outlook(None, {}, "m")["evaluationId"] is None
     assert seen_by == dict(state="one reading", held=True)
 
 

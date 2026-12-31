@@ -11,7 +11,7 @@ import pytest
 
 from backend.api.v2 import decision_records, inspection, photo_pages, store
 from backend.tests.test_api_v2 import create, png, server  # noqa: F401
-from backend.tests.test_crosscheck_paths import until, watching  # noqa: F401
+from backend.tests.test_crosscheck_paths import publish, until, watching  # noqa: F401
 from backend.tests.test_crosscheck_verdict import goodbad, model_pass, stand_in, terminal
 from backend.tests.test_names_of_deleted_labels_2026_12_25 import MODEL, NFC, NFD, site  # noqa: F401
 
@@ -54,10 +54,10 @@ def test_no_single_pass(site, kind):  # noqa: F811
 
     directory = store.v2_dir(place.project)
     files = dict(ledger=directory / decision_records.FILE, catalogue=directory / "catalog.sqlite")
-    live = api.post(model + "/inspections/watch", json=dict(folder="cam", quietSeconds=.1))
+    live = api.post(model + "/inspections/watch", json=dict(folder="cam", quietSeconds=.1, publication="rename"))
     watch = f"{place.base}/inspections/{live.raise_for_status().json()['id']}"
     try:
-        (place.inbox / "live.png").write_bytes(place.picture())
+        publish(place.inbox / "live.png", place.picture())
         until(lambda: api.get(watch).json().get("processed") == 1, 60)
         clean = predict().raise_for_status().json()
         assert clean["verdict"] == "OK", clean
@@ -304,7 +304,7 @@ def test_line_and_watch_during_lock(site, kind, monkeypatch):  # noqa: F811
     jid = sent.raise_for_status().json()["id"]
     run = f"{place.base}/inspections/{jid}"
     summary = terminal(api, run)
-    live = api.post(model + "/inspections/watch", json=dict(folder="cam", quietSeconds=.1))
+    live = api.post(model + "/inspections/watch", json=dict(folder="cam", quietSeconds=.1, publication="rename"))
     wid = live.raise_for_status().json()["id"]
     watch = f"{place.base}/inspections/{wid}"
     directory, root = store.v2_dir(place.project), inspection.home(place.project)
@@ -322,7 +322,7 @@ def test_line_and_watch_during_lock(site, kind, monkeypatch):  # noqa: F811
             return inspection.watch_error(db)
 
     try:
-        (place.inbox / "live.png").write_bytes(place.picture())
+        publish(place.inbox / "live.png", place.picture())
         until(lambda: api.get(watch).json().get("processed") == 1, 60)
         assert api.get(watch + "/photos").json()["items"][0]["verdict"] == "OK"
         if kind == "rejected":
@@ -336,7 +336,7 @@ def test_line_and_watch_during_lock(site, kind, monkeypatch):  # noqa: F811
             if kind == "comparison":
                 carried.ask_again(directory, jid, read=True)
                 assert not carried.ready(place.project)
-            (place.inbox / "arrival.png").write_bytes(data)
+            publish(place.inbox / "arrival.png", data)
             if kind == "finished":
                 answer = line(place.picture()).raise_for_status().json()
                 # The line still reads prior regions. A busy history may hold this answer,
