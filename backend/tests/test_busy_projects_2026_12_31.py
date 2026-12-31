@@ -144,6 +144,8 @@ def test_a_project_that_nobody_has_read_is_not_given_figures(server, watched, ro
         else:
             assert asked(api, route, pid)[2]
         assert time.monotonic() - began < 1
+    # The very next page after the file is free has the figures: it looks for itself, whatever the reader does.
+    assert asked(api, route, pid)[0]
     until(lambda: not shared_cards._reading)
     assert not shared_cards._unread and asked(api, route, pid)[0]
 

@@ -9,7 +9,7 @@ from contextlib import ExitStack, closing, contextmanager
 
 import pytest
 
-from backend.api.v2 import decision_records, inspection, photo_pages, store
+from backend.api.v2 import decision_records, inspection, photo_pages, shared_cards, store
 from backend.tests.test_api_v2 import create, png, server  # noqa: F401
 from backend.tests.test_crosscheck_paths import publish, until, watching  # noqa: F401
 from backend.tests.test_crosscheck_verdict import goodbad, model_pass, stand_in, terminal
@@ -84,6 +84,7 @@ def test_short_page_and_project_read(server, monkeypatch, kind):
     own = dict(inspection=path, ledger=base + "/decisions", catalogue=base + "/photos")[kind]
     places = api.get("/api/v2/home").json()["places"]
     assert api.get(own).status_code == 200
+    shared_cards.forget()   # figures of a moment ago would be shown with their time: this is about a page that has none
     with held(files[kind]):
         start = time.monotonic()
         home = api.get("/api/v2/home").raise_for_status().json()

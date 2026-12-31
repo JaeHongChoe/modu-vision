@@ -418,24 +418,29 @@ class Page:
         from . import store
 
         what, directory, now = self._what(project), store.v2_dir(project), time.monotonic
+        in_vain = None   # why it could not be read, when a page waited for the reader of now in vain
         if _busy.get(what, 0) > now() or self._being_read(what):
             if found := self._of_late(project, what):
                 self._want(project, read, what)
                 return self._told(project, found)
             if (why := _unread.get(what)) and why[1]:
-                raise why[0]   # a page waited for the reader in vain: until it is through, this is what there is to say
+                in_vain = why[0]
 
         def computed():
-            if self._of_late(project, what):   # no page waits long for figures of now when there are some of a moment ago
+            if in_vain:
+                record_wait.at_most(directory, 0)   # one look whether the file is free now, and no wait
+            elif self._of_late(project, what):   # no page waits long for figures of now when there are some of a moment ago
                 record_wait.at_most(directory, BRIEFLY)
             return read(project)
         try:
-            return *self.ask(project, computed), None
+            return *self.ask(project, computed, beside=bool(in_vain)), None
         except Exception as exc:
             if not _for_now(exc):
                 with _guard:
                     _forget_latest(what)
                 raise
+            if in_vain and not self._of_late(project, what):
+                raise in_vain if isinstance(exc, NotInTime) else exc
             found = self._of_late(project, what)
             if record_wait.busy(exc) or found and not isinstance(exc, NotInTime):
                 with _guard:
@@ -493,8 +498,9 @@ class Page:
                 _reading += 1
                 threading.Thread(target=_read_on, daemon=True, name="busy-projects").start()
 
-    def ask(self, project, compute):
-        """``(answer, whether it was computed for this very request)``."""
+    def ask(self, project, compute, beside=False):
+        """``(answer, whether it was computed for this very request)``. ``beside``: a reader is at it and does not get through, so
+        this page does not wait for it."""
         global _number
 
         from . import store
@@ -523,12 +529,13 @@ class Page:
                         if answer.error is not None:
                             raise answer.error
                         return answer.value, False
-                offered = _running.get(key)
+                running = (*place, ("beside a reader", key[2])) if beside else key
+                offered = _running.get(running)
                 if offered is None:
                     if time.monotonic() >= self.computing_until:
                         raise NotInTime
                     _number += 1
-                    mine = _running[key] = _Answer(_number, rights, self.person, first)
+                    mine = _running[running] = _Answer(_number, rights, self.person, first)
                 else:
                     # Waiting for somebody else's computation is no wait for a file of this project.
                     with record_wait.before_inspections(directory):
@@ -539,7 +546,7 @@ class Page:
                             if record_wait.gone():
                                 raise Gone
             if offered is None:
-                self._compute(project, compute, key, mine, before)
+                self._compute(project, compute, running, mine, before)
                 if self._rights(project) == rights:   # else they were changed meanwhile: it is computed for the new ones
                     self._taken(project, mine)
                     return mine.value, True
