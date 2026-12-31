@@ -414,6 +414,84 @@ echo finished
     assert ("api serving published end\napi compare before\nupgrade\nfinished" in done.stdout) is right and ("FAILED" in done.stdout) is not right
 
 
+def life_function(first, following):
+    script = (SCRIPTS / "customer_life.sh").read_text(encoding="utf-8")
+    return script[script.index(f"\n{first}() {{") + 1:script.index(f"\n{following}() {{") + 1]
+
+
+COMMAND = "  MV_DATA=/home/somebody/data /home/somebody/modu-vision/.team-previous/tools/upgrade --return /home/somebody/modu-vision"
+
+
+def after_interruption(tmp_path, line_at, answers_at=99):
+    """The wait after a killed upgrade on a clock of its own: the journal holds the command from second ``line_at``."""
+    script = (SCRIPTS / "customer_life.sh").read_text(encoding="utf-8")
+    limit = next(line for line in script.splitlines() if line.startswith("RECOVERY_WAIT="))
+    (tmp_path / "early").write_text(
+        "Started Modu Vision team web server.\nTraceback in /home/somebody/modu-vision/deploy/prepared.py\n"
+        "MV_ADMIN_PASSWORD=hunter\nhttps://10.1.2.3:9443 refused\n", encoding="utf-8")
+    (tmp_path / "late").write_text(COMMAND + "\n", encoding="utf-8")
+    return shell(tmp_path, f"""{limit}
+{life_function("recovery", "listener")}
+LIFE=$PWD step=kill-install
+unset SECONDS; SECONDS=0
+sleep() {{ SECONDS=$((SECONDS+$1)); }}
+result() {{ echo "RESULT $step: $*"; }}
+fail() {{ echo "FAILED $step: $*"; }}
+health() {{ ((SECONDS >= {answers_at})) && echo revision; }}
+systemctl() {{ echo ActiveState=activating; }}
+journalctl() {{ [[ "$*" == *'--since @7'* ]] || exit 9; cat early; if ((SECONDS >= {line_at})); then cat late; fi; }}
+recovery @7
+echo "looked for $SECONDS s"
+""")
+
+
+def test_a_recovery_command_that_comes_after_five_seconds_is_waited_for(tmp_path):
+    done = after_interruption(tmp_path, 5)
+    assert done.returncode == 0 and "FAILED" not in done.stdout, done
+    assert "recovery command in journal after 5s" in done.stdout and "looked for 5 s" in done.stdout
+
+
+def test_a_recovery_command_that_never_comes_fails_and_shows_what_the_product_said(tmp_path):
+    done = after_interruption(tmp_path, 99)
+    said = done.stdout.splitlines()
+    assert done.returncode == 0 and said[-1] == "looked for 30 s", done
+    assert said[-2] == "FAILED kill-install: missing recovery command in journal"
+    assert "RESULT kill-install: journal: Started Modu Vision team web server." in said
+    assert "RESULT kill-install: journal: Traceback in [path]/prepared.py" in said
+    assert any("4 lines, 2 of them may be shown" in line for line in said)
+    assert not any(word in done.stdout for word in ("somebody", "hunter", "10.1.2.3"))
+
+
+@pytest.mark.parametrize("answers_at, right", [(3, False), (99, True)])
+def test_an_early_recovery_command_does_not_shorten_the_look_at_the_server(tmp_path, answers_at, right):
+    done = after_interruption(tmp_path, 0, answers_at)
+    assert done.returncode == 0 and "looked for 4 s" in done.stdout, done
+    assert ("FAILED kill-install: answered before recovery" in done.stdout) is not right
+
+
+@pytest.mark.parametrize("status_at, answers_at, retried, waited", [(6, 99, True, 6), (99, 2, False, 2), (99, 99, False, 15)])
+def test_the_status_of_the_published_unit_is_waited_for(tmp_path, status_at, answers_at, retried, waited):
+    (tmp_path / "deploy").mkdir()
+    (tmp_path / "deploy/install-service").write_text("#!/bin/sh\n")
+    (tmp_path / "deploy/install-service").chmod(0o755)
+    (tmp_path / "modu-team.service").write_text("NoNewPrivileges=yes\nProtectKernelModules=yes\n")
+    done = shell(tmp_path, f"""{life_function("register", "install_code")}
+LIFE=$PWD units=$PWD origin=here MV_DATA=$PWD old=old
+unset SECONDS; SECONDS=0
+sleep() {{ SECONDS=$((SECONDS+$1)); }}
+result() {{ echo "RESULT $*"; }}
+fail() {{ echo "FAILED $*"; }}
+git() {{ echo old; }}
+health() {{ ((SECONDS >= {answers_at})); }}
+systemctl() {{ if [[ $2 == show ]]; then if ((SECONDS >= {status_at})); then echo 218; else echo 0; fi; else echo "$2"; fi; }}
+register
+echo "waited $SECONDS s"
+""")
+    assert done.returncode == 0 and "FAILED" not in done.stdout and f"waited {waited} s" in done.stdout, done
+    assert ("restart" in done.stdout.split()) is retried
+    assert ("ProtectKernelModules" in (tmp_path / "modu-team.service").read_text()) is not retried
+
+
 @pytest.mark.parametrize("fault", [None, "wrong pass", "other content", "a third pass"])
 def test_the_copies_after_a_return_are_followed_by_photo_and_content(tmp_path, fault):
     script = (SCRIPTS / "upgrade_comparison.sh").read_text(encoding="utf-8")
