@@ -47,7 +47,7 @@ def rates(folder, count, defects, times, advanced):
             pid = create(api, f"probe {number}", "detection")
             base = f"/api/v2/projects/{pid}"
             api.post(base + "/labels", json=dict(name="긁힘")).raise_for_status()
-            made = {f"part-{i:03d}.png": photo(i, i < defects, number) for i in range(count)}
+            made = {f"part-{i:03d}.png": photo(i, i < defects, number - 16) for i in range(count)}
             names = list(made)
             for s in range(0, count, 40):
                 job = api.post(base + "/imports", files=[("files", (n, made[n][0], "image/png")) for n in names[s:s + 40]])
