@@ -510,6 +510,8 @@ describe('HTTP 어댑터: 프로젝트 관리와 양품 이름표', () => {
       removed: {
         photos: 12,
         models: 2,
+        secondChecks: null,
+        undecided: 4,
         undeliveredCorrections: 3,
         correctionIds: ['abc'],
         correctionMessage: '판정 번호 abc 외 2건',
@@ -523,15 +525,23 @@ describe('HTTP 어댑터: 프로젝트 관리와 양품 이름표', () => {
         models: 2,
         excluded: 0,
         holds: null,
+        secondChecks: null,
+        undecided: 4,
         undeliveredCorrections: n,
         correctionIds: ['abc'],
       });
       expect(result).toMatchObject({
+        secondChecks: null,
+        undecided: 4,
         undeliveredCorrections: 3,
         correctionIds: ['abc'],
         correctionMessage: '판정 번호 abc 외 2건',
       });
       const params = new URLSearchParams(s.calls.at(-1)?.url.split('?')[1]);
+      expect(JSON.parse(params.get('expectedHolds')!)).toEqual({
+        secondChecks: null,
+        undecided: 4,
+      });
       expect(params.get('expectedUndeliveredCorrections')).toBe(JSON.stringify(n));
       expect(params.get('expectedCorrectionIds')).toBe('["abc"]');
     }

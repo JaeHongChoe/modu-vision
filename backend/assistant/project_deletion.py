@@ -45,5 +45,6 @@ def receipt(project, response):
         raise HTTPException(422, UNKNOWN)
     removed = response.get("removed") or {}
     return dict(project=project, complete=response["complete"],
+                secondChecks=removed.get("secondChecks"), undecided=removed.get("undecided"),
                 undeliveredCorrections=removed.get("undeliveredCorrections"),
                 correctionIds=removed.get("correctionIds", []), correctionMessage=removed.get("correctionMessage", ""))

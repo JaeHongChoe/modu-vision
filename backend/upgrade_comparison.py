@@ -25,6 +25,7 @@ with that release before reporting the evidence removed in its recount.
 """
 
 import argparse
+from collections import Counter
 from contextlib import closing, redirect_stdout
 from datetime import datetime, timezone
 import hashlib
@@ -215,14 +216,20 @@ def _stored(body):
                 model=body.get("modelVerdict"), at=body.get("time"), **({"waiting": True} if waiting else {}))
 
 
-def _each(target, rows, read):
+def _each(target, rows, read, source):
     """What ``read`` makes of every record. One that cannot be read is left out and named in ``target``."""
+    unnamed = 0
     for identifier, body in rows:
         try:
             found = read(json.loads(body))
         except DAMAGED:
-            target.setdefault("unread", set()).add(
-                identifier.decode("utf-8", "replace") if isinstance(identifier, bytes) else str(identifier))
+            # The same ledger may be scanned again without the model filter. Count its unnamed rows once.
+            if not identifier:
+                unnamed += 1
+                identifier = (source, unnamed)
+            if isinstance(identifier, bytes):
+                identifier = identifier.decode("utf-8", "replace")
+            target.setdefault("unread", set()).add(identifier)
             continue
         if found:
             yield found
@@ -262,7 +269,7 @@ def judged(target, model):
         where, values = (("where case when json_valid(body) then coalesce(json_extract(body,'$.modelId')=?, 1) else 1 end",
                           (model,)) if model else ("", ()))
         query = f"select cast(id as blob),cast(body as blob) from decisions {where} order by at desc,id desc"
-        yield from _each(target, db.execute(query, values), read)
+        yield from _each(target, db.execute(query, values), read, "decisions")
 
 
 def registered(target):
@@ -279,7 +286,7 @@ def registered(target):
     with readonly(path) as db:
         if "photos" in tables(db):
             db.text_factory = bytes
-            yield from _each(target, db.execute("select id,body from photos order by added desc,id desc"), read)
+            yield from _each(target, db.execute("select id,body from photos order by added desc,id desc"), read, "photos")
 
 
 def _take(rows, recent, held):
@@ -371,7 +378,8 @@ def select(data):
             project=target["project"], name=target["name"], task=target["task"], model=target["model"],
             folder=target["folder"].name, basis=basis, photos=photos,
             notPassed=sum(row.get("recordedVerdict") in ("NG", "REVIEW") for row in stored),
-            waiting=sum(bool(row.get("waiting")) for row in stored), unread=sorted(target.get("unread", ()))))
+            waiting=sum(bool(row.get("waiting")) for row in stored),
+            unread=sorted("번호 없음" if isinstance(item, tuple) else str(item) for item in target.get("unread", ()))))
     return chosen, blocks
 
 
@@ -648,6 +656,23 @@ def recount_notices(data, pending=None):
                    f"검출한 불량 {caught:,}개를 현장 근거에서 제외했습니다. 놓친 불량은 계속 집계합니다.")
 
 
+def _model_name(folder, target):
+    # Only on the new side. Do not open a writable catalogue or migrate the old installation for a display name.
+    from backend.api.v2.display_names import model_name
+    path = folder / "v2/catalog.sqlite"
+    entry = None
+    if path.is_file():
+        with readonly(path) as db:
+            if "jobs" in tables(db):
+                row = db.execute("select body from jobs where id=?", (target["model"],)).fetchone()
+                if row:
+                    entry = json.loads(row[0])
+    if entry is None and (folder / "v2/state.json").is_file():
+        state = json.loads((folder / "v2/state.json").read_text(encoding="utf-8"))
+        entry = state.get("jobs", {}).get(target["model"])
+    return model_name(target["task"], entry or {})
+
+
 def compare(data, before):
     ask = Answers(data) if any(target["photos"] for target in before["models"]) else None
     current = {target["project"]: target for target in in_use(data)}
@@ -696,7 +721,8 @@ def compare(data, before):
         models.append(dict(
             {key: target[key] for key in ("project", "name", "folder", "task", "model", "basis", "notPassed", "waiting",
                                           "modelSha256", "criterion")},
-            photos=len(target["photos"]), judged=judged_both, unchanged=counts["same"], newPass=counts["new_pass"],
+            modelName=_model_name(folder, target), photos=len(target["photos"]), judged=judged_both,
+            unchanged=counts["same"], newPass=counts["new_pass"],
             heldCandidates=held_candidates, lostPass=counts["lost_pass"], changed=counts["changed"], notCompared=counts["not_compared"],
             unread=target.get("unread", []), neitherJudged=counts["both_none"], scoreMoved=len(moved), scoreMovedMost=max(moved, default=0),
             modelFilesChanged=files_digest(folder / "models" / target["model"]) != target["modelSha256"],
@@ -732,10 +758,64 @@ NEWER_REPORT = "더 최근에 작성된 보고서가 있으므로 승인할 때 
 
 
 def _compared(report):
-    return {(row["project"], row["model"]): row["judged"] for row in report["models"] if "judged" in row}
+    return {(row["project"], row["model"]): row for row in report["models"] if "judged" in row}
 
 
-def _differences(found, blocks, facts):
+def _limits(found):
+    """The first two elements are still read by the tool that knew only the minimum."""
+    limits = None
+    for item in found["covers"]:
+        if not isinstance(item, str):
+            raise ValueError
+        entry = json.loads(item)
+        if not isinstance(entry, list):
+            raise ValueError
+        if len(entry) == 6 and entry[0] in KINDS and all(v is None or isinstance(v, str) for v in entry):
+            continue
+        if limits is not None or len(entry) not in (2, 3) or entry[0] != "judged" or not isinstance(entry[1], list):
+            raise ValueError
+        limits = {}
+        # An intermediate release recorded the minimum only. It cannot authorize additional gaps.
+        details = entry[2] if len(entry) == 3 else [[0, "", ""]] * len(entry[1])
+        if not isinstance(details, list):
+            raise ValueError
+        for minimum, detail in zip(entry[1], details, strict=True):
+            if not isinstance(minimum, list) or not isinstance(detail, list):
+                raise ValueError
+            project, model, judged = minimum
+            missing, name, display = detail
+            if (not all(isinstance(v, str) for v in (project, model, name, display)) or not project or not model
+                    or any(type(v) is not int or v < 0 for v in (judged, missing)) or (project, model) in limits):
+                raise ValueError
+            limits[project, model] = judged, missing, name, display
+    return limits
+
+
+def _read_approval(data, name):
+    found = _report(data, name)
+    if (not isinstance(found, dict) or any(not isinstance(found[k], str) or not found[k]
+                                          for k in ("report", "next", "by", "at", "reason"))
+            or name != found["report"] + ".approval.json" or not isinstance(found["covers"], list)
+            or not isinstance(found.get("unread", []), list)):
+        raise ValueError
+    for row in found.get("unread", []):
+        if not isinstance(row["project"], str) or not row["project"]:
+            raise ValueError
+        if "records" in row:
+            if not isinstance(row["records"], list) or not all(isinstance(v, str) for v in row["records"]):
+                raise ValueError
+        elif type(row["total"]) is not int or row["total"] < 0:
+            raise ValueError
+    return found, _limits(found)
+
+
+def _legacy_notice(following, identifier):
+    return ("이전 버전의 관리 화면에서 승인한 기록에는 대조한 사진 수가 없어 이번 전환에 적용할 수 없습니다. "
+            "설치 폴더에서 MV_DATA를 데이터 폴더로 지정하고 새 보고서를 확인한 뒤 서버 터미널에서 다음 명령으로 승인하십시오. "
+            f'MV_DATA="$MV_DATA" bash <(git -C "$PWD" show {following[:12]}:deploy/upgrade) --approve-comparison "$PWD" {identifier}')
+
+
+def _differences(found, blocks, facts, identifier="보고서번호", *, limits=...):
     """One approval at a time. Never pool approvals of different runs or trade one model's lost photos for another's."""
     covers = set(found["covers"])
     new = [item for item in blocks if key(item) not in covers]
@@ -746,13 +826,12 @@ def _differences(found, blocks, facts):
             yield f"새 차단 항목 · {item['projectName']}{name} · {KINDS.get(item['kind'], item['kind'])}"
     if facts is None or without_comparison(facts):
         return
-    # A two-element entry cannot collide with a six-element finding. The approval can outlive its report.
-    counts = next((json.loads(item)[1] for item in covers if item.startswith('["judged",')), None)
+    counts = _limits(found) if limits is ... else limits
     allowed = {row["project"]: row for row in found.get("unread", ())} if counts is not None else {}
     for row in unread_records(facts):
         earlier = allowed.get(row["project"], {})
         if "records" in earlier:
-            extra = sorted(set(row["records"]) - set(earlier["records"]))
+            extra = sorted((Counter(row["records"]) - Counter(earlier["records"])).elements())
             if extra:
                 yield f"{row['name']} · 승인할 때와 달리 읽지 못한 기록이 {len(extra):,}건 있습니다({', '.join(extra[:3])})."
         elif len(row["records"]) > earlier.get("total", 0):
@@ -760,38 +839,52 @@ def _differences(found, blocks, facts):
                    f"{len(row['records']):,}건으로 늘었습니다.")
     if counts is None:
         # The published approval recorded no minimum. It cannot vouch for any missing comparison.
-        if any(row.get("judged", 0) < row["photos"] for row in facts["models"]) or any(
+        if unread_records(facts) or any(row.get("judged", 0) < row["photos"] for row in facts["models"]) or any(
                 item["kind"] in ("too_few", "not_compared", "no_photos", "reference_missing") for item in blocks):
-            yield "이전 승인에는 대조한 사진 수가 없어 대조하지 못한 사진을 다시 확인해야 합니다."
+            yield _legacy_notice(found["next"], identifier)
         return
     if not facts["models"] and "deviceBefore" not in facts:
         return  # preflight has no comparison yet
     current = _compared(facts)
-    for project, model, minimum in counts:
-        compared = current.get((project, model), 0)
+    for pair in sorted(counts.keys() | current.keys()):
+        minimum, maximum, name, display = counts.get(pair, (0, 0, "", ""))
+        row = current.get(pair, {})
+        compared = row.get("judged", 0)
+        missing = row.get("photos", 0) - compared
+        label = f"{row.get('name') or name or '이전 프로젝트'} · {row.get('modelName') or display or '운영 모델'}"
         if compared < minimum:
-            yield f"프로젝트 {project} · 모델 {model}에서 대조한 사진이 승인 당시 {minimum:,}장에서 {compared:,}장으로 줄었습니다."
+            yield f"{label}에서 대조한 사진이 승인 당시 {minimum:,}장에서 {compared:,}장으로 줄었습니다."
+        if missing > maximum:
+            yield f"{label}에서 대조하지 못한 사진이 승인 당시 {maximum:,}장에서 {missing:,}장으로 늘었습니다."
 
 
-def approval_for(data, following, blocks, *, facts=None, changes=None):
+def approval_for(data, following, blocks, *, facts=None, changes=None, notices=None, identifier="보고서번호"):
     """Accept one complete approval. Explain a refusal against the most recent approval of this release."""
+    accepted = None
     for path in sorted((data / REPORTS).glob("*.approval.json"), reverse=True):
-        found = _report(data, path.name)
-        if found["next"] != following:
+        try:
+            found, limits = _read_approval(data, path.name)
+        except (*DAMAGED, RecursionError):
+            if notices is not None:
+                notices.append(f"승인 파일 ‘{path.name}’을 읽을 수 없어 이 승인을 적용하지 않았습니다. 파일과 백업을 확인하십시오.")
             continue
-        differences = list(_differences(found, blocks, facts))
+        if accepted or found["next"] != following:
+            continue
+        differences = list(_differences(found, blocks, facts, identifier, limits=limits))
         if not differences:
-            return found
-        if changes is not None and not changes:
+            accepted = found
+        elif changes is not None and not changes:
             changes.extend(differences)
-    return None
+    return accepted
 
 
 def finish(data, following, facts):
     """Write the report and say what it means. Returns the exit status."""
     folder = data / REPORTS
-    changes = []
-    approval = approval_for(data, following, facts["blocks"], facts=facts, changes=changes)
+    identifier = f"{datetime.now(timezone.utc):%Y%m%dT%H%M%S%fZ}-{following[:12]}"
+    changes, notices = [], []
+    approval = approval_for(data, following, facts["blocks"], facts=facts, changes=changes, notices=notices,
+                            identifier=identifier)
     blocked = facts["blocks"] or unread_records(facts)
     if approval:
         changes.clear()
@@ -800,11 +893,10 @@ def finish(data, following, facts):
     else:
         approval = None
         result = "blocked" if blocked or changes else "passed"
-    identifier = f"{datetime.now(timezone.utc):%Y%m%dT%H%M%S%fZ}-{following[:12]}"
     facts = dict(facts)
     pending = facts.pop("_recounted", ())
     report = dict(facts, version=1, id=identifier, next=following, at=now(), result=result, outcome=None,
-                  notices=[*RELEASE_NOTICES, *facts.get("notices", ()), *changes],
+                  notices=[*RELEASE_NOTICES, *facts.get("notices", ()), *notices, *changes],
                   approval={name: approval[name] for name in ("by", "at", "reason", "report")} if approval else None)
     write_json(folder / f"{identifier}.json", report, data)
     # A failed report must not consume the notice. Leave the count itself available to later starts.
@@ -937,8 +1029,8 @@ def recent(data):
 
 def approval(data, identifier):
     try:
-        return _report(data, f"{identifier}.approval.json")
-    except FileNotFoundError:
+        return _read_approval(data, f"{identifier}.approval.json")[0]
+    except (*DAMAGED, RecursionError):
         return None
 
 
@@ -964,8 +1056,11 @@ def approve(data, identifier, by, reason, *, accounts=None, actor=None):
                      covers=sorted({key(item) for item in report["blocks"]}), unread=unread_records(report),
                      withoutComparison=without_comparison(report))
         # Keep the minimum alongside the finding keys, including an empty list for a preflight approval.
-        compared = [[project, model, count] for (project, model), count in _compared(report).items()]
-        found["covers"].append(json.dumps(["judged", compared]))
+        rows = _compared(report)
+        compared = [[project, model, row["judged"]] for (project, model), row in rows.items()]
+        details = [[row["photos"] - row["judged"], row["name"], row.get("modelName") or "운영 모델"]
+                   for row in rows.values()]
+        found["covers"].append(json.dumps(["judged", compared, details]))
         audit(accounts, actor or by, found)
         path = data / REPORTS / f"{identifier}.approval.json"
         try:

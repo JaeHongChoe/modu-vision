@@ -105,12 +105,17 @@ class RejectHolds(BaseModel):
     pictures: int
 
 
+class ProjectHolds(RejectHolds):
+    secondChecks: int | None = None
+    undecided: int | None = None
+
+
 class RemovalSummary(BaseModel):
     name: str
     excluded: int
     photos: int
     models: int
-    holds: RejectHolds | None
+    holds: ProjectHolds | None
     # What still waits in the project, and whether a model is in operation. None: the records cannot be read.
     undecided: int | None = None
     secondChecks: int | None = None
@@ -525,14 +530,12 @@ def verify_cleanup(entry, deleted_at):
 
 @router.get(PROJECT + "/removal-holds", openapi_extra=policy("direct", role="admin"))
 def removal_holds(project_id: str, request: Request, run: str | None = None, includeProject: bool = False) -> RejectHolds | RemovalSummary | None:
-    from .project_removal import ending_holds, open_work, summary
+    from .project_removal import ending_holds, summary
     project = routes._project(request, removing=includeProject and run is None)
     with store.project_lock(project):
         if includeProject and run is None:
             state = store.read_state(project)
-            work = open_work(project) or (None, None)
-            return dict(summary(project, state), secondChecks=work[0], undecided=work[1],
-                        operating=bool(state.get("activeModelId")))
+            return dict(summary(project, state), operating=bool(state.get("activeModelId")))
         return ending_holds(project, store.metadata(project)[0], run)
 
 

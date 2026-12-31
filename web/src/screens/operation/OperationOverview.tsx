@@ -25,7 +25,6 @@ import { ModelHoldLine, target } from '../access/TodayQueue';
 import { modelHold } from '../../messages.access';
 import { useSecondQueue } from '../inspection/useSecondQueue';
 import { useReception } from '../inspection/useReception';
-import { receptionFailed } from '../../messages.inputState';
 import { recordsQuery } from '../../domain/trends';
 import { SharedReadCode } from '../sharedReadCode';
 import { Fragment, useCallback, useContext, useId, useRef, useSyncExternalStore } from 'react';
@@ -1528,6 +1527,7 @@ function Inputs({
   const navigate = useNavigate();
   const manage = project.access?.actions.includes('manage') ?? true;
   const watches = (runs.data ?? []).filter(watching);
+  // 읽지 못했다는 안내와 다시 읽는 단추는 위의 운영 알림에 있다. 여기서는 검사마다 모른다고만 한다.
   const reception = useReception(project.id, watches);
   const last = (runId: string) => {
     if (today.isError) return M.inputs.unknown;
@@ -1619,14 +1619,6 @@ function Inputs({
             );
           })}
         </ul>
-      )}
-      {reception.error && (
-        <ReadFailure
-          error={reception.error}
-          message={receptionFailed}
-          onRetry={reception.retry}
-          projectId={project.id}
-        />
       )}
       {runs.isSuccess && watches.length > 0 && <p className="small muted">{M.inputs.watchNote}</p>}
       {lineShown && (

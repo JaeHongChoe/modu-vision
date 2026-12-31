@@ -68,7 +68,6 @@ for (const user of ['admin', 'member'] as const)
     ] as const)
       test(`${user} ${answer} ${width}`, async ({ browser }) => {
         // W21: 답을 잃은 담당자는 지난 기록도 읽을 수 없고, 카드에 있던 안내까지 사라진다
-        test.fail(user === 'member' && answer === 'lost');
         const admin = await enter(browser, 'admin', 1366, 900);
         const seat = user === 'admin' ? undefined : await enter(browser, user, 1366, 900);
         try {
@@ -124,7 +123,6 @@ for (const user of ['admin', 'member'] as const)
 for (const answer of ['arrives', 'lost'] as const)
   test(`오늘 화면 ${answer}`, async ({ browser }) => {
     // W21: 화면은 연결 실패만 알리고, 삭제된 프로젝트의 안내는 남지 않는다
-    test.fail(answer === 'lost');
     const { ctx, page, headers } = await enter(browser, 'admin', 1366, 768);
     try {
       const name = '화면 삭제 ' + answer;

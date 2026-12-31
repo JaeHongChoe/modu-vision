@@ -101,9 +101,7 @@ def end_it(told, cause):
     live_copies.settle(floor.project, wait=None, join=True)
 
 
-CAUSES = ["undone", "rejected elsewhere", pytest.param("second person", marks=pytest.mark.xfail(
-    strict=True, raises=AssertionError, reason=(
-        "LL10: a pass that a setting ended has no warning of its correction, neither at the change nor at the first fill")))]
+CAUSES = ["undone", "rejected elsewhere", "second person"]
 
 
 # ---------------------------------------------------------------- LL9: which ended passes are warned of
@@ -140,8 +138,6 @@ def test_the_first_fill_finds_every_ended_pass(floor, monkeypatch, cause, sent):
     assert found == [told.key]
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason=(
-    "LL12: a ledger that did not note what was told gets no warning of a correction that waits in its queue"))
 @pytest.mark.parametrize("sent", ["not sent", "refused"])
 def test_a_ledger_from_before_the_told_list_is_warned_of(floor, monkeypatch, sent):  # noqa: F811
     """A version that did not note what it told. Its queue still holds the correction of a pass that the history names."""
@@ -162,8 +158,6 @@ def test_a_ledger_from_before_the_told_list_is_warned_of(floor, monkeypatch, sen
     assert waiting and found == [told.key]
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason=(
-    "LL11: after a restore the receiver may hold a pass that this ledger does not know, and nobody is warned"))
 @pytest.mark.parametrize("table", ["kept", "not yet there"])
 def test_a_restored_backup_does_not_know_what_was_told_since(floor, monkeypatch, table):  # noqa: F811
     """The backup says 재검 and confirmed. The original server told 합격 after it. The restore marks what was told as not
@@ -296,8 +290,6 @@ def test_a_first_fill_that_is_cut_off_begins_again(tmp_path):
         decision_records.forget(tmp_path)
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason=(
-    "LL14: of two first openings at once one is refused at once, without its wait"))
 @pytest.mark.parametrize("turn", range(3))
 def test_two_processes_that_open_it_at_once(tmp_path, turn):
     old_ledger(tmp_path, passes=20000)
@@ -335,9 +327,7 @@ def refused_after_the_rename(floor, monkeypatch, part):  # noqa: F811
     assert floor.files(part.run) == [(part.pid, REVIEW)]
 
 
-@pytest.mark.parametrize("after", [pytest.param("same process", marks=pytest.mark.xfail(
-    strict=True, raises=AssertionError, reason=(
-        "LL13: the commit failed after the rename, and nothing says that the file of a pass lies in 재검 until a restart"))), "restart"])
+@pytest.mark.parametrize("after", ["same process", "restart"])
 @pytest.mark.parametrize("kind", KINDS)
 def test_a_pass_whose_file_left_with_a_failed_commit_is_shown(floor, monkeypatch, kind, after):  # noqa: F811
     part = floor.copied(kind)
@@ -373,8 +363,7 @@ def test_the_next_word_repairs_a_file_that_left_with_a_failed_commit(floor, monk
     assert floor.files(part.run) == [(part.pid, floor.said(part))] and floor.issues() is None
 
 
-@pytest.mark.parametrize("ends", ["withdrawn", pytest.param("refused", marks=pytest.mark.xfail(
-    strict=True, raises=AssertionError, reason="LL13: as above, with a rename that lands late")), "passed again"])
+@pytest.mark.parametrize("ends", ["withdrawn", "refused", "passed again"])
 def test_a_rename_that_lands_late(floor, monkeypatch, ends):  # noqa: F811
     """The folder answers after the 250 ms of the decision. Meanwhile the decision is stored, refused or taken back."""
     part = floor.copied("sorted")

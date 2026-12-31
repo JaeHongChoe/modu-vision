@@ -580,10 +580,11 @@ def test_failed_read_only_probe_never_tries_a_writing_probe(tmp_path, monkeypatc
     assert comparison.environment(tmp_path, tmp_path)["MODU_PATCH_ORT_DEVICE"] == "cpu"
 
 
-def comparison_run(data, *, blocks=(), unread=(), judged=8):
+def comparison_run(data, *, blocks=(), unread=(), judged=8, photos=10):
     from backend.tests.test_release_lock_upgrade import model
 
-    facts = dict(models=[model(photos=10, judged=judged, unread=list(unread), notCompared=10 - judged)],
+    facts = dict(models=[model(photos=photos, judged=judged, unread=list(unread), notCompared=photos - judged,
+                              modelName="첫 번째 분류")],
                  blocks=list(blocks), rows=[], rowsTotal=0)
     status = comparison.finish(data, NEXT, facts)
     return status, comparison.recent(data)[0]
@@ -634,7 +635,11 @@ def test_older_approval_holds_only_for_a_run_without_gaps(tmp_path):
     path = tmp_path / comparison.REPORTS / (first["id"] + ".approval.json")
     comparison.write_json(path, approved, tmp_path)
     assert comparison_run(tmp_path, blocks=[finding()], unread=["r1"], judged=10)[0] == comparison.BLOCKED
-    assert comparison_run(tmp_path, blocks=[finding()], judged=9)[0] == comparison.BLOCKED
+    status, latest = comparison_run(tmp_path, blocks=[finding()], judged=9)
+    assert status == comparison.BLOCKED
+    notice = "\n".join(latest["notices"])
+    assert "이전 버전의 관리 화면" in notice and "대조한 사진 수" in notice
+    assert f'--approve-comparison "$PWD" {latest["id"]}' in notice
     assert comparison_run(tmp_path, blocks=[finding()], judged=10)[0] == 0
 
 
@@ -657,3 +662,52 @@ def test_terminal_names_a_newer_report_before_accepting_an_earlier_one(tmp_path,
         monkeypatch.setattr("builtins.input", answer_prompt)
         comparison.approve_in_terminal(tmp_path, selected["id"])
         assert comparison.approval(tmp_path, selected["id"])["report"] == selected["id"]
+
+
+@pytest.mark.parametrize("judged, photos, allowed", [(98, 100, True), (8, 100, False), (9, 12, False), (7, 9, False)])
+def test_both_the_compared_and_the_uncompared_photos_must_fit_one_approval(tmp_path, judged, photos, allowed):
+    _, first = comparison_run(tmp_path, blocks=[finding()])
+    comparison.approve(tmp_path, first["id"], "admin", REASON)
+    status, later = comparison_run(tmp_path, judged=judged, photos=photos)
+    assert status == (0 if allowed else comparison.BLOCKED)
+    if not allowed:
+        notice = "\n".join(later["notices"])
+        assert "부품 · 첫 번째 분류" in notice
+        assert ("줄었습니다" if judged < 8 else "늘었습니다") in notice
+
+
+def test_a_disappeared_project_keeps_both_names_in_the_warning(tmp_path):
+    _, first = comparison_run(tmp_path, blocks=[finding()])
+    comparison.approve(tmp_path, first["id"], "admin", REASON)
+    status = comparison.finish(tmp_path, NEXT, dict(models=[], blocks=[], rows=[], rowsTotal=0, deviceBefore="cpu"))
+    assert status == comparison.BLOCKED
+    assert "부품 · 첫 번째 분류에서 대조한 사진이 승인 당시 8장에서 0장으로 줄었습니다." in comparison.recent(tmp_path)[0]["notices"]
+
+
+def test_more_unnumbered_records_than_approved_stop_the_switch(tmp_path):
+    _, first = comparison_run(tmp_path, unread=["번호 없음"] * 2)
+    comparison.approve(tmp_path, first["id"], "admin", REASON)
+    for count in (1, 2, 3):
+        status, later = comparison_run(tmp_path, unread=["번호 없음"] * count)
+        assert status == (0 if count <= 2 else comparison.BLOCKED)
+        if count > 2:
+            assert "읽지 못한 기록이 1건" in "\n".join(later["notices"])
+
+
+@pytest.mark.parametrize("count", [-1, True, 1.5, "8", [], None])
+def test_unknown_counts_are_never_applied_and_the_file_is_named(tmp_path, count):
+    _, first = comparison_run(tmp_path, blocks=[finding()])
+    approved = comparison.approve(tmp_path, first["id"], "admin", REASON)
+    path = tmp_path / comparison.REPORTS / (first["id"] + ".approval.json")
+    approved["covers"][-1] = json.dumps(["judged", [["p", "m", count]]])
+    comparison.write_json(path, approved, tmp_path)
+    assert comparison.approval(tmp_path, first["id"]) is None
+    for blocks, expected in [([finding()], comparison.BLOCKED), ([], 0)]:
+        status, later = comparison_run(tmp_path, blocks=blocks, judged=10)
+        assert status == expected
+        assert path.name in "\n".join(comparison.summary(later))
+    _, other = comparison_run(tmp_path, blocks=[finding()])
+    comparison.approve(tmp_path, other["id"], "admin", REASON)
+    status, later = comparison_run(tmp_path, blocks=[finding()])
+    assert status == 0 and later["approval"]["report"] == other["id"]
+    assert path.name in "\n".join(later["notices"])

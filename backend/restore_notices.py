@@ -316,6 +316,11 @@ def _tell_again(root, damaged=()):
                         and {no_pass("t.verdict")} and o.sent is not null and o.sent<>?""", (RESTORED,)).fetchall()
                 if {"notice_told", "outbox"} <= tables:
                     db.execute(f"update notice_told set sure=0 where verdict not in {passes}")
+                    # The backup's derived list is now stale. Rebuild from the new
+                    # receipts on the first open, with the restored project settings.
+                    db.execute("drop table if exists notice_corrections")
+                    if "notice_pass_due" in tables:
+                        db.execute("insert or ignore into notice_pass_due select id from notice_told where sure=0")
                     db.execute(f"""update notice_told set sure=1 where verdict in {passes}
                                    and coalesce(queued,0) not in (select id from outbox)""")
                 if not {"outbox", "restored_revision"} <= tables:

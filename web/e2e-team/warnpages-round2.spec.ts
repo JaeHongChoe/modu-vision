@@ -2,7 +2,8 @@ import { randomBytes } from 'node:crypto';
 import { expect, test, type Locator, type Page, type Route } from '@playwright/test';
 import { partImage } from '../e2e-http/images';
 import { createFakeSetup } from '../src/api/fake/setup';
-import { inspection, withdrawal } from '../src/messages';
+import { common, inspection, withdrawal } from '../src/messages';
+import { receptionFailed } from '../src/messages.inputState';
 import { upgradeComparison as M } from '../src/messages.adminSetup';
 import { login, send } from './two-people';
 import { COPY, NOTICE, warning } from './withdrawn';
@@ -42,12 +43,15 @@ async function open(
     warned = [] as number[],
     status,
     asked,
+    run = {},
   }: {
     photos?: number;
     waiting?: number;
     warned?: number[];
     status: (route: Route, answer: (body?: object) => Promise<void>) => Promise<void>;
     asked?: (query: URLSearchParams) => void;
+    /** 검사의 답에서 바꿀 값 */
+    run?: object;
   },
 ) {
   const created = await send(page, '/projects', 'POST', {
@@ -94,6 +98,7 @@ async function open(
           secondChecks: { pending: waiting, agreed: 0, disagreed: 0, unmatched: 0 },
         }),
         ...(warned.length && { passCopyWarning: COPY }),
+        ...run,
       },
     }),
   );
@@ -723,4 +728,37 @@ test('보낸 승인의 결과는 서버의 답만으로 말하고, 칸이 닫혀
   await shot(page, 'outcome-recorded');
   await card.getByRole('button', { name: '닫기', exact: true }).click();
   await expect(line).toHaveCount(0);
+});
+
+test('실시간 검사의 화면이 같은 조회의 실패를 말하면 문장과 다시 읽는 단추는 하나이다', async ({
+  page,
+}) => {
+  let down = true;
+  const project = await open(page, {
+    status: (route, answer) => (down ? route.abort('failed') : answer({ passCopyWarning: COPY })),
+    run: {
+      state: 'running',
+      watch: { folder: 'line-a', publication: 'atomic', copyTo: null },
+      queueLength: 0,
+    },
+  });
+  const said = page.getByText(withdrawal.readFailed);
+  const retry = page.getByRole('button', { name: common.retry, exact: true });
+  await expect(page.getByRole('alert').filter({ hasText: receptionFailed })).toContainText(
+    withdrawal.readFailed,
+  );
+  await expect(said).toHaveCount(1);
+  await expect(retry).toHaveCount(1);
+  // 그 안내가 없는 화면에서는 틀이 말한다.
+  await page.goto('/p/' + project + '/model/package');
+  await expect(page.locator('[data-withdrawal]').getByText(withdrawal.readFailed)).toBeVisible();
+  await expect(said).toHaveCount(1);
+  await page.goBack();
+  await expect(page.getByRole('alert').filter({ hasText: receptionFailed })).toBeVisible();
+  await expect(said).toHaveCount(1);
+  down = false;
+  await retry.click();
+  await expect(said).toHaveCount(0);
+  await expect(retry).toHaveCount(0);
+  await expect(warning(page)).toContainText(COPY);
 });
