@@ -50,6 +50,9 @@ def test_stop_approval_matches_the_reserved_import(session, reserved, when):
         **args, "projectName": "가져오기 중지",
         "job": {"id": args["job_id"], "kind": "import", "state": "queued"},
     }
+    # An import is a job like the others: the card says its kind, and the number is there for the technical details alone.
+    row = next(row for row in event["writeValues"]["rows"] if row["path"] == "job_id")
+    assert row["value"] == "사진 가져오기" and row["id"] == args["job_id"]
     assert client.get(path).json()["state"] == "queued"
     if when == "stopped-while-waiting":
         assert client.post(path + "/cancel").json()["state"] == "stopped"

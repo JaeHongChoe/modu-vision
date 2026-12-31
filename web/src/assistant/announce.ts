@@ -43,7 +43,7 @@ function signature(item: TimelineItem): string {
     case 'question':
       return `question:${item.answer === null ? 'open' : 'answered'}`;
     case 'approval':
-      return `approval:${item.decision ?? 'open'}`;
+      return `approval:${item.notExecuted ?? item.decision ?? 'open'}`;
     case 'files':
       return `files:${item.attached === null ? 'open' : 'attached'}`;
     default:
@@ -117,6 +117,7 @@ function sentence(item: TimelineItem, t: Timeline, project: string | null): stri
     case 'question':
       return item.answer === null ? `${M.question.heading}. ${replyText(t, item).body}` : null;
     case 'approval': {
+      if (item.notExecuted) return M.approval[item.notExecuted];
       if (item.decision !== null)
         return item.decision === 'approved' ? M.approval.approved : M.approval.rejected;
       // 확인할 수 없는 대상은 화면의 경고가 직접 알린다. 실행을 권하거나 명단을 읽지 않는다.

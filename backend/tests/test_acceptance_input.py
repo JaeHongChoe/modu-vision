@@ -79,8 +79,8 @@ def team(tmp_path_factory):
 
 
 @pytest.fixture(scope="module")
-def trained(team):
-    """A project with a designated model and a line key (the smoke recipe on the CPU)."""
+def designated(team):
+    """A project with a designated model (the smoke recipe on the CPU)."""
     client, headers, root = team
     project = h.create_project(client, headers, "입력 시험 운영")
     h.import_photos(client, headers, project, {"OK": 6, "NG": 6})
@@ -90,8 +90,15 @@ def trained(team):
     model = started.json()["id"]
     assert h.wait_job(client, headers, project, model)["state"] == "done"
     assert client.put(f"{base}/models/{model}/active", headers=headers, json={"reason": "입력 시험"}).status_code == 200
-    key = client.post(f"{base}/inference-keys", headers=headers, json={"name": "라인 1"}).json()["key"]
-    return project, model, key
+    return project, model
+
+
+@pytest.fixture
+def trained(team, designated, opened_release):
+    """The same with a key of a line."""
+    client, headers, _ = team
+    key = client.post(f"/api/v2/projects/{designated[0]}/inference-keys", headers=headers, json={"name": "라인 1"}).json()["key"]
+    return *designated, key
 
 
 def upload(client, headers, project, named, label="OK"):
@@ -189,8 +196,11 @@ def test_a_line_request_with_a_disguised_format_is_held_without_decoding_it(team
     project, _, key = trained
     base = f"/api/v2/projects/{project}"
     for name, data in (("page.png", EPS), ("anim.png", encode("GIF"))):
-        answer = client.post(f"{base}/models/operating/infer", headers={"Authorization": f"Bearer {key}"},
-                             files={"file": (name, data, "image/png")})
+        sent, file = {"Authorization": f"Bearer {key}"}, {"file": (name, data, "image/png")}
+        # Nobody could find the part of a request that names neither a part nor a request key: it is only refused.
+        refused = client.post(f"{base}/models/operating/infer", headers=sent, files=file)
+        assert (refused.status_code, refused.json()["code"]) == (422, "unsupported_format"), refused.text
+        answer = client.post(f"{base}/models/operating/infer", headers={**sent, "Idempotency-Key": name}, files=file)
         assert answer.status_code == 200, answer.text
         body = answer.json()
         assert body["verdict"] == "재검" and body["reasons"] == ["unsupported_format"], body
@@ -207,11 +217,13 @@ def test_a_line_request_never_passes_a_clipped_or_incomplete_photo(team, trained
         path = f"/api/v2/projects/{project}/models/operating/infer"
         headers = {"Authorization": f"Bearer {key}"}
         response = client.post(path, headers=headers, files=uploaded)
-        assert response.status_code == 200, response.text
-        assert response.json()["verdict"] == "재검" and response.json()["reasons"] == [code]
-        # An invalid original cannot reserve the inspection key, even for a later retry.
-        denied = client.post(path, headers={**headers, "Idempotency-Key": "image-guard"}, files=uploaded)
-        assert denied.status_code == 422 and denied.json()["code"] == code
+        assert (response.status_code, response.json()["code"]) == (422, code), response.text  # nobody could find it again
+        # With a request key it leaves a record that a resend finds again: the same re-check, never a pass.
+        kept = [client.post(path, headers={**headers, "Idempotency-Key": f"image-guard-{code}"}, files=uploaded)
+                for _ in range(2)]
+        assert [answer.status_code for answer in kept] == [200, 200], [answer.text for answer in kept]
+        assert [(answer.json()["verdict"], answer.json()["reasons"]) for answer in kept] == [("재검", [code])] * 2
+        assert kept[0].json()["decisionId"] == kept[1].json()["decisionId"]
 
 
 def test_one_request_with_a_hundred_thousand_tiny_files_is_refused_at_once(team):
@@ -270,6 +282,7 @@ def test_markup_and_formulas_in_names_are_data_in_routes_and_text_in_reports(tea
     config = tmp_path / "folders.json"
     config.write_text(json.dumps({"input": {"camera": str(camera)}, "output": {}}), encoding="utf-8")
     monkeypatch.setenv("MODU_INSPECTION_FOLDERS", str(config))
+    monkeypatch.setenv("MODU_INSPECTION_ROOTS", str(camera))
     run = client.post(f"{base}/models/{model}/inspections/folder", headers=headers, json={"folder": "camera"})
     assert run.status_code == 202, run.text
     jid = run.json()["id"]

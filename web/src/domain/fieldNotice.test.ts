@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { evidence } from '../messages.evidence';
 import { fieldNotice, photoOfDecision } from './fieldNotice';
 
 const open = { reviewAllNormal: false, reason: null, verified: true };
@@ -89,5 +90,45 @@ describe('홈 요약의 현장 알림', () => {
     });
     expect(n?.kind).toBe('opened');
     expect(n?.basis).toEqual({ defects: 61, misses: 0 });
+  });
+});
+
+it('놓친 불량의 출처가 확인될 때만 표본 또는 이미 합격한 부품이라고 한다', () => {
+  for (const [source, phrase] of [
+    ['audit', '표본 확인에서'],
+    ['automatic', '이미 자동 합격한 부품에서'],
+    ['held', '합격을 보류한 부품에서'],
+  ] as const) {
+    const n = fieldNotice({
+      type: 'field_pass_miss',
+      gate: held,
+      previousGate: open,
+      missSource: source,
+    })!;
+    for (const automaticPass of [true, false])
+      expect(evidence.notice[n.kind]('예', n.missSource, automaticPass)).toContain(phrase);
+  }
+  expect(evidence.notice.missWhileHeld('예')).not.toContain('표본');
+});
+
+describe('R707: 놓친 불량이 확인된 알림', () => {
+  const said = (automaticPass: boolean, goodOnlyFirstMiss: boolean) => {
+    const n = fieldNotice({
+      type: 'field_pass_miss',
+      goodOnlyFirstMiss,
+      gate: { reviewAllNormal: true },
+      previousGate: { reviewAllNormal: false },
+    })!;
+    return evidence.notice[n.kind]('나사', n.missSource, automaticPass);
+  };
+
+  it('자동 합격을 열지 않는 버전에서는 확인된 사실만 말한다', () => {
+    expect(said(false, false)).toBe('나사: 놓친 불량이 확인되었습니다.');
+    expect(said(false, true)).toBe('나사: 놓친 불량이 확인되었습니다.');
+  });
+
+  it('자동 합격을 여는 버전에서는 닫았다고 말한다', () => {
+    expect(said(true, false)).toBe('나사: 놓친 불량이 확인되어 자동 합격을 다시 닫았습니다.');
+    expect(said(true, true)).toContain('자동 합격을 닫았습니다');
   });
 });

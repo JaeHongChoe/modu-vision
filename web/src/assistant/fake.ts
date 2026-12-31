@@ -1,5 +1,5 @@
 import { particle } from '../domain/josa';
-import { ApiError } from '../api/types';
+import { ApiError, type Api } from '../api/types';
 import type {
   AssistantApi,
   AssistantSettings,
@@ -21,6 +21,8 @@ export type Scenario =
   | 'journey'
   | 'question'
   | 'approval'
+  | 'approvals'
+  | 'decision'
   | 'rejected'
   | 'training'
   | 'budget'
@@ -45,6 +47,8 @@ const SCENARIOS: readonly string[] = [
   'journey',
   'question',
   'approval',
+  'approvals',
+  'decision',
   'rejected',
   'training',
   'budget',
@@ -109,7 +113,46 @@ interface Run {
   cancelled: boolean;
 }
 
-export function createFakeAssistant(options: Partial<FakeAssistantOptions> = {}): AssistantApi {
+type ProjectData = Pick<Api, 'getProject' | 'getResults' | 'getDataset' | 'routingForecast'>;
+
+async function projectSummary(data: ProjectData, id: string) {
+  const project = await data.getProject(id);
+  const title = `‘${project.name}’`;
+  const state = project.lastTraining?.state;
+  if (state === 'stopping') return `${title} 모델 학습을 중지하고 있습니다.`;
+  if (project.status === 'training' || state === 'queued' || state === 'running')
+    return `${title} 모델 학습 중입니다. 학습 화면에서 진행 상황을 확인하십시오.`;
+  const model = project.activeModelId ?? project.latestModelId;
+  if (!model) {
+    const next =
+      state === 'failed'
+        ? '최근 학습이 실패했습니다. 학습 화면에서 원인을 확인하십시오.'
+        : project.photoCount
+          ? '사진과 이름표를 확인하십시오.'
+          : '사진을 추가하십시오.';
+    return `${title}에 등록한 사진은 ${project.photoCount ?? 0}장입니다. ${next}`;
+  }
+  const results = await data.getResults(id);
+  const { before, highlight, after } = results.headline;
+  const lines = [title, [before, highlight, after].join('').trim() || '모델 학습을 마쳤습니다.'];
+  if (project.task === 'goodbad' && results.confusion) {
+    const forecast = await data.routingForecast?.(id, model);
+    const e = forecast?.evaluation;
+    if (e) {
+      const split = e.split === 'test' ? '시험' : '검증';
+      lines.push(
+        `현재 기준으로 ${split} 사진 ${e.photos}장 중 재검 ${e.review}장, 불합격 ${e.rejected}장, 자동 합격 ${e.passed}장입니다.`,
+      );
+    }
+  }
+  if (results.advice) lines.push(results.advice);
+  return lines.join('\n');
+}
+
+export function createFakeAssistant(
+  options: Partial<FakeAssistantOptions> = {},
+  data?: ProjectData,
+): AssistantApi {
   const opts: FakeAssistantOptions = {
     scenario: 'journey',
     fast: false,
@@ -192,7 +235,14 @@ export function createFakeAssistant(options: Partial<FakeAssistantOptions> = {})
       return handles;
     };
     const fail = (status: number | null) =>
-      emit({ type: 'error', text: '요청을 수행할 수 없어 중단했습니다.', status }, 'failed');
+      emit(
+        {
+          type: 'error',
+          text: '요청을 처리하지 못해 멈췄습니다. 작업 기록을 확인한 뒤 다시 요청하십시오.',
+          status,
+        },
+        'failed',
+      );
     const stopped = () => run.cancelled;
     try {
       emit({ type: 'plan', text: '요청 내용을 확인하고 실행할 수 있는 작업인지 판단합니다.' });
@@ -253,7 +303,13 @@ export function createFakeAssistant(options: Partial<FakeAssistantOptions> = {})
           emit(done(tool, 1600, r));
           await pause(300);
         }
-        emit({ type: 'final', text: '관리자가 설정한 실행 한도에 도달했습니다.' }, 'budget');
+        emit(
+          {
+            type: 'final',
+            text: '관리자가 정한 실행 한도에 도달해 멈췄습니다. 요청을 나누어 다시 보내십시오.',
+          },
+          'budget',
+        );
         return;
       }
       if (scenario === 'files') {
@@ -287,7 +343,24 @@ export function createFakeAssistant(options: Partial<FakeAssistantOptions> = {})
         );
         return;
       }
+      if (
+        (scenario === 'journey' || scenario === 'idle') &&
+        /요약|정리해|summar(?:y|i[sz]e)/i.test(run.message)
+      ) {
+        const text =
+          run.project && data
+            ? await projectSummary(data, run.project).catch(
+                () => '프로젝트 정보를 읽지 못했습니다. 프로젝트를 다시 열고 요청하십시오.',
+              )
+            : '요약할 프로젝트를 연 뒤 다시 요청하십시오.';
+        emit({ type: 'final', text, usage: 420 }, 'done');
+        return;
+      }
       if (scenario === 'journey' || scenario === 'question' || scenario === 'idle') {
+        const project =
+          run.project && data ? await data.getProject(run.project).catch(() => null) : null;
+        const dataset =
+          project && data ? await data.getDataset(project.id).catch(() => null) : null;
         if (!run.project) {
           emit(call('create_project', 300, '프로젝트 만들기 작업을 요청했습니다.'));
           await pause(500);
@@ -308,14 +381,26 @@ export function createFakeAssistant(options: Partial<FakeAssistantOptions> = {})
         await pause(400);
         emit(
           done('list_photos', 1800, {
-            counts: {
-              total: 51,
-              unlabeled: 0,
-              train: 36,
-              val: 9,
-              test: 6,
-              labels: { [ALIAS.good]: 30, [ALIAS.bad]: 21 },
-            },
+            counts: project
+              ? {
+                  total: project.photoCount,
+                  ...(dataset?.kind === 'classification'
+                    ? {
+                        unlabeled: dataset.unlabeled.length,
+                        labels: Object.fromEntries(
+                          dataset.labels.map((l) => [l.name, l.photoIds.length]),
+                        ),
+                      }
+                    : {}),
+                }
+              : {
+                  total: 51,
+                  unlabeled: 0,
+                  train: 36,
+                  val: 9,
+                  test: 6,
+                  labels: { [ALIAS.good]: 30, [ALIAS.bad]: 21 },
+                },
           }),
         );
         await pause(400);
@@ -323,7 +408,9 @@ export function createFakeAssistant(options: Partial<FakeAssistantOptions> = {})
           emit(
             {
               type: 'final',
-              text: '사진 51장과 이름표 2개를 확인했습니다. 학습할 수 있는 상태입니다.',
+              text: project
+                ? `‘${project.name}’에 등록한 사진은 ${project.photoCount}장입니다.`
+                : '사진 51장과 이름표 2개를 확인했습니다. 학습할 수 있는 상태입니다.',
               usage: 1800,
             },
             'done',
@@ -336,7 +423,7 @@ export function createFakeAssistant(options: Partial<FakeAssistantOptions> = {})
           emit(
             {
               type: 'final',
-              text: `정상 이름표를 '${normal}'${particle(normal, '으로/로')} 확인했습니다.`,
+              text: `양품 이름표를 '${normal}'${particle(normal, '으로/로')} 확인했습니다.`,
               usage: 2000,
             },
             'done',
@@ -364,8 +451,15 @@ export function createFakeAssistant(options: Partial<FakeAssistantOptions> = {})
           );
           if (stopped()) return;
         }
-        emit(call('model_results', 2600, '검사 결과 확인 작업을 요청했습니다.'));
+        emit(call('model_results', 2600, '모델 평가 결과 확인 작업을 요청했습니다.'));
         await pause(400);
+        if (project && data) {
+          const text = await projectSummary(data, project.id).catch(() => null);
+          if (!text) return fail(null);
+          emit(done('model_results', 2700, {}));
+          emit({ type: 'final', text, usage: 2900 }, 'done');
+          return;
+        }
         emit(
           done('model_results', 2700, {
             total: 9,
@@ -403,6 +497,70 @@ export function createFakeAssistant(options: Partial<FakeAssistantOptions> = {})
           if (opts.fast && epoch >= 6) break;
         }
         await new Promise<void>(() => undefined);
+      }
+      // 판정이 없는 서로 다른 작업의 승인을 잇달아 묻는다
+      if (scenario === 'approvals') {
+        const steps = [
+          ['exclude_photos', '사진 제외', '학습에서 제외할 사진 3장'],
+          ['create_snapshot', '자료 시점 저장', '현재 사진과 이름표로 자료 시점 1개를 저장합니다.'],
+        ] as const;
+        for (const [tool, name, line] of steps) {
+          const ok = await approve({
+            type: 'approval',
+            tool,
+            text: `${name} 작업을 승인하시겠습니까?`,
+            target: { project_id: run.project ?? 'a1b2c3d4', writeChange: { lines: [line] } },
+          });
+          if (!ok) return fail(403);
+          emit(call(tool, 300, `${name} 작업을 요청했습니다.`));
+          await pause(300);
+          emit(done(tool, 400, {}));
+        }
+        emit({ type: 'final', text: '두 작업을 마쳤습니다.', usage: 500 }, 'done');
+        return;
+      }
+      // 사진을 보고 승인하는 판정 변경. 사진은 시험이 준다.
+      if (scenario === 'decision') {
+        const policyRevision = 'a'.repeat(64);
+        const ok = await approve({
+          type: 'approval',
+          tool: 'review_inspection',
+          text: '판정 변경',
+          target: {
+            project_id: run.project ?? 'a1b2c3d4',
+            jid: 'd'.repeat(32),
+            pid: 2,
+            recordDigest: 'b'.repeat(64),
+            override: true,
+            revision: 1,
+            policyRevision,
+            decision: 'NG',
+            closureReason: null,
+            review: {
+              photoName: 'IMG_002.jpg',
+              modelId: 'job_abcdef0123',
+              revision: 1,
+              policyRevision,
+              mode: 'inspection',
+              trial: false,
+              watch: false,
+              processingFailed: false,
+              imageAvailable: true,
+              previous: 'OK',
+              initial: 'REVIEW',
+              initialClass: false,
+              needsReview: false,
+              inherited: false,
+              reviewAfterUndo: false,
+              outcome: { verdict: 'NG', secondCheck: null },
+            },
+          },
+        });
+        if (!ok) return fail(403);
+        emit(call('review_inspection', 300, '판정 변경 작업을 요청했습니다.'));
+        emit(done('review_inspection', 400, {}));
+        emit({ type: 'final', text: '판정을 바꿨습니다.', usage: 500 }, 'done');
+        return;
       }
       if (scenario === 'approval' || scenario === 'rejected') {
         emit(call('get_project', 100, '프로젝트 확인 작업을 요청했습니다.'));
