@@ -4,7 +4,8 @@ import json
 import sqlite3
 
 from backend import upgrade_return
-from backend.api.v2 import decision_records
+from backend.api.v2 import decision_records, record_recovery
+from backend.tests.test_copy_folders_follow_2026_12_23 import floor, stored_evaluation_pass, team  # noqa: F401
 from backend.tests.test_upgrade_changes_2026_12_23 import LEDGER, site  # noqa: F401
 
 
@@ -57,4 +58,66 @@ def test_an_old_receiver_may_still_hold_only_the_passes(tmp_path):
         db.execute("update decisions set body=json_set(body,'$.saidPass',1) where id='run-6'")
         db.execute("update decisions set body=json_set(body,'$.initialVerdict','합격') where id='run-7'")
         db.execute("update decisions set body='{' where id='run-8'")
+    # The service sets damaged records aside before any index reads the old text.
+    home = tmp_path / "inspections"
+    (home / "run").mkdir(parents=True)
+    assert record_recovery.set_aside(tmp_path, decision_records.FILE, home, "test") == 1
     assert warnings(tmp_path) == ["run-1", "run-2", "run-6", "run-7", "run-8"]
+
+
+def test_an_overruled_automatic_pass_waits_for_the_receivers_confirmation(opened_release, floor, monkeypatch):  # noqa: F811
+    """The published inspection has no human OK. Only its initial verdict proves the pass."""
+    from backend.tests.test_copy_waiting_receipt import _read_warning
+    from backend.tests.test_crosscheck_paths import allow_exception
+    from backend.tests.test_crosscheck_verdict import model_pass, stand_in
+    from backend.tests.test_waiting_pass_outputs_2026_12_22 import Receiver
+
+    deliver = decision_records.deliver
+    monkeypatch.setattr(decision_records, "deliver", lambda directory: False)
+    stand_in(monkeypatch, model_pass)
+    assert allow_exception(floor.api, floor.base).status_code == 200
+    receiver = Receiver(monkeypatch, floor.project)
+    part = floor.copied("sorted")
+    key = f"{part.id}-{part.pid}"
+
+    def offer():
+        with decision_records.connection(receiver.directory) as db:
+            db.execute("update mes.outbox set due=0")
+        deliver(receiver.directory)
+
+    floor.check(part, "합격")
+    offer()
+    assert receiver.verdicts(part.run) == ["합격"]
+    floor.say(part, "NG", override=True)
+    floor.check(part, "불합격")
+    with decision_records.connection(receiver.directory) as db:
+        body = json.loads(db.execute("select body from mes.decisions where id=?", (key,)).fetchone()[0])
+        assert body["initialVerdict"] == "합격" and [row["decision"] for row in body["overrideHistory"]] == ["NG"]
+        # The published version kept the correction in the outbox without numbering it.
+        db.execute("update mes.outbox set revision=null,sent=''")
+        db.execute("delete from mes.decision_revisions")
+        for kind in ("trigger", "table"):
+            for name, in db.execute("select name from mes.sqlite_master where type=? and name glob 'notice_*'", (kind,)).fetchall():
+                db.execute(f'drop {kind} mes."{name}"')
+        db.execute("drop trigger if exists mes.queued_pass")
+    decision_records.forget(receiver.directory)
+    assert _read_warning(floor, part, "correctionWarning") == decision_records.CORRECTION_WARNING
+    receiver.status = 503
+    offer()
+    assert receiver.verdicts(part.run)[-1] == "불합격"
+    assert _read_warning(floor, part, "correctionWarning") == decision_records.CORRECTION_WARNING
+    receiver.status = 204
+    offer()
+    assert receiver.verdicts(part.run)[-1] == "불합격"
+    assert _read_warning(floor, part, "correctionWarning") is None
+
+
+def test_only_offered_pass_notices_are_evidence_in_the_published_queue(tmp_path):
+    earlier(tmp_path, [("재검", [])] * 3, receiver=True)
+    with closing(sqlite3.connect(tmp_path / decision_records.FILE)) as db, db:
+        db.execute("""create table outbox(id integer primary key autoincrement, body text,
+                                         attempts integer default 0, due real default 0)""")
+        for pid, (attempts, due) in enumerate([(0, 0), (0, 100), (1, 0)], 1):
+            db.execute("insert into outbox(body,attempts,due) values (?,?,?)",
+                       (json.dumps(dict(decisionId=f"run-{pid}", verdict="합격")), attempts, due))
+    assert warnings(tmp_path) == ["run-2", "run-3"]
