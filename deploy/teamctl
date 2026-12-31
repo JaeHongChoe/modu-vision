@@ -20,6 +20,18 @@ case "${1:-}" in
         exit "$rc"
         ;;
     start|stop|restart|status|is-active)
+        if [[ $1 == stop ]]; then
+            here=$(dirname "$0")
+            exec 8<"$here"
+            if ! flock -n 8; then
+                echo "백업이 진행 중입니다. 예약 백업이거나 deploy/backup --stop-service로 직접 시작한 백업일 수 있습니다. 백업이 끝나면 서비스가 다시 시작됩니다. 예약 백업은 systemctl --user status modu-team-backup.service로, 직접 시작한 백업은 실행한 터미널에서 종료 여부를 확인하십시오. 백업이 끝날 때까지 기다린 뒤 deploy/teamctl stop을 다시 실행하십시오." >&2
+                exit 1
+            fi
+            systemctl --user stop -- "$unit"
+            # A killed backup may still have a pending ExecStopPost. This stop takes precedence.
+            rm -f -- "$here/../.team-service-stopped.log"
+            exit 0
+        fi
         exec systemctl --user "$1" -- "$unit"
         ;;
     *)

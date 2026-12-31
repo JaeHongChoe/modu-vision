@@ -6,9 +6,10 @@ import { fileURLToPath } from 'node:url';
 import { build } from 'vite';
 
 /**
- * 진짜 팀 서버(로그인·CSRF·HTTPS)를 세 개 띄운다. e2e-assistant/serve.py 가 백엔드의 모의 공급자(FakeProvider)로
+ * 진짜 팀 서버(로그인·CSRF·HTTPS)를 네 개 띄운다. e2e-assistant/serve.py 가 백엔드의 모의 공급자(FakeProvider)로
  * 장면을 고른다. 하나는 공급자가 연결된 서버, 하나는 키가 없는(도우미 미설정) 서버, 하나는 사내 설치 모델 시험용으로
- * 모의 공급자 없이 띄운 서버다. 사내 설치 모델은 이 기계의 루프백에 띄운 OpenAI 호환 시험 서버
+ * 모의 공급자 없이 띄운 서버다. 넷째는 이번 버전이 닫아 두는 라인 연동과 자동 합격을 연 시험용 서버(공급자 연결)이며,
+ * 라인 기록이 필요한 시험만 쓴다(web/e2e-line/serve_opened.py). 나가는 값 그대로인 서버에는 라인 기록을 쓰지 않는다. 사내 설치 모델은 이 기계의 루프백에 띄운 OpenAI 호환 시험 서버
  * (backend/tests/openai_compatible_stub.py)이며 외부로는 연결하지 않는다.
  * 웹은 팀 로그인과 HTTP 어댑터로 빌드한다. 끝나면 프로세스와 임시 폴더를 정리한다.
  */
@@ -188,6 +189,27 @@ export default async function globalSetup() {
             : 'MV_E2E_LOCAL_URL'
       ] = origin;
     }
+    // 시험용 시작 코드는 데이터 폴더를 스스로 만들고 지운다. 나머지는 표준 입력으로 받는다.
+    const opened = spawn(py, ['-m', 'web.e2e-line.serve_opened'], {
+      cwd: REPO,
+      env: {
+        ...process.env,
+        CUDA_VISIBLE_DEVICES: '',
+        OMP_NUM_THREADS: '1',
+        PYTHONDONTWRITEBYTECODE: '1',
+        PYTHONUNBUFFERED: '1',
+        PYTHONPATH: [REPO, process.env.PYTHONPATH].filter(Boolean).join(':'),
+      },
+      stdio: ['pipe', 'pipe', 'pipe'],
+    });
+    let openedLog = '';
+    opened.stdout.on('data', (b: Buffer) => (openedLog += b.toString()));
+    opened.stderr.on('data', (b: Buffer) => (openedLog += b.toString()));
+    children.push(opened);
+    const team = { dist, port: base + 4, cert, key, provider: true };
+    opened.stdin.end(JSON.stringify({ team }) + '\n');
+    process.env.MV_E2E_OPENED_ASSISTANT_URL = `https://localhost:${team.port}`;
+    await waitUp(process.env.MV_E2E_OPENED_ASSISTANT_URL, () => openedLog);
     process.env.MV_E2E_TMP = tmp;
   } catch (e) {
     await teardown();

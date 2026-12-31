@@ -5,17 +5,17 @@ import { labelName, toolTitle, type ApprovalItem, type StepItem, type Timeline }
 import { projectChanges } from './projectChanges';
 import { keyChange, revokedKey, webhookChange } from './deliveryApproval';
 import { savedThresholds, settingsChange } from './settingsApproval';
-import { modelNumber } from '../domain/modelNames';
-import { lifecycle } from '../messages.lifecycle';
+import { cardName, unnamedModel } from './cardNames';
+import { lifecycle, removalStatement } from '../messages.lifecycle';
 import { record } from '../messages.record';
 import { copyReceipt } from './operationApproval';
-import { modelSummary } from './modelSummary';
+import { comparisonSummary, modelSummary } from './modelSummary';
 import { trendLines } from './trendSummary';
 import { countLines, projectLines } from './photoSummary';
 import { labelChanges, labelReceipt, missingPreview } from './labelPreview';
 import { inspectionChanges, missingInspection } from './inspectionApproval';
 import { jobApproval } from './jobApproval';
-import { jobText, startJobKind } from './jobProgress';
+import { featureJobText, jobText, startJobKind } from './jobProgress';
 import { inspectionReceipt, inspectionText, isInspectionStart } from './inspectionProgress';
 import { gpuChange, gpuSummary, incompleteSettings, roleName } from './settingsSummary';
 
@@ -28,11 +28,15 @@ export interface StepText {
   accepted?: boolean;
 }
 
-type Labels = Pick<Timeline, 'aliases' | 'aliasOrder'>;
+type Labels = Pick<Timeline, 'aliases' | 'aliasOrder'> & Partial<Pick<Timeline, 'names'>>;
 const str = (v: unknown): string | null => (typeof v === 'string' ? v : null);
 const num = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : null);
 const obj = (v: unknown): Record<string, unknown> | null =>
   v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : null;
+
+/** 방금 기록한 합격이 두 번째 사람을 기다리는가 (서버는 합격일 때만 이 값을 넘긴다). */
+const secondWaits = (r: Record<string, unknown>) =>
+  r.secondCheck === 'pending' || r.secondCheck === 'unmatched';
 
 export function jobTitle(step: StepItem): string {
   if (step.tool === 'watch_control') return L.inspectionStatus.watchChange;
@@ -59,6 +63,8 @@ export function describeStep(step: StepItem, labels: Labels, statusInBadge = fal
   if (!step.result || (step.status === 'running' && !(step.tool === 'get_job' && step.progress)))
     return { title, lines: [] };
   const r = step.result;
+  const featureJob = featureJobText(title, step);
+  if (featureJob) return featureJob;
   if (isInspectionStart(step.tool)) return inspectionReceipt(title, step.tool, r);
   const lines: string[] = [];
   if (
@@ -113,10 +119,11 @@ export function describeStep(step: StepItem, labels: Labels, statusInBadge = fal
       break;
     }
     case 'delete_project':
+      lines.push(removalStatement(r));
       if (r.complete !== true) {
         return {
           title,
-          lines: [r.complete === false ? L.removal.leftover : L.removal.unknown],
+          lines: [r.complete === false ? L.removal.leftover : L.removal.unknown, ...lines],
           warningLines: [0],
         };
       }
@@ -134,6 +141,8 @@ export function describeStep(step: StepItem, labels: Labels, statusInBadge = fal
     }
     case 'model_results':
       return modelSummary(r, labels);
+    case 'compare_models':
+      return comparisonSummary(title, r, labels.names);
     case 'predict': {
       const verdict = typeof r.verdict === 'string' ? r.verdict : null;
       if (verdict)
@@ -206,25 +215,56 @@ export function describeStep(step: StepItem, labels: Labels, statusInBadge = fal
         r,
         (label) => labelName(labels, label),
         step.tool === 'cancel_inspection',
+        labels.names,
       );
     case 'review_region':
-      lines.push(L.decision.regionSaved);
+      lines.push(r.passEnded === true ? L.decision.regionPassEnded : L.decision.regionSaved);
       break;
     case 'confirm_line':
-      lines.push(r.undone === true ? L.decision.lineUndone : L.decision.lineSaved);
+      lines.push(
+        r.recordedAs === 'disagreement'
+          ? L.decision.disagreed
+          : secondWaits(r)
+            ? r.undone === true
+              ? L.decision.undoneWaiting
+              : L.decision.savedWaiting
+            : r.undone === true
+              ? L.decision.lineUndone
+              : L.decision.lineSaved,
+        ...recorded(r),
+      );
       break;
     case 'review_inspection':
-      lines.push(M.results.inspection.decided);
+      lines.push(
+        r.recordedAs === 'disagreement'
+          ? L.decision.disagreed
+          : secondWaits(r)
+            ? L.decision.savedWaiting
+            : L.decision.saved,
+        ...recorded(r),
+      );
       break;
     case 'undo_inspection':
+      if (r.tookBack === 'agreement' || r.tookBack === 'opinion') {
+        const own = L.decision.ownUndo;
+        lines.push(
+          r.tookBack === 'agreement' ? own.agreementDone : own.opinionDone,
+          ...recorded(r),
+        );
+        break;
+      }
       lines.push(
-        r.needsReview === true
-          ? L.decision.needsReview
-          : r.verdict === 'REVIEW'
-            ? M.results.inspection.undone
-            : r.needsReview === false && (r.verdict === 'OK' || r.verdict === 'NG')
-              ? L.decision.automatic(M.results.verdict[r.verdict]!)
-              : L.decision.undone,
+        r.recordedAs === 'disagreement'
+          ? L.decision.disagreed
+          : secondWaits(r)
+            ? L.decision.undoneWaiting
+            : r.needsReview === true
+              ? L.decision.needsReview
+              : r.verdict === 'REVIEW'
+                ? M.results.inspection.undone
+                : r.needsReview === false && (r.verdict === 'OK' || r.verdict === 'NG')
+                  ? L.decision.automatic(M.results.verdict[r.verdict]!)
+                  : L.decision.undone,
       );
       break;
     case 'describe_model':
@@ -279,6 +319,23 @@ export function describeStep(step: StepItem, labels: Labels, statusInBadge = fal
   return { title, lines };
 }
 
+/** 서버의 승인 상세(approval_labels.py)와 같은 이름을 쓴다. 두 표가 같은지는 시험이 대조한다. */
+export const REVIEW_ACTIONS: Record<string, string> = {
+  claim: '맡기',
+  release: '맡기 해제',
+  takeover: '넘겨받기',
+  resolve: '확인 완료',
+  agree: '동의',
+  disagree: '의견 다름',
+  decide: '두 번째 판정 기록',
+};
+
+/** 저장한 뒤 서버가 답한 지금 판정. 의견과 다를 수 있다. */
+function recorded(r: Record<string, unknown>): string[] {
+  const verdict = typeof r.standing === 'string' ? M.results.verdict[r.standing] : undefined;
+  return verdict ? [L.decision.recorded(verdict)] : [];
+}
+
 /** 승인 카드가 말해야 할 것: 무엇이 영향을 받는가. 서버가 알려 준 값만 쓰고 모르는 값은 '?'로 둔다. */
 export function describeApproval(
   a: ApprovalItem,
@@ -290,10 +347,9 @@ export function describeApproval(
     return projectChanges(a.target) ?? [L.project.missing];
   switch (a.tool) {
     case 'anomaly_auto_ok': {
-      const { project_id, model_id, enabled, reason, threshold } = a.target;
+      const { enabled, reason, threshold } = a.target;
       if (typeof enabled === 'boolean') lines.push(enabled ? A.enable : A.disable);
-      if (project_id) lines.push(A.approvalProject(project_id));
-      if (model_id) lines.push(A.approvalModel(model_id));
+      lines.push(...unnamedModel(a.target));
       if (a.photoCount !== null) lines.push(A.approvalPhotos(a.photoCount));
       if (a.modelCount !== null) lines.push(A.approvalModels(a.modelCount));
       if (reason) lines.push(A.reasons[reason] ?? reason);
@@ -310,14 +366,14 @@ export function describeApproval(
       lines.push(M.approval.photoDelete(a.photoCount));
       break;
     case 'delete_label':
-      lines.push(M.approval.labelDelete(labelName(labels, a.target.label ?? ''), a.photoCount));
+      lines.push(M.approval.labelDelete(labelName(labels, a.target.label ?? '')));
       break;
     case 'cancel_job':
       lines.push(...(jobApproval(a)?.lines ?? [L.jobApproval.missing]));
       break;
     case 'import_staged_labels':
     case 'import_labels_folder':
-      lines.push(...(labelChanges(a) ?? [missingPreview]));
+      lines.push(...(labelChanges(a) ?? [missingPreview(a)]));
       break;
     case 'inspect_uploaded':
     case 'inspect_folder':
@@ -344,7 +400,9 @@ export function describeApproval(
       break;
     default: {
       const title = toolTitle(a.tool, a.operationTitle);
-      if (title !== M.unknownTool) lines.push(M.approval.generic(title));
+      // Older records may only carry an action title. New cards show the values of the call itself.
+      if (a.writeValues === undefined && title !== M.unknownTool)
+        lines.push(M.approval.generic(title));
     }
   }
   const target = a.target;
@@ -371,33 +429,18 @@ export function describeApproval(
       lines.push(...(webhookChange(target) ?? [L.webhook.missing]));
       break;
     case 'send_candidate':
-      if (target.decisionId) lines.push(`현장 사진 판정 ID · ${target.decisionId}`);
+      lines.push('사진을 학습 후보로 보냅니다. 이름표는 사진과 이름표에서 확인한 뒤 확정합니다.');
       break;
-    case 'review_action': {
-      const actions: Record<string, string> = {
-        claim: '맡기',
-        release: '맡은 항목 놓기',
-        resolve: '전문가 검토 완료',
-        agree: '첫 검토에 동의',
-        disagree: '첫 검토에 이의 제기',
-      };
-      if (target.item) lines.push(`검토 항목 · ${target.item}`);
-      if (target.action) lines.push(actions[target.action] ?? target.action);
-      break;
-    }
     case 'revoke_inference_key':
       return keyChange(a) ?? [L.lineKey.missing];
     case 'activate_model':
     case 'delete_model':
-      if (target.model_id) lines.push(`모델 번호 · ${modelNumber(target.model_id)}`);
+      if (target.model_id) lines.push(...unnamedModel(target));
       break;
     case 'delete_inspection':
-      if (target.jid) lines.push(`검사 ID · ${target.jid}`);
-      break;
-    case 'delete_region_draft':
-      if (target.revision !== undefined) lines.push(`초안 버전 · ${target.revision}`);
+      if (target.jid) lines.push(cardName(a, target.jid) ?? L.unnamed.run);
       break;
   }
-  if (a.recoverable === false) lines.push(M.approval.irreversible);
+  if (a.recoverable === false && !a.loss) lines.push(M.approval.irreversible);
   return lines;
 }
