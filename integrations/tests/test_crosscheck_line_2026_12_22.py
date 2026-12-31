@@ -171,10 +171,15 @@ def test_reused_number_file_after_registration(tmp_path, either, event):
         async with running(config(tmp_path, None, deadline=2, watchdog=2), inspect) as link:
             await begin(link, 1)
             await asyncio.sleep(.03)
+            # As the manual asks of the camera software: written under another name, then given its own at once. The gateway
+            # looks every 5 ms and takes what has the name; a file opened there and filled later it takes empty.
+            beside = tmp_path / "being written.jpg"
             if event == "late-copy":
-                shutil.copyfile(original, path)
+                shutil.copyfile(original, beside)
             if event == "late-original":
-                path.write_bytes(original.read_bytes())
+                beside.write_bytes(original.read_bytes())
+            if event != "fast-camera-clock":
+                os.replace(beside, path)
             return await result(link)
 
     code = asyncio.run(run())

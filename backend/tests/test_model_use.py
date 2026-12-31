@@ -50,6 +50,29 @@ def test_hidden_and_changed():
     assert from_evaluation(project, result, dict(everyPhotoAsked="normal_label_changed"), [], False) is None
 
 
+@pytest.mark.parametrize("split, other", [("test", "val"), ("val", "test")])
+def test_only_the_evaluated_photos_speak_for_a_model(split, other):
+    """Clean figures of the other part, or of an earlier count of the same one, never cover a miss that the evaluation records."""
+    named = dict(test="testCounts", val="counts")
+    facts = dict(split=split, defects=6, missed=1)
+    for figures in ({named[other]: counts(9, 9)}, {named[split]: counts(6, 6)}, {named[split]: counts(6, 6), named[other]: counts(9, 9)}, {}):
+        use = from_evaluation(dict(task="classification"), dict(split=split, evaluationFacts=facts, validationPolicy=figures), {}, [], False)
+        assert (use["split"], use["missed"]) == (split, 1) and use["code"] != "usable", figures
+
+
+@pytest.mark.parametrize("task", ["classification", "anomaly", "detection", "segmentation"])
+@pytest.mark.parametrize("left_out", [dict(countsComplete=False), dict(unreadResults=["x"])])
+def test_a_model_with_incomplete_counts_is_never_usable(task, left_out):
+    """However clean the figures are that were counted."""
+    rows = [dict(defective=i >= 6, verdictAtThreshold="NG" if i >= 6 else "OK", verdict="NG" if i >= 6 else "OK", score=.1 if i < 6 else .9)
+            for i in range(12)]
+    whole = dict(split="test", validationPolicy=dict(testCounts=counts(6, 6), counts=counts(6, 6)), evaluationFacts=dict(defects=6, missed=0))
+    policy = dict(automaticPassSuspended=True, reviewThreshold=.5, defectThreshold=.7)
+    assert from_evaluation(dict(task=task), whole, policy, rows, True)["code"] == "usable"
+    use = from_evaluation(dict(task=task), dict(whole, **left_out), policy, rows, True)
+    assert use["code"] == "too_few" and use["missed"] is None and use["total"] is None
+
+
 @pytest.mark.parametrize("size,errors,wrong", [(4, 4, []), (5, 4, []), (5, 5, ["good"])])
 def test_whole_class(size, errors, wrong):
     # One other good photo passes so the independent no-good-pass rule does not decide this case.

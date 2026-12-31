@@ -27,7 +27,7 @@ echo "uv $*" >> "$UV_LOG"
 if [ "$1" = venv ]; then
     for last; do :; done
     mkdir -p "$last/bin"
-    printf '#!/bin/sh\\nexit 0\\n' > "$last/bin/python"
+    cp "$STUB_PYTHON" "$last/bin/python"
     chmod +x "$last/bin/python"
 fi
 exit 0
@@ -39,7 +39,7 @@ def site(tmp_path):
     root = tmp_path / "checkout"
     deploy = root / "deploy"
     deploy.mkdir(parents=True)
-    for name in ("install", "install-lock", "data-names", "install-service", "self-signed-cert", "check-other-installation", "run",
+    for name in ("require-data", "prepared.py", "uninstall", "install", "install-lock", "data-names", "install-service", "self-signed-cert", "check-other-installation", "run",
                  "modu-team.service", "modu-team-backup.service", "modu-team-backup.timer"):
         shutil.copy2(ROOT / "deploy" / name, deploy / name)
     for name in ("check-installation", "install-runtime", "install-optional", "teamctl"):
@@ -57,10 +57,20 @@ def site(tmp_path):
                        ("nvidia-smi", "#!/bin/sh\nexit 1\n")):
         (tools / name).write_text(text)
         (tools / name).chmod(0o755)
+    from backend.tests.prepared_installation import prepare
+    account = prepare(tmp_path / "sample")
+    stub = tools / "stub-python"
+    stub.write_text("""#!/bin/sh
+if [ "$2 $3" = "backend.team_server init" ]; then
+    mkdir -p "$MV_DATA/accounts"
+    test -e "$MV_DATA/accounts/accounts.sqlite" || cp "$ACCOUNT" "$MV_DATA/accounts/accounts.sqlite"
+fi
+""")
     home = tmp_path / "home"
     home.mkdir()
     env = {"PATH": f"{tools}{os.pathsep}/usr/bin{os.pathsep}/bin", "HOME": str(home), "LANG": "C.UTF-8",
            "MV_DATA": str(tmp_path / "data"), "XDG_CONFIG_HOME": str(tmp_path / "config"),
+           "STUB_PYTHON": str(stub), "ACCOUNT": str(account),
            "UV_LOG": str(tmp_path / "uv.log"), "MV_TIMEZONE": "Asia/Seoul"}
     return root, env, tmp_path
 
@@ -246,6 +256,10 @@ def test_the_service_installer_creates_the_certificate_for_the_origin_name(site)
 def test_a_taken_port_is_refused_with_what_to_change(site):
     _, env, _ = site
     run(site, "install").check_returncode()
+    # The stubbed installer does not run the real account bootstrap.
+    (Path(env["MV_DATA"]) / "accounts").mkdir(exist_ok=True)
+    from backend.tests.prepared_installation import prepare
+    prepare(env["MV_DATA"])
     with socket.socket() as listener:
         listener.bind(("127.0.0.1", 0))
         listener.listen(1)
@@ -296,6 +310,7 @@ def test_the_service_follows_the_data_folder_when_it_is_registered_again(site):
     assert run(site, "install").returncode == 0
     assert run(site, "install-service", *options).returncode == 0
     moved = tmp / "moved data"
+    Path(env["MV_DATA"]).rename(moved)
     refused = run(site, "install-service", *options, extra={"MV_DATA": str(moved)})
     assert refused.returncode == 1 and "MV_DATA와 다릅니다" in refused.stderr
     settings = config / "modu-team" / "env"
@@ -303,7 +318,7 @@ def test_the_service_follows_the_data_folder_when_it_is_registered_again(site):
     done = run(site, "install-service", *options, extra={"MV_DATA": str(moved)})
     assert done.returncode == 0, done.stderr
     unit = (config / "systemd" / "user" / "modu-team.service").read_text()
-    assert env["MV_DATA"] + "/" not in unit and f'"{moved}"' in unit and f"{moved}/tls/server.key" in unit
+    assert env["MV_DATA"] + "/" not in unit and f'"-{moved}"' in unit and f"{moved}/tls/server.key" in unit
 
 # --- The GPU list of the service ----------------------------------------------------------------------------------
 
@@ -397,7 +412,10 @@ def test_the_check_before_the_installation_says_that_training_does_not_start(sit
 
 @pytest.mark.parametrize("printed,device", [("cuda:1", "cuda:1"), ("cpu", "cpu"), ("a warning of a library", "cpu"), ("", "cpu")])
 def test_the_start_takes_only_a_device_as_the_inspection_device(site, printed, device):
-    root, _, _ = site
+    root, env, _ = site
+    (Path(env["MV_DATA"]) / "accounts").mkdir(parents=True)
+    from backend.tests.prepared_installation import prepare
+    prepare(env["MV_DATA"])
     python = root / ".team-backend" / "bin" / "python"
     python.parent.mkdir(parents=True)
     python.write_text(f"""#!/bin/sh
@@ -443,3 +461,37 @@ def test_a_service_that_answers_is_a_success(site):
     reply = run(site, "install-service", "--port", port, "--self-signed")
     assert reply.returncode == 0, reply.stderr
     assert "서버가 응답합니다." in reply.stdout and f"접속 주소: https://localhost:{port}" in reply.stdout
+
+
+@pytest.mark.parametrize("empty", [True, False])
+def test_installer_remembers_the_disk_until_uninstalled(site, empty):
+    root, env, tmp = site
+    data = Path(env["MV_DATA"])
+    receipt = root / ".team-backend/.installed-data"
+    assert run(site, "install").returncode == 0
+    assert receipt.read_text() == f"{data}\n"
+    receipt.unlink()  # an older installation with no registered service
+    assert run(site, "install").returncode == 0
+    assert receipt.read_text() == f"{data}\n"
+    data.rename(tmp / "elsewhere")
+    if empty:
+        data.mkdir()
+    from backend.tests.test_team_data_start import tree
+    before = tree(tmp)
+    for _ in range(2):
+        result = run(site, "install", extra={"MV_ENABLE_OCR": "1"})
+        assert result.returncode == 78 and "--new-installation" in result.stderr
+        assert tree(tmp) == before
+    assert run(site, "install", "--new-installation").returncode == 0
+    assert (data / "accounts/accounts.sqlite").is_file()
+    assert run(site, "uninstall").returncode == 0
+    assert not receipt.exists() and data.is_dir()
+
+
+def test_first_installation_can_start_with_only_a_password_file(site):
+    data = Path(site[1]["MV_DATA"])
+    data.mkdir()
+    (data / "admin-password").touch()
+    done = run(site, "install", extra={"MV_TLS": "self-signed"})
+    assert done.returncode == 0 and (data / "accounts/accounts.sqlite").is_file(), done.stderr
+    assert (data / "tls/server.crt").is_file()

@@ -119,9 +119,9 @@ def test_a_page_costs_the_same_whatever_was_decided_before(plant, steps, path):
     write(plant, decisions(200, 3000))
     many, after = steps(lambda: plant.api.get(plant.base + path).json())
     assert after == before and (before["items"] or "disagreements" in path)
-    # Today reads every project of this application, and each case of this file leaves one.
-    projects = len(list(plant.directory.parent.parent.glob("*/v2"))) if "Other" in path else 1
-    assert many < few * 1.5 + 20 and many < 600 * projects, (few, many, projects)   # more than 1,000 when all is read
+    # 2,800 more decisions are more than 1,000 when all is read. Today opens every project of this application, and each case
+    # of this file leaves one: what those cost depends on the order of the cases, so only what the decisions add is held there.
+    assert many - few < 300 and (many < 600 or "Other" in path), (few, many)
 
 
 def test_what_the_watch_holds_costs_the_same_whatever_the_number_of_passes(plant, steps):
@@ -286,7 +286,10 @@ def test_a_photo_that_is_put_back_is_looked_at_again(photographed):
 # ------------------------------------------------------------------ the same photos
 
 def whole(monkeypatch, call):
+    """The list read from every record. What holds a pass (``held_now``) is asked as before: while the index is not whole all of
+    the model's passes wait (test_sums_while_the_index_is_filled_2026_12_30.py)."""
     with monkeypatch.context() as slow:
+        slow.setattr(held_now, "waiting_records", SimpleNamespace(**vars(waiting_records)))
         slow.setattr(waiting_records, "ready", lambda db: False)
         return call()
 
@@ -555,8 +558,8 @@ def test_a_group_counts_and_opens_only_photos_whose_file_is_there(plant, monkeyp
         assert group() == ([left] if left else []) and len(listed(plant)) == (left[1] if left else 0), gone
     files(plant, *range(1, 13))
     os.utime(root, (1, 1))   # nothing changed it for a while: it is listed once
-    asked, real = [], os.listdir
-    monkeypatch.setattr(held_now.os, "listdir", lambda path: asked.append(path) or real(path))
+    asked, real = [], os.scandir
+    monkeypatch.setattr(held_now.os, "scandir", lambda path: asked.append(path) or real(path))
     assert [group(), group()] == [[(f"inspection/{RUN}-1", 12)]] * 2 and asked == [root]
     (root / "3").unlink()
     assert group() == [(f"inspection/{RUN}-1", 11)] and len(asked) == 2
@@ -676,3 +679,14 @@ def test_a_pass_whose_entry_is_not_whole_is_found_although_nobody_answered(plant
     found = ledger.unmatched_passes(plant.project, state)
     assert ledger.unmatched(row, state)
     assert found and [item["decisionId"] for item in found["items"]] == [f"{RUN}-12"]
+
+
+def test_shipped_release_counts_the_tail_in_arrival_order(plant):  # noqa: F811
+    files(plant, 1, 2, 3)
+    write(plant, [photo(1, "합격"), photo(2, "OK", time="2026-12-02T00:00:00+00:00"), photo(3, "REVIEW")])
+    with ledger.connection(plant.directory) as db:
+        db.execute("update mes.decisions set at=at where id=?", (f"{RUN}-2",))
+    page = plant.api.get(plant.base + "/review").raise_for_status().json()
+    summary = plant.api.get(plant.base + "/review", params=dict(summary=True)).raise_for_status().json()
+    assert [row["photoId"] for row in page["items"]] == ["3", "1", "2"]
+    assert page["counts"] == summary["counts"] == {"inspection": 3}

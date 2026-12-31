@@ -317,6 +317,10 @@ def sweep(db, registration, output, fd, cutoff, inputs=(), stop=lambda: False, *
     ``fd`` is its opened output folder. With ``since`` math.inf nothing is deleted.
     not_expired, before_period and folder_changed are opening counts, while other reasons accrue as encountered
     and can differ for files moved during the pass (a move behind the last path waits for the next check)."""
+    from . import live_copies
+
+    if not live_copies.line_outputs_allowed():
+        return Report()
     report, inputs = Report(), Inputs(inputs)
     own = (registration, str(output))
     root_ino = os.fstat(fd).st_ino

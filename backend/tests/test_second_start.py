@@ -56,6 +56,10 @@ def test_only_one_more_start_and_the_same_failure(tmp_path, monkeypatch, code):
 
 
 def test_no_second_start_after_cancel_or_with_weights(tmp_path, monkeypatch):
+    from backend.api.v2 import training_options
+
+    # The simulated pretrained run reaches the engine even on a server without any model files.
+    monkeypatch.setattr(training_options, "available", lambda model: model == "efficientnet_b0")
     launch = subprocess.Popen
     monkeypatch.setenv("MODU_GETITUNE_PYTHON", sys.executable)
     calls = []

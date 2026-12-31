@@ -92,7 +92,6 @@ def test_recreated_label_and_good_role_leave_imports_waiting(server):
     assert all(not row["reviewed"] and row["label"] is None for row in listing(api, pid).values())
 
 
-@pytest.mark.xfail(strict=True, raises=Mismatch, reason="I3: a rename after recreation moves the other number keys")
 def test_recreated_imported_label_keeps_its_number_on_rename(server):
     _, api = server
     pid = create(api, "다시 만든 이름표 순서")

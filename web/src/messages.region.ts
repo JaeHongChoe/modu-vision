@@ -21,8 +21,9 @@ export const regionReasons = {
 } as const;
 
 /** 후보를 비교하는 학습에서 첫 후보에만 가림이 적용되던 버전의 모델 */
-export const regionLostInTraining =
-  '후보를 비교하는 학습에서 검사 영역의 가림이 이 모델에 적용되지 않아 가리지 않은 사진으로 학습했습니다. 다시 학습하십시오.';
+export const regionLostInTraining = (trains: boolean) =>
+  '후보를 비교하는 학습에서 검사 영역의 가림이 이 모델에 적용되지 않아 가리지 않은 사진으로 학습했습니다. ' +
+  (trains ? '다시 학습하십시오.' : '담당자가 다시 학습해야 합니다.');
 
 /**
  * 이번 버전이 자동 합격을 여는가. api/release.tsx만 정한다. 받기 전에는 열지 않는 것으로 본다.

@@ -106,6 +106,10 @@ export interface FieldCounts {
     rowId: string | null;
     decisionId: string | null;
     secondCheck?: boolean;
+    /** 이 사진이 사람을 기다리는 까닭 (검사 사진의 returnedFor와 같은 값). 아직 아무도 판정하지 않았으면 없다 */
+    returnedFor?: string;
+    /** 이 사진 때문에 caught에 아직 들어가지 않은 불량 부품 수 (이 사진의 부품도 불량이면 포함). 서버가 세지 않으면 없다 */
+    heldCaught?: number;
   };
   /** 모델이 막은 불량 묶음 (도착 순서로 앞선 확인이 모두 끝난 것만) */
   caught: number;
@@ -172,6 +176,10 @@ export function fieldCounts(v: unknown): FieldCounts | null {
       ? {
           waitingForReview: {
             ...(waiting.secondCheck === true ? { secondCheck: true } : {}),
+            ...(typeof waiting.returnedFor === 'string'
+              ? { returnedFor: waiting.returnedFor }
+              : {}),
+            ...(int(waiting.heldCaught) > 0 ? { heldCaught: int(waiting.heldCaught) } : {}),
             runId: typeof waiting.runId === 'string' ? waiting.runId : null,
             rowId:
               typeof waiting.rowId === 'string' || typeof waiting.rowId === 'number'

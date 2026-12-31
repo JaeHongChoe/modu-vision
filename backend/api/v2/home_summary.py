@@ -16,9 +16,12 @@ from backend.api.routes_project import _load_project_unfenced
 from backend.assistant.catalogue import policy
 from . import access, evaluation_jobs, inspection, listed_files, model_binding, model_description, photo_pages, release_answers, review_counts, routes, store
 from .errors import ApiV2Error, NotKnownYet
-from . import line_keys, operations_status, unstarted
+from . import line_keys, operations_status, record_wait, shared_cards, unstarted
 
 router = APIRouter()
+# Seconds since the page was asked for, after which it begins no more computation and waits for none that others began. The
+# projects that are left are named in ``uncounted``. What was computed until then is there for the next page.
+COMPUTE_SECONDS, WAIT_SECONDS = 3., 3.5
 
 
 class HomeRun(BaseModel):
@@ -49,6 +52,17 @@ class FieldNotice(BaseModel):
     previousGate: dict
 
 
+class WatchBehind(BaseModel):
+    """The running watches of a project that are behind (``WatchProgress.behind``), and the one whose oldest photo waits longest."""
+    count: int = Field(ge=1)
+    inputId: str
+    inputName: str | None = None
+    waiting: int = Field(ge=1, description="unsecured and unjudged photos of the named watch")
+    oldestWaitingAt: str
+    receivedPerMinute: float | None = None
+    finishedPerMinute: float | None = None
+
+
 class HomeProject(BaseModel):
     currentEvaluation: model_binding.CurrentEvaluation | None = None
     access: access.EffectiveAccess
@@ -72,6 +86,7 @@ class HomeProject(BaseModel):
     passCriterion: PassCriterion | None = None
     latestFieldNotice: FieldNotice | dict | None = None
     latestInputNotice: operations_status.InputStoppedNotice | None = None
+    watchBehind: WatchBehind | None = None
     awaitingReviewCount: int
     trialReviewCount: int = 0
     waitsToStore: bool | None = Field(None, description="an inspection of it cannot store its results for now and goes on by itself")
@@ -95,7 +110,8 @@ class UncountedProject(BaseModel):
 class HomeSummary(BaseModel):
     places: int  # projects taken from the list, even when a summary could not be given
     items: list[HomeProject]
-    # Projects whose settings kept changing while they were counted. They are in no other list and in no count.
+    # Projects whose settings changed, whose ledger is still being indexed, or for which this page had no time left
+    # (``COMPUTE_SECONDS``). None of their numbers are known.
     uncounted: list[UncountedProject] = []
     trainingDevice: TrainingDeviceState | None = None
     storageWarning: StorageWarning | None = None
@@ -168,6 +184,18 @@ def miss_source(db, notice):
     return None
 
 
+def watch_behind(watches):
+    """From the watches the page has read already for a stopped input: nothing more is opened for it."""
+    behind = [row for row in watches if (row.get("watchProgress") or {}).get("behind")]
+    if not behind:
+        return None
+    first = min(behind, key=lambda row: row["watchProgress"]["oldestWaitingAt"])
+    told = first["watchProgress"]
+    return dict(count=len(behind), inputId=first["id"], inputName=first.get("displayName"),
+                waiting=told["unsecured"] + told["unjudged"],
+                **{key: told[key] for key in ("oldestWaitingAt", "receivedPerMinute", "finishedPerMinute")})
+
+
 def model_action(project, state, model_id, designated, latest, last_inspected=None):
     """An outstanding new result precedes advice about the operating model. Never request an evaluation."""
     from . import designation, listed_use
@@ -208,25 +236,26 @@ def model_action(project, state, model_id, designated, latest, last_inspected=No
     return "start_inspection"
 
 
-@listed_files.listing()
-@inspection.listed_jobs()
-def summarize(project, actor=None):
-    from . import field_evidence
-    from .model_kind import project_model_kind
+def _held_without_evaluation(facts, state):
+    """Whether the passes are held for a reason that no stored evaluation could take away."""
+    if not facts.get("automaticPassSuspended"):
+        return False
+    if facts.get("regionHeld") or state.get("normalLabelRequired"):
+        return True
+    if facts.get("fieldReason"):
+        return facts["fieldReason"] != "stored_evaluation_required"
+    # Without a reason of its own the gate is open, and only the criterion holds.
+    return not (facts.get("fieldConfig") or facts.get("enhancement"))
 
-    with photo_pages.connection(project) as db:
-        db.execute("BEGIN")
-        state, counts = photo_pages.metadata(db)
-        if not access.role(state, actor):
-            return None
-        cover = db.execute("""SELECT id FROM photos WHERE json_extract(body,'$.inputIssue') IS NULL
-                              ORDER BY added,id LIMIT 1""").fetchone()
-        state["jobs"] = dict((jid, json.loads(body)) for jid, body in db.execute("select id, body from jobs"))
-    archives = state.get("archivedInspections", {})
-    required = field_evidence.pending_archives(project, {jid for jid, info in archives.items() if not info.get("deletedAt")})
-    from . import held_now
 
-    runs, names, passes = [], {}, held_now.read(project, state)
+def _runs(project, actor, state, archives, required, moment):
+    """The inspections that the first page counts, under what holds a pass at this moment (``held_now.Moment``)."""
+    runs, names = [], {}
+    # The ledger transaction ends before we open the first inspection.
+    with record_wait.before_inspections(store.v2_dir(project)):
+        passes = moment.held
+    if passes.persons:   # whose word holds a pass: which inspection is opened first is not the same for everybody
+        shared_cards.personal()
     for root in inspection.home(project).glob("[!.]*"):
         if ((root.name in archives and root.name not in required)
                 or root.is_symlink() or not store.run_file(root)):
@@ -246,11 +275,34 @@ def summarize(project, actor=None):
         except ApiV2Error:
             raise
         except Exception as exc:
+            shared_cards.not_kept()
             if store.run_file(root):
                 if unstarted.passing(exc):
                     raise
                 if not unstarted.inspection_unreadable(project, root.name, exc):
                     raise _UnknownInspection from exc
+    return runs
+
+
+@listed_files.listing()
+@inspection.listed_jobs()
+def summarize(project, actor=None):
+    from . import field_evidence
+    from .model_kind import project_model_kind
+
+    with photo_pages.connection(project) as db:
+        db.execute("BEGIN")
+        state, counts = photo_pages.metadata(db)
+        if not access.role(state, actor):
+            return None
+        cover = db.execute("""SELECT id FROM photos WHERE json_extract(body,'$.inputIssue') IS NULL
+                              ORDER BY added,id LIMIT 1""").fetchone()
+        state["jobs"] = dict((jid, json.loads(body)) for jid, body in db.execute("select id, body from jobs"))
+    archives = state.get("archivedInspections", {})
+    required = field_evidence.pending_archives(project, {jid for jid, info in archives.items() if not info.get("deletedAt")})
+    from . import held_now
+
+    runs = held_now.at_one_moment(project, state, lambda moment: _runs(project, actor, state, archives, required, moment))
     runs.sort(key=lambda run: (run["createdAt"] or "", run["id"]), reverse=True)
     latest = next(iter(runs), None)
     review_run, trials = review_queue(runs)
@@ -274,20 +326,32 @@ def summarize(project, actor=None):
     else:
         stage, action = "model", "train_model"
     reject_held = held = notice = config = authority = pass_reason = criterion = None
-    unknown = False
+    unknown = awaited = False
     training_hold = None
     if designated and project["task"] in ("anomaly", "classification", "detection", "segmentation"):
         policy_state = store.without_photos(state, counts)
         with evaluation_jobs.only_looking():
             try:
                 facts = inspection.run_policy(project, designated, policy_state)
+                # A list may trust the date of a training note for display. Certification
+                # needs actual digests. Ask for them even if the note is newer than the files.
+                # Until then only an allowance is unknown: a stop on record stays as the policy gave it.
+                if facts and (facts.get("passCriterion") or {}).get("certification", {}).get("reason") == "no_evaluation":
+                    root = model_binding.folder(project, designated)
+                    if listed_files.unchanged_since_note(root):
+                        listed_files.digests(root)
+                        awaited = True
+                    awaited = awaited or listed_files.awaited(root)
+                    unknown = awaited and not _held_without_evaluation(facts, policy_state)
             except NotKnownYet as pending:
                 facts, unknown = None, not pending.failed
+        if facts is None or awaited:
+            shared_cards.not_kept()
         # Without a policy an inspection leaves every pass to a person, so the page says "held".
         held = None if unknown else True if facts is None else facts.get("automaticPassSuspended")
         facts = facts or {}
         reject_held = facts.get("automaticRejectHeld")
-        criterion = facts.get("passCriterion") or {}
+        criterion = {} if awaited else facts.get("passCriterion") or {}
         pass_reason = criterion.get("reason") if held is False else None
         if held:
             training_hold = operations_status.training_hold(project, policy_state, designated)
@@ -328,34 +392,64 @@ def summarize(project, actor=None):
         elif notice is None and project["task"] == "anomaly" and "goodOnlyStartingMode" not in state:
             notice = {"type": "good_only_default_held"}
     now = time.time()
-    stopped = operations_status.stopped_inputs(operations_status.status(project, now=now, state=state))
+    inputs = operations_status.status(project, now=now, state=state)
+    if inputs["watches"] or inputs["lineKeys"]:
+        shared_cards.not_kept()   # what an input that is waited for says changes with the time
+    stopped = operations_status.stopped_inputs(inputs)
     input_notice = operations_status.notice(project, *stopped[0], now) if stopped else None
     if input_notice and (not notice or notice.get("type") == "good_only_default_held"):
         notice = input_notice
     hold = loss = None
     if access.role(state, actor) in ("admin", "manager"):
-        from . import ledger_mark, live_copies
+        from . import ledger_mark
         loss = ledger_mark.read(store.v2_dir(project)).get("loss")
-        why = {folder["reason"] for folder in (live_copies.open_questions(project) or {"folders": ()})["folders"]}
-        hold = next((reason for reason in ("unconfirmed", "missing", "other") if reason in why), None)
+        hold = _copies_wait(project)
+    if listed_files.waits():
+        shared_cards.not_kept()
     fresh = model_binding.current_evaluation(project, model_id, state["jobs"][model_id], state) if model_id else None
     return dict(**({"currentEvaluation": fresh} if fresh else {}), ledgerLoss=loss, copyFolderHold=hold, waitsToStore=any(run["state"] == "running" and run.get("waitsForFile") for run in runs) or None,
                 trialReviewCount=trials, automaticPassHeld=held, automaticPassUnknown=unknown, automaticRejectHeld=reject_held,
-                trainingHold=training_hold, passCriterion=release_answers.public(criterion or None), passAuthority=authority, passReason=pass_reason, latestFieldNotice=notice, latestInputNotice=input_notice, access=access.effective_access(state, actor), projectId=project["id"], name=project["name"], stage=stage, nextAction=action,
+                trainingHold=training_hold, passCriterion=release_answers.public(criterion or None), passAuthority=authority, passReason=pass_reason, latestFieldNotice=notice, latestInputNotice=input_notice, watchBehind=watch_behind(inputs["watches"]), access=access.effective_access(state, actor), projectId=project["id"], name=project["name"], stage=stage, nextAction=action,
                 latestRun=latest, reviewRunId=review_run["id"] if review_run else None, reviewRun=review_run,
                 task=project["task"], coverUrl=routes._thumbnail_url(project, cover[0]) if cover else None,
                 reviewCount=awaiting - blocked, needsReviewCount=blocked, awaitingReviewCount=awaiting)
 
 
+def _copies_wait(project):
+    """The service knows this by heart, so it is asked for every page, also where the rest of the answer was kept."""
+    from . import live_copies
+
+    why = {folder["reason"] for folder in (live_copies.open_questions(project) or {"folders": ()})["folders"]}
+    return next((reason for reason in ("unconfirmed", "missing", "other") if reason in why), None)
+
+
+def _item(page, project, actor):
+    """What the page says of this project (None: the person has no role in it), and what is said new for every page."""
+    # The counts of its inspections are read one after the other; all of them under the same two-person settings.
+    item, computed = page.ask(project, lambda: review_counts.at_one_moment(
+        lambda: summarize(project, actor), lambda: review_counts.check_settings(store.metadata(project)[0])))
+    if computed or item is None:
+        return item
+    if project.storage is not None:   # an output folder that cannot be asked about stops this page as well
+        operations_status._installation_storage(project, Path(project["project_dir"]).parent.parent, time.time())
+    return dict(item, copyFolderHold=_copies_wait(project) if item["access"]["role"] in ("admin", "manager") else None)
+
+
 @router.get("/home", openapi_extra=policy("read"))
 @line_keys.input_page()
 def home_summary(request: Request, limit: Limit = 100, offset: Offset = 0) -> HomeSummary:
+    return shared_cards.one_answer(request, ("home", limit, offset), WAIT_SECONDS, lambda: _summary(request, limit, offset))
+
+
+def _summary(request, limit, offset):
     actor = getattr(request.state, "team_actor", None)
     items, uncounted, seen = [], [], []
+    busy_projects = set()
     from . import carried
     from .carried import CHECK_RUNNING
     # Cut the page before omitting a stopped project. Its recovery or loss between requests must not move later rows.
     places = 0
+    page = shared_cards.Page(request, "home", COMPUTE_SECONDS, WAIT_SECONDS)
     for project in islice(visible_projects(request), offset, offset + limit):
         places += 1
         if unstarted.held(project["project_dir"], include_busy=False) or project in getattr(request.state, "left_out", ()):
@@ -365,21 +459,24 @@ def home_summary(request: Request, limit: Limit = 100, offset: Offset = 0) -> Ho
             # being compared after an upgrade or a restore (as every route of the project): 503 with its progress.
             if not carried.ready(project) and access.role(store.metadata(project)[0], actor):
                 carried.require_ready(project, named=True)
-            # The counts of its inspections are read one after the other; all of them under the same two-person settings.
             try:
-                item = review_counts.at_one_moment(
-                    lambda project=project: summarize(project, actor),
-                    lambda project=project: review_counts.check_settings(store.metadata(project)[0]))
+                item = _item(page, project, actor)
+            except shared_cards.NotInTime:
+                item = None
+                if access.role(unstarted.roles(project), actor):
+                    uncounted.append(dict(projectId=project["id"], name=project["name"]))
             except ApiV2Error as error:
-                if error.code != "settings_changing":
+                if error.code not in ("settings_changing", "records_preparing"):
                     raise
-                # Its settings are only being saved: it is not stopped. It is named and keeps its place on the page.
+                # A settings change or a refill affects this project alone. Do not publish a zero.
                 item = None
                 if access.role(store.metadata(project)[0], actor):
                     uncounted.append(dict(projectId=project["id"], name=project["name"]))
         except Exception as exc:
-            if getattr(exc, "code", None) == CHECK_RUNNING:
+            if isinstance(exc, shared_cards.Gone) or getattr(exc, "code", None) in (CHECK_RUNNING, "records_preparing"):
                 raise
+            if record_wait.busy(exc):
+                busy_projects.add(project["id"])
             # The project keeps its place. The log has the cause and the follow-up loop checks it again.
             if not isinstance(exc, _UnknownInspection):
                 unstarted.say(store.v2_dir(project), "The first page goes on without a project", exc)
@@ -400,6 +497,12 @@ def home_summary(request: Request, limit: Limit = 100, offset: Offset = 0) -> Ho
         from . import upgrade_space
         kept = upgrade_space.notice(Path(request.app.state.project_dir).parent)
         warning = dict(message=DISK_MESSAGE + (" " + kept if kept else ""), freeBytes=free, minimumFreeBytes=minimum)
+    stopped = unstarted.listed(request, seen)
+    # Keep the other projects available when the notice names the busy one.
+    # If its role cannot be confirmed now, neither disclose it nor drop it silently.
+    if busy_projects.difference(row.projectId for row in stopped):
+        from .held_now import PREPARING
+        raise ApiV2Error(503, "records_preparing", PREPARING)
     # The device is shown on the home screen only when training cannot start because of it.
     return {"places": places, "items": items, "uncounted": uncounted, "trainingDevice": training_device.problem(request), "storageWarning": warning,
-            "stoppedProjects": unstarted.listed(request, seen)}
+            "stoppedProjects": stopped}

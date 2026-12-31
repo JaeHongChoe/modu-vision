@@ -22,7 +22,7 @@ from pydantic import BaseModel
 from backend import release_gate
 from backend.assistant.catalogue import policy
 
-from . import inspection, evaluation_orientation, inspection_region, missed_evidence, model_manifests, release_answers, response_models as output, routes, store, stored_results, verdict
+from . import designation, inspection, evaluation_orientation, inspection_region, missed_evidence, model_manifests, release_answers, response_models as output, routes, store, stored_results, verdict
 from .errors import ApiV2Error
 
 router = APIRouter(prefix="/projects/{project_id}/models/{model_id}")
@@ -86,6 +86,12 @@ class ThresholdPreview(BaseModel):
     automaticRejectHeld: bool = False
     previousRegion: bool = False
     normalLabels: list[str]
+    noPassLine: bool = False
+    """The model has no pass line. At every threshold a defect that it called good counts as missed and a
+    person confirms each photo that it called good: another threshold changes neither number, and none can be saved."""
+    testUnavailable: designation.HeldOutReplay | None = None
+    """There is a recorded test, and its figures cannot be made from its rows: why, as the designation says it. ``testDefects``
+    and ``testPassCandidateDefects`` are then None at every threshold."""
     zeroMissThreshold: float | None
     photos: list[PreviewPhoto]
     sweep: list[SweepPoint]
@@ -213,11 +219,13 @@ def _classification(project, model_id, entry, state, photos):
              "training_cutoff" if no_cutoff else "review_all_normal" if not gate and facts.get("reviewAllNormal")
              else None)
 
-    from .classification_assessment import test_rows
-    held_out = test_rows(entry, model.metadata["classes"])
+    from .classification_assessment import replay
+    # Asked as the designation asks it: rows of other photos than the test photos of the training prove nothing here either.
+    held_out, problem = replay(entry, model.metadata["classes"], project=project)
 
     def at(threshold, held, scores=rows):
-        if no_line and threshold == current and not held:
+        if no_line and not held:
+            # No threshold stands between such a model and a miss: whatever it called good counts, at every position.
             return verdict.called_good_counts(scores, normal, threshold, fixed_defect)
         if gate:
             return verdict.validation_counts(scores, normal, threshold, fixed_defect, held)
@@ -249,7 +257,7 @@ def _classification(project, model_id, entry, state, photos):
     return dict(task="classification", split="val", stricter="higher", currentThreshold=current,
                 selectedThreshold=float(facts.get("selectedThreshold", current)), defectThreshold=fixed_defect,
                 currentDefectThreshold=current_defect, source=source, adjustable=fixed is None, fixedReason=fixed,
-                normalLabels=sorted(normal), photos=preview_photos, sweep=sweep,
+                normalLabels=sorted(normal), noPassLine=no_line, testUnavailable=problem, photos=preview_photos, sweep=sweep,
                 zeroMissThreshold=_zero_miss(sweep, "higher")), None
 
 
@@ -286,13 +294,17 @@ def _detection(request, project, model_id, state, photos):
                 zeroMissThreshold=_zero_miss(sweep, "lower")), None
 
 
-def _confusion(entry, photos):
+def _confusion(project, entry, photos):
     """Photos behind each confusion cell, from the kept evaluation the result screen's matrix came from."""
     evaluation = entry.get("evaluation") or {}
     matrix = evaluation.get("confusion") or {}
     labels, cells, rows = matrix.get("labels"), matrix.get("cells"), evaluation.get("predictionRows")
     if not labels or not isinstance(cells, list) or not isinstance(rows, list) or evaluation.get("split") not in ("val", "test"):
         return None
+    if evaluation["split"] == "test":
+        from .classification_assessment import other_photos
+        if other_photos(project, entry, {row.get("photoId") for row in rows}) is not None:
+            return None   # not the test photos of this model: they are no evidence of its test
     index = {label: i for i, label in enumerate(labels)}
     found = [[[] for _ in labels] for _ in labels]
     counted = [[0 for _ in labels] for _ in labels]
@@ -353,7 +365,7 @@ def charts(request, project, model_id):
             for step in preview["sweep"]:
                 step.update(opened=None, test=None)   # the defects that would be candidates stay (``_point``)
             preview["notShown"] = release_gate.AUTOMATIC_PASS_CODE
-    confusion = _confusion(entry, photos) if project["task"] == "classification" else None
+    confusion = _confusion(project, entry, photos) if project["task"] == "classification" else None
     return dict(modelId=model_id, preview=preview, previewUnavailable=None if preview else missing,
                 confusion=confusion, photos=photos.refs, **({"evaluationOrientation": again} if again else {}))
 

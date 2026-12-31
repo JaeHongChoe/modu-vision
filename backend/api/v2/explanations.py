@@ -66,6 +66,7 @@ REASONS = {  # the same sentences as the screen (web/src/messages.explanation.ts
 }
 # What an evaluation says instead: its photos are evaluated again, not inspected again.
 EVALUATED = {
+    "not_evaluated": "이 사진은 이번 평가 대상에 포함되지 않았습니다.",
     "model_missing": "평가한 모델을 찾을 수 없어 표시할 수 없습니다.",
     model_binding.REASON: "평가한 뒤에 모델 파일이 바뀌어 표시할 수 없습니다. 다시 평가하면 볼 수 있습니다.",
     "photo_changed": "평가한 뒤에 사진이 바뀌어 표시할 수 없습니다.",
@@ -263,6 +264,13 @@ def _evaluated_with(project, model_id, entry, photo_id):
 
     entry = stored_results.row(project, model_id, entry)
     member = _members(entry).get(photo_id)
+    if member is None:
+        # The reader drops a row without a prediction. Only the frozen split proves the photo was out of scope.
+        split = (entry.get("evaluation") or {}).get("split")
+        if split in ("val", "test") and (digest := entry.get("manifestDigest")):
+            photo = model_manifests.read(project, digest)["state"]["photos"].get(photo_id)
+            if not photo or photo.get("split") != split:
+                raise Unavailable("not_evaluated")
     if not member or not member[1]:
         raise Unavailable("no_prediction")
     answer, noted = member[1], (entry.get("evaluation") or {}).get(model_binding.EVALUATED)

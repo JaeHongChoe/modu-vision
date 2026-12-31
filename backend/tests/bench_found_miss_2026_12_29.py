@@ -170,8 +170,9 @@ def ledger(folder):
     opening("opening again")
     day = raw(["select substr(at,1,10),count(*) from decisions group by 1 order by 2 desc limit 1"])[0][0][0]
     for turn in range(3):
-        took, rows = timed(lambda: [json.loads(payload) for _, _, payload, _ in decision_records._daily_rows(
-            directory, day, day + "T99", [])])
+        with decision_records.reading(directory) as db:
+            took, rows = timed(lambda: [json.loads(payload) for _, _, payload, _ in decision_records._daily_rows(
+                db, day, day + "T99", [])])   # noqa: B023
         say("the records of one day for its summary", took, "records", len(rows))
     names = {row[0] for row in raw(["select name from sqlite_master where type='index'"])[0]}
     if "decisions_blind_samples" in names:

@@ -564,6 +564,44 @@ class ManualLadder(Program):
         return tuple(self.vars[name] for name in self.COMMAND)
 
 
+class LadderLink(Link):
+    """The link with the manual's program behind it: every read of the gateway is one scan, with the time that really
+    passed. The program's heartbeat therefore stands as long as its own timer says, however slowly the machine runs.
+
+    A scan counts for at most one period of the heartbeat: a machine that stood still lets the program go on where it was,
+    and does not let it see a gateway that had no turn either as one that died. The program runs only while the case waits
+    in ``scan_until``; the words of that scan are kept in ``at``."""
+
+    def __init__(self, slow=0):
+        super().__init__()
+        self.plc, self.slow, self.last = ManualLadder(), slow, time.monotonic()
+        self.look, self.ready, self.at = lambda state: None, None, None
+        self.wanted, self.reached = asyncio.Event(), asyncio.Event()
+
+    async def read(self):
+        await self.wanted.wait()
+        time.sleep(self.slow)   # the whole machine stands, the gateway with it
+        now = time.monotonic()
+        state = self.plc.scan(self.words or gateway.INITIAL, min(now - self.last, .25))
+        self.last, self.command = now, self.plc.command
+        self.look(state)
+        if self.ready(state):
+            self.at = list(self.words)
+            self.wanted.clear()
+            self.reached.set()
+        return await super().read()
+
+    async def scan_until(self, ready, seconds=40):
+        self.ready = ready
+        self.reached.clear()
+        self.wanted.set()
+        try:
+            async with asyncio.timeout(seconds):
+                await self.reached.wait()
+        except TimeoutError:
+            raise AssertionError(f"ladder did not get there: {self.plc.vars}") from None
+
+
 def test_manual_ladder_interpreter_follows_every_result(tmp_path):
     """The interpreter itself: pass, reject and recheck answers reach the output as the manual says."""
     plc, seen = ManualLadder(), {}
@@ -586,27 +624,20 @@ def test_manual_ladder_after_the_gateway_died(tmp_path, died):
     may meet a pass on the output. The gateway loop is the real one, the ladder is the manual's text."""
 
     async def run():
-        plc, link, passes = ManualLadder(), Link(), []
+        link, passes = LadderLink(), []
+        plc, scan_until = link.plc, link.scan_until
 
         def inspect(part):
             time.sleep(.6 if part.seq == 4 else .02)
             return passed(part.seq)
 
+        def look(state):
+            if state["Step"] == 2 and state["Eject"] == 1:
+                passes.append(state["Part"])
+
+        link.look = look
         task = asyncio.create_task(gateway.serve(link, config(tmp_path, None, poll=.01), inspect))
         plc.vars["PhotoReady"] = True
-
-        async def scan_until(ready):
-            limit = time.monotonic() + 3
-            while time.monotonic() < limit:
-                state = plc.scan(link.words or gateway.INITIAL)
-                link.command = plc.command
-                if state["Step"] == 2 and state["Eject"] == 1:
-                    passes.append(state["Part"])
-                if ready(state):
-                    return
-                await asyncio.sleep(.002)
-            raise AssertionError(f"ladder did not get there: {plc.vars}")
-
         try:
             # The ladder may raise its first part before the gateway is ready: that one is a recheck.
             if died == "busy":
@@ -618,7 +649,7 @@ def test_manual_ladder_after_the_gateway_died(tmp_path, died):
                     plc.vars["PhotoReady"] = False   # no part is waiting yet
                     await scan_until(lambda s: link.words[:2] == [0, 0] and s["Step"] == 0 and passes)
                     plc.vars["PhotoReady"] = died == "idle"
-            frozen = list(link.words)   # nothing writes any more
+            frozen = link.at   # nothing writes any more
         finally:
             task.cancel()
             await asyncio.gather(task, return_exceptions=True)

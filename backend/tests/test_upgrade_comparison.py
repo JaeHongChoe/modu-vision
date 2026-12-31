@@ -484,12 +484,10 @@ def test_a_training_being_published_does_not_replace_the_operating_model(judged,
 ])
 def test_comparison_probes_service_settings_without_writing_live_record(tmp_path, monkeypatch, settings, reply, expected):
     import sys
-    from pathlib import Path
     from types import SimpleNamespace
 
     checkout = tmp_path / "checkout"
     (checkout / "backend").mkdir(parents=True)
-    (checkout / "backend/inspection_device.py").touch()
     live = tmp_path / "state/inspection-device.json"
     live.parent.mkdir()
     live.write_text("service")
@@ -503,14 +501,213 @@ def test_comparison_probes_service_settings_without_writing_live_record(tmp_path
 
     def probe(cmd, *, env, **kwargs):
         seen.append({k: env[k] for k in ("MODU_PATCH_ORT_DEVICE", "MV_INSPECTION_DEVICE") if k in env})
-        out = Path(cmd[cmd.index("--data") + 1])
-        (out / "state").mkdir(exist_ok=True)
-        (out / "state/inspection-device.json").write_text("comparison")
+        assert cmd[-2:] == ["probe-read-only", "--print-device"]
+        assert "--data" not in cmd and "MV_DATA" not in env
         return SimpleNamespace(returncode=0, stdout=reply + "\n")
 
     monkeypatch.setitem(sys.modules, "service_environment", SimpleNamespace(service_settings=service_settings))
     monkeypatch.setattr(comparison.subprocess, "run", probe)
+    monkeypatch.setattr(comparison.tempfile, "TemporaryDirectory", lambda: pytest.fail("unexpected scratch folder"))
     found = comparison.environment(tmp_path, checkout)
     assert seen == [settings]
     assert found["MODU_PATCH_ORT_DEVICE"] == expected
     assert live.read_text() == "service"
+
+
+def test_older_comparison_probe_writes_only_in_a_scratch_folder(tmp_path, monkeypatch):
+    import sys
+    from types import SimpleNamespace
+    from pathlib import Path
+
+    checkout = tmp_path / "checkout"
+    (checkout / "backend").mkdir(parents=True)
+    (checkout / "backend/__init__.py").touch()
+    # Exercise the previous argument parser, including its exact response to a command it does not know.
+    (checkout / "backend/inspection_device.py").write_text("""
+import argparse, os
+from pathlib import Path
+parser = argparse.ArgumentParser()
+parser.add_argument("command", choices=["probe", "show"])
+parser.add_argument("--data", required=True)
+parser.add_argument("--print-device", action="store_true")
+args = parser.parse_args()
+assert args.command == "probe" and args.data == os.environ["MV_DATA"]
+out = Path(args.data)
+assert not list(out.iterdir())
+(out / "state").mkdir()
+(out / "state/inspection-device.json").write_text("comparison")
+print("cuda:1")
+""")
+    live = tmp_path / "state/inspection-device.json"
+    live.parent.mkdir()
+    live.write_text("service")
+    monkeypatch.setitem(sys.modules, "service_environment", SimpleNamespace(service_settings=lambda *_: {}))
+    monkeypatch.setenv("MV_DATA", str(tmp_path))
+    calls, run = [], comparison.subprocess.run
+
+    def probe(cmd, **kwargs):
+        calls.append(cmd)
+        if "--data" in cmd:
+            assert Path(cmd[cmd.index("--data") + 1]) != tmp_path
+        return run(cmd, **kwargs)
+
+    monkeypatch.setattr(comparison.subprocess, "run", probe)
+    assert comparison.environment(tmp_path, checkout)["MODU_PATCH_ORT_DEVICE"] == "cuda:1"
+    first, second = calls
+    assert first[-2:] == ["probe-read-only", "--print-device"]
+    assert second[-4:-2] == ["probe", "--data"]
+    assert not Path(second[-2]).exists() and live.read_text() == "service"
+
+
+@pytest.mark.parametrize("failure", ["timeout", "launch", "exit", "bad-arguments", "no-answer", "bad-device"])
+def test_failed_read_only_probe_never_tries_a_writing_probe(tmp_path, monkeypatch, failure):
+    import sys
+    from types import SimpleNamespace
+
+    def probe(cmd, **kwargs):
+        assert cmd[-2:] == ["probe-read-only", "--print-device"]
+        if failure == "timeout":
+            raise comparison.subprocess.TimeoutExpired(cmd, 135)
+        if failure == "launch":
+            raise OSError("cannot start")
+        code = {"exit": 78, "bad-arguments": 2}.get(failure, 0)
+        out = {"bad-device": "cuda:-1", "no-answer": "", "bad-arguments": ""}.get(failure, "cuda:1")
+        return SimpleNamespace(returncode=code, stdout=out, stderr="argument --data: invalid choice")
+
+    monkeypatch.setitem(sys.modules, "service_environment", SimpleNamespace(service_settings=lambda *_: {}))
+    monkeypatch.setattr(comparison.subprocess, "run", probe)
+    monkeypatch.setattr(comparison.tempfile, "TemporaryDirectory", lambda: pytest.fail("unexpected scratch folder"))
+    assert comparison.environment(tmp_path, tmp_path)["MODU_PATCH_ORT_DEVICE"] == "cpu"
+
+
+def comparison_run(data, *, blocks=(), unread=(), judged=8, photos=10):
+    from backend.tests.test_release_lock_upgrade import model
+
+    facts = dict(models=[model(photos=photos, judged=judged, unread=list(unread), notCompared=photos - judged,
+                              modelName="첫 번째 분류")],
+                 blocks=list(blocks), rows=[], rowsTotal=0)
+    status = comparison.finish(data, NEXT, facts)
+    return status, comparison.recent(data)[0]
+
+
+@pytest.mark.parametrize("difference, expected", [
+    (dict(), None),
+    (dict(blocks=[]), None),
+    (dict(blocks=[finding(), finding("2.png", "2" * 64)]), "전환 차단 항목이 1건"),
+    (dict(unread=["r1"]), None),
+    (dict(unread=["r1", "r3"]), "읽지 못한 기록이 1건 있습니다(r3)"),
+    (dict(judged=9), None),
+    (dict(judged=7), "8장에서 7장으로 줄었습니다"),
+], ids=["equal", "fewer findings", "new finding", "fewer unread", "different unread", "more photos", "fewer photos"])
+def test_an_approval_bounds_each_part_of_the_next_comparison(tmp_path, difference, expected):
+    initial = dict(blocks=[finding()], unread=["r1", "r2"], judged=8)
+    status, first = comparison_run(tmp_path, **initial)
+    assert status == comparison.BLOCKED
+    comparison.approve(tmp_path, first["id"], "admin", REASON)
+    # Even after the original report expires, the approval still has to stand on its own.
+    (tmp_path / comparison.REPORTS / (first["id"] + ".json")).unlink()
+    status, later = comparison_run(tmp_path, **(initial | difference))
+    if expected:
+        assert status == comparison.BLOCKED and later["result"] == "blocked"
+        assert expected in "\n".join(later["notices"])
+        assert expected in "\n".join(comparison.summary(later))
+    else:
+        assert status == 0 and later["result"] == "overridden"
+
+
+def test_unread_alone_and_a_count_without_names(tmp_path):
+    status, first = comparison_run(tmp_path, unread=["r1", "r2"], judged=10)
+    assert status == comparison.BLOCKED and not first["blocks"]
+    assert "기록 2건을 읽을 수 없어 판정이 바뀌었는지 알 수 없습니다" in "\n".join(comparison.summary(first))
+    approved = comparison.approve(tmp_path, first["id"], "admin", REASON)
+    assert comparison_run(tmp_path, unread=["r1", "r2"], judged=10)[0] == 0
+    row, = approved["unread"]
+    row["total"] = len(row.pop("records"))
+    for records, allowed in [(["a"], True), (["a", "b"], True), (["a", "b", "c"], False)]:
+        facts = dict(models=[], unread=[dict(project="p", name="부품", records=records)], blocks=[])
+        assert bool(list(comparison._differences(approved, [], facts))) is not allowed
+
+
+def test_older_approval_holds_only_for_a_run_without_gaps(tmp_path):
+    _, first = comparison_run(tmp_path, blocks=[finding()], unread=["r1"])
+    approved = comparison.approve(tmp_path, first["id"], "admin", REASON)
+    approved["covers"] = [comparison.key(finding())]
+    path = tmp_path / comparison.REPORTS / (first["id"] + ".approval.json")
+    comparison.write_json(path, approved, tmp_path)
+    assert comparison_run(tmp_path, blocks=[finding()], unread=["r1"], judged=10)[0] == comparison.BLOCKED
+    status, latest = comparison_run(tmp_path, blocks=[finding()], judged=9)
+    assert status == comparison.BLOCKED
+    notice = "\n".join(latest["notices"])
+    assert "이전 버전의 관리 화면" in notice and "대조한 사진 수" in notice
+    assert f'--approve-comparison "$PWD" {latest["id"]}' in notice
+    assert comparison_run(tmp_path, blocks=[finding()], judged=10)[0] == 0
+
+
+def test_terminal_names_a_newer_report_before_accepting_an_earlier_one(tmp_path, monkeypatch, capsys):
+    from backend.engine.shared_accounts import AccountStore
+
+    AccountStore(tmp_path / "accounts/accounts.sqlite").bootstrap("admin", PASSWORD)
+    _, earlier = report(tmp_path, finding())
+    _, latest = report(tmp_path, finding(), finding("2.png", "2" * 64))
+    monkeypatch.setattr("sys.stdin.isatty", lambda: True)
+    monkeypatch.setattr("getpass.getpass", lambda prompt: PASSWORD)
+    capsys.readouterr()
+    for selected, warning in ((earlier, True), (latest, False)):
+        def answer_prompt(prompt):
+            if "아이디" in prompt:
+                assert (comparison.NEWER_REPORT in capsys.readouterr().out) is warning
+                return "admin"
+            return REASON
+
+        monkeypatch.setattr("builtins.input", answer_prompt)
+        comparison.approve_in_terminal(tmp_path, selected["id"])
+        assert comparison.approval(tmp_path, selected["id"])["report"] == selected["id"]
+
+
+@pytest.mark.parametrize("judged, photos, allowed", [(98, 100, True), (8, 100, False), (9, 12, False), (7, 9, False)])
+def test_both_the_compared_and_the_uncompared_photos_must_fit_one_approval(tmp_path, judged, photos, allowed):
+    _, first = comparison_run(tmp_path, blocks=[finding()])
+    comparison.approve(tmp_path, first["id"], "admin", REASON)
+    status, later = comparison_run(tmp_path, judged=judged, photos=photos)
+    assert status == (0 if allowed else comparison.BLOCKED)
+    if not allowed:
+        notice = "\n".join(later["notices"])
+        assert "부품 · 첫 번째 분류" in notice
+        assert ("줄었습니다" if judged < 8 else "늘었습니다") in notice
+
+
+def test_a_disappeared_project_keeps_both_names_in_the_warning(tmp_path):
+    _, first = comparison_run(tmp_path, blocks=[finding()])
+    comparison.approve(tmp_path, first["id"], "admin", REASON)
+    status = comparison.finish(tmp_path, NEXT, dict(models=[], blocks=[], rows=[], rowsTotal=0, deviceBefore="cpu"))
+    assert status == comparison.BLOCKED
+    assert "부품 · 첫 번째 분류에서 대조한 사진이 승인 당시 8장에서 0장으로 줄었습니다." in comparison.recent(tmp_path)[0]["notices"]
+
+
+def test_more_unnumbered_records_than_approved_stop_the_switch(tmp_path):
+    _, first = comparison_run(tmp_path, unread=["번호 없음"] * 2)
+    comparison.approve(tmp_path, first["id"], "admin", REASON)
+    for count in (1, 2, 3):
+        status, later = comparison_run(tmp_path, unread=["번호 없음"] * count)
+        assert status == (0 if count <= 2 else comparison.BLOCKED)
+        if count > 2:
+            assert "읽지 못한 기록이 1건" in "\n".join(later["notices"])
+
+
+@pytest.mark.parametrize("count", [-1, True, 1.5, "8", [], None])
+def test_unknown_counts_are_never_applied_and_the_file_is_named(tmp_path, count):
+    _, first = comparison_run(tmp_path, blocks=[finding()])
+    approved = comparison.approve(tmp_path, first["id"], "admin", REASON)
+    path = tmp_path / comparison.REPORTS / (first["id"] + ".approval.json")
+    approved["covers"][-1] = json.dumps(["judged", [["p", "m", count]]])
+    comparison.write_json(path, approved, tmp_path)
+    assert comparison.approval(tmp_path, first["id"]) is None
+    for blocks, expected in [([finding()], comparison.BLOCKED), ([], 0)]:
+        status, later = comparison_run(tmp_path, blocks=blocks, judged=10)
+        assert status == expected
+        assert path.name in "\n".join(comparison.summary(later))
+    _, other = comparison_run(tmp_path, blocks=[finding()])
+    comparison.approve(tmp_path, other["id"], "admin", REASON)
+    status, later = comparison_run(tmp_path, blocks=[finding()])
+    assert status == 0 and later["approval"]["report"] == other["id"]
+    assert path.name in "\n".join(later["notices"])

@@ -12,7 +12,7 @@ from types import SimpleNamespace
 import pytest
 
 from backend import release_gate
-from backend.api.v2 import decision_records, designation, held_now, pass_stops, store, verdicts
+from backend.api.v2 import decision_records, designation, held_now, operation_trends, pass_stops, store, verdicts
 from backend.assistant import runtime
 from backend.tests import test_crosscheck_verdict as stand
 from backend.tests import test_one_verdict_at_every_exit as exits
@@ -104,6 +104,26 @@ def test_a_notice_that_was_queued_as_a_pass_leaves_as_a_recheck(reviewers, monke
     case.receiver.deliver(due=True)
     left = [n for n in case.receiver.sent if n.get("decisionId") == case.id]
     assert left and {n["verdict"] for n in left} == {REVIEW} and left[-1]["reasons"] == [CODE]
+
+
+def test_no_number_of_an_earlier_version_sends_the_models_pass_after_another_start(reviewers, monkeypatch, earlier):  # noqa: F811
+    """The number was queued as a pass and tried by the earlier version. This version opens the ledger, does not reach the
+    receiver, is started again and reaches it: nothing that it sends is a pass."""
+    from backend.api.v2 import notice_follow
+    case = _passed_by_the_model(reviewers, monkeypatch, earlier)
+    case.receiver.status = 503
+    earlier(decision_records.announce, case.receiver.directory, case.id)
+    earlier(lambda: case.receiver.deliver(due=True))
+    assert [n["verdict"] for n in case.receiver.sent if n.get("decisionId") == case.id][-1:] == [PASS]
+    tried = len(case.receiver.sent)
+    for status in (503, 204, 204):   # each round is a start of its own: what the process had in its memory is gone
+        notice_follow._seen.clear()
+        case.receiver.status = status
+        for _ in range(3):
+            case.receiver.deliver(due=True)
+    since = [n for n in case.receiver.sent[tried:] if n.get("decisionId") == case.id]
+    assert PASS not in [n["verdict"] for n in since]
+    assert since or [n for n in case.receiver.sent[tried:] if n.get("type") == "passes_changed"]   # and the receiver is told
 
 
 def test_a_person_confirms_it_and_an_undo_brings_no_pass_back(reviewers, monkeypatch, earlier):  # noqa: F811
@@ -244,7 +264,11 @@ def _several(reviewers, monkeypatch, earlier, runs):  # noqa: F811
     with decision_records.connection(store.v2_dir(case.project)) as db:
         for age, identifier in enumerate(names):
             at = f"2026-11-{20 - age:02d}T00:00:00"
-            db.execute("update mes.trend_waiting set at=? where id=?", (at, identifier))
+            # Date the records themselves so the index and summaries read the same time.
+            db.execute("update mes.decisions set at=? where id=?", (at, identifier))
+        db.commit()
+        while not operation_trends._fill_lookup(db):
+            pass
     return case, names
 
 
@@ -254,8 +278,18 @@ def test_the_review_list_keeps_them_in_a_group_of_their_own_the_oldest_first(rev
     stand.stand_in(monkeypatch, stand.held_pass)
     new = stand.upload(case.api, case.base, ["new-0.png", "new-1.png", "new-2.png", "new-3.png", "new-4.png"])
     stand.terminal(case.api, new)
+    # This release still requires a person even with a model-wide stop.
+    closed = case.api.get(case.base + "/review").raise_for_status().json()
+    assert not closed.get("modelStops")
+    with monkeypatch.context() as when_open:
+        when_open.setattr(release_gate, "AUTOMATIC_PASS", True)
+        blocked = case.api.get(case.base + "/review").raise_for_status().json()
+        assert not any(item["id"].removeprefix("inspection/") in names for item in blocked["items"])
+    stand._STORED_EVALUATION_PASSES["on"] = True
     items = case.api.get(case.base + "/review").raise_for_status().json()["items"]
     old = [item["id"].removeprefix("inspection/") for item in items if item.get("earlierPass")]
+    assert [item["id"] for item in closed["items"]] == [item["id"] for item in items]
+    assert blocked["modelStops"] == [dict(projectId=case.project["id"], reason="pass_candidate_held", count=len(old), page="evidence")]
     dated = [identifier for identifier in old if identifier in names]
     assert dated == list(reversed(names))
     marks = [bool(item.get("earlierPass")) for item in items]

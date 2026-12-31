@@ -259,18 +259,24 @@ def drift_report(project_id: str, request: Request, days: int = Query(7, ge=1, l
     today = now.date()
     directory = store.v2_dir(project)
     from . import held_now
-    with decision_records.reading(directory) as db:
-        held = held_now.read(project, state, ledger=db)
-        report = drift_days.Days(db, directory, model, state, held, zone, baseline, limits)
+
+    def count(moment):
+        """Not in one transaction: whoever stores a decision would wait for all of these days."""
         buckets = []
-        others = _other_models(db, today - timedelta(days=days - 1), today, model, zone)
-        for offset in reversed(range(days)):
-            day = today-timedelta(days=offset)
-            unread = []
-            summary = report.read(day, unread=unread)
-            buckets.append(dict(day=day.isoformat(), unreadableRecords=len(unread),
-                                otherModels=None if others is None else others[day],
-                                **summary))
+        with decision_records.reading(directory) as db:
+            held = moment.read(db)
+            report = drift_days.Days(db, directory, model, state, held, zone, baseline, limits)
+            others = _other_models(db, today - timedelta(days=days - 1), today, model, zone)
+            for offset in reversed(range(days)):
+                day = today-timedelta(days=offset)
+                unread = []
+                summary = report.read(day, unread=unread)
+                buckets.append(dict(day=day.isoformat(), unreadableRecords=len(unread),
+                                    otherModels=None if others is None else others[day],
+                                    **summary))
+        return buckets
+
+    buckets = held_now.at_one_moment(project, state, count)
     return dict(timeZone=zone_name(zone), generatedAt=now.isoformat(), activeModelId=model, since=_since(state, model, zone),
                 thresholds=limits.model_dump(), days=buckets)
 
@@ -346,6 +352,9 @@ def queue_alerts(directory):
         if not db.execute("delete from mes.drift_dirty where day=? and model=?", dirty).rowcount:
             return
         if version != db.execute("pragma mes.data_version").fetchone():
+            if not held_now.read(project, state, ledger=db).same(held):
+                db.rollback()   # the day was read while something began or ceased to hold a pass: it is read again
+                return
             db.execute("insert into mes.drift_dirty(day,model) values(?,?)", dirty)
         for local, summary in summaries:
             if summary is None:
@@ -494,6 +503,8 @@ class WatchSettings(BaseModel):
 
 
 class DriftWatch(BaseModel):
+    passCopyWarning: str | None = None
+    correctionWarning: str | None = None
     state: Literal["normal", "caution", "held", "collecting", "no_reference", "no_model", "incomplete"]
     issues: list[Literal["calculation", "notice", "missing", "unscored"]] = []
     unscored: int = 0
@@ -722,7 +733,12 @@ def recheck_earlier_passes(project_id: str, request: Request, body: PassRecheck)
     if not watch.held(state, routes.active_model(project, state)) or watch.hold_id(state[watch.HOLD]) != body.holdId:
         raise ApiV2Error(409, "not_held", "보류 상태가 바뀌었습니다. 화면을 새로 고치고 현재 보류 사유를 확인하십시오.")
     watch.recheck(project, request, body.holdId)
-    return _watch(project, request, model_state(project))
+    result = _watch(project, request, model_state(project))
+    if warning := getattr(request.state, "withdraw_warning", None):
+        result["passCopyWarning"] = warning
+    if warning := getattr(request.state, "correction_warning", None):
+        result["correctionWarning"] = warning
+    return result
 
 
 @router.post("/watch/release", openapi_extra=policy("direct", HoldRelease))

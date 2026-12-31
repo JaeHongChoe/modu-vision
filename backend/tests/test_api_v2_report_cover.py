@@ -130,7 +130,7 @@ def test_inspection_report_first_page_counts_corrections(server, monkeypatch):  
     # The arithmetic of the page. Which passes may still leave is asked in test_one_verdict_at_every_exit.py; the
     # records written here by hand name a model the project does not have.
     monkeypatch.setattr(inspection, "handout_stops", lambda *_: {})
-    nothing_held = SimpleNamespace(of=lambda _: {})
+    nothing_held = SimpleNamespace(of=lambda _: {}, counted=lambda _: None, inside=lambda *_: {})
     api, project, prefix = context(server)
     run_id, model_id = uuid.uuid4().hex, uuid.uuid4().hex
     root = inspection.home(project) / run_id
@@ -313,6 +313,8 @@ def test_evidence_chart_marks_the_requirement_and_shows_misses():
     chart = rc.evidence_chart({"minimumDefects": 30, "facts": {"split": "test", "defects": 15, "missed": 1}},
                               {"independentDefects": 50, "independentMisses": 0, "additionalZeroMissDefectsNeeded": 47})
     svg = rc.chart_svg(chart, 2)
+    assert chart.note == ("저장 평가는 불량 사진, 현장 확인은 불량 부품으로 셉니다. "
+                          "자동 합격 여부는 위의 근거와 예외 허용 여부를 확인하십시오.")
     assert chart.percent_axis and svg.count('class="mark"') == 2
     assert "15 / 30장 · 놓침 1" in svg and "50 / 97개" in svg
     assert 'class="s-miss"' in svg
@@ -640,14 +642,23 @@ def test_signed_cover_rounds_field_upper_bound_up_like_the_evidence_screen(named
     assert ["현장 확인", field] in cover.rows()
 
 
-def test_manager_exception_and_signed_statement_do_not_certify_the_target(named):
+def test_closed_cover_asks_only_for_the_numbers_to_be_checked(named):
+    from backend import release_gate
+
+    page = rc.html(model_cover([dict(defective=False, verdict="REVIEW")], policy={"automaticPassSuspended": True}))
+    assert '<p class="sign-note">서명자는 위 수치가 같은 문서 번호의 상세 기록과 일치함을 확인합니다.</p>' in page
+    assert "자동 합격 기준과 예외 허용 여부" not in page and "자동 합격 여부는" not in page
+    assert page.count(release_gate.AUTOMATIC_PASS_MESSAGE) == 1
+
+
+def test_manager_exception_and_signed_statement_do_not_certify_the_target(named, opened_release):
     model = model_cover([dict(defective=False, verdict="OK")], policy={
         "automaticPassSuspended": False,
         "passCriterion": {"rule": "manager_exception", "reason": "시험 승인"},
     }, evidence={"status": "open"})
     page = rc.html(model)
     assert model.basis_status.startswith("예외 허용")
-    assert "자동 합격 기준과 예외 허용 여부" in page
+    assert "자동 합격 기준과 예외 허용 여부를 함께 확인하십시오. 자동 합격은 모든 불량의 검출을 보증하지 않습니다." in page
     assert "자동 합격 허용은 목표 기준을 충족" not in page
     designation = dict(modelId="m1", actor=None, at="2026-12-02T12:20:00Z", reason="직접 확인했습니다.")
     state = dict(activeModelId="m1", designationHistory=[designation])

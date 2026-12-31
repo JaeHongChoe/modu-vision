@@ -170,11 +170,39 @@ def _follow(project, actor):
                 unread += 1
                 unstarted.say(store.v2_dir(project), what, exc)
         moved += live_copies.compare(project)   # the copies of deleted inspections follow their records too
+        _corrections(project, state)
     if not unread:
         _done(project, intent)
     if moved:
         live_copies.settle(project)
     return moved
+
+
+def _corrections(project, state):
+    """The setting changes the shown verdict without rewriting its body.
+    Include deleted inspections and photos without a copy. Read the same
+    index as the preview and release the writer after each page.
+    """
+    from . import record_recovery
+
+    with decision_records.connection(store.v2_dir(project)) as db:
+        if not db.execute("select 1 from mes.notice_told limit 1").fetchone():
+            return
+        after = ""
+        while True:
+            db.execute("begin immediate")
+            rows = db.execute(f"""select id,cast(body as blob) from mes.decisions
+                where {carried.INSPECTED} and id>? order by id limit ?""", (after, notice_follow.STEP)).fetchall()
+            changed = {}
+            for identifier, body in rows:
+                row = record_recovery.readable(body) or {}
+                if row.get("humanVerdict") == "OK" and not row.get("sorting"):
+                    changed[identifier] = decision_records.correction_pass(row, state)
+            decision_records.correction_warnings(db, changed=changed)
+            db.commit()
+            if len(rows) < notice_follow.STEP:
+                break
+            after = rows[-1][0]
 
 
 def _done(project, intent):

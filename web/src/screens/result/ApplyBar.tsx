@@ -56,13 +56,15 @@ export function ApplyBar({
   const block = inspectionBlock(reading);
   const advice = checking || sorting ? null : adviceOf(project, forecast.data);
   // 사전 학습 파일이 없어 막힌 모델은 파일 등록이 먼저다. 저장한 평가를 쓸 수 없다는 말은 그보다 앞선다.
+  // 저장한 결과가 검사를 금지하면 검사하라는 걸음도 따르지 않는다.
   const use =
-    block === 'pretrainedFile' && advice?.step !== 'evaluate' && advice?.step !== 'records'
+    (block === 'pretrainedFile' && advice?.step !== 'evaluate' && advice?.step !== 'records') ||
+    (block && advice && stepOf(advice).kind === 'inspect')
       ? null
       : advice;
   const lost = checking ? 0 : changed || orientation ? (measured?.missed ?? 0) : missed;
   const untrained = !!reading?.pretrained && reading.pretrained !== 'used';
-  // 카드가 `다시 평가 필요`라고 하면 단추도 그 문장을 따른다: 다시 평가할 수 없으면 다시 학습이다.
+  // 카드가 `다시 평가 필요`나 `다시 학습 필요`라고 하면 단추도 그 일을 한다.
   const outdatedNext = sorting ? null : outdatedStep(project, forecast.data);
   // 서버가 권한 일이 언제나 먼저다. 서버의 답이 없을 때만 저장한 평가로 고른다.
   const step: UseStep = use
@@ -78,8 +80,10 @@ export function ApplyBar({
           : { kind: checking ? 'none' : 'inspect' };
   const forbidden = block !== null;
   const usable = !forbidden && use?.code !== 'not_usable' && !untrained;
+  // 할 일이 바뀌면 단추도 새것이다: 누르는 사이에 바뀐, 보지 않은 일이 같은 단추로 눌리지 않는다.
   const go = (label: string, path: string, primary = true) => (
     <Button
+      key={path + label}
       variant={primary ? 'primary' : 'default'}
       size="big"
       onClick={() => navigate(`/p/${projectId}/${path}`)}
@@ -89,6 +93,7 @@ export function ApplyBar({
   );
   const inspect = (primary: boolean) => (
     <Button
+      key="inspect"
       variant={primary ? 'primary' : 'default'}
       size="big"
       disabled={!caps.inspection}
@@ -128,7 +133,9 @@ export function ApplyBar({
         improves: step.kind !== 'inspect',
         outdated,
         action,
-        secondary: usable && step.kind !== 'inspect' ? inspect(false) : null,
+        // 판정을 멈춘 모델로는 검사를 시작하라고 하지 않는다 (V15)
+        secondary:
+          usable && !operatingStopped(project) && step.kind !== 'inspect' ? inspect(false) : null,
       }}
     />
   );

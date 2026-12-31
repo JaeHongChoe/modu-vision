@@ -57,3 +57,23 @@ def test_watch_enters_the_gap_between_commits(tmp_path, monkeypatch, where):
                 assert drift_watch.ledger_state(directory) == identity
             else:
                 drift_watch.note_recalls_left(project)
+
+
+def test_reservations_leave_widening_gaps_for_ordinary_writers(tmp_path, monkeypatch):
+    from backend.api.v2 import record_wait
+
+    path = tmp_path / "ledger.sqlite"
+    pauses = []
+    with closing(sqlite3.connect(path)) as owner, closing(sqlite3.connect(path)) as db:
+        owner.execute("begin immediate")
+
+        def gap(seconds):
+            pauses.append(seconds)
+            if len(pauses) == 4:
+                owner.rollback()
+
+        monkeypatch.setattr(record_wait, "sleep", gap)
+        record_wait.first(db, "begin immediate")
+        assert db.in_transaction
+        assert pauses == [.005, .01, .02, .04]
+        assert db.execute("pragma busy_timeout").fetchone()[0] == 5000

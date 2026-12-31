@@ -95,23 +95,31 @@ LEFT = {store: set(names.split()) for store, names in {
     ASSISTANT: "events runs uploads",
     RESOURCES: "devices leases member_jobs",
     JOBS: "artifacts attempts cancel_intents events jobs member_jobs meta migrations quotas",
-    CATALOG: """excluded_photos jobs label_order label_requests label_undo meta missed_defects missed_scans missed_truths
-        model_files original_transfer parts photo_answers photo_assign photo_assignment_undo photo_changes photo_info photo_tags photos prelabel_batches
-        prelabel_calibrations prelabel_events repaired_preview_models session_reuse snapshot_photos snapshots suffixes
+    CATALOG: """excluded_photos import_receipts jobs label_order label_requests label_undo meta missed_defects missed_scans missed_truths
+        model_files original_transfer parts photo_answers photo_assign photo_assignment_undo photo_changes photo_info photo_tags photo_writes photos
+        prelabel_batches prelabel_calibrations prelabel_events repaired_preview_models session_reuse snapshot_photos snapshots suffixes
         transfer_rate""",
+    # On upgrade, notice_pass_due starts with passes and uncertain receipts in notice_told and passes still in outbox.
+    # Like those delivery records it is left out of the settings comparison. It remembers which decisions may need
+    # a correction before removal, but grants no access and never decides a verdict.
+    # On first creation, notice_corrections lists ended passes the receiver may still hold, including
+    # uncertain receipts after a restore or before notice_told existed. It is outside the settings comparison.
+    # It grants no access and never decides a verdict.
+    # trend_waiting_changes starts with one marker on first open. Its sequence only invalidates
+    # the cached review order. It grants no access and creates no decision or work to undo.
     LEDGER: """alert_first_failure alert_round_start carry_index carry_lines carry_pending carry_returned carry_runs
         commissioning_decisions commissioning_window copy_files copy_findings damaged_decisions decision_revisions decisions deleted_read deleted_words
         delivery_attempts drift_facts drift_fill drift_dirty drift_note drift_order drift_queued drift_recalls drift_sent export_copy_returns export_copy_started failed_alerts
-        field_behind field_bundle_links field_bundle_size field_checks field_image_writes field_images field_notices field_policy field_recounts
+        field_behind field_bundle_links field_bundle_size field_checks field_credit_recounts field_image_writes field_images field_notices field_policy field_recounts
         field_repairs field_review_state field_summary field_tallies field_tally_cohorts field_tally_delta field_tally_names
         field_tally_rows field_tally_units field_units hook_actor hook_revision input_stopped ledger_identity legacy_held line_copies
         line_findings line_question line_requests line_single_checked line_single_passes line_words live_copy_returns
         live_copy_returns_by_photo mail_accepted mail_active mail_attempts mail_coverage mail_failed mail_first_failure
-        mail_manual_round mail_outbox mail_round_start manual_alert_round notice_change_items notice_changes notice_look
-        notice_place notice_receiver notice_start notice_told outbox photo_copies photo_decisions photo_disputes reject_alerts
+        mail_manual_round mail_outbox mail_round_start manual_alert_round notice_change_items notice_changes notice_corrections notice_look
+        notice_pass_due notice_place notice_receiver notice_start notice_told outbox photo_copies photo_decisions photo_disputes reject_alerts
         removal_revision restored_at restored_copies restored_folders restored_numbers restored_records restored_revision
         restored_runs review_pace sheet_changes sheet_choices trend_facts trend_line_reviews trend_lookup trend_lookup_fill
-        trend_ready trend_run_reviews trend_totals trend_types trend_waiting unread_notices""",
+        trend_ready trend_run_passes trend_run_reviews trend_totals trend_types trend_waiting trend_waiting_changes unread_notices""",
 }.items()}
 LABELS = {ACCOUNTS: "계정", FOLDERS: "검사 폴더", KEYS: "라인 키", ASSISTANT: "도우미", RESOURCES: "학습 자원", JOBS: "작업",
           CATALOG: "사진 목록과 설정", LEDGER: "판정 기록"}
@@ -129,7 +137,7 @@ STORES = {
     "projects/{}/v2": """anomaly-score-maps.sqlite shown.sqlite acceleration.sqlite evaluation-jobs.sqlite
         unseen-comparisons.sqlite drift-watch.sqlite photo-pixels.sqlite label-drafts.sqlite reading-drafts.sqlite smallest-defect.sqlite
         upload-receipts.sqlite""",
-    "projects/{}/v2/inspections/*": "run.sqlite",
+    "projects/{}/v2/inspections/*": "run.sqlite intake.sqlite",
     "projects/{}/v2/line-originals": "index.sqlite",
     "projects/{}/delivery": "observability.sqlite3 operator_reviews.sqlite3",
     "projects/{}/.retention": "retention.sqlite3",
@@ -165,6 +173,7 @@ SETTINGS = {
     "explicit_roles": "양품 이름표를 직접 지정", "labels": "이름표 목록", "variant": "분류 방식",
     "directionEnabled": "방향 표시", "enhancementRecipe": "화질 개선 설정", "customSplit": "학습·평가 분할 설정",
     "labelAgreementThreshold": "이름표 일치 기준", "defectBook": "불량 종류 설명", "keepRecentModels": "최근 모델 보관 수",
+    "watchBehindSeconds": "감시 지연 알림 기준",
     "projectRoles": "프로젝트 역할", "accessMode": "프로젝트 공개 범위", "teamDefaultRole": "팀 기본 역할",
     "projectOwner": "프로젝트 소유자", "members": "프로젝트 구성원의 역할",  # early releases kept the roles here
 }

@@ -127,13 +127,14 @@ import {
   type PassButton,
 } from '../../domain/reviewOpinion';
 import { intoView, onePress, useReviewSteps } from './useReviewSteps';
-import { afterUndo, nextStep, previousStep, type Step } from '../../domain/reviewSteps';
+import { afterUndo, endsOn, nextStep, previousStep, type Step } from '../../domain/reviewSteps';
 import { reviewSteps as ST } from '../../messages.steps';
 import { shortcutKey } from '../../domain/reviewKeys';
 import { returnedCause, returnedWithoutCause } from '../../domain/returnedPass';
 import { reviewNext as RN } from '../../messages.reviewnext';
 import { AfterSettlement, CopyAway, NextRun, ReviewEnd, answerCounts } from './ReviewNext';
 import { DefinitionToggle, useDefinition } from './Definition';
+import { WithdrawalMark, WithdrawalOfRun } from './WithdrawalWarnings';
 
 /** 되돌리기 단추의 일: 본인의 확정을 되돌리거나, 다른 사람의 확정에 다른 의견을 기록한다. */
 const undoAct = (row: InspectionRow) => (row.undoRecords === 'disagreement' ? 'dispute' : 'undo');
@@ -995,6 +996,7 @@ export function ReviewMode({
   if (!row)
     return (
       <Card pad className="stack">
+        <WithdrawalOfRun projectId={project.id} run={run.id} />
         <p>{M.reviewStartNone}</p>
         <div>
           <Button onClick={onClose}>{closeLabel}</Button>
@@ -1062,9 +1064,9 @@ export function ReviewMode({
   /** 이 창에서 저장한 판정: 이 사람이 누른 대로 센다 */
   const given = [...saved.keys()].map((id) => answers.current.get(id));
   const finished = !check && !more?.syncError && !undoing && closing;
-  /** 확정할 것이 없는 마지막 사진: 단추 자리에서 마쳤다고 말한다. 되짚어 보는 사진에는 그 사진의 단추를
-   *  두고, 되짚어 가서 맨 나중에 확정한 사진이면 그 확정으로 마친 것이므로 여기에서 말한다. */
-  const endsHere = finished && !rowPending && (opened.from === null || latest?.rowId === row.id);
+  /** 확정할 것이 없는 마지막 사진: 단추 자리에서 마쳤다고 말한다. 되짚어 보는 사진은 endsOn이
+   *  정한다. */
+  const endsHere = finished && !rowPending && endsOn(opened, decided);
   return (
     <div
       className="review"
@@ -1163,6 +1165,7 @@ export function ReviewMode({
           </Button>
         </div>
       </div>
+      <WithdrawalOfRun projectId={project.id} run={run.id} />
       <div className="review-notes">
         {more?.syncError && (
           <p className="small form-error" role="alert">
@@ -1330,6 +1333,7 @@ export function ReviewMode({
           <div className="review-info">
             <div className="row review-verdict">
               <VerdictBadge tone={tone}>{word}</VerdictBadge>
+              <WithdrawalMark projectId={project.id} run={run.id} photo={row.id} />
               {row.needsReview && <Pill tone="warn">{M.decisionRecheck}</Pill>}
               {patch && <Pill tone="warn">{M.experimentalTag}</Pill>}
               {!blind && !independent && project.task !== 'anomaly' && ranked && rank && (

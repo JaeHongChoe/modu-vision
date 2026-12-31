@@ -43,7 +43,8 @@ def parser():
 def main(argv=None):
     options=parser().parse_args(argv)
     import torch
-    torch.set_num_threads(1)
+    from backend.engine.native_threads import allowed_threads
+    torch.set_num_threads(allowed_threads(1))
     from backend.engine import training_engine as engine
     try:
         if options.command=='basic-execute':

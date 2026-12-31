@@ -121,6 +121,27 @@ def _create(db):
     # The other names are for a ledger that an earlier version with these tables left: opened here too, they would count
     # what is judged from now on as changed by the upgrade.
     _open(db, CHANGES[0])
+    # Before delivery receipts existed, an ended pass may already have reached
+    # a receiver. Neither a model that *would* pass nor an undone reject was
+    # a pass. Keep genuine uncertainty for damaged history. Seed after _open:
+    # these withdrawals are not changes made by this upgrade.
+    if db.execute("""select 1 where exists(select 1 from mes.hook) or exists(select 1 from mes.hook_revision)
+                     or exists(select 1 from mes.outbox) or exists(select 1 from mes.delivery_attempts)""").fetchone():
+        db.execute("""insert or ignore into mes.notice_told(id,verdict,sure)
+            select id,'',0 from (select id,case when json_valid(body) then body end as body from mes.decisions)
+            where coalesce(json_extract(body,'$.sorting'),0)=0 and (
+                json_type(body,'$.verdict') is not 'text'
+                or json_extract(body,'$.verdict') in ('합격','OK')
+                or json_extract(body,'$.initialVerdict') in ('합격','OK')
+                or json_extract(body,'$.saidPass')=1
+                or json_extract(body,'$.humanVerdict') in ('합격','OK')
+                or json_extract(body,'$.initialCarriedDecision.decision') in ('합격','OK')
+                or json_extract(body,'$.carriedDecision.decision') in ('합격','OK')
+                or json_extract(body,'$.sourceDecisionChanged.carriedDecision.decision') in ('합격','OK')
+                or json_type(body,'$.overrideHistory') not in ('array','null')
+                or exists(select 1 from json_each(body,'$.overrideHistory') h
+                          where case when h.type='object' then json_extract(h.value,'$.decision') in ('OK','합격')
+                                  or json_extract(h.value,'$.previous') in ('OK','합격') else 1 end))""")
     for table, row, pixels in (
             ("photo_decisions", "new", "new.pixels"), ("photo_decisions", "old", "old.pixels"),
             ("line_words", "new", "new.pixels"), ("line_words", "old", "old.pixels"),
@@ -300,6 +321,11 @@ def follow(directory):
     # Where the passes are lost nothing has to be compared to say so: the project may never have come to its comparison.
     if not lost and (not (directory / "catalog.sqlite").is_file() or not carried.ready(project)):
         return
+    # What this process remembers is of one ledger file (``_seen``). Another one in its place was compared with nothing yet.
+    ledger = decision_records.known_file(directory)
+    if not decision_records.same_file(_seen.setdefault(str(directory), {}).get("ledger"), ledger):
+        _seen[str(directory)] = {}
+    _seen[str(directory)]["ledger"] = ledger
     if evaluation_orientation.checking(project):
         return _beside(directory, lost)
     for change in CHANGES:
@@ -337,6 +363,28 @@ def follow(directory):
         place = dict(place, after="" if done else page[sure - 1][0] if sure else place["after"], done=done,
                      every=_changed(directory, place["change"]) if done else None)
     _queue(directory, looked, answered, {row[0] for row in page}, place)
+
+
+def next_round(directory, db):
+    """In how many seconds ``follow`` has something to do for this project although nothing is written in it: 0 at once, None
+    never. What only time changes is a pass that a receiver was told of (the slow round over ``notice_told``), or one that
+    waits for a person since a restore."""
+    from . import carried, evaluation_orientation, pass_stops, restored_passes
+
+    project = dict(project_dir=str(directory.parent))
+    if (_lost(directory) or pass_stops.starting(project) or not carried.ready(project) or evaluation_orientation.checking(project)
+            or not (directory / "catalog.sqlite").is_file()):
+        return 0
+    seen = _seen.get(str(directory), {})
+    row = db.execute("select mark,change from mes.notice_place where id=1").fetchone()
+    if (not seen.get("changes", set()).issuperset(CHANGES) or not row or row[1] or row[0] != settings_mark(directory, db)
+            or db.execute("select 1 from mes.notice_look limit 1").fetchone()):
+        return 0
+    if not db.execute("select 1 from mes.hook").fetchone():
+        if not restored_passes.floor(db) or not db.execute("select 1 from mes.restored_records limit 1").fetchone():
+            return None
+        return 0 if seen.get("heldFast", True) else ROLL_SECONDS
+    return ROLL_SECONDS if db.execute("select 1 from mes.notice_told limit 1").fetchone() else None
 
 
 def _beside(directory, lost):
@@ -561,6 +609,8 @@ def _differing(directory, db, rows):
     stops, modes, found, waits = pass_stops.Stops(project, state, db), {}, {}, set()
     with stops.originals():
         for identifier, verdict, sure, oid, body in rows:
+            if verdict == "" and not sure and oid is None:
+                continue   # no delivery history: keep the warning, do not replay the ledger
             if oid is not None and db.execute("select 1 from mes.outbox where id=?", (oid,)).fetchone():
                 continue   # the newest notice is on its way and will say what stands then
             item = record_recovery.readable(body)
@@ -692,6 +742,7 @@ def _queue(directory, looked, identifiers, page, place, *, only=None):
                 if passes and restored_passes.hold(db, identifier):
                     continue
                 restored_passes.let_go(db, identifier)
+                decision_records.correction_warnings(db, changed={identifier: passes})
                 if not passes and identifier in sure and before[identifier] in KNOWN and before[identifier] not in PASS:
                     continue   # it was held, and the receiver holds the re-check
                 known = (unread_notices.read(bodies[identifier]) or {}).get("decisionId") == identifier

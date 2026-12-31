@@ -57,14 +57,14 @@ def test_a_backup_that_would_leave_less_than_the_server_needs_is_not_started(tim
 def test_a_backup_that_grew_ends_before_it_takes_the_space_the_server_needs(timer):
     """The size of the last backup is only an estimate. The writer looks at the disk itself."""
     old = archive(timer.folder, datetime.now(timezone.utc) - timedelta(days=1))
-    (timer.tools / "sitecustomize.py").write_text(
+    timer.hook(
         "import os, shutil\nreal = shutil.disk_usage\n"
         "def usage(path):\n"
         "    total, used, free = real(path)\n"
         "    begun = any(name.startswith('.backup-') for name in os.listdir(os.environ['MV_DATA'] + '/backups/scheduled'))\n"
         "    return type(real(path))(total, used, 1000 if begun else free)\n"
         "shutil.disk_usage = usage\n")
-    done = timer.run(PYTHONPATH=str(timer.tools), UNIT_STATE="active")
+    done = timer.run(UNIT_STATE="active")
     assert done.returncode != 0
     assert list(timer.folder.iterdir()) == [old], "no partial archive, no rotation"
     assert "디스크 여유 공간" in backup_schedule.failure(timer.data)[1]

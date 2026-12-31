@@ -292,6 +292,7 @@ def earlier_version(monkeypatch):
         from backend.api.v2 import label_names
         earlier.setattr(label_names, "good_aliases", lambda state: state.get("normal_aliases", []))
         earlier.setattr(label_names, "of_others", lambda *args: set())
+        earlier.setattr(label_names, "apart", lambda state: frozenset())   # the verdict asks this one since 2026-12-30
         earlier.setattr(designation, "_end_taken_names", lambda project, meta, db: False, raising=False)
         earlier.setattr(model_manifests, "input_change", lambda state, entry: None)
         for module in (verdict, inspection):

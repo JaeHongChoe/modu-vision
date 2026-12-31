@@ -32,8 +32,8 @@ def test_dirty_pace_keeps_damaged_records(tmp_path):
     from backend.api.v2 import record_recovery
 
     with decision_records.connection(tmp_path) as db:
-        bodies = ["{}", '{"overrideHistory":[]}', '{"overrideHistory":3}',
+        bodies = [None, "{}", '{"overrideHistory":[]}', '{"overrideHistory":3}',
                   json.dumps(dict(overrideHistory=[], initialReasons=[record_recovery.DAMAGED])),
                   json.dumps(dict(initialReasons=[record_recovery.DAMAGED, "extra"]))]
         db.executemany("insert into mes.decisions values(?,'',?)", list(enumerate(bodies)))
-        assert list(review_pace.entries(db)) == [[True, []]] * 3
+        assert list(review_pace.entries(db)) == [[True, []]] * 4

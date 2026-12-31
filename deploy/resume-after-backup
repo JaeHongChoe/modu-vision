@@ -12,6 +12,7 @@ stopped=.team-service-stopped.log  # written by deploy/backup --stop-service
 [[ -e $stopped && $(<"$stopped") == "$root" ]] || exit 0
 # Another backup or an upgrade at work keeps the service stopped and starts it itself. Neither works behind a link,
 # so a link or a pipe in place of the lock is no reason to leave the service down.
+deploy/require-data "$root"
 . deploy/data-names
 if refuse_foreign "$root" backups/upgrade.lock 2>/dev/null; then
     mkdir -p "$root/backups"
@@ -21,6 +22,10 @@ if refuse_foreign "$root" backups/upgrade.lock 2>/dev/null; then
         exit 0
     fi
 fi
+# A manual stop may have cancelled this restart while the backup lock was busy.
+exec 8<deploy
+flock 8
+[[ -e $stopped && $(<"$stopped") == "$root" ]] || exit 0
 echo "백업이 끝나기 전에 중단되어 서비스를 다시 시작합니다." >&2
 deploy/teamctl start
 rm -f -- "$stopped"

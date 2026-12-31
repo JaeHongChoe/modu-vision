@@ -107,7 +107,11 @@ def test_the_fast_classifier_can_be_named_together_with_shares(product, monkeypa
             training_options.resolve("classification", Advanced(model="frozen_resnet18", **given), {}, "cpu")
 
 
-def test_the_screens_before_a_training_say_when_the_default_cannot_get_a_pass_line(product, monkeypatch):
+@pytest.mark.parametrize("release", ("as shipped", "opened_release"))
+def test_the_screens_before_a_training_say_when_the_default_cannot_get_a_pass_line(product, monkeypatch, request, release):
+    if release == "opened_release":
+        request.getfixturevalue("opened_release")
+    outcome = "자동 합격이 열리지 않" if release == "opened_release" else "합격 후보를 내지 않"
     api, project, pid = new_project(product, "classification", 30)
     base = f"/api/v2/projects/{pid}/training"
 
@@ -132,7 +136,7 @@ def test_the_screens_before_a_training_say_when_the_default_cannot_get_a_pass_li
     with store.transaction(project) as state:
         compared = {plan.model for plan in training_options.search_choices(project, state)} - {"frozen_resnet18"}
     assert compared and all(training_options.DISPLAY_NAMES[name] in comparison for name in compared)
-    assert notice is None and "자동 합격이 열리지 않습니다" in comparison
+    assert notice is None and comparison.endswith(outcome + "습니다.")
     assert {name for name, text in models().items() if text} == {"efficientnet_b0", "efficientnet_b3"}
     fast = next(m for m in api.get(base + "/catalogue").json()["models"] if m["model"] == "frozen_resnet18")
     assert fast["ranges"] == dict(splitRatios=[0, 1]) and fast["defaults"]["splitRatios"] == [.7, .15, .15]
@@ -148,7 +152,8 @@ def test_the_screens_before_a_training_say_when_the_default_cannot_get_a_pass_li
     monkeypatch.setattr(training_options, "frozen_available", lambda: False)
     with store.transaction(project) as state:
         state["labels"] = []
-    assert "설치되지 않아" in shown()[0]
+    assert outcome + "으며" in shown()[0] and "설치되지 않아" in shown()[0]
+    assert outcome + "습니다." in held("efficientnet_b0")["passLine"]["advice"]
 
 
 def held(recipe, labels=("OK", "NG")):

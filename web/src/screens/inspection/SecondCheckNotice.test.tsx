@@ -11,7 +11,8 @@ const line = (outcome: InspectionRow['secondCheck'], own: boolean) =>
   ).replace(/<[^>]+>/g, '');
 
 it('동의한 본인에게는 본인의 이름으로, 첫 사람과 다른 사람에게는 이름 없이 말한다', () => {
-  expect(line('agreed', true)).toBe('두 사람 확인 동의 · 이 판정에 동의했습니다 · 이민수 (minsu)');
+  expect(line('agreed', true)).toBe('두 사람 확인 동의 · 이 판정에 동의했습니다 · 이민수 (minsu).');
+  expect(reviewFlow.agreedOwn('')).toBe('이 판정에 동의했습니다.');
   expect(line('agreed', false)).toBe('두 사람 확인 동의 · 다른 사람이 이 판정에 동의했습니다.');
 });
 

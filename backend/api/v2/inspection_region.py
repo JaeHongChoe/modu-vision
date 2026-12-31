@@ -341,7 +341,7 @@ class EvaluationAnswers(NamedTuple):
 
     def called_good(self, name):
         """Whether a model that gave this name to a photo called it good."""
-        return label_names.meaning(name, self.others) in {label_names.meaning(own, self.others) for own in self.good}
+        return label_names.called_good(name, self.good, self.others)
 
 
 def evaluation_answers(task, state, source=None):
@@ -469,7 +469,10 @@ def _scored(project, item, metrics, answers=None):
 
 def history_record(project, item):
     """Hide unsupported zeros and counts measured under another good label. Leave the audit row intact."""
+    from .review_counts import held_scores
     scores = item.get("metrics") or {}
+    if (told := held_scores(scores)) is not scores:
+        item, scores = dict(item, metrics=told), told
     if project["task"] not in SUPPORTED or (project["task"] != "classification" and scores.get("missed") != 0):
         return item
     fact = _manifest_region(str(Path(project["project_dir"]).resolve()), item.get("manifestDigest"))
@@ -479,6 +482,24 @@ def history_record(project, item):
     if changed or (scores.get("missed") == 0 and (not fact or (answers and not answers.defective))):
         return dict(item, rankingAllowed=False, metrics=dict(scores, missed=None))
     return item
+
+
+def answered_calls(project, item):
+    """The calls of a stored evaluation made again, each with ``defective``. An earlier version did not write it: it is then
+    read from the photos frozen with that evaluation, and stays unknown where these do not give the stored sums."""
+    scores = item.get("metrics") or {}
+    calls = scores.get("photos") or []
+    if not calls or all("defective" in call for call in calls):
+        return calls
+    digest = item.get("manifestDigest")
+    fact = digest and _manifest_region(str(Path(project["project_dir"]).resolve()), digest)
+    answers = fact[2] if fact and len(fact) > 2 else None
+    if (not answers or answers.task == "classification" and not answers.good
+            or {call["photoId"] for call in calls} != answers.ids
+            or any(scores.get(key) not in (None, number) for key, number in (
+                ("defects", len(answers.defective)), ("goods", len(answers.ids) - len(answers.defective))))):
+        return calls
+    return [dict(call, defective=call["photoId"] in answers.defective) for call in calls]
 
 
 NORMAL_CHANGED = "inspection_region_normal_changed"

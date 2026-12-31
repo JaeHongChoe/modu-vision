@@ -1,0 +1,927 @@
+**Do not sign the comparison at `294a77d12f`.** It can accept a lost notice, a reversed verdict and a known miss reported as zero.
+
+## Third reading
+
+Places refer to `scripts/acceptance/customer_api.py` unless otherwise specified. Cases omit `test_` in `backend/tests/test_crosscheck_life_2026_12_30.py`.
+
+| ID | Severity | Place | Input | Accepted as | Required | Case |
+|---|---|---|---|---|---|---|
+| K40 | MEDIUM | 1673–75,2364–72,2378–83 | Catalogue defaults [0.75,0.25,0] become [0.75,0.25,1e-13]. | Zero under the shared absolute tolerance of 1e-12. | Permit only an exact numeric zero. | nonzero_share |
+| K41 | MAJOR | 995–1006 | Same decision and final reject. Receipt changes initialVerdict to 합격, modelVerdict to OK, or humanVerdict from NG to null. | Field present, same decision. | Preserve the recorded verdicts on an unchanged reject. | changed_notice_fact |
+| K42 | MAJOR | 1054–63,1122–28,2853–66 | On return a second project's published reject arrives as a pass under a fresh number. This project has no receiver. | Only the journey project's list is consulted. | Check every project's earlier decisions and whether it can send. | other_project_receipt |
+| K43 | MAJOR | 2833–40,2917–24 | A pending decision disappears between removal backup and retained snapshot. Its only new attempt times out. An old receipt has the same number. | Counts that earlier receipt at this step. | Record a listener boundary at backup. Require evidence of delivery after it. | stale_receipt_before_removal |
+| K44 | MAJOR | 1164–84,1190–98,1223–33 | One unattempted alert, zero first failures in both queues. Page shows one retry at attempt 0. | ID known, within maximum. | Require evidence of first failure as in `alert_retries.py:48–54`. | unattempted_retry |
+| K45 | MAJOR | 1930–53 | One test defect and one miss. New modelUse says usable with split null and zero misses, or 2 test misses. | New split selects its own lower bound. No upper bound. | Require the known cohort and a count within its known defect total. | model_use_bounds |
+| K46 | MEDIUM | 328–39,2298–2300 | No labelOrder, labels reverse key order on update or return. | Equal dictionaries. | Compare the effective browser order, including fallback in `web/src/api/http/mapping.ts:296`. | implicit_class_order |
+| K47 | MAJOR | 2995–3005 | Final update reread changes an NG outside the pass folder to REVIEW. | Only new passes and old pass holds checked. | A published reject remains a reject. | lost_rejection_on_reread |
+| K48 | MEDIUM | 607–13 | A held model draws one reject and says toPerson=true. | Boolean equals 1 before normalization. | Require a count before removing the change. | boolean_workload |
+| K49 | MAJOR | 2014–35 | Initial 재검 and model OK. Only a partial automaticPass assignment or a date without a time makes the new firstAnswer say 합격. | Accepts that pass. | `operation_trends.py:215–55` and `field_evidence.py:528–41,577–92` give 재검. The author's comparison test replaces the assignment reader. | no_proof_of_initial_pass |
+| K50 | MEDIUM | 2223,2305 | Newly added defaults.splitRatios is empty or [1,1,1]. | Every item numeric. | Require three feasible shares summing to one. | new_split_defaults |
+| K51 | MAJOR | 2660–62,2833–40,2853–66 | Alert 2 joins after the removal backup. Retained queue and page have one pending. On reinstall both have zero, without attempt or receipt. | Reinstall compares against the earlier empty backup. Only attempts are read from the retained queue. | Reconcile the retained snapshot too. | notice_created_between_backup_and_removal |
+
+### Original cases on the joined code
+
+Closed here means the exact original difference is refused. Related new inputs have separate numbers.
+
+| ID | Status | Place and reason |
+|---|---|---|
+| K23 | Closed | 2905–16,2927–36 compare the earlier snapshot against the archive for each project. The reverse order is checked at 2833–40,2917–24. See K43 and K51. |
+| K24 | Closed | 966–1006 require the queued photo hash and alert value to arrive. See K41 for changes to values. |
+| K25 | Closed | 1054–55,2862–63 compare receipts against the known body through return. See K42 for a new number. |
+| K26 | Closed | 1164–98,1223–33 require evidence for the ID, type and upper attempt bound. See K44. |
+| K27 | Closed | 605–12 round the daily load from the count and recomputed bounds. See K48. |
+| K28 | Closed | 2748–57 apply the sample exception only at update and restore. |
+| K29 | Closed | 2014–44 derive the original verdict of the run from its model and history. See K49. |
+| K30 | Closed | 1886–93,1930–53 bound misclassifications and require the known miss for the supplied split. See K45. |
+| K31 | Closed | 322–52,381–89 quote reserved punctuation before classifying a change as an addition. |
+| K32 | Closed | 714–30 compare luminance per pixel as well as block means. Section 9.3 documents remaining colour and contrast limits. |
+| K33 | Closed | 2418–45,2690–96,2715–17 restrict missing-map reasons by the published photo's evaluated split. |
+| K34 | Closed | 1311–16 split the quoted environment into assignments and match the whole name. |
+| K35 | Closed | 2579–88,2633–36,2648–49 refuse repeated keys on both sides of a refusal. |
+| K36 | Closed | 2995–98 compare verdict, human decision, revision and review flag on return. See K47 for update. |
+| K37 | Closed | 2984–3006 the held count survives the separate per-row check. |
+| K38 | Closed | 2463–91,2522–30 check the marks in the label files before confirming empty. |
+| K39 | Closed | 2187–91,2298–2300 check the exact added order against published browser order. See K46 for absence. |
+
+**Split ratios.** The zero rule starts from an integer zero in the published default list and applies only to the corresponding positions at update and restore. The control accepts 0 → 0.0 there. It rejects a changed nonzero ratio, 1 → 1.0, booleans, null, both length changes, the same conversion in ranges or on another route, and the exception on return or reinstall. K40 is a tolerance error in this position. K50 is the distinct rule for a newly added list. The author's nonzero control uses .01, outside the tolerance.
+
+**Product review.** Classification boards use `/photos/counts` (`routes.py:1733–53`, `web/src/api/http/index.ts:418–19,494–513`). Existing orders stay. For an old catalogue without one, `label_order.py:21–47` places canonical array indices below 4294967295 first, then the stored names. A rename follows only the new log suffix (50–75). A folder upload can leave new names in counts until the next full commit. They are appended on read. The ordinary connection upgrades in a transaction with a second readiness check. The read-only card upgrades a copy (`photo_pages.py:84–106,159–76,187–229`). Skipping `regrouped` outside anomaly projects at 301 does not remove a write. Only anomaly projects use its result at 318–22.
+
+For each of added and name order, I read a four-photo page, removed the synthetic catalogue's order table to represent the published schema, and continued the cursor across migration. Both repeated pages matched exactly, and three pages matched all nine distinct rows of one full read. The board kept 2, 10, 02, appended 1 and 20, and kept 1's place on renaming to 3. No order or page drift reproduced in these sequential requests. The ordinary photo page sorts by (added,id) or (filename,id) (`photo_pages.py:533–73,600–09`). A concurrent change between reads was not simulated.
+
+### Third reading verification
+
+I fast-forwarded to `294a77d12f`, kept the unmarked tests and temporarily restored the checker and both product files together from `670bfeecb0`. I restored all three joined files after the development-server copy was made. This is a group rollback. It proves sensitivity to removal of the repairs together. It does not isolate the necessity of each changed line.
+
+The first mvr invocation rejected the unsupported `-n` option before collection. With the project interpreter and no worker option, **mvr rollback** of the review file had 40 passed, 19 deliberately failed, 0 skipped and 0 xfailed. All 13 cases covering the 11 MAJOR findings and all 6 MEDIUM cases failed with `Silent: wrong answer accepted`. No missing helper or unrelated exception caused a failure.
+
+<details>
+<summary>Exact failed rollback node IDs</summary>
+
+```text
+backend/tests/test_crosscheck_life_2026_12_30.py::test_ambiguous_refusal
+backend/tests/test_crosscheck_life_2026_12_30.py::test_class_order
+backend/tests/test_crosscheck_life_2026_12_30.py::test_defect_passes_after_return
+backend/tests/test_crosscheck_life_2026_12_30.py::test_explanation_disappears
+backend/tests/test_crosscheck_life_2026_12_30.py::test_first_verdict
+backend/tests/test_crosscheck_life_2026_12_30.py::test_held_count
+backend/tests/test_crosscheck_life_2026_12_30.py::test_impossible_retry
+backend/tests/test_crosscheck_life_2026_12_30.py::test_label_ending_in_plus
+backend/tests/test_crosscheck_life_2026_12_30.py::test_lost_in_backup
+backend/tests/test_crosscheck_life_2026_12_30.py::test_marked_photo_called_empty
+backend/tests/test_crosscheck_life_2026_12_30.py::test_missing_notice_fact[photoHash]
+backend/tests/test_crosscheck_life_2026_12_30.py::test_missing_notice_fact[value]
+backend/tests/test_crosscheck_life_2026_12_30.py::test_missing_speck
+backend/tests/test_crosscheck_life_2026_12_30.py::test_more_miscalls_than_defects
+backend/tests/test_crosscheck_life_2026_12_30.py::test_reinstall_sample
+backend/tests/test_crosscheck_life_2026_12_30.py::test_restriction_inside_value
+backend/tests/test_crosscheck_life_2026_12_30.py::test_return_delivery
+backend/tests/test_crosscheck_life_2026_12_30.py::test_rounded_daily_load
+backend/tests/test_crosscheck_life_2026_12_30.py::test_test_misses
+```
+
+</details>
+
+**mvr restored at `e857af200`** ran `backend/tests/test_crosscheck_life_2026_12_30.py`, `backend/tests/test_acceptance_guards_2026_12_30.py` and `backend/tests/test_class_board_2026_12_24.py` together. 645 passed, 18 strict xfailed, 0 skipped and 0 failed. All 59 original cases passed. The K51 case was added after that run began.
+
+**mvr at `2f2fc49fb`** reran the whole review file with K51. 62 passed, 19 strict xfailed, 0 skipped, 0 xpassed and 0 failed. The 19 counterexamples cover 12 findings (8 MAJOR, 4 MEDIUM). Each requires `Silent`, which means a completed comparison reported no difference. K43 isolates the backup-to-snapshot step. It does not establish that the next comparison would also miss the same loss. K51 exercises both comparisons with the alert created in between.
+
+These synthetic answers show gaps in the release evidence. They do not establish that a hosted server gave those answers. I ran no hosted journey, installation, external delivery, real customer backup, browser, training or whole backend suite. All pytest commands, their workers and short-lived children ended. The development checkout and scratch process inventory was empty and `mvr --drop` removed both directories. Only this report and the review tests changed permanently.
+
+**I do not sign the customer life comparison because it can accept a lost notice, a reversed verdict and a known miss reported as zero.**
+
+### Earlier readings
+
+
+**Do not sign the comparison at `3214ae75cf`.** A backup can lose a pending notice and still serve as the reference for its own restore.
+
+## Second reading
+
+Places refer to `scripts/acceptance/customer_api.py` unless otherwise named. Cases omit `test_` in `backend/tests/test_crosscheck_life_2026_12_30.py`. The inputs below are synthetic.
+
+| ID | Severity | Place | Input | Accepted as | Required | Case |
+|---|---|---|---|---|---|---|
+| K23 | MAJOR | 2388–90,2556–60,2574–82,2614–21 | Decision 2 waits at snapshot and update. Archive ends at 1, with no attempt or receipt for 2. Restore reports 0 pending. | Archive sets the baseline. Only attempts are read from the earlier queue. | Account for every pending notice from snapshot through backup. | lost_in_backup |
+| K24 | MAJOR | 938–44,1076 | Receipt 1 loses the photo hash or a drift alert loses its measured value. | Same notice. Only supplied facts are compared. | Require the queued facts named by `notice_body.py:16–59` to arrive. | missing_notice_fact |
+| K25 | MAJOR | 1006–23,2579–82 | Decision 1 waits through update as 불합격. At return its first successful delivery says 합격. | Number and decision match. Return skips receipt contents. | Compare the retained body for this ID even when attempts cannot be replayed. | return_delivery |
+| K26 | MAJOR | 1095,1120–29,1179–81 | Only decision 2 arrived. Last number 2. Page says drift alert 99 was tried 88 times. | One possible retry. | Require an alert of that ID and feasible attempts. | impossible_retry |
+| K27 | MAJOR | 581–86 | One of two goes to a person. Share .5000000001, daily volume 5. | 3 per day. | Round from the counts. `round(5 × 1/2)` gives 2 under `routing_forecast.py:330`. | rounded_daily_load |
+| K28 | MAJOR | 2471–80 | Reinstall the same release with the same two rejects and 5% rule. Sample changes 0 → 1, daily workload 0 → 2. | Update exception. | No new sample on a reinstall of the same records. | reinstall_sample |
+| K29 | MAJOR | 1892–95,1999,2030 | Run with history, model NG, initial 불합격. New firstAnswer.verdict says 합격. | Enum is valid. | Require 불합격 under `operation_trends.py:240–54` and `decision_records.py:2173`. | first_verdict |
+| K30 | MAJOR | 1775–83,1821–31,2051–55,2068 | Test facts report one defect and one miss. modelUse says usable with zero misses, or misclassifiedDefects is 2. | No validation replay, so both pass. | Preserve at least the known miss (`model_use.py:200–207`) and at most one misclassification. | test_misses, more_miscalls_than_defects |
+| K31 | MAJOR | 302–15,2139–48,2527–39 | Existing label `A+` count changes 1 → 0 on return. | Trailing + means addition. No added key reaches the added-field rules. | Compare stored values regardless of the last character of the label. | label_ending_in_plus |
+| K32 | MEDIUM | 687–99,2441–43 | A white 64×64 JPEG loses a two-pixel black mark. | Preview within the documented block tolerance. | Flag loss of local evidence even when block means agree. Original bytes are checked separately. | missing_speck |
+| K33 | MEDIUM | 2213–31,2417–20 | A readable PNG becomes unavailable for reason `anything`. | Explained, no map fetched. | Require a supported reason that applies to this photo. | explanation_disappears |
+| K34 | MEDIUM | 1207–09 | Only a quoted NOTE value contains the space followed by `MODU_SERVICE_WRITE_RESTRICTION=disabled`. | Measured disabled. | Parse environment assignments. This service has no such setting. | restriction_inside_value |
+| K35 | MEDIUM | 2303–17,2360–67,2461 | OCR draft 404 gains a second code, forbidden then not_found. | Same permitted refusal by last key. | Reject duplicate keys in refusals as in successful answers. | ambiguous_refusal |
+| K36 | MAJOR | 2665–91 | After return, the original pass copy is set aside. A previously NG photo now reads OK on the final reread. | Six expected copies. Verdict check skips return. | Match the published verdict per ID on the return reread. | defect_passes_after_return |
+| K37 | MEDIUM | 2668–87 | One held copy, last row NG. | Log omits the held count because the loop overwrites it with False. | Report one held copy. | held_count |
+| K38 | MAJOR | 2234–60 | YOLO manifest gains confirmedEmpty=true for a reviewed photo with a box in its unchanged label file. | Provenance only. Marks checked only in annotations.json. | Check the marks for this photo before accepting empty (`label_pairing.py:32–52`). | marked_photo_called_empty |
+| K39 | MEDIUM | 2093–95 | Earlier label order 불량, 양품. New labelOrder reverses both. | Sorted lists agree. | Preserve the two keyboard assignments (`label_order.py:1–10`, published `mapping.ts` uses Object.keys). | class_order |
+
+### Disposition of the original inputs at `3214ae75cf`
+
+Closed means the original input is rejected. Adjacent cases are separate findings above.
+
+| ID | Status | Place and reason |
+|---|---|---|
+| K1 | Closed | 930–44,1071–77 compare the delivered verdict with the queued text or digest during update. See K24–25. |
+| K2 | Closed | 1055–70,2556–60,2574–82 subtract attempts already seen when counting new receipts. |
+| K3 | Closed | 865–67,1013–15,1031–35 count ended and standing separately by stored verdict. |
+| K4 | Closed | 1009–22 require another decision for that record or a counted summary. An alert is insufficient. |
+| K5 | Closed | 631–43,653–67,2360–62 reject duplicate keys in the successful JSONL stream. See K35 for refusals. |
+| K6 | Closed | 1667–76 keep validationMissed unknown without a replayable policy and photos. |
+| K7 | Closed | 1507–16,1527–38 reject a nonempty decision on the new blocked row. |
+| K8 | Closed | 2213–31,2417–20 require the exact map URL and a decodable PNG if available. See K33. |
+| K9 | Closed | 1155–73,2385–90 count listed projects before filtering moving alerts. |
+| K10 | Closed | 2680–86 require a previous and current human pass for an effective OK at the update reread. See K36. |
+| K11 | Closed | 1491–95 recompute the full verdict mix even without held passes. |
+| K12 | Closed | 769–87 refuse rollover of a day with unreadable records. Line 2038 also rejects a new nonzero unreadable count. |
+| K13 | Closed | 551–60,580,1547–49 enforce none at 0% and all at 100%. Intermediate draws are only bounded. See K27–28. |
+| K14 | Closed | `customer_life.sh:218–20`, 2597–2603 freeze the listener on stop and check both restores. |
+| K15 | Closed | 646–50,678–83,2441–43 require decodable pictures. See K32 for the tolerance. |
+| K16 | Closed | 2284–2317,2363–66,2540–41 neither required administrative route allows 403. |
+| K17 | Closed | `customer_life.sh:197–213` requires checkout and health to show the published revision before comparing. |
+| K18 | Closed | `upgrade_comparison.sh:217–26,228–48` compare names, destinations and hashes with the pre-return manifest. Development script only. |
+| K19 | Closed | 1207–09 refuse the prefixed variable name. See K34 for quoted values. |
+| K20 | Closed | 884–917,2344–46,2571–94 compare all projects in either queue by project ID. See K23 for an earlier boundary. |
+| K21 | Closed | 1600–25,1740 replay held-out counts from the confusion matrix and mistake scores or withhold them without evidence. |
+| K22 | Closed | 1254,1587–91,1724–40 handle a changed good class as no line. All points then include every defect called good. |
+
+The K12 control calls `over_midnight` separately. The original K18 case alone fails for a missing manifest on the repaired script. The author's `test_the_copies_after_a_return_are_followed_by_photo_and_content` builds the manifest and changes the file or its contents. The extra K21 and K22 controls provide the missing test matrix and the ordinary threshold point respectively, then change just one missed count.
+
+### Development-server verification
+
+After fast-forwarding to `3214ae75cf`, I kept its 37 unmarked tests and temporarily restored only the three acceptance scripts from `dd69b0bd8`. This removes the repairs as a group. It tests whether the cases detect their absence, without claiming which single line is necessary. I restored the joined scripts after the development copy was made. No change to those scripts is committed.
+
+**mvr rollback, review file only** — 11 passed, 26 intentionally failed, 0 skipped, 0 xfailed. All 18 cases of the 17 MAJOR findings (K3 has two inputs) and all 8 cases of the 5 MEDIUM findings failed specifically with `Silent: wrong answer accepted`. No failure was due to a missing helper, an exception in the comparison or unavailable resources.
+
+<details>
+<summary>Exact failed node IDs in the rollback run</summary>
+
+```text
+backend/tests/test_crosscheck_life_2026_12_30.py::test_alert_replaces_decision
+backend/tests/test_crosscheck_life_2026_12_30.py::test_blocked_pass
+backend/tests/test_crosscheck_life_2026_12_30.py::test_changed_good_class_has_no_valid_line
+backend/tests/test_crosscheck_life_2026_12_30.py::test_defect_passes_on_reread
+backend/tests/test_crosscheck_life_2026_12_30.py::test_delivered_verdict
+backend/tests/test_crosscheck_life_2026_12_30.py::test_delivery_during_restore
+backend/tests/test_crosscheck_life_2026_12_30.py::test_drift_new_pass
+backend/tests/test_crosscheck_life_2026_12_30.py::test_entire_sample
+backend/tests/test_crosscheck_life_2026_12_30.py::test_html_instead_of_picture[/inspections/r/photos/1/image]
+backend/tests/test_crosscheck_life_2026_12_30.py::test_html_instead_of_picture[/photos/1/preview]
+backend/tests/test_crosscheck_life_2026_12_30.py::test_impossible_test_misses
+backend/tests/test_crosscheck_life_2026_12_30.py::test_issues_total
+backend/tests/test_crosscheck_life_2026_12_30.py::test_missing_required_answer[/capabilities]
+backend/tests/test_crosscheck_life_2026_12_30.py::test_missing_required_answer[/server/admin-summary]
+backend/tests/test_crosscheck_life_2026_12_30.py::test_noop_return
+backend/tests/test_crosscheck_life_2026_12_30.py::test_old_attempt
+backend/tests/test_crosscheck_life_2026_12_30.py::test_restriction_substring
+backend/tests/test_crosscheck_life_2026_12_30.py::test_second_project
+backend/tests/test_crosscheck_life_2026_12_30.py::test_summary_direction[10]
+backend/tests/test_crosscheck_life_2026_12_30.py::test_summary_direction[1]
+backend/tests/test_crosscheck_life_2026_12_30.py::test_two_json_verdicts
+backend/tests/test_crosscheck_life_2026_12_30.py::test_unknown_miss
+backend/tests/test_crosscheck_life_2026_12_30.py::test_unreadable_moves_to_tomorrow
+backend/tests/test_crosscheck_life_2026_12_30.py::test_wrong_copy_survives
+backend/tests/test_crosscheck_life_2026_12_30.py::test_wrong_map[404]
+backend/tests/test_crosscheck_life_2026_12_30.py::test_wrong_map[422]
+```
+
+</details>
+
+**mvr restored, test code at `0e46262df7`** — 425 passed, 19 strict xfailed, 0 skipped, 0 failed, 0 xpassed on the development server. `backend/tests/test_crosscheck_life_2026_12_30.py` had 37 original passes, 3 new control passes and 19 strict xfails. `backend/tests/test_acceptance_guards_2026_12_30.py` had 385 passes. Only a completed check that misses the specified discrepancy raises `Silent`, the sole exception accepted for an xfail. K24 and K30 have two cases each.
+
+**K1–K22 closed on their original inputs. K23–K39 remain open, 11 MAJOR and 6 MEDIUM.** The comparison can report agreement after a decision is lost in the backup, a receipt reverses its verdict, or a known test miss is reported as zero. These are synthetic counterexamples. They do not show that any of those losses occurred in a hosted run.
+
+I read the changes to all three scripts and the author's guard cases. Only the review file and this report changed permanently. No hosted journey, installation, live service, browser, network delivery, actual customer archive or whole backend suite was run. Both mvr pytest commands, their workers and shell children exited. The checkout and scratch process inventory was empty, no processes needed stopping, and `mvr --drop` removed both directories.
+
+## Original review
+
+
+**Do not sign.** A receipt for the right decision can report the opposite verdict.
+
+Review of `99d4fd249c`. Places without a filename are in `scripts/acceptance/customer_api.py`. Cases omit `test_` in `backend/tests/test_crosscheck_life_2026_12_30.py`. These are counterexamples to the acceptance evidence, not observed customer incidents.
+
+| ID | Severity | Place | Input | Accepted as | Required | Case |
+|---|---|---|---|---|---|---|
+| K1 | MAJOR | 711–713,732–745,778–786 | Waiting decision 1 for a says NG. Attempt 1 succeeds, receipt 1 for a says OK. | Delivered unchanged. Only waiting bodies are compared. | Check the delivered verdict against the queued body for that number. | delivered_verdict |
+| K2 | MAJOR | 769–777,1682–1684 | One failed attempt before backup, one successful retry, two new receipts for that number. | Both accounted for, including by the old failure. | Match only new attempts to new receipts. | old_attempt |
+| K3 | MAJOR | 644–646,736–738 | One counted 재검. Summary says ended 0, standing 1 or 10. | Covered by the sum. | Count each verdict exactly as notice_follow.py:889–898 does. | summary_direction |
+| K4 | MAJOR | 734–745 | Decision 1 disappears. Alert 2 of type line_pass_withdrawn cites the same decision. | Replacement decision. | Require a decision or a proven covering summary. | alert_replaces_decision |
+| K5 | MAJOR | 483–487,1556–1567 | JSONL row for 불합격 gains an earlier verdict of 합격 under the same key. | Same after JSON decoding. | Refuse ambiguous verdicts as for CSV. | two_json_verdicts |
+| K6 | MAJOR | 380,1284–1292 | validationMissed null becomes 0 beside val missed 1, with no replayable policy. | Expected. | Require evidence before supplying a count. | unknown_miss |
+| K7 | MAJOR | 1169–1183 | Blocked legacy_history item for an undone reject claims decision OK. | Expected queue, including whatever decision it supplied. | Pending item must have no decision. | blocked_pass |
+| K8 | MEDIUM | 399,1433–1440,1533–1538 | Photo explanation 422 or 404 becomes available with mapUrl pointing to home. | Explanation or allowed status change. | Verify a map for this photo on both paths. | wrong_map |
+| K9 | MAJOR | 842–858,1501–1503 | Empty alert membership, projectsWithIssues 0 becomes 9. | Both normalized to 0 before comparison. | Validate total against membership before removing moving alerts. | issues_total |
+| K10 | MAJOR | 1743–1757 | After a correct snapshot the live page holds the old pass but changes another NG to model-only OK. | Six matching copies, no failure. | Refuse a new pass outside the pass folder too. | defect_passes_on_reread |
+| K11 | MAJOR | 1153–1161,1634–1642 | Drift volume 1 and 불합격 1 gain 합격 1. | New field. | Require the entire verdictMix, including absent buckets, as for run counts. | drift_new_pass |
+| K12 | MAJOR | 550–568 | Update adds unreadableRecords 1 on the departing zero-volume day. Restore reports it on the new day. | Same after shifting. | Never clone ledger rows into a new day. They are outside volume (drift.py:74). | unreadable_moves_to_tomorrow |
+| K13 | MAJOR | 447–463,1191–1202 | Already held, audit 100%, two rejects. Answer draws one and gives consistent bounds and 50 per 100. | Expected sample. | Both must be drawn (field_evidence.py:907–914). Check the draw independently. | entire_sample |
+| K14 | MAJOR | 1666–1684 | New decision receipt between restore 1 and 2, before registration. Same frozen queue both times. | Only pre-update prefix checked. | No send after the first restored snapshot while both lack addresses. | delivery_during_restore |
+| K15 | MEDIUM | 400–403,1628–1642 | HTTP 200 HTML error replaces a photo preview or inspection image. | Expected bytes. | Require a decodable rendition for that photo even when compression changes. Originals have a separate check. | html_instead_of_picture |
+| K16 | MEDIUM | 1480–1489,1517–1539 | Same 403 for capabilities or administrator summary before and after. | Same, skips both mandatory checks. | Require successful answers on these routes for the administrator. | missing_required_answer |
+| K17 | MEDIUM | customer_life.sh:197–205,459–463 | Accepted return command exits 0 but HEAD stays new. | Skips old readiness, entire return comparison and re-upgrade, continues to restores. | Require old HEAD and running revision before continuing. | noop_return |
+| K18 | MAJOR | upgrade_comparison.sh:213–225,241,261 | Two pass copies become one, but the old pass moves out and the overridden reject stays in 합격. Ten files and expected log. | Copies followed. | Check which photo and digest remain. Separate development script only. | wrong_copy_survives |
+| K19 | MEDIUM | 870–881,906–911,1522–1526 | Only OTHER_MODU_SERVICE_WRITE_RESTRICTION=disabled, writable roots, answer disabled. | Measured. | Match the whole assignment. Writable mounts do not distinguish disabled from unrestricted. | restriction_substring |
+| K20 | MAJOR | 658–670,1470–1472,1658–1675 | Two projects have queues. Second waiting body changes 불합격 to 합격, same count and attempts. | Only the journey queue is read. | Reconcile each project by ID, including its waiting bodies. | second_project |
+| K21 | MAJOR | 211e525f78 customer_api.py:1347–1353,1636–1644 | Real line, correct validation sweep, testDefects 1 and testPassCandidateDefects 2. | Both test fields accepted as additions. | Verify held-out misses separately, at least against their denominator. | impossible_test_misses |
+| K22 | MAJOR | 211e525f78 customer_api.py:1340–1352 | Published gate reason normal_label_changed, placeholder 1, defect called good at .85. New preview still claims a line and zero misses at .86. | Threshold sweep accepted. | Invalidated class also means no line (classification_gate.py:104–107,137–138,164). Count one miss throughout and no safe threshold. | changed_good_class_has_no_valid_line |
+
+## A · The repairs
+
+Traced the seven commits against G1–G23 and the earlier cases. G1–G8 reject duplicate CSV names, open locks, known miss changes, decided ordinary holds, missing sweep points, booleans, unavailable recipes and malformed explanations.
+G9–G13 compare waiting bodies, replacements, attempts, receipts, restored receivers and alert counts. G14–G19 check dates, departing volume, shared names and service evidence. G20–G23 check whole run counts, earlier passes, hold reasons and intervals.
+Several original refusals overlap (G2 missing other gate, G4 decision and warning, G7 engine and weights, G8 flag and URL, G12 address and page). The controls separate those causes.
+
+### Joined preview rule
+
+`02d9b0627b` changes the product and tests. The comparison diff is visible at `211e525f78`. For published no_training_pass_cutoff, every valid score called good on a defect must count at every point and zeroMissThreshold must be null if any were missed (evaluation_charts.py:171–176,226–236). The joined check requires both.
+With a usable line the original threshold comparison is correct. A defect called good at .85 counts 1, 1, 0 at .80, .85, .86. Changing any one validation count or the published .86 zero-miss point fails. K21–K22 exercise the unchanged branches. The named policy reason alone misses an invalidated class, and the preview's added noPassLine is never required.
+
+## B · Allowed differences
+
+A held OK left as OK or changed to NG fails on rows, as do NG to OK, a dropped row and a changed retained volume. The independent live read and newly added drift buckets differ (K10–K11).
+Shifted two days with a zero-volume first day, recomputed bounds for one of two rejects and added one receipt between restores. K12–K14 show what remains unchecked.
+
+## C · Comparison state
+
+Traced saved URL indices, status files, copy moves, receiver history and the queue reference. The gate result no longer replaces the set of notice URLs. Each matrix job creates its own temporary root.
+A timeout calls fail, as do a 503, a changed 403 and a missing or wrongly shaped ordinary field. Matching errors and the rendition allowance bypass useful evidence (K15–K16).
+
+## D · Hosted path
+
+customer-life.yml:35–67 runs A and C on both systems and B only on 22.04. Dispatch can select fewer parts, stop after 6 or 8 or select interruption cases. The workflow never invokes upgrade_comparison.sh, a separate exercise. Its repeated-pass setup prints the result at 78 and checks the log text at 158.
+The outer EXIT trap (customer_life.sh:23–38) fails on the shared marker, including for nested work using the same LIFE. Tested the trap with and without the marker. Found no swallowed comparison failure with a writable marker. K17 skips the comparison entirely. Prerequisite exit, admin HTTP output and restore match totals at 147,450–452,213 are diagnostic.
+
+## E · Service and notices
+
+The unit environment and main PID mount table are separate checks. A known applied state with a writable program subtree fails. An update can report unknown, whereas restore and reinstall require a measured value on a successful summary. K19 bypasses the environment check.
+Read 9981636f9e and follow-ups, including the missing receiver row and project selection. Two synthetic ledgers show that only the base project's queue is reconciled. Other projects still have ordinary response comparisons (K20).
+
+## F · Author coverage
+
+In the five named files, closed_release_answers checks counts, sweep order, keys and restore equality. held_passes_answers checks changed verdicts, missing or duplicate items, rates and dates, with the live read stubbed. Neither tests K5–K8 or K10–K13.
+journey_notices checks kinds, attempts, summary membership, registration and the gate/queue interaction. Its second ledger is intentionally ignored. No case rejects K1–K4, K9, K14 or K19–K20.
+acceptance_comparison checks sheet times, model and count. acceptance_old_python checks syntax, receiver startup and early stopping. Neither exercises K15–K18. No named file checks K21–K22. The additional result_facts cases exercise the product directly.
+
+## Verification and limits
+
+**17 MAJOR and 5 MEDIUM.** Only `backend/tests/test_crosscheck_life_2026_12_30.py` ran, in full on the development server. The first mvr launch stopped before collection because bare python was unavailable. With the project interpreter, mvr at `c9b138801b` had 10 passed, 24 strict xfailed, 0 skipped and 0 failed. After the preview follow-up, mvr at `1e395770d4` had **11 passed, 26 strict xfailed, 0 skipped and 0 failed**. Each xfail requires a completed comparison that accepted the wrong answer. The shell cases isolate individual functions with synthetic files and simulated command results.
+
+No product, workflow, script or prior test changed. No full backend suite, author test rerun, live service, installation, hosted journey, browser or network delivery. The joined preview diff was read without merging or running the joined tree. The validation and held-out examples are synthetic. No inference about the contents of an actual backup follows from them.
+
+Both pytest processes and their short-lived shell children exited. The development checkout and temporary directory process inventory was empty. No detached jobs or listeners were started. `mvr --drop` removed the checkout and scratch files.
+
+## Fourth reading · `ffcd016f71`
+
+I fast-forwarded to the joint head and read the fourth repair and sentence change together. Line numbers below refer to `scripts/acceptance/customer_api.py` on that head unless a file is named. The diff of my test file against `675be30ca1` deletes exactly the twelve decorators in §10.7. No input, assertion, fixture or helper changed.
+
+### New counterexamples
+
+All case names below omit `test_` in `backend/tests/test_crosscheck_life_2026_12_30.py`. Each strict mark requires a completed comparison that accepted the input, except K64, which checks coverage after asking both versions of the product.
+
+| ID | Severity | Place | Input | Accepted as | Required | Case |
+|---|---|---|---|---|---|---|
+| K52 | MAJOR | 2131–49,2185–2200 | Only a test evaluation, 1 miss among 10 defects. New modelUse names val and gives 0 and usable. | The supplied split excludes the test from both bounds. | Require evidence of the selected cohort. A clean invented validation cannot replace a missed test defect (model_use.py:195–208,243–254). | substituted_cohort |
+| K53 | MAJOR | 2185–2200 | The published evaluation says countsComplete=false. The new card gives complete test figures and usable. | Internally consistent counts. | model_use.from_evaluation returns unknown counts and too_few. Require measured counts before claiming zero. | incomplete_cohort |
+| K54 | MAJOR | 1136–39,1339–41,3172–90 | A model-only pass waits as number 1 at removal. On reinstall it reaches the listener unchanged with HTTP 204. | Only numbers above the backup maximum need a person. | Both installations are closed. An old number cannot authorize a new automatic pass. | old_number_after_reinstall |
+| K55 | MAJOR | 1252–63,1272–76 | A summary counts one re-check for b. Its membership adds a with verdict 불합격. The pending pass notice for a disappears. | Membership covers a though neither total counts a. | Require exactly one counted category per covered decision (notice_follow.py:723–24,889–98). | uncounted_summary_member |
+| K56 | MAJOR | 1249–50,1261–63 | Two identical queued rejects numbered 1 and 2 become just 2, with an empty attempt history. | Number 2 substitutes for 1. | Require supersession evidence when history is complete. Even a discard records an attempt (decision_records.py:2771–78,2868–89). | existing_number_does_not_replace_a_lost_one |
+| K57 | MEDIUM | 1074–75,1100–01 | A known rejectSample or sourceDecisionChanged becomes null on a reject. | Same as adding an empty field. | §10.2 permits only an addition. Preserve existing facts. | missing_known_fact |
+| K58 | MEDIUM | 1103–07,1136–39 | Pass becomes 재검 with unchanged OK and its pass sentence. | Equal fields bypass held_reasons. | Require the hold reason even when the sender repeats the old reason. | hold_still_says_ok |
+| K59 | MEDIUM | 1066–67,1099,1138–39 | A reason detail acquires an internal field, with unchanged code and message. | Same codes. | Enforce notice_body.decision's nested field list. | hidden_field_in_reason |
+| K60 | MAJOR | 1082–83,1119–21 | A field_pass_miss alert's already closed gate changes independentMisses from 1 to 0. | reviewAllNormal is true. | field_evidence.py:433–38,451–64,1817–24 preserves measured misses. Compare the whole transformed gate. | gate_forgets_a_miss |
+| K61 | MEDIUM | 3296–3318,3350–61 | On reread a held photo says REVIEW and has the new handoutStop but keeps the old OK reason and pass message. | Each field can independently keep its old value. | Require all of photo_says together, or the coherent replacement triple at continue. | reread_keeps_old_pass_reason |
+| K62 | MEDIUM | 2932–46,2993–96 | Open-only STOP in a permitted 422, a mixed Unicode-escape JSON success or the removal snapshot. | Raw byte search on non-save 200 only. | Check decoded text in every new-release answer. A later reinstall might catch the saved form. | open_sentence_outside_plain_success |
+| K63 | MEDIUM | 168–77,318–19,512–14 | Same report HTML contains the opened reentry advice from report_cover.py:97. | Excluded as unread. | The journey requests saved report links. Apply §11.2 or identify retained historical documents explicitly. | open_sentence_in_report |
+| K64 | MINOR | test_life_sentences_2026_12_30.py:142–62 | OPENED[3] comes from before_training with the fast classifier available. | Source scan accepts the other matching fragment. Neither direct probe asks for this one. | Call pass_line.py:102–17 in both states. The checker itself recognizes the fragment. | open_fragment_before_training |
+| K65 | MAJOR | 967–83,999–1002,3221–29 | Directory scan starts at 1. Receipt at 2, timed-out row still waiting at read time 3. Backup drops it at 4. | Time 2 counts after the live snapshot. | Boundary at the project's ledger read, not before listing ledgers. A pre-read receipt cannot discharge a row observed later. | receipt_before_live_queue_read |
+| K66 | MEDIUM | 336–40,473–74,3114–23 | One pretrained recipe becomes an empty list. | Expected length change. | The stated reason permits adding recipes. Preserve existing rows. | catalogue_addition_cannot_delete_a_recipe |
+| K67 | MEDIUM | 1086–92,1111–14,1308–12 | Published reject with a person's NG and an audit sample. A receipt changes a manual model name or supplies regions in place of the empty list. | Any nonblank name or any regions on the audit stream. | Only a generated clock changes and only an undecided sample hides regions (display_names.py:105–14, decision_records.py:1869–86,2250–58). | unmasked_list_facts |
+
+### Disposition on the joined checker
+
+Closed means the original input fails comparison. Related counterexamples are numbered separately.
+
+| ID | Status | Place | Group rollback failures |
+|---|---|---|---|
+| K40 | Closed | 349–53,1868–74,2683–88 require exact zero | 2 |
+| K41 | Closed | 1020–30,1124–39 compare each carried verdict | 3 |
+| K42 | Closed | 1296–1313,3163–74 check each list and receiver | 1 |
+| K43 | Closed | 999–1002,3235–38 exclude receipts before removal backup | 1 |
+| K44 | Closed | 1203–07,1349–56 require failure evidence | 1 |
+| K45 | Closed | 2131–49,2185–2200 reject unknown split and excess misses | 2 |
+| K46 | Closed | 375–88,2493–99,3074 compare effective board order | 2 |
+| K47 | Closed | 3296–3318,3350–54 compare reread rejects | 1 |
+| K48 | Closed | 650–53 exclude boolean loads | 1 |
+| K49 | Closed | 2278–2336 verify assignment and timestamp | 2 |
+| K50 | Closed | 2368–71 require three shares summing to one, with positive training and validation shares and a nonnegative test share | 2 |
+| K51 | Closed | 3186–91 reconcile retained and backup queues separately | 1 |
+
+I kept the unmarked tests and temporarily replaced the checker alone with the copy from `675be30ca1`. This was one group rollback, not an isolation of individual lines. The development server (mvr) gave **62 passed, 19 deliberately failed, 0 xfailed, 0 skipped**. Every failure was `Silent: wrong answer accepted`. The joined checker is restored.
+
+<details>
+<summary>Exact failed rollback node IDs</summary>
+
+```text
+backend/tests/test_crosscheck_life_2026_12_30.py::test_boolean_workload
+backend/tests/test_crosscheck_life_2026_12_30.py::test_changed_notice_fact[change0]
+backend/tests/test_crosscheck_life_2026_12_30.py::test_changed_notice_fact[change1]
+backend/tests/test_crosscheck_life_2026_12_30.py::test_changed_notice_fact[change2]
+backend/tests/test_crosscheck_life_2026_12_30.py::test_implicit_class_order[compare]
+backend/tests/test_crosscheck_life_2026_12_30.py::test_implicit_class_order[return]
+backend/tests/test_crosscheck_life_2026_12_30.py::test_lost_rejection_on_reread
+backend/tests/test_crosscheck_life_2026_12_30.py::test_model_use_bounds[None-0-usable]
+backend/tests/test_crosscheck_life_2026_12_30.py::test_model_use_bounds[test-2-misses]
+backend/tests/test_crosscheck_life_2026_12_30.py::test_new_split_defaults[shares0]
+backend/tests/test_crosscheck_life_2026_12_30.py::test_new_split_defaults[shares1]
+backend/tests/test_crosscheck_life_2026_12_30.py::test_no_proof_of_initial_pass[extra0]
+backend/tests/test_crosscheck_life_2026_12_30.py::test_no_proof_of_initial_pass[extra1]
+backend/tests/test_crosscheck_life_2026_12_30.py::test_nonzero_share[-1e-13]
+backend/tests/test_crosscheck_life_2026_12_30.py::test_nonzero_share[1e-13]
+backend/tests/test_crosscheck_life_2026_12_30.py::test_notice_created_between_backup_and_removal
+backend/tests/test_crosscheck_life_2026_12_30.py::test_other_project_receipt
+backend/tests/test_crosscheck_life_2026_12_30.py::test_stale_receipt_before_removal
+backend/tests/test_crosscheck_life_2026_12_30.py::test_unattempted_retry
+```
+
+</details>
+
+### Rules and limits, §§10.2–10.5
+
+1. **Whole record.** I followed each ON_THE_WAY branch from queue projection through receipt and list matching. Revisions must increase when changed. Ordinary reason codes keep order. Frozen-camera constants are exact. The alert wording exception excludes test and drift_alert. K57–K60 and K67 separate null additions, unchanged hold reasons, nested facts, closed gates and masking. On a photo the earlier server compares whole rows. The new one checks added PHOTO_ROW fields and permits the two obsolete heatmap links to go. K61 shows the gap between the precise page comparison and the second read. I also traced TO_DATE, UPDATED, AGAIN and ADDED. K66 exceeds the stated update exception.
+2. **Delivery evidence.** I followed snapshot to archive, archive to removal snapshot, update, return, both restores and reinstall through each_queue, kept_whole and snapshot. Reinstall checks two queues. Restore checks receiver absence and listener history. The earlier-backup limit on return and loss of update-only notices with operator approval are explicit. They do not explain K54–K56 or K65. In particular, K56 needs no attempt outside the twenty-entry window. K65 isolates the live-to-backup comparison.
+3. **Conservative verdict.** I checked the product calls behind the grids for initial verdict, assignment, split ratios, board order, model use and its cells (guards 963–993,1038–1087), validation counts (closed-release cases 151–52), intervals and daily yields (held-pass cases 140–48). The grid for model use starts with numbers and calls answer. It omits the earlier choice of whether a measured cohort exists and which one to use. K52–K53 compare with from_evaluation as well.
+4. **Remaining limits.** I did not infer loss merely from noncommon list fields, the unknown return-backup time, truncated attempts, absent line traffic, missing test-photo rows, a stricter not_usable code, an unknown normal label, the smaller journey's absent baseline or the documented limits on explanations, estimates and sizes. K67 uses common fields. K52 needs only the published split and miss. K53 uses the explicit lack of measurements.
+
+### Sentences and prior saved answers, §11
+
+I searched the comparison for Korean literals, including fragments and concatenations, and checked the product branches. All twelve new-release entries in QUOTED are accounted for in both states (sentence tests 31–94). Ten read a function result, including the upgrade criterion with reevaluation disabled and the capabilities path with the anomaly engine unavailable. Two read the actual receiver and folder constants directly. The seven response locations and the CSV names use product routes (167–214). The opening probe for those routes switches automatic pass. The separate paired tests switch both locks. The one published sentence is checked against the saved baseline. The training reason is entered by the journey.
+
+Two of the five opening fragments come from the paired probes. Two more come from after_training and model_use.answer. K64 concerns the remaining one. The source scan at 142–52 accepts any matching fragment and exempts report_cover.py. K62–K63 show the limits of the statement that no new answer can contain such a sentence. The HTML probe tests a retained link with matching bytes, without assuming the new server generated the original document.
+
+**Dependence on editing.** I reverted only `held_passes_answers.json` to the parent of `5660e57b3f`, leaving the joined checker and tests in place. The three fixture consumers ran together on the development server (mvr). **588 passed, 268 deliberately failed, 0 xfailed, 0 skipped.** The fixture was restored after synchronization.
+
+- The direct assertion at sentence tests 130–33 that the new side contains STOP and neither side contains opening language depends on the hand edit. The statement about the published side alone does not. The other 61 sentence cases passed with the old fixture.
+- The remaining failures were 118 held-pass cases and 149 guard cases. These require a clean positive baseline, including before testing unrelated mutations. They do not establish 267 distinct wording regressions. For example guards 444–46,456–58 first check the whole saved answer. A negative test that only requires some refusal can still pass against stale text.
+- The edit makes the saved comparison usable as a constructed expectation. The product calls independently support the two replacements. Neither those calls nor the edited answers are a fresh recording of the complete journey.
+
+<details>
+<summary>Exact failed node IDs with only the earlier fixture restored</summary>
+
+```text
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/home-0]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/home-False]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/home-None]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/home-OK]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects-0]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects-False]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects-None]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects-OK]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects/project1-0]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects/project1-False]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects/project1-None]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects/project1-OK]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects/project1/decision-search?q=.png&format=csv-0]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects/project1/decision-search?q=.png&format=csv-False]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects/project1/decision-search?q=.png&format=csv-None]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects/project1/decision-search?q=.png&format=csv-OK]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects/project1/decision-search?q=.png&format=jsonl-0]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects/project1/decision-search?q=.png&format=jsonl-False]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects/project1/decision-search?q=.png&format=jsonl-None]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects/project1/decision-search?q=.png&format=jsonl-OK]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects/project1/decision-search?q=.png-0]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects/project1/decision-search?q=.png-False]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects/project1/decision-search?q=.png-None]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects/project1/decision-search?q=.png-OK]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects/project1/decision-summary?start=2026-12-30T00:00:00Z&end=2026-12-31T00:00:00Z-0]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects/project1/decision-summary?start=2026-12-30T00:00:00Z&end=2026-12-31T00:00:00Z-False]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects/project1/decision-summary?start=2026-12-30T00:00:00Z&end=2026-12-31T00:00:00Z-None]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects/project1/decision-summary?start=2026-12-30T00:00:00Z&end=2026-12-31T00:00:00Z-OK]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects/project1/drift-0]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects/project1/drift-False]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects/project1/drift-None]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects/project1/drift-OK]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects/project1/inspections-0]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects/project1/inspections-False]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects/project1/inspections-None]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects/project1/inspections-OK]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects/project1/inspections/run1-0]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects/project1/inspections/run1-False]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects/project1/inspections/run1-None]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects/project1/inspections/run1-OK]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects/project1/inspections/run2-0]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects/project1/inspections/run2-False]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects/project1/inspections/run2-None]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects/project1/inspections/run2-OK]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects/project1/inspections/run2/photos-0]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects/project1/inspections/run2/photos-False]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects/project1/inspections/run2/photos-None]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects/project1/inspections/run2/photos-OK]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects/project1/inspections/run2/results.csv-0]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects/project1/inspections/run2/results.csv-False]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects/project1/inspections/run2/results.csv-None]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects/project1/inspections/run2/results.csv-OK]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects/project1/inspections/run3-0]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects/project1/inspections/run3-False]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects/project1/inspections/run3-None]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects/project1/inspections/run3-OK]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects/project1/inspections/run3/photos-0]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects/project1/inspections/run3/photos-False]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects/project1/inspections/run3/photos-None]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects/project1/inspections/run3/photos-OK]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects/project1/inspections/run4-0]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects/project1/inspections/run4-False]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects/project1/inspections/run4-None]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects/project1/inspections/run4-OK]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects/project1/inspections/run4/photos-0]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects/project1/inspections/run4/photos-False]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects/project1/inspections/run4/photos-None]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects/project1/inspections/run4/photos-OK]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects/project1/inspections/run4/results.csv-0]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects/project1/inspections/run4/results.csv-False]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects/project1/inspections/run4/results.csv-None]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects/project1/inspections/run4/results.csv-OK]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects/project1/inspections/run4/rows-0]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects/project1/inspections/run4/rows-False]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects/project1/inspections/run4/rows-None]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects/project1/inspections/run4/rows-OK]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects/project1/models/job_model1/calibration-0]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects/project1/models/job_model1/calibration-False]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects/project1/models/job_model1/calibration-None]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects/project1/models/job_model1/calibration-OK]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects/project1/models/job_model1/designation-preview-0]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects/project1/models/job_model1/designation-preview-False]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects/project1/models/job_model1/designation-preview-None]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects/project1/models/job_model1/designation-preview-OK]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects/project1/models/job_model1/evaluation-charts-0]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects/project1/models/job_model1/evaluation-charts-False]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects/project1/models/job_model1/evaluation-charts-None]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects/project1/models/job_model1/evaluation-charts-OK]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects/project1/models/job_model1/results-0]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects/project1/models/job_model1/results-False]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects/project1/models/job_model1/results-None]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects/project1/models/job_model1/results-OK]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects/project1/models/job_model1/routing-forecast-0]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects/project1/models/job_model1/routing-forecast-False]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects/project1/models/job_model1/routing-forecast-None]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects/project1/models/job_model1/routing-forecast-OK]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects/project1/operation-trends-0]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects/project1/operation-trends-False]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects/project1/operation-trends-None]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects/project1/operation-trends-OK]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects/project1/operations-status-0]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects/project1/operations-status-False]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects/project1/operations-status-None]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects/project1/operations-status-OK]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects/project1/review-0]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects/project1/review-False]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects/project1/review-None]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects/project1/review-OK]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects/project1/review/settings-0]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects/project1/review/settings-False]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects/project1/review/settings-None]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects/project1/review/settings-OK]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects/project1/training/catalogue-0]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects/project1/training/catalogue-False]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects/project1/training/catalogue-None]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects/project1/training/catalogue-OK]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_an_addition_with_a_name_has_its_value[compare-a bucket of an inspection]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_an_addition_with_a_name_has_its_value[compare-a certification that is met]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_an_addition_with_a_name_has_its_value[compare-a line of the queue]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_an_addition_with_a_name_has_its_value[compare-a photo that a model of nobody judged]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_an_addition_with_a_name_has_its_value[compare-a record that nobody can read]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_an_addition_with_a_name_has_its_value[compare-a verdict of a day]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_an_addition_with_a_name_has_its_value[compare-a zero that is no number]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_an_addition_with_a_name_has_its_value[compare-another reason of a photo]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_an_addition_with_a_name_has_its_value[compare-beside a certification]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_an_addition_with_a_name_has_its_value[compare-deep in a policy]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_an_addition_with_a_name_has_its_value[compare-in a point of the chart]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_an_addition_with_a_name_has_its_value[restore-1-a bucket of an inspection]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_an_addition_with_a_name_has_its_value[restore-1-a certification that is met]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_an_addition_with_a_name_has_its_value[restore-1-a line of the queue]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_an_addition_with_a_name_has_its_value[restore-1-a photo that a model of nobody judged]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_an_addition_with_a_name_has_its_value[restore-1-a record that nobody can read]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_an_addition_with_a_name_has_its_value[restore-1-a verdict of a day]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_an_addition_with_a_name_has_its_value[restore-1-a zero that is no number]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_an_addition_with_a_name_has_its_value[restore-1-another reason of a photo]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_an_addition_with_a_name_has_its_value[restore-1-beside a certification]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_an_addition_with_a_name_has_its_value[restore-1-deep in a policy]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_an_addition_with_a_name_has_its_value[restore-1-in a point of the chart]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_an_addition_with_a_name_has_its_value[restore-2-a bucket of an inspection]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_an_addition_with_a_name_has_its_value[restore-2-a certification that is met]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_an_addition_with_a_name_has_its_value[restore-2-a line of the queue]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_an_addition_with_a_name_has_its_value[restore-2-a photo that a model of nobody judged]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_an_addition_with_a_name_has_its_value[restore-2-a record that nobody can read]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_an_addition_with_a_name_has_its_value[restore-2-a verdict of a day]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_an_addition_with_a_name_has_its_value[restore-2-a zero that is no number]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_an_addition_with_a_name_has_its_value[restore-2-another reason of a photo]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_an_addition_with_a_name_has_its_value[restore-2-beside a certification]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_an_addition_with_a_name_has_its_value[restore-2-deep in a policy]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_an_addition_with_a_name_has_its_value[restore-2-in a point of the chart]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_an_answer_of_the_version_before_the_update_is_refused[/home]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_an_answer_of_the_version_before_the_update_is_refused[/projects/project1/decision-search?q=.png&format=csv]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_an_answer_of_the_version_before_the_update_is_refused[/projects/project1/decision-search?q=.png&format=jsonl]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_an_answer_of_the_version_before_the_update_is_refused[/projects/project1/decision-search?q=.png]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_an_answer_of_the_version_before_the_update_is_refused[/projects/project1/decision-summary?start=2026-12-30T00:00:00Z&end=2026-12-31T00:00:00Z]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_an_answer_of_the_version_before_the_update_is_refused[/projects/project1/drift]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_an_answer_of_the_version_before_the_update_is_refused[/projects/project1/inspections/run2/photos]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_an_answer_of_the_version_before_the_update_is_refused[/projects/project1/inspections/run2/results.csv]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_an_answer_of_the_version_before_the_update_is_refused[/projects/project1/inspections/run2]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_an_answer_of_the_version_before_the_update_is_refused[/projects/project1/inspections/run3/photos]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_an_answer_of_the_version_before_the_update_is_refused[/projects/project1/inspections/run3]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_an_answer_of_the_version_before_the_update_is_refused[/projects/project1/inspections/run4/photos]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_an_answer_of_the_version_before_the_update_is_refused[/projects/project1/inspections/run4/results.csv]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_an_answer_of_the_version_before_the_update_is_refused[/projects/project1/inspections/run4/rows]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_an_answer_of_the_version_before_the_update_is_refused[/projects/project1/inspections/run4]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_an_answer_of_the_version_before_the_update_is_refused[/projects/project1/inspections]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_an_answer_of_the_version_before_the_update_is_refused[/projects/project1/models/job_model1/calibration]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_an_answer_of_the_version_before_the_update_is_refused[/projects/project1/models/job_model1/designation-preview]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_an_answer_of_the_version_before_the_update_is_refused[/projects/project1/models/job_model1/evaluation-charts]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_an_answer_of_the_version_before_the_update_is_refused[/projects/project1/models/job_model1/results]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_an_answer_of_the_version_before_the_update_is_refused[/projects/project1/models/job_model1/routing-forecast]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_an_answer_of_the_version_before_the_update_is_refused[/projects/project1/operation-trends]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_an_answer_of_the_version_before_the_update_is_refused[/projects/project1/operations-status]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_an_answer_of_the_version_before_the_update_is_refused[/projects/project1/review/settings]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_an_answer_of_the_version_before_the_update_is_refused[/projects/project1/review]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_an_answer_of_the_version_before_the_update_is_refused[/projects/project1/training/catalogue]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_an_answer_of_the_version_before_the_update_is_refused[/projects/project1]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_an_answer_of_the_version_before_the_update_is_refused[/projects]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_any_other_word_about_the_held_passes_is_refused[compare-a day lost a photo]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_any_other_word_about_the_held_passes_is_refused[compare-a held photo is in no queue]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_any_other_word_about_the_held_passes_is_refused[compare-a held photo is twice in the queue]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_any_other_word_about_the_held_passes_is_refused[compare-a held photo without its reason]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_any_other_word_about_the_held_passes_is_refused[compare-a list lost the old verdict]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_any_other_word_about_the_held_passes_is_refused[compare-a list tells the old verdict]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_any_other_word_about_the_held_passes_is_refused[compare-a part of a photo]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_any_other_word_about_the_held_passes_is_refused[compare-a pass is counted twice]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_any_other_word_about_the_held_passes_is_refused[compare-a pass is in no number]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_any_other_word_about_the_held_passes_is_refused[compare-a pass is still counted]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_any_other_word_about_the_held_passes_is_refused[compare-a range that is too narrow]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_any_other_word_about_the_held_passes_is_refused[compare-a reject is held as well]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_any_other_word_about_the_held_passes_is_refused[compare-a yield while passes wait]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_any_other_word_about_the_held_passes_is_refused[compare-an alert appears]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_any_other_word_about_the_held_passes_is_refused[compare-an opened forecast]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_any_other_word_about_the_held_passes_is_refused[compare-another photo is in the queue]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_any_other_word_about_the_held_passes_is_refused[compare-another reason]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_any_other_word_about_the_held_passes_is_refused[compare-less work than there is]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_any_other_word_about_the_held_passes_is_refused[compare-no revision]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_any_other_word_about_the_held_passes_is_refused[compare-nothing says why it may not leave]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_any_other_word_about_the_held_passes_is_refused[compare-one photo is still passed]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_any_other_word_about_the_held_passes_is_refused[compare-one photo more is held]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_any_other_word_about_the_held_passes_is_refused[compare-the candidates are not told]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_any_other_word_about_the_held_passes_is_refused[compare-the chart still opens]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_any_other_word_about_the_held_passes_is_refused[compare-the confirmed photos]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_any_other_word_about_the_held_passes_is_refused[compare-the evidence still opens]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_any_other_word_about_the_held_passes_is_refused[compare-the number of the queue]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_any_other_word_about_the_held_passes_is_refused[compare-the period lost a photo]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_any_other_word_about_the_held_passes_is_refused[compare-the policy still opens]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_any_other_word_about_the_held_passes_is_refused[compare-the rate of the model is set aside]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_any_other_word_about_the_held_passes_is_refused[compare-the report of the day]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_any_other_word_about_the_held_passes_is_refused[compare-the rule still opens]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_any_other_word_about_the_held_passes_is_refused[compare-the start page counts less]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_any_other_word_about_the_held_passes_is_refused[compare-the start page leads elsewhere]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_any_other_word_about_the_held_passes_is_refused[compare-the start page says that passes are open]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_any_other_word_about_the_held_passes_is_refused[compare-the start page tells an opening]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_any_other_word_about_the_held_passes_is_refused[compare-the verdict of the day is lost]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_any_other_word_about_the_held_passes_is_refused[compare-the waiting photos of an inspection]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_any_other_word_about_the_held_passes_is_refused[compare-the work of a day]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_any_other_word_about_the_held_passes_is_refused[restore-1-a day lost a photo]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_any_other_word_about_the_held_passes_is_refused[restore-1-a held photo is in no queue]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_any_other_word_about_the_held_passes_is_refused[restore-1-a held photo is twice in the queue]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_any_other_word_about_the_held_passes_is_refused[restore-1-a held photo without its reason]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_any_other_word_about_the_held_passes_is_refused[restore-1-a list lost the old verdict]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_any_other_word_about_the_held_passes_is_refused[restore-1-a list tells the old verdict]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_any_other_word_about_the_held_passes_is_refused[restore-1-a part of a photo]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_any_other_word_about_the_held_passes_is_refused[restore-1-a pass is counted twice]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_any_other_word_about_the_held_passes_is_refused[restore-1-a pass is in no number]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_any_other_word_about_the_held_passes_is_refused[restore-1-a pass is still counted]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_any_other_word_about_the_held_passes_is_refused[restore-1-a range that is too narrow]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_any_other_word_about_the_held_passes_is_refused[restore-1-a reject is held as well]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_any_other_word_about_the_held_passes_is_refused[restore-1-a yield while passes wait]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_any_other_word_about_the_held_passes_is_refused[restore-1-an alert appears]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_any_other_word_about_the_held_passes_is_refused[restore-1-an opened forecast]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_any_other_word_about_the_held_passes_is_refused[restore-1-another photo is in the queue]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_any_other_word_about_the_held_passes_is_refused[restore-1-another reason]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_any_other_word_about_the_held_passes_is_refused[restore-1-less work than there is]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_any_other_word_about_the_held_passes_is_refused[restore-1-no revision]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_any_other_word_about_the_held_passes_is_refused[restore-1-nothing says why it may not leave]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_any_other_word_about_the_held_passes_is_refused[restore-1-one photo is still passed]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_any_other_word_about_the_held_passes_is_refused[restore-1-one photo more is held]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_any_other_word_about_the_held_passes_is_refused[restore-1-the candidates are not told]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_any_other_word_about_the_held_passes_is_refused[restore-1-the chart still opens]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_any_other_word_about_the_held_passes_is_refused[restore-1-the confirmed photos]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_any_other_word_about_the_held_passes_is_refused[restore-1-the evidence still opens]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_any_other_word_about_the_held_passes_is_refused[restore-1-the number of the queue]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_any_other_word_about_the_held_passes_is_refused[restore-1-the period lost a photo]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_any_other_word_about_the_held_passes_is_refused[restore-1-the policy still opens]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_any_other_word_about_the_held_passes_is_refused[restore-1-the rate of the model is set aside]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_any_other_word_about_the_held_passes_is_refused[restore-1-the report of the day]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_any_other_word_about_the_held_passes_is_refused[restore-1-the rule still opens]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_any_other_word_about_the_held_passes_is_refused[restore-1-the start page counts less]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_any_other_word_about_the_held_passes_is_refused[restore-1-the start page leads elsewhere]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_any_other_word_about_the_held_passes_is_refused[restore-1-the start page says that passes are open]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_any_other_word_about_the_held_passes_is_refused[restore-1-the start page tells an opening]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_any_other_word_about_the_held_passes_is_refused[restore-1-the verdict of the day is lost]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_any_other_word_about_the_held_passes_is_refused[restore-1-the waiting photos of an inspection]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_any_other_word_about_the_held_passes_is_refused[restore-1-the work of a day]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_midnight_between_two_answers_is_no_difference
+backend/tests/test_held_passes_answers_2026_12_30.py::test_midnight_excuses_nothing_else[a count-/projects/project1/drift]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_midnight_excuses_nothing_else[a count-/projects/project1/operation-trends]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_midnight_excuses_nothing_else[a day is missing-/projects/project1/drift]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_midnight_excuses_nothing_else[a day is missing-/projects/project1/operation-trends]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_midnight_excuses_nothing_else[a day later-/projects/project1/drift]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_midnight_excuses_nothing_else[a day later-/projects/project1/operation-trends]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_midnight_excuses_nothing_else[it is not midnight yet-/projects/project1/drift]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_midnight_excuses_nothing_else[it is not midnight yet-/projects/project1/operation-trends]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_midnight_excuses_nothing_else[photos moved with the day-/projects/project1/drift]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_midnight_excuses_nothing_else[photos moved with the day-/projects/project1/operation-trends]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_the_photos_passed_before_the_update_wait_for_a_person_everywhere
+backend/tests/test_life_sentences_2026_12_30.py::test_the_published_version_keeps_its_own_sentence
+```
+
+</details>
+
+### Restored verification and scope
+
+With the joined checker and fixture restored, mvr at `9c30e7017a` ran the entire review file and all three fixture consumers together. **937 passed, 0 failed, 19 strict xfailed, 0 skipped.** All 81 existing review cases passed, including all 19 that failed on rollback. The other passes were 649 in `test_acceptance_guards_2026_12_30.py`, 145 in `test_held_passes_answers_2026_12_30.py` and 62 in `test_life_sentences_2026_12_30.py`. The 19 expected failures cover K52–K66.
+
+With both K67 probes added, the entire review file at `ab231dd590` ran again on mvr. **81 passed, 0 failed, 21 strict xfailed, 0 skipped.** The 16 new findings comprise 7 MAJOR, 8 MEDIUM and 1 MINOR. Failed rollback node IDs above include all parameters.
+
+I used synthetic answers, queue histories and product functions. No live installation, hosted journey, external receiver, real backup, browser, training or whole backend suite ran in this review. These are gaps in what the comparison can prove. I did not observe a customer loss. All four mvr pytest commands and their children finished. The development checkout and scratch process inventory was empty. I started no detached listener or service. `mvr --drop` removed the server checkout and scratch folder. Only the review file and this report changed permanently.
+
+**I do not sign the customer-life comparison at `ffcd016f71` because K52–K56, K60 and K65 allow an unproved usable model, a hidden miss, a pass without a person or a lost notice.**
+
+## Fifth reading · `b766914bb6`
+
+I merged the requested joint head and read `b64b7725b2` and §§12–13. The review file lost exactly 16 decorator lines. Places below are in `scripts/acceptance/customer_api.py` on the joint head. Case names omit `test_` in `backend/tests/test_crosscheck_life_2026_12_30.py`.
+
+### Counterexamples
+
+| ID | Severity | Place | Synthetic input | Accepted as | Required | Case |
+|---|---|---|---|---|---|---|
+| K68 | MAJOR | 1466–76,1490–1506 | Person approves at second 1 and undoes at 2. Listener gets a pass at 0 or 4 with history through 1. | Valid history prefix. | A prefix cannot date its own delivery. In particular no pass can precede the decision. | pass_outside_approval_interval |
+| K69 | MAJOR | 231–38,1464–69,3341–43 | The journey rejects new-1, then receives a pass for new-1. | Absent from the published list, hence skipped. | Check the continued inspection and its known human reject before return. | pass_for_the_new_rejected_photo |
+| K70 | MAJOR | 264–81,1493–96,1509–16 | Initial review, pass at 2, correction at 3 that names the future rejection at 10. No subsequent correction. | Last receipt has a higher number and revision. | Require the receiver to see the correction after the withdrawal. | correction_before_rejection |
+| K71 | MAJOR | 250,270–81,1491–92,3338 | Another pass arrives after the correction poll, before return, as revision 3. | Published pass still matches. | Enforce the withdrawal through the end of the updated server's operation. | pass_repeated_after_correction |
+| K72 | MEDIUM | 1490–1506,1543–44 | Earlier published pass changes the actor in the first of two history entries. | A projected prefix matches, then MOVING copies the receipt's history into the expected record. | Compare full original fields for a published prefix. | published_actor_in_a_prefix |
+| K73 | MAJOR | 1099–1102,1590–1605 | Pending model-only pass delivered at update, old number, no ledger opening time. | No opening time means no evidence of a new sender, so pass accepted. | Require proof the old server sent it. With an earlier opening timestamp the same receipt is refused. | unproved_old_sender |
+| K74 | MEDIUM | 1262–67,1543–44,1587–89,3338–43 | A decision first seen on return contains published-only policy or actor fields identical to the published record. | Equality licenses the raw fields even for the continued run. | Check sender and permitted projection for the interval after compare. Return lacks its attempts, but the listener was still recording. | continued_receipt_with_old_inner_fields |
+| K75 | MAJOR | 2394–2417 | Results name test but give no figures, no confusion table and no metrics. New card supplies ten good, ten defects, zero missed and usable. | The checked card supplies its own evidence to the product. | Without numbers model_use.from_evaluation gives too_few and unknown misses. A split name proves no denominator. | split_name_without_counts |
+| K76 | MEDIUM | 508,540–42,584–94 | Only one of basis and estimatedSeconds becomes null. | Independent exceptions. | durations.py:68–89 returns the pair together or both null. | only_half_the_estimate_disappears |
+| K77 | MEDIUM | 481,550,586–94,1049–54 | Restore replaces a valid backup time with “not a time”. | Another nonempty string. | The new folder has no backup. Allow null there and require an actual timestamp wherever one is claimed. | restore_invents_backup_time |
+| K78 | MEDIUM | 554–81,3212–15 | A row has a registered recipe and an invented field only. | The entire new row is removed before comparison. | A registered name only justifies a corresponding registration row. Check its fields too. | new_recipe_with_no_registration_facts |
+| K79 | MAJOR | 1094–98,1407–18 | Summary 1 already counts a as re-check. A subsequent human pass for a waits as 2. Only 1 survives. | The unchanged old summary covers the later pass. | Require a summary of that change after the notice, with the right resulting verdict. | summary_already_waited_before_the_new_pass |
+| K80 | MAJOR | 1269–76,1587–92 | After the recorded opening time of this closed server, an old gate alert is delivered unchanged with reviewAllNormal=false and verified=true. | Either version's body accepted at compare. | When the sender is known, require field_evidence.notice_now, which closes this gate. | open_gate_from_known_closed_sender |
+| K81 | MEDIUM | 270–81 | Only pass and correction, no initial review. | The two receipts suffice, including in the author's positive test. | §13.1 claims all three. Require the first or document when supersession permits two. | no_initial_receipt_before_the_pass |
+| K82 | MAJOR | 270–81,1466–69,1493–96,1509–16 | The only correction is typed as a field alert, or records another human OK with the conflict reason alone. | Last row has the right ID, re-check and conflict code. | Require an actual decision correction carrying the withdrawal history and both reasons. | no_decision_correction |
+
+### K52–K67 on the joined head
+
+The last column counts deliberate failures after reverting the checker and the companion sentence test together to the parent of `b64b7725b2`. K64 tests the companion file itself. All 21 failures were `Silent: wrong answer accepted`, with the coverage check using the same signal. The group rollback left all product code at the joined version. Both temporarily restored files were put back.
+
+| ID | Original case | Place on joined head | Failures |
+|---|---|---|---|
+| K52 | Closed | 2394–2417 supply the published split to model_use.from_evaluation | 1 |
+| K53 | Closed | 2386–87,2416–17 preserve countsComplete=false | 1 |
+| K54 | Closed | 1288–90,1590–1605 require a person on reinstall | 1 |
+| K55 | Closed | 1407–09,1427–33 require a unique counted category | 1 |
+| K56 | Closed | 1402–03,1416–18 require a new supersession attempt in a complete history | 1 |
+| K57 | Closed | 1224–25,1241–42 allow only an absent field to join empty | 2 |
+| K58 | Closed | 1210–21,1253,1282–85 check retained OK reasons too | 1 |
+| K59 | Closed | 1180–83,1264–67 reject an extra nested fact | 1 |
+| K60 | Closed | 1194–96,1272–76 preserve measured misses in both allowed bodies | 1 |
+| K61 | Closed | 3488–99 require the coherent change on a row carrying reasonCode | 2 |
+| K62 | Closed | 633–51,3094–96 scan mixed escapes, refusals and the saved removal answer | 3 |
+| K63 | Closed | 624–26 include report phrases | 1 |
+| K64 | Closed | sentence tests 139–70 ask before_training too | 1 |
+| K65 | Closed | 1127–30,1158–62 timestamp each ledger after reading | 1 |
+| K66 | Closed | 554–81 preserve all old recipe rows in order | 1 |
+| K67 | Closed | 1537–61 ask the product about masking and automatic names | 2 |
+
+### Deliberately wrong products
+
+I temporarily mutated four product files together and ran the seven named §12.2 product tests, including every parameter. The faults affected different branches. The failing assertions below distinguish them. This was one grouped mutation, with no changes to those tests. I restored all four files before running the same nodes on the joined product.
+
+| ID | Fault injected into the product | Observed failure | Cases |
+|---|---|---|---|
+| K52 | model_use.from_evaluation selected the other split on a classification miss | Wrong split with zero misses instead of one | 2 |
+| K53 | Same function skipped the incomplete and unreadable guard | usable instead of too_few | 8 |
+| K54 | decision_records._deliver_one emitted 합격 for a model OK held for a person | Receiver observed four passes after restart | 1 |
+| K55 | notice_follow._finish subtracted one ended pass from the summary | Four covered rows versus three counted | 1 |
+| K56 | decision_records._discard deleted a superseded entry without recording its attempt | No attempt for removed number 2 | 1 |
+| K60 | field_evidence.notice_now set independentMisses to zero | Zero versus two across all three kinds in both release states | 6 |
+| K65 | decision_records._deliver_one deleted the row on a missing response | The query for the pending row returned None. Indexing it raised TypeError at the intended retention check, before the retry. | 1 |
+
+Only **model_use.from_evaluation** and **field_evidence.notice_now** among the product functions called directly by this checker received deliberate faults in these seven tests. The other faults exercised the delivery and summary machinery. The following calls have no comparable mutation result from this second net. This does not imply the repository lacks ordinary tests for them.
+
+- Notice projection, wording and masking use notice_body.decision and alert, pass_stops.shown, decision_reasons.reason_message and reason_details, decision_records.undecided_sample and hide_pending_prediction, display_names.saved_model_name.
+- Evaluation, verdicts and presentation use verdict.validation_counts and called_good_counts, operation_trends.initial_verdict, calibration.interval95, review_counts.rates, routing_forecast.told and label_order.shown_before.
+- The checker also imports constants and registries for conflicts, field notices, operational alert wording, upgrade markers, attempt and watch limits and recipe names. The §12.3 substitutions show that checker output follows the changed product. They cannot independently detect an incorrect product rule.
+
+### Route A and the exception tables
+
+The refusal loop no longer shadows the snapshot name. The original detection of a changed body, a missing supersession attempt within a complete list and receipt timestamps per project all hold on the original examples. The evidence still needs an independent time boundary. The only check at continue is a poll. The next full reconciliation follows return, uses the published decisions, and skips receipts_match there. It cannot reconstruct the new inspection from that list. A delayed receipt alone cannot prove a late send. In K68 the receipt *before* approval is decisive, while the late variant shows the absence of timing evidence. The listener timestamp and action times are on the same synthetic clock.
+
+rejected_since requires the named photo's new state, review flag, reason, revision, prior reject, reviewer reset and link to the other inspection. The decision history revision and the transport revision are different. decision_records.py:2766–73 issues a monotonically increasing number with a clock floor. Requiring noticeRevision to equal 1 and 2 literally would be wrong. The missing checks concern the actual action sequence, identity, body and timing. I did not have the author's eighteen original receipts or independently measure the reported delay.
+
+The new duration key explains losing both estimate values. The exception is wider than the pair (K76). A fresh restore explains a missing last-backup time, with the null exception limited to restores. The surrounding time allowance still accepts invalid values (K77). A whole published policy or history can legitimately match its source. A changed full policy is refused when the stored value is available. The prefix and sender exceptions go further (K72, K74). K74 isolates the return comparison. Absence of a continue-end listener boundary prevents proving the sender from that snapshot alone.
+
+I traced TO_DATE, UPDATED, AGAIN, EMPTIED, GROWING, ADDED and ON_THE_WAY through their call sites. Tests of existing rows do not constrain the contents of newly removed rows (K78). The notice exceptions must respect when a summary existed and which release sent the alert (K79–K80). The missing sender timestamp in K73 is an unknown. The model test in K75 uses no sample rows or measured counts as evidence. Supplying facts from the card itself turns that absence into usable.
+
+### What to inspect in hosted run 52792053242
+
+For A on each system I would check the published and returned revisions, the refusal before loss acceptance, successful return and update again, the listener history at compare and continue, the three decision stages for photo 1 and the actual delivery numbers. Both restores must stay silent until registration. The second registration should deliver a test and no old decision. Compare removal backup and retained snapshot queues separately at reinstall. Check measured write restriction against the running service after each registration, including reinstall. Check the receiver and comparison failure markers as well as process exits.
+
+For B check offline restoration and return without assuming any receiver. For C check dirty and low-space refusals with unchanged main process, the fill and occupied-port failures, all three interrupted stages and recovery commands where required, the old revision and settings and all saved records after recovery. A green total alone cannot establish the chronology missing above.
+
+### Development-server results
+
+- mvr group rollback of the review file before adding new cases, **81 passed, 21 deliberately failed, 0 expected failures, 0 skipped**.
+- mvr product mutation of the seven named nodes, **0 passed, 20 deliberately failed, 0 expected failures, 0 skipped**.
+
+<details>
+<summary>Exact failed node IDs for both deliberate runs, rollback first</summary>
+
+```text
+backend/tests/test_crosscheck_life_2026_12_30.py::test_catalogue_addition_cannot_delete_a_recipe
+backend/tests/test_crosscheck_life_2026_12_30.py::test_existing_number_does_not_replace_a_lost_one
+backend/tests/test_crosscheck_life_2026_12_30.py::test_gate_forgets_a_miss
+backend/tests/test_crosscheck_life_2026_12_30.py::test_hidden_field_in_reason
+backend/tests/test_crosscheck_life_2026_12_30.py::test_hold_still_says_ok
+backend/tests/test_crosscheck_life_2026_12_30.py::test_incomplete_cohort
+backend/tests/test_crosscheck_life_2026_12_30.py::test_missing_known_fact[rejectSample-fact0]
+backend/tests/test_crosscheck_life_2026_12_30.py::test_missing_known_fact[sourceDecisionChanged-fact1]
+backend/tests/test_crosscheck_life_2026_12_30.py::test_old_number_after_reinstall
+backend/tests/test_crosscheck_life_2026_12_30.py::test_open_fragment_before_training
+backend/tests/test_crosscheck_life_2026_12_30.py::test_open_sentence_in_report
+backend/tests/test_crosscheck_life_2026_12_30.py::test_open_sentence_outside_plain_success[mixed]
+backend/tests/test_crosscheck_life_2026_12_30.py::test_open_sentence_outside_plain_success[refusal]
+backend/tests/test_crosscheck_life_2026_12_30.py::test_open_sentence_outside_plain_success[save]
+backend/tests/test_crosscheck_life_2026_12_30.py::test_receipt_before_live_queue_read
+backend/tests/test_crosscheck_life_2026_12_30.py::test_reread_keeps_old_pass_reason[compare]
+backend/tests/test_crosscheck_life_2026_12_30.py::test_reread_keeps_old_pass_reason[continue]
+backend/tests/test_crosscheck_life_2026_12_30.py::test_substituted_cohort
+backend/tests/test_crosscheck_life_2026_12_30.py::test_uncounted_summary_member
+backend/tests/test_crosscheck_life_2026_12_30.py::test_unmasked_list_facts[change0]
+backend/tests/test_crosscheck_life_2026_12_30.py::test_unmasked_list_facts[change1]
+
+backend/tests/test_field_evidence.py::test_a_notice_never_lowers_the_measured_misses[field_gate_closed-False]
+backend/tests/test_field_evidence.py::test_a_notice_never_lowers_the_measured_misses[field_gate_closed-True]
+backend/tests/test_field_evidence.py::test_a_notice_never_lowers_the_measured_misses[field_gate_opened-False]
+backend/tests/test_field_evidence.py::test_a_notice_never_lowers_the_measured_misses[field_gate_opened-True]
+backend/tests/test_field_evidence.py::test_a_notice_never_lowers_the_measured_misses[field_pass_miss-False]
+backend/tests/test_field_evidence.py::test_a_notice_never_lowers_the_measured_misses[field_pass_miss-True]
+backend/tests/test_model_use.py::test_a_model_with_incomplete_counts_is_never_usable[left_out0-anomaly]
+backend/tests/test_model_use.py::test_a_model_with_incomplete_counts_is_never_usable[left_out0-classification]
+backend/tests/test_model_use.py::test_a_model_with_incomplete_counts_is_never_usable[left_out0-detection]
+backend/tests/test_model_use.py::test_a_model_with_incomplete_counts_is_never_usable[left_out0-segmentation]
+backend/tests/test_model_use.py::test_a_model_with_incomplete_counts_is_never_usable[left_out1-anomaly]
+backend/tests/test_model_use.py::test_a_model_with_incomplete_counts_is_never_usable[left_out1-classification]
+backend/tests/test_model_use.py::test_a_model_with_incomplete_counts_is_never_usable[left_out1-detection]
+backend/tests/test_model_use.py::test_a_model_with_incomplete_counts_is_never_usable[left_out1-segmentation]
+backend/tests/test_model_use.py::test_only_the_evaluated_photos_speak_for_a_model[test-val]
+backend/tests/test_model_use.py::test_only_the_evaluated_photos_speak_for_a_model[val-test]
+backend/tests/test_notice_follow_2026_12_23.py::test_a_number_counts_each_record_that_it_covers_once
+backend/tests/test_release_lock_exits.py::test_no_number_of_an_earlier_version_sends_the_models_pass_after_another_start
+backend/tests/test_waiting_pass_outputs_2026_12_22.py::test_a_notice_whose_answer_was_lost_waits_and_is_sent_again_under_its_number
+backend/tests/test_waiting_pass_outputs_2026_12_22.py::test_no_number_leaves_the_queue_without_an_attempt_that_says_why
+```
+
+</details>
+
+- mvr with the checker, sentence suite and all product code restored, **1,211 passed, 0 failed, 16 strict expected failures, 0 skipped**. I ran the seven product nodes above and all of `test_crosscheck_life_2026_12_30.py`, `test_acceptance_guards_2026_12_30.py`, `test_life_sentences_2026_12_30.py`, `test_held_passes_answers_2026_12_30.py` and `test_journey_notices_2026_12_30.py`. This included the new controls and K68–K80 as committed in `d5e7d60f95`. All 20 product parameters and all 102 original review cases passed.
+- mvr with the final review file at `01167fcda8`, **103 passed, 0 failed, 19 strict expected failures, 0 skipped**. This includes the valid chronological control and all cases for **9 MAJOR and 6 MEDIUM** findings. The strict cases fail only on completed acceptance of the synthetic differences.
+
+I did not start a hosted journey, collect real receiver traffic, re-record the fixture, install a service, interrupt an upgrade or run the whole backend suite. I did not verify the result of run 52792053242. These examples establish what the comparison accepts, without establishing an actual customer loss. All four mvr pytest commands and their children exited. No process remained in the development checkout or scratch folder. I started no detached jobs. `mvr --drop` removed both folders. Only the review cases and this report changed permanently.
+
+**I do not sign the customer-life comparison at `b766914bb6` because it can accept a pass before approval, a missing decision correction, an old summary in place of a new notice and zero misses without a measured cohort.**
+
+## Sixth reading · `6b21880bbe`
+
+I fast-forwarded from `a876b01790` through `22938c161c`, `3eab5cf99d` and `6b21880bbe`. The only deletions in my file were the fifteen strict marks. Places below refer to `scripts/acceptance/customer_api.py` unless qualified.
+
+### Deliberately disabled checks
+
+- mvr, group rollback of both acceptance scripts to `a876b01790`, unmarked review file at `6b21880bbe`, **103 passed, 19 failed, 0 expected failures, 0 skipped**. All nineteen raised Silent at the intended assertion.
+- mvr, six author nodes at `6b21880bbe`, **0 passed, 6 failed, 0 expected failures, 0 skipped**. Each node saw only its own switch via PYTEST_CURRENT_TEST. In order I returned no objection from out_of_time, always chose published in sender, bypassed reconcile, took any 재검 as a correction, supplied cohort and misses from the card, and skipped TOGETHER in beyond. The respective failures were a premature pass, a wrong sender, an unreported pass, a remaining human OK, usable without measured misses and a half-empty estimate. Both scratch changes were restored.
+
+<details><summary>Exact intentional failures, rollback then switches</summary>
+
+```
+backend/tests/test_crosscheck_life_2026_12_30.py::test_continued_receipt_with_old_inner_fields[extra0]
+backend/tests/test_crosscheck_life_2026_12_30.py::test_continued_receipt_with_old_inner_fields[extra1]
+backend/tests/test_crosscheck_life_2026_12_30.py::test_correction_before_rejection
+backend/tests/test_crosscheck_life_2026_12_30.py::test_new_recipe_with_no_registration_facts
+backend/tests/test_crosscheck_life_2026_12_30.py::test_no_decision_correction[alert]
+backend/tests/test_crosscheck_life_2026_12_30.py::test_no_decision_correction[wrong history]
+backend/tests/test_crosscheck_life_2026_12_30.py::test_no_initial_receipt_before_the_pass
+backend/tests/test_crosscheck_life_2026_12_30.py::test_only_half_the_estimate_disappears[basis]
+backend/tests/test_crosscheck_life_2026_12_30.py::test_only_half_the_estimate_disappears[estimatedSeconds]
+backend/tests/test_crosscheck_life_2026_12_30.py::test_open_gate_from_known_closed_sender
+backend/tests/test_crosscheck_life_2026_12_30.py::test_pass_for_the_new_rejected_photo
+backend/tests/test_crosscheck_life_2026_12_30.py::test_pass_outside_approval_interval[0]
+backend/tests/test_crosscheck_life_2026_12_30.py::test_pass_outside_approval_interval[4]
+backend/tests/test_crosscheck_life_2026_12_30.py::test_pass_repeated_after_correction
+backend/tests/test_crosscheck_life_2026_12_30.py::test_published_actor_in_a_prefix
+backend/tests/test_crosscheck_life_2026_12_30.py::test_restore_invents_backup_time
+backend/tests/test_crosscheck_life_2026_12_30.py::test_split_name_without_counts
+backend/tests/test_crosscheck_life_2026_12_30.py::test_summary_already_waited_before_the_new_pass
+backend/tests/test_crosscheck_life_2026_12_30.py::test_unproved_old_sender
+
+backend/tests/test_acceptance_guards_2026_12_30.py::test_rule_1_a_verdict_is_placed_by_the_listener_and_by_no_word_of_the_notice
+backend/tests/test_acceptance_guards_2026_12_30.py::test_rule_2_a_receipt_has_a_proven_sender
+backend/tests/test_acceptance_guards_2026_12_30.py::test_rule_3_everything_inspected_is_held_against_a_list
+backend/tests/test_acceptance_guards_2026_12_30.py::test_rule_4_a_correction_is_a_decision_that_takes_the_pass_back
+backend/tests/test_acceptance_guards_2026_12_30.py::test_rule_5_no_number_comes_from_the_card_alone
+backend/tests/test_acceptance_guards_2026_12_30.py::test_rule_6_an_exception_is_as_narrow_as_its_cause
+```
+
+</details>
+
+### New counterexamples
+
+Each strict test raises Silent only when the checker finishes with no objection. These are examples of what it can accept, not observations of lost production data.
+
+| ID | Severity | Place | Input | Accepted result | Required | Case (test_ prefix) |
+|---|---|---|---|---|---|---|
+| K83 | MAJOR | 414–433, 1639–50, 3703–5 | The new inspection's initial review has a 204 attempt, no delivery and no supersession. Only the later NG arrives. | The ID is counted as told. | Reconcile the live attempts before return. Require the missing receipt or evidence of supersession. The backup predates both. | new_review_lost_without_supersession |
+| K84 | MAJOR | 421–432, 1729–38, 3753–59 | Marked NG on new-1, but both list and receiver stop at its initial review. | They agree and both IDs were told. | Check the continued history against the fifth decision mark. the_order_holds reads only the published records. | new_rejection_missing_in_both_list_and_listener |
+| K85 | MAJOR | 385–388, 428, 3703–5, 3739–42 | A rejection and the withdrawal of the old pass share delivery 4, both after compare. | 4 exceeds the old pass number 2. The withdrawal counts as delivered. | A receiver discarding duplicates loses the withdrawal. Require distinct delivery IDs for different bodies within the interval too (decision_records.py:2906–12). | correction_reuses_a_delivery_already_consumed |
+| K86 | MAJOR | 1697–1716, 444–451 | The new initial review has its ID but lacks its verdict, or its entire policy. The later NG is complete. | Only common keys compared. The final state masks the incomplete first decision. | Require a decision body, including its verdict and projected policy. Policy loss alone is MEDIUM. | missing_whole_notice_field |
+| K87 | MEDIUM | 2840–59, 3118, 3165–73 | A pass is outstanding at the receiver and a withdrawn copy is in the pass folder. Omit either due warning key. | No addition invokes its rule. | Ask both warning rules even when the key is missing. Explicit null when due already fails. | due_status_warning_key_lost |
+| K88 | MAJOR | 2686–2706, 2742–46 | Test photos contain ten good and one defect. A conflicting evaluation summary says ten defects and zero missed. | The summary overwrites the measured one. A card for twenty photos is usable. | Reject conflicting denominators. The single defect does not establish the minimum cohort. | defect_count_replaces_measured_cohort |
+| K89 | MAJOR | 444–451, 1714–16 | New review revision 3, NG with revision missing, 2 or 3. | Last arrival is NG. | A conforming receiver follows the largest revision. The rejection can be lost. Require an increasing integer for changed content (administrator.md:687,697). | reject_loses_to_earlier_review |
+| K90 | MAJOR | 1729–31, 1746–58, 3755–59 | Approval request spans 0.1–3.5 s. Pass arrives at 2 s naming the approval recorded at 3 s on the same clock. | The entire request interval allows OK. | Check the saved approval time as well as listener order. This pass preceded the decision it names. | receipt_inside_request_but_before_decision |
+| K91 | MAJOR | 3700, 3765–71 | Second published photo has NG but no initial review or attempt for it. An unrelated drift alert waits. | Any waiting or failed entry disables the complete sequence check for every published photo. | Excuse only the particular pending state. Requiring photo 1 separately does not protect photo 2. | unrelated_alert_hides_missing_published_state |
+| K92 | MAJOR | 234–44, 438–45, 1694–1708, 3696–3705 | After the restored hook's test and before removal, a new high revision replays the initial review of new-1. It was rejected, then its entire inspection was discarded on return. | The discarded list still justifies this receipt, and last_word cuts off at return. | Scope the saved list to the server that had the inspection. Refuse a post-registration replay that erases the received NG. | after_registration_replays_discarded_inspection |
+
+### K68–K82 on the repaired checker
+
+All 19 original probes now reject the specified difference. The dispositions below are for those inputs. Separate limitations appear above.
+
+| ID | Status | Place and evidence | Cases |
+|---|---|---|---|
+| K68 | Closed | 1726–61 reject a pass before or after the approval interval | 2 |
+| K69 | Closed | 1701–08, 1735–36, 1748–49 reject the invented OK for new-1. Its marked rejection also protects it before the continued list is read. | 1 |
+| K70 | Closed | 386–96, 1750–51 require withdrawal to have begun | 1 |
+| K71 | Closed | 1737–38, 1754–61 also check old receipts on return at 3696 | 1 |
+| K72 | Closed | 1771–79 compare the history prefix, including the actor when sent | 1 |
+| K73 | Closed | 192–224, 1878–80 require proof of the earlier sender for an automatic pass | 1 |
+| K74 | Closed | 1487–94, 1714–16 refuse raw nested fields without published provenance. The old examples had no marks. The new matrix supplies them. | 2 |
+| K75 | Closed | 2692–2707 need evidence outside the card when only the split name is known | 1 |
+| K76 | Closed | 728, 793–99 require the estimate pair to empty together | 2 |
+| K77 | Closed | 803–10 distinguish timestamps from other strings | 1 |
+| K78 | Closed | 766–70 require registration facts from the empty registry | 1 |
+| K79 | Closed | 1636–48 require the summary number to follow the waiting pass | 1 |
+| K80 | Closed | 196–202, 1496–99, 1872–74 require the new form of the gate | 1 |
+| K81 | Closed | 380–84 require the first review of photo 1 | 1 |
+| K82 | Closed | 375, 386–406 require a decision, the withdrawal and both reasons | 2 |
+
+### What the fifth run's 17 lines mean
+
+**Six additions.** The old checker lacked both rules. The status model declares both defaults null in operations_status.py:491–92. Lines 840–50 set them from inPassFolder and notice_corrections. With no stranded copy and no outstanding withdrawal, null is right. The new tests invoke snapshot with both causes present, then both absent. Each field fails for null when due and for the product sentence when unwarranted. K87 shows the remaining omission. The listener approximates the ledger here. decision_records.py:416–25 also covers an attempted pass whose response was lost, which this successful-listener scenario does not measure.
+
+**One photo.** The wording explanation fits the code. The old comparison read the photo without the receipt window. At 3908–11 and 3937–44 the checker now samples around the read. A correction still absent at the end requires the product sentence. If it arrives during the read either state can be valid. Once received and drained, 2878–85 check status, both inspections and both photo pages. The fifth log did not show the actual value. Its exact wording cannot be recovered from that line. The sixth trace supports the timing explanation.
+
+**Ten receipts.** The old comparison at a876b01790:1266,1288–90 used reinstall to classify all earlier receipts. The published dispatcher (888996cf5f, decision_records.py:894–928) sends the queued decision body. This release (decision_records.py:3326–34 and notice_body.py:12–36) projects policy and history. Six initial states plus four changes explain ten policies and four nonempty histories. The reported differences match that projection. They give no evidence of a product error. I had the supplied summaries and the author's example, not the original payloads.
+
+**Receipt matrix.** I ran test_sender_projection_by_stage for each row and field below. For each I added back the published-only inner value (defectThreshold or actor) and separately changed a retained value (reviewThreshold or revision). I also used a complete matching published receipt and then changed its threshold or actor. The matching old form passes in all six stages. K86 concerns a missing whole key.
+
+| Stage at which a previously unreported new receipt is checked | policy | overrideHistory | Call site |
+|---|---|---|---|
+| compare | reported | reported | 3696, also 3705 for new arrivals |
+| continue | reported | reported | 428 |
+| return | reported | reported | 3696 |
+| restore-1 | reported | reported | 3696 |
+| restore-2 | reported | reported | 3696 |
+| reinstall | reported | reported | 3696, also 3705 for new arrivals |
+
+The matrix calls against_the_record with each step and a known sender. The examples use the same decision to isolate the stage variable. A continued inspection first exists after compare. Snapshot and remove **save** at 3665–78. They defer body comparison to compare and reinstall respectively. A fresh receipt during restore before re-registration is itself an error at 3730–36. told_once (1815–21) reports each offending receipt at its first comparison only.
+
+### How much the green run shows
+
+- The supplied 536 and 533 RESULT lines, no FAILED and the seven sequences of marks match the planned path. At 3725–28 the server count measures serving intervals, including a stop and hook registration. Seven is compatible with initial registration, update, return, update again, two stops and re-registration. Reinstall does not itself increment that counter. Four decision actions followed by a fifth fit OK, NG, NG, undo and the continued NG. A missing action would reduce that total unless a different action replaced it.
+- The six plus six photos give twelve decision IDs. At 432 the second twelve is the size of the intersection with **all** received IDs. The separate last_word check requires a decision for each listed record. Losing every receipt for one usually gives eleven and an explicit failure. Losing only an intermediate state, recording a stale state on both sides or reusing a delivery can leave twelve and twelve. K83–K86 and K89 show the distinction. An entire skipped reconciliation would also remove its RESULT line.
+- Twelve published receipts include ten decision states. The new release's cumulative 1, 9, 10, 10, 13, 13 count **all types**. The increase of eight fits six initial reviews or verdicts, a reject and a withdrawal. One fewer without a replacement would give eight at return and twelve at the end. A documented supersession can also reduce the number. The later increase of three spans restored registration, including its test. The supplied totals alone cannot identify each alert or prove delivery of each decision. A duplicate with another body can leave every total unchanged.
+- None on both published notices is expected. There is no noticeRevision in that dispatcher. The withdrawal has a separate integer transport revision from decision_records.py:2766–73,3334. The three-state trace demonstrates a review, a pass and a correction seen by the listener. It does not show whether a receiver applying project and delivery deduplication and maximum revision accepted them. The comparison uses the arrival order. The published human approval timestamp also exists independently (888996cf5f, inspection.py:2020), which matters in K90.
+
+### Boundaries and verification
+
+The hosted matrix covers service registration, removal and reinstall on A and interrupted upgrades on C. B is the offline path on the older system only. customer_life.sh:163,249–266,343–380,446–483 gives only A a receiver. Neither the author's development replay nor these hosted routes combines a receiver with interruption or offline recovery, exercises a receiver that deduplicates or loses its acknowledgement, or starts another inspected batch after re-registration and reinstall. The listener at 38–57 logs JSON and answers 204. Those omissions limit the meaning of green. No requested installation step was shown to be missing from both accounts.
+
+I used synthetic answers and queues. The later-stage cases run the actual snapshot queue checks with GET and copy work isolated. I did not run a hosted life, installation, browser, actual upgrade or whole backend suite. I relied on the supplied hosted results. Only my tests and this report differ from the reviewed head.
+
+| Development server via mvr | Passed | Failed | Strict expected failures | Skipped |
+|---|---:|---:|---:|---:|
+| Review file, group rollback | 103 | 19 | 0 | 0 |
+| Six isolated author switches | 0 | 6 | 0 | 0 |
+| Review file through K88 | 138 | 0 | 8 | 0 |
+| Review file through K91 including subsequent snapshots | 139 | 0 | 13 | 0 |
+| Review file through K92 | 139 | 0 | 14 | 0 |
+| Final at `192feeb919`, all three files below | 1,022 | 0 | 14 | 0 |
+
+The final mvr run included `test_crosscheck_life_2026_12_30.py`, `test_acceptance_guards_2026_12_30.py` and `test_journey_notices_2026_12_30.py` in full. All 122 original review cases passed. All fourteen strict examples reproduced the ten new findings, nine MAJOR and one MEDIUM. The six pytest commands and children exited. No detached process was started, the process inventory for the development checkout and scratch folder was empty, and `mvr --drop` removed both.
+
+**I do not sign the customer-life comparison at `6b21880bbe` because it can accept a lost rejection or pass withdrawal, a pass before approval and a usable model with conflicting defect counts.**

@@ -64,7 +64,7 @@ def test_replay_names_why_and_how_many_rows_could_not_be_matched(reason):
     assert classification_assessment.replay(entry, CLASSES) == (list(MISSED), None)
     unmatched = _break(entry, reason)
     scores, problem = classification_assessment.replay(entry, CLASSES)
-    assert scores is None and classification_assessment.test_rows(entry, CLASSES) is None
+    assert scores is None
     assert problem == dict(reason=reason, rows=len(MISSED), unmatched=unmatched)
     # No held-out record at all is not a failed replay.
     assert classification_assessment.replay(dict(evaluation=dict(split="val")), CLASSES) == (None, None)

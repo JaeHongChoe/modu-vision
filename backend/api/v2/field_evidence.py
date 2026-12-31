@@ -17,7 +17,7 @@ from PIL import Image
 
 from backend import release_gate
 from backend.engine import training_files
-from . import designation, drift_watch, field_links, field_reviews, field_tally, inspection_region, opinions, reject_samples, review_claims, store, stored_values, verdicts
+from . import designation, drift_watch, field_links, field_reviews, field_tally, inspection_region, opinions, reject_samples, review_claims, shared_cards, store, stored_values, verdicts
 from .field_reviews import sync as sync_reviews
 from .inspection_writes import prediction_write
 from .history_entries import BLANK, UNSUPPORTED_GOOD, blank, of_line, says
@@ -162,7 +162,14 @@ def _restore_direct_counts(db):
 
 
 # Raise the name with every change of what is counted: the stored figures are then rebuilt once more.
-RECOUNT_REASON = "stored_evidence_recounted_each_miss"
+RECOUNT_REASON = "stored_evidence_without_uncalibrated_credit"
+RECOUNT_REPORTED = RECOUNT_REASON + "_reported"
+
+
+def removed_credits(db):
+    """One receipt per project and upgrade. Missing supporting records leave both numbers unknown."""
+    return db.execute("select confirmed_good,caught from mes.field_credit_recounts where reason=?",
+                      (RECOUNT_REASON,)).fetchone()
 
 
 def _recount_stored_evidence(db):
@@ -180,16 +187,44 @@ def _recount_stored_evidence(db):
     db.execute("savepoint recount_stored")
     try:
         if db.execute("insert or ignore into mes.field_repairs values(?)", (RECOUNT_REASON,)).rowcount:
-            units = db.execute("""select key,config from mes.field_policy
-                where key in (select distinct json_extract(body,'$.fieldAssignment.key') from mes.decisions
-                              where json_extract(body,'$.fieldAssignment.key') is not null)""").fetchall()
-            if units:
-                configs = {key: json.loads(raw) for key, raw in units}
+            from . import evidence_check
+
+            db.execute("""create table if not exists mes.field_credit_recounts(
+                reason text primary key, confirmed_good integer, caught integer)""")
+            keys = evidence_check.keys(db)
+            old = {key: json.loads(raw) for key, raw in db.execute("select key,body from mes.field_summary")}
+            # Look before replacing the parts: a deleted decision would otherwise look like a withdrawn credit.
+            missing = bool(db.execute("""select 1 from mes.field_tally_rows as r
+                left join mes.decisions as d on d.id=r.id where d.id is null limit 1""").fetchone())
+            missing |= any(not db.execute("""select 1 from mes.decisions indexed by field_records
+                where json_extract(body,'$.fieldAssignment.key') is not null
+                and json_extract(body,'$.fieldAssignment.key')=? limit 1""", (key,)).fetchone() for key in old)
+            if keys:
+                configs = {key: json.loads(raw) for key, raw in db.execute("select key,config from mes.field_policy")
+                           if key in keys}
                 before = {key: not held_on_evidence(permission(config, read(db, key))) for key, config in configs.items()}
-                recount_withdrawals(db, configs)
+                # Even when startup batches later changes, this receipt needs the new count in this savepoint.
+                token = _together.set(False)
+                try:
+                    recount_withdrawals(db, {key: configs.get(key) for key in keys})
+                finally:
+                    _together.reset(token)
                 closed = sum(opened and held_on_evidence(permission(configs[key], read(db, key)))
                              for key, opened in before.items())
-                db.execute("insert into mes.field_recounts values(?,?,?,?)", (time.time(), len(units), closed, RECOUNT_REASON))
+                db.execute("insert into mes.field_recounts values(?,?,?,?)", (time.time(), len(keys), closed, RECOUNT_REASON))
+            # Sum losses per rule: a gain under another cutoff cannot cancel the removal.
+            removed = [0, 0]
+            for key, raw in db.execute("select key,body from mes.field_summary"):
+                new = json.loads(raw)
+                for i, name in enumerate(("confirmedGood", "caught")):
+                    prior = old.get(key, {}).get(name)
+                    if type(prior) is not int:
+                        missing = True
+                    else:
+                        removed[i] += max(0, prior - new[name])
+            good, caught = (None, None) if missing else removed
+            db.execute("insert or replace into mes.field_credit_recounts values(?,?,?)",
+                       (RECOUNT_REASON, good, caught))
     except BaseException:
         db.execute("rollback to recount_stored")
         raise
@@ -316,6 +351,8 @@ def stop_reason(records, target, at):
         since = source.get("pendingSince")
         if deadline is not None and (at >= deadline or (since is not None and since > at + CLOCK_SLACK)):
             return "overdue_audit"
+        if deadline is not None:
+            shared_cards.until(deadline)   # a page that is kept says no longer than this that the sample is in time
         if not source.get("observedPassMiss"):
             continue
         misses = source["missed"]
@@ -644,14 +681,18 @@ def assignments(db, key, *, include_unread=False):
     return (row for row in _records(db, key) if include_unread or not row.get("assignmentUnread"))
 
 
-def _records(db, key):
+def _records_of(key, columns):
     """The records of one rule as the count reads them. One whose assignment cannot be read stops none of the others, and is
     read as ``feared``; where it does not even name its rule, it is one of every rule of its model.
     A name that says no model is no rule's: it finds the records that say it and no others."""
     model = json.loads(key)[0] if _names_a_model(key) else None
-    return _assignments(db, f"""json_extract(body,'$.fieldAssignment.key') is not null and json_extract(body,'$.fieldAssignment.key')=?
-        union all select {_READ} where {_UNNAMED} and json_extract(body,'$.modelId')=?
-        union all select {_READ} where {stored_values.UNASSIGNED} and {_UNNAMED} and ? is not null""", (key, model, model))
+    return (f"""json_extract(body,'$.fieldAssignment.key') is not null and json_extract(body,'$.fieldAssignment.key')=?
+        union all select {columns} where {_UNNAMED} and json_extract(body,'$.modelId')=?
+        union all select {columns} where {stored_values.UNASSIGNED} and {_UNNAMED} and ? is not null""", (key, model, model))
+
+
+def _records(db, key):
+    return _assignments(db, *_records_of(key, _READ))
 
 
 # An assignment that names no rule (``_names_a_model``). A record that is no JSON is none of them, and stops nothing here: this
@@ -1275,7 +1316,11 @@ def word(row):
     # The files of the model changed around this photo, and nothing proves that the ones it is named after judged it: no
     # evidence for them, and a miss all the same.
     added = "label_added_after_training"
-    held = (drift or a["config"].get("baseReason") == added or a.get("reason") == added
+    # A valid photo score can survive a failed calibration. It still charges a miss, but cannot
+    # earn a catch or a confirmed good, even after a review replaces the displayed reason.
+    held = (drift or a["config"].get("baseReason") in (
+                added, "calibration_processing_failed", "insufficient_good_score_variation")
+            or a.get("reason") == added
             or bool(a.get("filesUnproven") or row.get("storedUnreadable") or stored_values.marks(row)))
     audit = a["stream"] == "audit"
     given = passed_automatically(row)
@@ -1463,9 +1508,25 @@ def change_target(project, state):
             where json_extract(body,'$.fieldAssignment.automaticPass')=1 order by at,id""")]
 
 
+def _counting_rows(db, key):
+    """Report work within one large rule, including old ledgers that do not yet keep per-unit receipts."""
+    progress = _recount_progress.get()
+    if not progress:
+        yield from _records(db, key)
+        return
+    # The same selection includes damaged assignments from the outset. The denominator stays fixed.
+    count = "count(*) from mes.decisions"
+    where, args = _records_of(key, count)
+    total = sum(n for n, in db.execute(f"select {count} where {where}", args))
+    for done, row in enumerate(_records(db, key), 1):
+        yield row
+        if done == total or done % field_tally.PROGRESS_EVERY == 0:
+            progress.records(done, total)
+
+
 def _recount(db, key, since):
     """The count of a rule from all its records: what the count is (``summarize``)."""
-    return _totals(list(_records(db, key)), since)
+    return _totals(list(_counting_rows(db, key)), since)
 
 
 def _totals(rows, since):
@@ -1479,9 +1540,10 @@ def _count_again(db, key, since):
     """The same, and its parts are kept from here on (``field_tally``), unless they say something else."""
     from . import evidence_check
     if evidence_check.large(db):
-        rows = ((row, word(row)) for row in _records(db, key))
-        return field_tally.build(db, key, since, rows, stream=True)
-    rows = list(_records(db, key))
+        rows = ((row, word(row)) for row in _counting_rows(db, key))
+        progress = _recount_progress.get()
+        return field_tally.build(db, key, since, rows, stream=True, progress=progress.groups if progress else None)
+    rows = list(_counting_rows(db, key))
     totals = _totals(rows, since)
     if field_tally.build(db, key, since, [(row, word(row)) for row in rows]) != totals:
         logging.getLogger(__name__).error("The parts of the count of a rule do not give its count: it is counted anew each time")
@@ -1519,15 +1581,46 @@ def _count_one(db, key, since, identifier, reads=True, *, totals=True):
 # Set while a start (or a restore) writes many records: they are counted once at its end (``finish``), and what each of
 # them changed is kept in ``mes.field_behind`` with the record.
 _together: ContextVar[bool] = ContextVar("field_evidence_together", default=False)
+_recount_progress = ContextVar("field_evidence_progress", default=None)
+
+
+class _RecountProgress:
+    """Each rule has its own record and group totals. Never report the rule number as a record count."""
+    def __init__(self, report):
+        self.report = report
+        self.rule = ""
+        self.message = None
+        self.check_stop = None
+
+    def begin(self, index, label):
+        # A small rule may report only its final total, or have no records at all.
+        if index > 1 and self.check_stop:
+            self.check_stop()
+        self.rule = label
+
+    def records(self, done, total):
+        self.message = f"{self.rule}판정 기록 {total:,}건 가운데 {done:,}건을 읽었습니다."
+        self.report(done, total)
+
+    def groups(self, done, total):
+        self.message = f"{self.rule}부품 묶음 {total:,}개 가운데 {done:,}개를 집계했습니다."
+        self.report(done, total)
+
+
+def recount_message():
+    current = _recount_progress.get()
+    return current.message if current else None
 
 
 @contextmanager
-def together():
-    """Count no rule until ``finish``."""
+def together(*, progress=None):
+    """Batch changes until ``finish``, except for the upgrade recount and its receipt."""
     token = _together.set(True)
+    report = _recount_progress.set(_RecountProgress(progress) if progress else None)
     try:
-        yield
+        yield _recount_progress.get()
     finally:
+        _recount_progress.reset(report)
         _together.reset(token)
 
 
@@ -1571,7 +1664,10 @@ def recount_withdrawals(db, affected):
         for key, fallback in affected.items():
             _behind(db, key, ((fallback or {}).get("onlyRecord") or ("",))[0])
         return
-    for key, fallback in affected.items():
+    progress = _recount_progress.get()
+    for index, (key, fallback) in enumerate(affected.items(), 1):
+        if progress:
+            progress.begin(index, f"집계 기준 {index:,}/{len(affected):,} · ")
         one = (fallback or {}).get("onlyRecord")
         since = _since(db, key, fallback)
         _keep(db, key, _count_one(db, key, since, *one) if one else _after_change(db, key, since))
@@ -1687,7 +1783,10 @@ def finish(db, *, verify=True):
     before = {key: read(db, key) for key in prior}
     current = db.execute("select 1 from mes.field_repairs where name='unit_receipts'").fetchone()
     changed, check = set(), {}
-    for key in sorted(keys):
+    progress = _recount_progress.get()
+    for index, key in enumerate(sorted(keys), 1):
+        if progress:
+            progress.begin(index, f"판정 반영 후 집계 기준 {index:,}/{len(keys):,} · ")
         since = _since(db, key)
         kept = db.execute("select rule,sums from mes.field_tallies where key=?", (key,)).fetchone()
         if not current or key in rebuild or not kept or not evidence_check.current(kept[1]):

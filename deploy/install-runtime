@@ -172,6 +172,7 @@ choose() {
 
 # Showing what is installed changes nothing and needs no lock.
 if [[ $mode != status && $mode != usage ]]; then
+    deploy/require-data "$data"
     . deploy/install-lock
     refuse_links_out "$data" state/runtime-install.json state/inspection-device.json
 fi

@@ -126,8 +126,20 @@ test('작은 사진을 받지 못한 줄에는 깨진 그림 대신 빈 사진 �
 test('프로젝트 파일을 잠시 읽지 못해도 열린 설정은 유지하고 다시 시도한다', async ({ page }) => {
   const name = '읽기 복구 ' + Date.now().toString(36);
   const { id } = await api<{ id: string }>('/projects', { name, task: 'classification' });
+  // 읽는 동안의 화면도 같은 제목을 쓴다. 첫 읽기를 늦추어 그 제목을 열린 설정으로 잡지 않는지 본다.
+  await page.route(
+    `**/api/v2/projects/${id}`,
+    async (route) => {
+      await new Promise((done) => setTimeout(done, 700));
+      await route.continue();
+    },
+    { times: 1 },
+  );
   await page.goto(`/p/${id}/settings`);
   const heading = page.getByRole('heading', { level: 1, name: '프로젝트 설정' });
+  // 프로젝트 이름은 다 읽은 설정에만 있다
+  await expect(page.locator('#main .screen').getByText(name, { exact: true })).toBeVisible();
+  await expect(page.locator('#main .screen[aria-busy="true"]')).toHaveCount(0);
   await expect(heading).toBeVisible();
   const original = await heading.elementHandle();
   const path = `**/api/v2/projects/${id}`;

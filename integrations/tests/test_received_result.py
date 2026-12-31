@@ -23,7 +23,7 @@ import mqtt_output
 import receipts
 from receipts import Receipts
 from test_handshake import serving, stop
-from test_review_claude_line_2026_12_22 import MANUAL, ManualLadder
+from test_review_claude_line_2026_12_22 import MANUAL, LadderLink, ManualLadder
 from test_review_mqtt_code_2026_12_19 import Link, config, cycle, passed, rows, settings, until
 
 REJECT, RECHECK = "불합격", "재검"
@@ -1071,8 +1071,9 @@ def test_words_seven_and_eight_need_new_marks_too():
 # ------------------------------------------------------------------ the program of the manual
 
 
-@pytest.mark.parametrize("wrong", [None, "Decided := 1;"])
-def test_the_manuals_program_reports_what_decided_the_ejection(tmp_path, monkeypatch, wrong):
+@pytest.mark.parametrize("wrong,slow", [(None, 0), ("Decided := 1;", 0), (None, .05)],
+                         ids=["None", "Decided := 1;", "slow machine"])
+def test_the_manuals_program_reports_what_decided_the_ejection(tmp_path, monkeypatch, wrong, slow):
     """The real gateway loop and the manual's own text. A program that decides pass on a reject is found at once."""
     inspect, health = Inspect(tmp_path, {1: REJECT, 2: RECHECK}), gateway.Health(None, "modbus-server")
     text = MANUAL.read_text(encoding="utf-8")
@@ -1087,22 +1088,18 @@ def test_the_manuals_program_reports_what_decided_the_ejection(tmp_path, monkeyp
     monkeypatch.setattr("test_review_claude_line_2026_12_22.MANUAL", Text())
     ejected, held = {}, []
 
+    def look(state):
+        if state["Step"] == 2:
+            ejected[state["Part"]] = state["Eject"]
+        if state["Step"] == 0 and state["Phase"] == 3:
+            held.append((state["CmdPart"], state["CmdPhase"], state["CmdReceived"], state["Eject"]))
+
     async def run():
-        link = Link()
-        plc = ManualLadder()
+        link = LadderLink(slow)
+        link.look, link.plc.vars["PhotoReady"] = look, True
         task = await serving(tmp_path, link, inspect, health=health, deadline=5)
-        plc.vars["PhotoReady"] = True
         try:
-            for _ in range(2000):
-                state = plc.scan(link.words or gateway.INITIAL)
-                link.command = plc.command
-                if state["Step"] == 2:
-                    ejected[state["Part"]] = state["Eject"]
-                if state["Step"] == 0 and state["Phase"] == 3:
-                    held.append((state["CmdPart"], state["CmdPhase"], state["CmdReceived"], state["Eject"]))
-                if len(table(tmp_path)) > 2:
-                    break
-                await asyncio.sleep(.002)
+            await link.scan_until(lambda state: len(table(tmp_path)) > 2)
         finally:
             await stop(task)
 

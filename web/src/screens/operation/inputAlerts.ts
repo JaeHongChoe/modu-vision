@@ -65,7 +65,8 @@ export function inputAlerts(
       if (last) issues.push(A.lastPhoto(last));
     }
     const copies = row.copiesWaiting;
-    if (copies) issues.push(A.copiesWaiting(copies.name, copies.cause, copies.count));
+    if (copies)
+      issues.push(A.copiesWaiting(copies.name, copies.cause, copies.count, row.stopReason));
     if (row.modelMismatch) {
       issues.push(A.mismatch);
       if (row.modelId && modelLabel) issues.push(A.model(modelLabel(row.modelId)));

@@ -206,3 +206,22 @@ def test_midnight_excuses_nothing_else(after_midnight, monkeypatch, path, change
         monkeypatch.setattr(customer_api, "clock", lambda: now - timedelta(hours=1))
     for step in ("compare", "restore-1"):
         must_refuse(held, answers, step=step)
+
+
+@pytest.mark.parametrize("rejected, percent, drawn", [
+    (34, 5, 1), (34, 0, 0), (34, 100, 34), (0, 0, 0), (0, 5, 0), (0, 100, 0), (1, 100, 1), (1, 50, 0)])
+def test_the_work_after_the_hold_is_the_work_that_the_product_counts(rejected, percent, drawn):
+    path = MODEL + "/routing-forecast"
+    left, right = deepcopy(LINE["before"][path]), deepcopy(LINE["compare"][path])
+    left["auditPercent"] = right["auditPercent"] = percent
+    left["evaluation"].update(rejected=rejected, photos=34 + rejected)
+    rows = [dict(verdict="REVIEW", defective=False)] * 34 + [dict(verdict="NG", defective=True, drawn=i < drawn) for i in range(rejected)]
+    counts = review_counts.routed_counts(rows, True, percent, "test", lambda row: row["drawn"])
+    right["evaluation"].update(rejectSample=counts["rejectSample"])
+    calibrated = LINE["before"][MODEL + "/calibration"]
+    says = customer_api.workload_says(left, right, None, calibrated)
+    for key in ("review", "rejectSample", "toPerson", "personShare", "personShareLow", "personShareHigh"):
+        assert says["evaluation", key] == pytest.approx(counts[key], abs=1e-9), key
+    for wrong in {0: [1], 100: [rejected - 1]}.get(percent, []) if rejected else []:
+        right["evaluation"].update(rejectSample=wrong)
+        assert customer_api.workload_says(left, right, None, calibrated) is None

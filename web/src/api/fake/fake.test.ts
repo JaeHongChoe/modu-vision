@@ -246,6 +246,13 @@ describe('가짜 어댑터', () => {
     });
   });
 
+  it('삭제 전에 확인한 미전송 정정 건수가 삭제 결과에도 남는다', async () => {
+    const api = createFakeApi({ record: ['undelivered-corrections'] });
+    const seen = await api.site?.removalSummary?.('recent-parts');
+    expect(seen?.undeliveredCorrections).toBe(2);
+    expect((await api.deleteProject('recent-parts')).undeliveredCorrections).toBe(2);
+  });
+
   it('프로젝트 이름 바꾸기·양품 이름표·삭제', async () => {
     const api = createFakeApi();
     const p = await api.createSampleProject();

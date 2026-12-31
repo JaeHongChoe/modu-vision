@@ -36,6 +36,7 @@ EXCLUSIONS = {
     "line_answer_not_delivered": "생산 장비가 전용 키로 합격 답을 제어기에 전달하지 못했다고 알립니다.",
     "uploaded_preview": "업로드한 검사 사진의 판정 근거 이미지는 브라우저에 직접 표시합니다.",
     "retry_operational_alert": "등록된 수신 주소에 실패한 운영 알림을 다시 보냅니다.",
+    "save_watch_limit": "감시 지연을 알리는 기준은 담당자가 화면에서 직접 정합니다.",
     "acknowledge_pass_copies": "합격 폴더에 없던 사본은 담당자가 해당 부품을 확인한 뒤 화면에서 직접 확인 내용을 기록합니다.",
     "acknowledge_ledger_loss": "담당자가 판정 기록 유실과 통보 중단 안내를 화면에서 직접 확인합니다.",
     "acknowledge_upgrade_notices": "업데이트가 끄거나 되돌린 자동 합격 설정은 담당자가 알림을 읽은 뒤 화면에서 직접 확인합니다.",

@@ -386,7 +386,7 @@ def test_simulated_resolution_change_only():
 def looked(project, run):
     """Wait until the live folder was looked at after the last change of the hold: a file found later came later."""
     now = watch.arrival(store.read_state(project))
-    file = inspection.home(project) / run.rsplit("/", 1)[1] / "run.sqlite"
+    file = inspection.home(project) / run.rsplit("/", 1)[1] / "intake.sqlite"
 
     def seen():
         with closing(sqlite3.connect(file)) as db:

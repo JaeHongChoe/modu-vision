@@ -1,17 +1,26 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { MemoryRouter } from 'react-router-dom';
 import { describe, expect, it } from 'vitest';
-import { ApiError } from '../../api';
+import { ApiError, ApiProvider, type Api, type InspectionRun } from '../../api';
+import { createFakeApi } from '../../api/fake';
+import { withWithdrawals } from '../../api/withdrawalWarnings';
+import { ProjectWarnings } from '../ProjectWarnings';
 import { keepsPage } from './keepRead';
 import { RunReadError, RunReadNotice } from './RunReadError';
 
 const missing = new ApiError('not_found', '검사 작업을 찾을 수 없습니다.');
 const down = new ApiError('unreachable', '서버에 연결하지 못했습니다. 잠시 후 다시 시도하십시오.');
-const page = (error: unknown) =>
+const page = (error: unknown, api: Api = createFakeApi()) =>
   renderToStaticMarkup(
-    <MemoryRouter>
-      <RunReadError runId="12345678" projectId="p1" error={error} onRetry={() => undefined} />
-    </MemoryRouter>,
+    <QueryClientProvider client={new QueryClient()}>
+      <ApiProvider api={api}>
+        <MemoryRouter>
+          <ProjectWarnings projectId="p1" page="" />
+          <RunReadError runId="12345678" projectId="p1" error={error} onRetry={() => undefined} />
+        </MemoryRouter>
+      </ApiProvider>
+    </QueryClientProvider>,
   );
 
 describe('검사를 읽지 못한 화면', () => {
@@ -29,6 +38,17 @@ describe('검사를 읽지 못한 화면', () => {
     expect(locked).not.toContain('이 검사를 불러오지 못했습니다.');
     expect(locked).toContain('다시 시도</button>');
     expect(page(new TypeError('x is undefined'))).toContain('이 검사를 불러오지 못했습니다.');
+  });
+
+  it('마지막으로 읽은 합격 취소의 경고는 읽지 못한 동안에도 남는다', async () => {
+    const correctionWarning = '수신처의 확인을 기다립니다.';
+    const api = withWithdrawals({
+      ...createFakeApi(),
+      getInspection: async () => ({ correctionWarning }) as InspectionRun,
+    });
+    expect(page(down, api)).not.toContain(correctionWarning);
+    await api.getInspection('p1', '12345678');
+    expect(page(down, api)).toContain(correctionWarning);
   });
 
   it('읽어 둔 화면은 없어진 검사와 권한이 없는 검사에서만 바꾼다', () => {

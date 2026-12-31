@@ -59,7 +59,8 @@ export function DriftScreen({ id }: { id: string }) {
   const service = useApi().field!;
   const canManage = useProjectManager(id);
   const [period, setPeriod] = useState<Period>('7');
-  const project = useProject(id).data;
+  const projectRead = useProject(id);
+  const project = projectRead.data;
   const calendar = useOperationDay(id);
   const q = useQuery({
     queryKey: ['drift', id, 30],
@@ -134,22 +135,29 @@ export function DriftScreen({ id }: { id: string }) {
       refresh={() => void q.refetch()}
     />
   );
-  const unread = s.unreadable > 0 && (
+  // 처음 보이는 7일 밖에서 읽지 못한 기록도 말한다 (V11)
+  const unreadable = report.days.reduce((sum, d) => sum + (d.unreadableRecords ?? 0), 0);
+  const unread = unreadable > 0 && (
     <p className="small warn" role="status">
-      {M.volume.unreadable(s.unreadable)}
+      {s.unreadable > 0 && M.volume.unreadable(s.unreadable)}{' '}
+      {unreadable > s.unreadable && M.volume.unreadableEarlier(unreadable - s.unreadable)}
     </p>
   );
   const watchFailed = watch.isError && (
     <ReadFailure error={watch.error} message={W.failed} onRetry={() => void watch.refetch()} />
   );
-  if (!report.activeModelId || !report.days.some((d) => d.volume > 0)) {
+  // 이전 모델이 판정한 기간도 기록이 있는 기간이다. 그 장수를 그림에 보인다.
+  const judged = report.days.some((d) => d.volume > 0 || (d.otherModels ?? 0) > 0);
+  if (!report.activeModelId || !judged) {
+    const uncounted = report.days.some((d) => d.otherModels == null);
     const empty = report.activeModelId ? M.empty.noRecords : M.empty.noModel;
     // 검사가 없던 동안에도 보류는 남는다. 운영 현황과 같은 상태를 먼저 말한다.
     const kept =
       same && !watch.isError && watch.data && ['held', 'caution'].includes(watch.data.state)
         ? conclusion(watch.data, [])
         : null;
-    if (report.activeModelId && watch.isPending)
+    // 모델이 없다는 말은 집계만으로 하지 않는다. 프로젝트를 읽은 뒤에 한다.
+    if (report.activeModelId ? watch.isPending : projectRead.isPending)
       return (
         <section className="screen">
           {head}
@@ -159,9 +167,13 @@ export function DriftScreen({ id }: { id: string }) {
     return (
       <section className="screen">
         {head}
-        {unread}
+        {unreadable > 0 && !(same && report.activeModelId) && (
+          <p className="small warn" role="status">
+            {M.empty.unreadCount(unreadable)}
+          </p>
+        )}
         {report.activeModelId && watchFailed}
-        {report.activeModelId && !same && (
+        {!same && (
           <p className="small muted" role="status">
             {W.changed}
           </p>
@@ -171,25 +183,36 @@ export function DriftScreen({ id }: { id: string }) {
             <StateLine {...kept} />
           </Card>
         )}
-        <Card pad className="notice" aria-labelledby="drift-empty">
-          <h2 id="drift-empty" className="h3">
-            {empty.title}
-          </h2>
-          {report.activeModelId ? (
-            <p>{empty.body}</p>
-          ) : project ? (
-            <BeforeDesignation project={project}>
-              <p>{empty.body}</p>
-              <div className="acts">
-                <Link className="btn" to={`/p/${id}/result`}>
-                  {M.empty.noModel.action}
-                </Link>
-              </div>
-            </BeforeDesignation>
-          ) : (
-            <LoadingBlock />
-          )}
-        </Card>
+        {/* 자료마다 운영 모델이 다르면 이전 집계이거나 지정하기 전의 집계다. 기록이나 모델이 없다고 하지 않고 다시 읽는다. */}
+        {same && (
+          <Card pad className="notice" aria-labelledby="drift-empty">
+            <h2 id="drift-empty" className="h3">
+              {report.activeModelId && unreadable > 0
+                ? M.empty.unread
+                : report.activeModelId && uncounted
+                  ? M.empty.noneByModel
+                  : empty.title}
+            </h2>
+            {report.activeModelId ? (
+              <>
+                {unreadable > 0 && <p>{M.empty.unreadCount(unreadable)}</p>}
+                {uncounted && <p>{M.volume.otherUnknown}</p>}
+                {!unreadable && <p>{empty.body}</p>}
+              </>
+            ) : project ? (
+              <BeforeDesignation project={project}>
+                <p>{empty.body}</p>
+                <div className="acts">
+                  <Link className="btn" to={`/p/${id}/result`}>
+                    {M.empty.noModel.action}
+                  </Link>
+                </div>
+              </BeforeDesignation>
+            ) : (
+              <LoadingBlock />
+            )}
+          </Card>
+        )}
         {limits}
       </section>
     );
@@ -220,7 +243,7 @@ export function DriftScreen({ id }: { id: string }) {
         changed={!same}
         unread={watchFailed}
       />
-      <Alerts s={s} period={Number(period)} />
+      {same && <Alerts s={s} period={Number(period)} />}
       {limits}
     </section>
   );
@@ -312,18 +335,25 @@ function Overview({
   const names = [...s.rates, ...s.inputs]
     .filter((m) => m.state === 'out')
     .map((m) => M.metric[m.metric]);
-  const said = watch && !changed && conclusion(watch, names);
+  const said = watch && conclusion(watch, names);
   // 벗어난 항목은 아래 표가 이름과 값을 말한다. 상태를 읽지 못했어도 벗어난 항목은 알린다.
-  const state = said ? said.state : names.length && !changed ? 'out' : null;
-  const sentence = changed
-    ? W.changed
-    : state === 'out'
+  const state = said ? said.state : names.length ? 'out' : null;
+  const sentence =
+    state === 'out'
       ? M.headline.out(s.outCount)
       : said
         ? said.sentence
         : unread
           ? M.headline.unread
           : W.loading;
+  // 운영 모델이 바뀐 것을 확인하는 동안의 집계는 어느 모델의 것인지 모른다. 현재 모델의 수로 읽히지 않게 두지 않는다 (V10).
+  if (changed)
+    return (
+      <Card pad className="stack" aria-labelledby="drift-state">
+        <StateLine state={null} sentence={W.changed} />
+        {unread}
+      </Card>
+    );
   return (
     <Card pad className="stack" aria-labelledby="drift-state">
       <StateLine
@@ -351,6 +381,7 @@ function Overview({
               period,
               s.volume,
               series.map(({ key, label }) => M.volume.part(label, totals[key])),
+              totals.other > 0,
             )}
           />
           <div className="trend-axis" aria-hidden="true">
@@ -359,7 +390,7 @@ function Overview({
           </div>
         </div>
         <div className="drift-facts">
-          <span className="big">{M.volume.total(s.volume)}</span>
+          <span className="big">{M.volume.total(s.volume, totals.other > 0)}</span>
           <div className="drift-volume-line small muted">
             <span>{M.volume.perDay(s.volume / Math.max(1, s.days.length))}</span>
             {busiest.volume > 0 && (

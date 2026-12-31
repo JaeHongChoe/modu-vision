@@ -144,7 +144,7 @@ class ProjectListResponse(BaseModel):
 class ProjectDeleted(BaseModel):
     deleted: str
     name: str
-    removed: dict[str, int]
+    removed: dict[str, int | list[str] | str | None]
     recoverable: bool
     complete: bool
     kept: list[str]
@@ -547,7 +547,7 @@ class ExplanationResponse(BaseModel):
     # The stored answer the map argues for. Evidence for any other answer is not drawn.
     target: str | None = None
     label: str
-    reasonCode: Literal["unsupported_model", "model_missing", "no_prediction", "unreadable", "no_evidence",
+    reasonCode: Literal["unsupported_model", "model_missing", "no_prediction", "not_evaluated", "unreadable", "no_evidence",
                         "time_limit", "busy", "failed", "second_check", "undecided", "blind_sample", "model_files_changed", "photo_changed",
                         "unrecorded", "answer_changed"] | None = None
     reason: str | None = None
@@ -977,7 +977,11 @@ class ComparedModel(ModelMetric):
     """Good photos the model answered at least as strictly as its strictest answer to a defect, before any hold."""
     modelReview: int | None = None
     heldPasses: int | None = None
-    """The two parts of ``review``: the model was not sure, or it called the photo good and the pass is held."""
+    """The two parts of ``review``: the model was not sure, or it called the photo good and the pass is held. Candidates are
+    ranked by ``modelReview``, without the hold."""
+    recordedReview: int | None = None
+    """``review`` as it was counted without the hold of this release, where that is another number. It ranks a model
+    without ``modelReview``."""
     locationHits: int | None = None
     photos: list[ComparedPhotoResult] | None = None
     timing: ModelTiming | None = None

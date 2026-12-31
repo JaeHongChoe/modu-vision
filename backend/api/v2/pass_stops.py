@@ -191,6 +191,10 @@ def ended(record):
 
 def shown(code, assignment=None):
     """The stop as a listed row carries it (``handoutStop``)."""
+    if code == model_binding.UNCONFIRMED and not release_gate.automatic_pass():
+        # An older pass can lack a fingerprint. Keep the stop, but say first why even a match would need a person.
+        return dict(code=code, message=release_gate.AUTOMATIC_PASS_MESSAGE +
+                    " 운영 모델의 파일이 이 사진을 판정한 파일과 같은지는 확인되지 않았습니다.")
     return dict(code=code, message=SINCE.get(code) or reason_message(code, assignment)) if code else None
 
 
@@ -933,6 +937,10 @@ REASONS = {
     **dict.fromkeys((verdicts.CAPTURE_UNPROVEN, "line_pass_not_released", release_gate.LINE_CODE, "not_delivered", "no_photo", "photo_incomplete",
                      "unsupported_format", "derived_image", "synthetic", "invalid_request_key", "answer_unconfirmed",
                      "same_photo_other_part"), ANSWER),
+    # Individual inspection results, including failures kept by line_inference.record_line.
+    **dict.fromkeys(("model_deleted", "not_found", "line_model_mode", "enhancement_mismatch", "unsupported_model",
+                     "learned_enhancement_requires_review", "calibration_processing_failed",
+                     "insufficient_good_score_variation"), RECORD),
     **dict.fromkeys((
         BASIS_UNKNOWN, UNMATCHED, stored_values.UNREADABLE, NOT_CARRIED, verdicts.CONFLICT, verdicts.DISPUTED, verdicts.DELETED_REJECT, "changed_evidence", "source_decision_changed",
         "source_decision_waiting", "decision_undone", "first_answer_unknown", "legacy_history", "record_damaged", "settlement_open",
@@ -943,7 +951,7 @@ REASONS = {
         "anomaly_review_band",
         "anomaly_no_reject", "suspected_capture_fault", "low_confidence", "too_large", "processing_failed", "unreadable",
         "replaced_before_inspection", "removed_before_inspection", "stopped_before_inspection", "stopped_without_copy",
-        "kept_photo_unused", "automatic_pass_suspended", "automatic_pass_override_revoked", "unverified_empty_detection", "box_limit",
+        "kept_photo_unused", "secured_copy_changed", "automatic_pass_suspended", "automatic_pass_override_revoked", "unverified_empty_detection", "box_limit",
         "outside_inspection_region", "independent_defect_missed", "no_independent_defect_check", "calibration_defect_missed",
         "model_evidence_unavailable", "legacy_model_inputs", "legacy_model_reviewed", "engine_error", "training_history_unavailable",
         "model_not_ready", "inference_busy", "commissioning_closed", "timeout", *INPUT_GUIDANCE), RECORD),
@@ -1025,6 +1033,12 @@ def starting(project):
     """Is a start of the project under way? Its records are compared then, and what is no pass any more leaves the pass
     folder; but no file enters it and no receiver is told of a pass before the last step of the start was made."""
     return str(store.v2_dir(project)) in _beginning
+
+
+def known(directory):
+    """What only the memory of the service says of the passes of this project (``at_rest.by_heart``)."""
+    key = str(directory)
+    return key in _not_started, key in _beginning, _unread.get(key, (None, 0))[1] > 1
 
 
 def forget(root):

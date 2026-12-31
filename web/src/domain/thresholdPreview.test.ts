@@ -398,13 +398,14 @@ describe('자동 합격을 열지 않는 버전의 답에서도 놓친 불량은
     const held = countOutcomes({ ...base, currentThreshold: 0.6 }, 0.6, true, [photo]);
     const p: ThresholdPreview = {
       ...base,
+      noPassLine: true,
       currentThreshold: 0.6,
       photos: [photo],
       sweep: [{ threshold: 0.6, opened: null, held, test: null, passCandidateDefects: 1 }],
     };
     expect(held).toMatchObject({ missed: 0, reviewDefect: 1 });
     expect(modelCounts(p, 0.6)).toMatchObject({ defects: 1, missed: 1, review: 0 });
-    expect(countsCalledGood(p, 0.6)).toBe(true);
+    expect(countsCalledGood(p)).toBe(true);
     expect(outcomeCells(p, 0.6, false).defect.pass).toEqual([photo]);
     expect(canFoldPreview(p, { missed: 0 })).toBe(false);
   });

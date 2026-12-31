@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
+import type { ComponentProps } from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { MemoryRouter } from 'react-router-dom';
@@ -46,7 +47,21 @@ const use: ModelUse = {
 
 function show(
   change: Partial<ModelUse>,
-  { actions = ['read', 'operate'], active = true, held = true, more = {} } = {},
+  {
+    actions = ['read', 'operate'],
+    active = true,
+    held = true,
+    more = {},
+    answer = {},
+    card = {},
+  }: {
+    actions?: string[];
+    active?: boolean;
+    held?: boolean;
+    more?: object;
+    answer?: object;
+    card?: Partial<ComponentProps<typeof DecisionStrip>>;
+  } = {},
 ) {
   const project = {
     id: 'p',
@@ -69,6 +84,7 @@ function show(
     modelId: 'm',
     held,
     modelUse: { ...use, ...change },
+    ...answer,
   });
   return renderToStaticMarkup(
     <MemoryRouter>
@@ -88,6 +104,7 @@ function show(
             missed={{ missed: 4, defects: 9 }}
             basis="시험 사진 51장"
             actions={actions.includes('operate') ? <ApplyBar projectId="p" missed={4} /> : null}
+            {...card}
           />
         </QueryClientProvider>
       </ApiProvider>
@@ -198,6 +215,97 @@ describe('결과 화면의 첫 카드', () => {
     expect(viewer).not.toContain('모든 사진을 사람이');
     // 자동 합격이 보류되지 않았으면 합격 후보를 모두 사람이 확인한다고 말하지 않는다
     expect(show(change, { actions: ['read'], held: false })).not.toContain('모두 사람이');
+  });
+
+  it('다시 평가해 놓친 불량으로 보류한 모델도 서버의 `검사하지 마십시오`를 감추지 않는다', () => {
+    const change = {
+      code: 'not_usable' as const,
+      name: '검사 부적합',
+      sentence: '이 모델로 검사하지 마십시오. 불량 20장 중 11장을 놓쳤습니다.',
+      defects: 20,
+      missed: 11,
+      step: 'advanced' as const,
+    };
+    const again = { evaluationId: 'e', originalTotal: 33, evaluated: 33, defectPhotos: 20 };
+    const hold = (missed: number) => ({
+      answer: {
+        regionHold: 'inspection_region_missed',
+        regionEvaluation: { ...again, missed },
+      },
+    });
+    const html = show(change, hold(11));
+    expect(html).toContain('data-model-use="not_usable"');
+    expect(html).toContain('이 모델로 검사하지 마십시오.');
+    expect(html).toContain('불량 20장 중 11장을 놓쳤습니다.');
+    expect(html).not.toContain('폴더 검사 시작');
+    // 처음 평가의 수는 처음 평가의 이름으로만 남는다
+    expect(html).toContain('학습 당시 이름표 · 불량 9장 중 4장을 놓쳤습니다.');
+    // 판단이 다른 평가를 말하면 다시 평가한 수만 쓴다
+    const other = show(change, hold(3));
+    expect(other).not.toContain('data-model-use');
+    expect(other).toContain('불량 20장 중 3장을 놓쳤습니다.');
+  });
+
+  const banned: Partial<ModelUse> = {
+    code: 'not_usable',
+    name: '검사 부적합',
+    sentence: '이 모델로 검사하지 마십시오. 불량 20장 중 11장을 놓쳤습니다.',
+    action: '고급 학습에서 다시 학습하십시오.',
+    defects: 20,
+    missed: 11,
+    step: 'advanced',
+  };
+  const regionEvaluation = {
+    evaluationId: 'e',
+    originalTotal: 33,
+    evaluated: 33,
+    defectPhotos: 20,
+    missed: 11,
+  };
+  const ban = '이 모델로 검사하지 마십시오.';
+
+  it.each([
+    ['inspection_region_hidden', '가린 곳의 불량은 모델이 볼 수 없습니다.'],
+    ['inspection_region_changed', '학습할 때와 검사 영역이 다릅니다.'],
+    ['inspection_region_incomplete', '학습할 때와 검사 영역이 다릅니다.'],
+    ['inspection_region_missed', '학습할 때와 검사 영역이 다릅니다.'],
+    ['inspection_region_normal_changed', '검사 영역을 평가한 뒤 양품 이름표를 변경했습니다.'],
+    [null, '학습할 때와 검사 영역이 다릅니다.'],
+  ])('영역을 바꾼 뒤 다시 한 평가의 금지는 보류 %s 옆에 남는다 (V1)', (regionHold, warning) => {
+    const answer = { regionHold, regionMismatch: 'evaluated', regionEvaluation };
+    const html = show(banned, { answer });
+    for (const said of [ban, warning, '고급 학습에서 다시 학습하십시오.', 'is-bad'])
+      expect(html).toContain(said);
+    expect(primaries(html)).toEqual(['고급 학습으로 다시 학습']);
+    expect(html).not.toContain('폴더 검사 시작');
+    // 금지가 아닌 판단은 전과 같이 영역의 안내만 말한다
+    const other = show({ ...banned, code: 'misses', sentence: '' }, { answer });
+    expect(other).not.toContain('data-model-use');
+    // 지금 영역의 평가가 아니면 앞 영역의 판단을 지금의 것으로 옮기지 않는다
+    expect(show(banned, { answer: { ...answer, regionMismatch: 'held' } })).not.toContain(ban);
+  });
+
+  it.each([
+    ['비운영 검사만 할 수 있는 모델', {}, { trialOnly: true, pretraining: 'disabled' as const }],
+    ['학습에 없던 불량 이름표', { holdReason: 'label_added_after_training' }, {}],
+    ['양품 이름표가 바뀐 모델', { holdReason: 'normal_label_changed' }, {}],
+    ['승인된 사전 학습이 없는 모델', {}, { pretrained: true, verdict: 'improve' as const }],
+    ['박스 수 한도', {}, { boxLimit: true, verdict: 'improve' as const }],
+  ])('%s의 안내도 금지를 대신하지 않는다 (V1)', (_, answer, card) => {
+    const html = show(banned, { answer, card });
+    expect(html).toContain(ban);
+    expect(html).not.toContain('시험할 수 있습니다');
+    expect(html).not.toContain('비운영 검사만 가능합니다');
+  });
+
+  it('판정을 멈춘 모델과 아직 읽지 못한 답에는 저장한 판단 대신 그 사실만 말한다 (V1)', () => {
+    const stopped = show(banned, { more: { modelFilesChangedAt: '2026-12-30T00:00:00Z' } });
+    expect(stopped).not.toContain('폴더 검사 시작');
+    expect(stopped).not.toContain('data-model-use');
+    const evaluationOrientation = { status: 'inputs', photos: 0, unread: 0, canReevaluate: true };
+    const again = show(banned, { answer: { modelUse: null, evaluationOrientation } });
+    expect(again).toContain('다시 평가 필요.');
+    expect(primaries(again)).not.toContain('폴더 검사 시작');
   });
 
   it('사진이 적으면 좋은 색으로 보이지 않는다', () => {

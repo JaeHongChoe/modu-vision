@@ -82,6 +82,20 @@ def test_every_other_notice_carries_only_its_named_fields(tmp_path, monkeypatch,
     assert set(sent) == set(named) | {"type"}
 
 
+def test_a_line_notice_keeps_the_review_reason_and_its_sentence(tmp_path, monkeypatch):
+    from backend.api.v2 import decision_reasons
+    from backend.tests.test_crosscheck_openmarks_2026_12_30 import EIGHT
+
+    for code in EIGHT:
+        directory = tmp_path / code
+        directory.mkdir()
+        details = decision_reasons.reason_details([code])
+        notice = dict(record(), verdict="재검", humanVerdict=None, reasons=[code],
+                      reasonDetails=[dict(details[0], actor=WHO)])
+        sent = deliver(directory, monkeypatch, notice)
+        assert (sent["verdict"], sent["reasons"], sent["reasonDetails"]) == ("재검", [code], details)
+
+
 def test_every_kind_of_notice_is_named():
     """A kind added later is named together with its fields, or this fails."""
     assert set(notice_body.ALERTS) == {"test", *FIELD, *alert_retries.ALERT_KINDS}

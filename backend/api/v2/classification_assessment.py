@@ -11,9 +11,19 @@ from pathlib import Path
 from . import verdict
 
 
-def test_rows(entry, classes):
-    """Use only a complete, already recorded held-out evaluation of this model."""
-    return replay(entry, classes)[0]
+def other_photos(project, entry, seen):
+    """How many of the tested photos ``seen`` are not those set apart at the training of this model. None: they are the same,
+    or the model has no record of its training."""
+    from . import model_manifests
+    from .errors import ApiV2Error
+
+    if not (digest := entry.get("manifestDigest")):
+        return None
+    try:
+        expected = model_manifests.test_photo_ids(project, digest)
+    except (ApiV2Error, OSError, ValueError, KeyError, TypeError):
+        return len(seen)
+    return None if seen == expected else len(seen - expected) or len(seen)
 
 
 def replay(entry, classes, *, project=None):
@@ -78,16 +88,8 @@ def replay(entry, classes, *, project=None):
     if frozen and (frozen.get("split") != "test" or frozen.get("confusion") != matrix
                    or frozen.get("total", len(listed)) != len(listed) or frozen.get("usedForSelection")):
         return unusable("fixed_results_mismatch")
-    if project and (digest := entry.get("manifestDigest")):
-        from . import model_manifests
-        from .errors import ApiV2Error
-
-        try:
-            expected = model_manifests.test_photo_ids(project, digest)
-        except (ApiV2Error, OSError, ValueError, KeyError, TypeError):
-            return unusable("manifest_mismatch")
-        if seen != expected:
-            return unusable("manifest_mismatch", len(seen - expected) or count)
+    if project and (others := other_photos(project, entry, seen)) is not None:
+        return unusable("manifest_mismatch", others)
     return scores, None
 
 

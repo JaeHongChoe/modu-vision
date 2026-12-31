@@ -609,6 +609,7 @@ def test_the_check_command_says_how_old_the_status_is(tmp_path, monkeypatch, age
     config = SimpleNamespace(status_file=str(status_file))
     status_file.write_text(json.dumps({"updatedAt": 1000.0}), encoding="utf-8")
     monkeypatch.setattr(doctor, "_without_status", lambda config: ("pass", "시작 전 확인은 통과했습니다."))
+    monkeypatch.setattr(doctor.line_platform, "service_runs", lambda service: False)
     said = doctor._old_status(config.status_file, lambda: 1000.0 + age)
     if named is None:
         assert said is None

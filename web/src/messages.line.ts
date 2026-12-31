@@ -417,7 +417,7 @@ export const line = {
     interruptedAction: '원인을 해결한 뒤 ‘다시 시작’을 누르면 같은 검사를 이어 갑니다.',
     interruptedAsk: '운영 담당자에게 원인을 확인하고 검사를 다시 시작하도록 요청하십시오.',
     interruptedBody:
-      '새 사진을 판정하지 않습니다. 대기 수는 검사를 다시 시작해 폴더를 확인한 뒤 표시합니다. 아래 결과에는 중단 전 처리한 사진만 포함됩니다.',
+      '새 사진을 판정하지 않습니다. 대기 수는 멈추기 전 마지막으로 폴더를 확인했을 때의 값입니다. 기다리는 사진은 다시 시작하면 이어서 검사합니다. 아래 결과에는 중단 전 처리한 사진만 포함됩니다.',
     paused: inputState.stopped,
     stopping: '중지하는 중',
     stopped: '중지함',
@@ -452,6 +452,7 @@ export const line = {
       no_space: '저장 공간이 부족해 사본을 만들지 못함',
       read_failed: '사진을 읽지 못해 사본을 만들지 못함',
       rewritten: '사본을 만드는 동안 사진이 바뀜',
+      changed: '확보한 사본의 내용이 바뀌었거나 사본이 없어짐',
     } as Record<string, string>,
     queue: '검사 대기 중인 파일',
     queueNote: '검사 대기 수에는 안정화·재시도·판정을 기다리는 파일만 포함됩니다.',

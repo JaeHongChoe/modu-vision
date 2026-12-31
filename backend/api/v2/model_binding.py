@@ -321,7 +321,7 @@ class CurrentEvaluation(BaseModel):
 
 
 def current_evaluation(project, model_id, entry, state=None, *, present=None, change=None):
-    from . import model_manifests, stored_results
+    from . import model_manifests, review_counts, stored_results
     if not entry.get("evaluations") or project.get("task") not in EVALUATED_TASKS or entry.get("deletedAt"):
         return None
     entry = stored_results.row(project, model_id, entry)
@@ -347,7 +347,8 @@ def current_evaluation(project, model_id, entry, state=None, *, present=None, ch
                 if change is not None:
                     change.update(difference, evaluatedAt=datetime.fromtimestamp(item["evaluatedAt"], timezone.utc).isoformat())
                 return None
-            fields = ("total", "correct", "wrong", "failed", "defects", "goods", "flaggedGood", "missed", "review", "modelReview", "falseRejects",
+            scores = review_counts.held_scores(scores)
+            fields = ("total", "correct", "wrong", "failed", "defects", "goods", "flaggedGood", "missed", "review", "recordedReview", "modelReview", "falseRejects",
                       "missedLocations", "misclassifiedDefects")
             return dict(id=item["id"], evaluatedAt=datetime.fromtimestamp(item["evaluatedAt"], timezone.utc).isoformat(),
                         evaluated=item["evaluated"], originalTotal=item["originalTotal"],

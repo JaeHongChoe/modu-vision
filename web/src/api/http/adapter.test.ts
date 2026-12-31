@@ -1,7 +1,8 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { ApiError, ConfirmationRequired } from '../types';
 import { createFakeApi } from '../fake';
 import { isHeld } from '../../screens/result/PassEvidence';
+import { REREAD_LIMIT_MS } from '../../domain/within';
 import { createHttpApi } from './index';
 import type { ServerJob, ServerPhotoPage, ServerProject } from './serverTypes';
 
@@ -503,6 +504,48 @@ describe('HTTP 어댑터: 프로젝트 관리와 양품 이름표', () => {
       ['DELETE', '/projects/p1', undefined],
     ]);
   });
+  it('삭제 응답에서 전송하지 못한 정정 건수를 읽는다', async () => {
+    const s = fakeServer(() => ({
+      name: '나사',
+      removed: {
+        photos: 12,
+        models: 2,
+        secondChecks: null,
+        undecided: 4,
+        undeliveredCorrections: 3,
+        correctionIds: ['abc'],
+        correctionMessage: '판정 번호 abc 외 2건',
+      },
+    }));
+    const api = createHttpApi({ fetch: s.fetchImpl });
+    for (const n of [3, null]) {
+      const result = await api.deleteProject('p1', {
+        name: '나사',
+        photos: 12,
+        models: 2,
+        excluded: 0,
+        holds: null,
+        secondChecks: null,
+        undecided: 4,
+        undeliveredCorrections: n,
+        correctionIds: ['abc'],
+      });
+      expect(result).toMatchObject({
+        secondChecks: null,
+        undecided: 4,
+        undeliveredCorrections: 3,
+        correctionIds: ['abc'],
+        correctionMessage: '판정 번호 abc 외 2건',
+      });
+      const params = new URLSearchParams(s.calls.at(-1)?.url.split('?')[1]);
+      expect(JSON.parse(params.get('expectedHolds')!)).toEqual({
+        secondChecks: null,
+        undecided: 4,
+      });
+      expect(params.get('expectedUndeliveredCorrections')).toBe(JSON.stringify(n));
+      expect(params.get('expectedCorrectionIds')).toBe('["abc"]');
+    }
+  });
   it('학습 중인 프로젝트를 지우면 무엇을 하면 되는지 알려 준다', async () => {
     const s = fakeServer(
       () =>
@@ -796,6 +839,60 @@ describe('HTTP 어댑터: 묶음 업로드', () => {
     expect(result.failed?.map((entry) => entry.name)).toEqual(['b.png']);
     expect(result.interrupted).toBeFalsy();
   });
+
+  it('끊긴 묶음의 접수 내역이 답하지 않으면 정한 시간 뒤에 다시 보내고 끝난다', async () => {
+    vi.useFakeTimers();
+    try {
+      const s = fakeServer((key) => {
+        if (key.includes('/imports/reserve')) return { id: 'r1' };
+        if (key.includes('/imports?')) throw new TypeError('network');
+        return emptyPage;
+      });
+      const hanging = ((input: RequestInfo | URL, init?: RequestInit) =>
+        String(input).includes('/jobs/')
+          ? new Promise<Response>(() => undefined)
+          : s.fetchImpl(input, init)) as typeof fetch;
+      const api = createHttpApi({ fetch: hanging, pollMs: 1 });
+      let result: object | undefined;
+      void api.importPhotos('p1', { files: [file('a.png')] }).then((r) => (result = r));
+      await vi.advanceTimersByTimeAsync(3 * REREAD_LIMIT_MS - 1);
+      expect(result).toBeUndefined();
+      await vi.advanceTimersByTimeAsync(100);
+      expect(result).toMatchObject({ added: 0, interrupted: true, retryOriginal: true });
+      // 같은 번호로 보내므로 앞의 것이 들어갔어도 사진이 두 번 들어가지 않는다.
+      const sent = s.calls.filter(isUpload).map((c) => c.headers?.['Idempotency-Key']);
+      expect(sent).toHaveLength(3);
+      expect(new Set(sent).size).toBe(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it.each(['movePhotos', 'removePhotos'] as const)(
+    '%s: 저장된 뒤의 목록이 답하지 않으면 변경은 저장되었고 목록만 읽지 못했다고 말한다',
+    async (action) => {
+      vi.useFakeTimers();
+      try {
+        const answer = async () => new Response('{}', { status: 200 });
+        const api = createHttpApi({
+          fetch: ((_: unknown, init?: RequestInit) =>
+            init?.method === 'POST' ? answer() : new Promise(() => undefined)) as typeof fetch,
+        });
+        let code = '';
+        void (
+          action === 'movePhotos'
+            ? api.movePhotos('p1', ['a', 'b'], 'l:양품')
+            : api.removePhotos('p1', ['a', 'b'], { a: 1, b: 1 })
+        ).catch((error: ApiError) => (code = error.code));
+        await vi.advanceTimersByTimeAsync(REREAD_LIMIT_MS - 1);
+        expect(code).toBe('');
+        await vi.advanceTimersByTimeAsync(1);
+        expect(code).toBe('photo_list_unread');
+      } finally {
+        vi.useRealTimers();
+      }
+    },
+  );
 
   it('다음 묶음 예약 중 연결이 끊겨도 이전 접수 내역을 보존한다', async () => {
     let reservations = 0;

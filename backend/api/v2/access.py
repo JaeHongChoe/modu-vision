@@ -51,7 +51,7 @@ def visible(project, actor):
     from . import unstarted
     if not store.is_v2_project(Path(project["project_dir"])):
         return False
-    return bool(role(unstarted.settings(project), actor))
+    return bool(role(unstarted.roles(project), actor))
 
 
 def check_photo_claim(request, state, photo_id):
@@ -76,7 +76,7 @@ def enforce(request: Request):
     if project:
         from . import unstarted
         from .photo_pages import connection, metadata
-        state = unstarted.admitted(request, project, actor, ("operations_status", "project_start_check"))
+        state = unstarted.admitted(request, project, actor, ("operations_status", "list_pass_copies", "project_start_check"))
         if state is None:
             return   # the route answers with what keeps the project from being read
         assigned = role(state, actor)
@@ -725,7 +725,7 @@ ROUTES = {
     "test_connection": "admin",
     "test_webhook": "manage",
     "acknowledge_ledger_loss": "manage",
-    "retry_operational_alert": "admin", "acknowledge_pass_copies": "manage", "acknowledge_upgrade_notices": "manage",
+    "retry_operational_alert": "admin", "acknowledge_pass_copies": "manage", "save_watch_limit": "manage", "acknowledge_upgrade_notices": "manage",
     "alert_mail_state": "manage", "set_alert_mail": "manage", "test_alert_mail": "manage",
     "alert_mail_failures": "read", "retry_alert_mail": "admin",
     "line_pass_basis": "read",

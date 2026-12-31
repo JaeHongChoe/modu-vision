@@ -6,7 +6,7 @@ import { expect, test, vi } from 'vitest';
 import { ApiError, ApiProvider, readingKeys, type Api, type Project } from './api';
 import type { ModelComparison } from './api/training';
 import { pairProblems, sceneCount, sceneFromName } from './domain/enhancement';
-import { emptyDraft, saveDraft } from './domain/reading';
+import { emptyDraft, writeUnsent } from './domain/reading';
 import { buildZip, contractOf, readPackage } from './domain/zip';
 import { reading } from './messages.reading';
 import { ReaderTools } from './screens/reading/ReaderTools';
@@ -210,21 +210,20 @@ async function rejected(key: readonly string[]) {
 test('C1 사진 목록 읽기가 실패했을 때 초안이 없다고 단정하지 않는다', async () => {
   const client = await rejected(readingKeys.photos(project.id));
   client.setQueryData(readingKeys.readers(project.id), { items: [], activeModelId: null });
+  // 이 창이 보내지 않은 초안이 있다
   const saved = new Map<string, string>();
   const storage = {
     getItem: (key: string) => saved.get(key) ?? null,
     setItem: (key: string, value: string) => saved.set(key, value),
+    removeItem: (key: string) => saved.delete(key),
   };
-  saveDraft(
-    project.id,
-    {
-      ...emptyDraft(),
-      referencePhotoId: 'ref',
-      regions: [{ id: 'r', box: [0, 0, 50, 50], rule: {} }],
-    },
-    storage,
-  );
-  vi.stubGlobal('localStorage', storage);
+  const draft = {
+    ...emptyDraft(),
+    referencePhotoId: 'ref',
+    regions: [{ id: 'r', box: [0, 0, 50, 50] as [number, number, number, number], rule: {} }],
+  };
+  writeUnsent(project.id, { draft }, storage);
+  vi.stubGlobal('sessionStorage', storage);
   try {
     const html = page(client, <ReadingTrain project={project} />);
     expect(html).not.toContain(reading.train.noDraft);

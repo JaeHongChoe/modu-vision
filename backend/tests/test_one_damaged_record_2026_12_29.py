@@ -66,7 +66,8 @@ def test_a_damaged_photo_that_waited_keeps_the_others_in_the_list(plant, named):
     plant.api.get(plant.base + "/decisions").raise_for_status()
     damage(plant.directory, "{", name=f"{RUN}-1", indexed=False)
     found = plant.api.get(plant.base + "/review").raise_for_status().json()["items"]
-    assert {item["id"] for item in found} == {"line/w00001", f"inspection/{RUN}-2"}
+    # Its row of the index says that it waits, and it does until the comparison has put the record aside and repaired it.
+    assert {item["id"] for item in found} == {"line/w00001", f"inspection/{RUN}-1", f"inspection/{RUN}-2"}
 
 
 @pytest.mark.parametrize("door", ["/decisions", "/review", "/operations-status", "/drift?days=1"])

@@ -24,6 +24,8 @@ import { PageHead } from './components/PageHeading';
 import { DataScreen } from './screens/data/DataScreen';
 import { ResultScreen } from './screens/result/ResultScreen';
 import { OperationScreen } from './screens/operation/OperationScreen';
+import { ProjectWarnings } from './screens/ProjectWarnings';
+import { missingRun } from './screens/inspection/keepRead';
 import { StartScreen } from './screens/StartScreen';
 import { TrainScreen } from './screens/TrainScreen';
 import { AdvancedScreen } from './screens/train/AdvancedScreen';
@@ -34,6 +36,7 @@ import { LabelQualityScreen } from './screens/access/LabelQuality';
 import { ProjectSettings } from './screens/access/ProjectSettings';
 import { RegionSetup } from './screens/data/RegionSetup';
 import { AdminScreen } from './screens/admin/AdminScreen';
+import { useUnsentDrafts } from './screens/reading/useDraft';
 import { TeamSession, AccountHeader, AccountNotices, useAccount } from './screens/TeamSession';
 import { UpgradeCheckNotice } from './components/UpgradeCheckNotice';
 import { AccountPasswordScreen } from './screens/AccountPage';
@@ -64,6 +67,7 @@ function Shell() {
   const { mode, cycle } = useTheme();
   const assistant = useMaybeAssistant();
   const user = useAccount();
+  useUnsentDrafts();
   const isAdmin = user ? !!user.administrator : (assistant?.demoAdministrator ?? false);
   // 로그인 없는 설치에서는 계정 메뉴가 없으므로 관리 화면(서버 폴더·GPU·저장 공간)으로 가는 길을 머리글에 둔다.
   const localAdmin = useCanAdminister() && !user;
@@ -263,6 +267,9 @@ function Shell() {
       </header>
       <div className={`shell${assistantOn && dock.open ? ' dock-open' : ''}`}>
         <main id="main">
+          {project && project.id === projectId && !missingRun(reading.error) && (
+            <ProjectWarnings key={projectId} projectId={projectId} page={pathname} />
+          )}
           <FirstGuide />
           {retainedProject(reading) && reading.error && (
             <RetryNotice message={reading.error.message} onRetry={() => void reading.refetch()} />

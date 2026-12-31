@@ -104,7 +104,11 @@ def data_lock(root, *, busy=None, wait=0.0, waiting=None):
     """
     import fcntl
 
-    fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY)
+    except (FileNotFoundError, NotADirectoryError) as exc:
+        from deploy.prepared import missing_folder
+        raise missing_folder(root) from exc
     try:
         deadline = time.monotonic() + max(0.0, wait)
         told = False
@@ -2224,6 +2228,8 @@ def interruptible_backup():
 
 
 def main():
+    from deploy.prepared import DataFolderError, require_prepared
+
     parser = argparse.ArgumentParser()
     # check: can this release back up that data folder with this Python? Run by deploy/upgrade before it stops anything.
     parser.add_argument("action", choices=["backup", "restore", "migrate", "check"])
@@ -2234,7 +2240,10 @@ def main():
     parser.add_argument("--kind", choices=BACKUP_KINDS, default=os.environ.get("MV_BACKUP_KIND") or "manual")
     parser.add_argument("--ack-pretrained-removal", action="store_true")
     parser.add_argument("--ack-earlier-clock", action="store_true")
+    parser.add_argument("--new-installation", action="store_true")
     args = parser.parse_args()
+    if args.new_installation and args.action != "restore":
+        parser.error("--new-installation은 복원할 때만 사용할 수 있습니다.")
     if args.action == "restore" and args.root.is_symlink():
         print("복원 실패 · 복원 대상에 바로 가기를 사용할 수 없습니다.", file=sys.stderr)
         sys.exit(1)
@@ -2242,6 +2251,7 @@ def main():
     os.umask(0o077)
     os.environ["VISION_AI_STUDIO_USER_DATA_DIR"] = str(root / "state")
     try:
+        require_prepared(root, restore=args.action == "restore", new_installation=args.new_installation)
         if args.action == "check":
             usable()
             ready_to_back_up(root)
@@ -2294,8 +2304,12 @@ def main():
                     raise
             else:
                 if root.exists() and not (root / INCOMPLETE).is_file() and not is_mount(root):
+                    if root.is_dir() and not any(root.iterdir()):
+                        raise ValueError(f"복원 대상 ‘{root}’이 이미 있습니다. 디스크를 마운트한 빈 폴더나 아직 없는 새 데이터 경로를 지정하십시오.")
                     raise ValueError("복원 대상이 이미 있습니다. 아직 없는 새 데이터 경로를 지정하십시오.")
                 restore(root, archive, args.sha256, acknowledged=args.ack_pretrained_removal, earlier_clock=args.ack_earlier_clock)
+    except DataFolderError as exc:
+        parser.exit(78, f"{exc}\n")
     except PretrainedReview as exc:
         print(exc, file=sys.stderr)
         sys.exit(3)

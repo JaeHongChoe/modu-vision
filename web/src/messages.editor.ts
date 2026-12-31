@@ -51,6 +51,8 @@ export const saveState = {
   saved: (time: string) => `저장됨 · ${time}`,
   failed: (file: string, reason: string) => `${file}: ${reason}`,
   retry: '다시 저장',
+  /** 저장의 답도, 저장되었는지 다시 읽은 답도 받지 못했다 */
+  unknown: '변경 사항이 저장되었는지 확인하지 못했습니다. ‘다시 저장’을 누르십시오.',
   dismissConflict: '확인',
   openConflict: '변경된 사진 열기',
   retryBeforeTrain: '저장하지 못한 박스가 있습니다. ‘다시 저장’을 누른 뒤 학습으로 이동하십시오.',
@@ -65,9 +67,6 @@ export const saveState = {
   recoveryPending: '먼저 저장하지 않은 획을 복원하거나 버리십시오.',
   maskPaintedNoDefect:
     '칠한 영역이 있는 사진은 불량 없음으로 저장할 수 없습니다. 칠한 영역을 지우거나 저장하십시오.',
-  /** 읽을 영역은 서버에 초안 저장이 없어 이 브라우저에만 남는다 */
-  browserOnly: (time: string) => `이 브라우저에만 저장됨 · ${time}`,
-  browserOnlyNote: '다른 PC나 브라우저에서는 보이지 않습니다. 리더를 만들면 서버에 기록됩니다.',
   leaveWarning: '저장하지 않은 변경이 있습니다.',
   unsavedBoxes: '저장하지 못한 박스가 있습니다.',
   unsavedEmpty: '불량 없음으로 저장하지 못한 사진이 있습니다.',

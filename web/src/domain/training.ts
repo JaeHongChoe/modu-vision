@@ -18,6 +18,7 @@ import { isPatchModel, isExperimentalModel } from '../api/training';
 import { missCounts as MC, training as M } from '../messages';
 import { classReview } from '../messages.routing';
 import { modelName, optionValueLabel } from './modelNames';
+import { by, unsure } from './comparisonOrder';
 
 /**
  * 사전 학습 없이 시작하면서 직접 넣은 회차가 서버가 요구하는 최소 단계보다 짧은가. 한 단계는 배치 하나이고, 한 회차는
@@ -413,7 +414,9 @@ export function sortComparison<T extends CandidateValidation>(models: readonly T
   return [...models].sort((a, b) => {
     const first = (m: CandidateValidation) => (m.missed === null ? (m.wrong ?? 0) : m.missed);
     return (
-      first(a) - first(b) || a.review - b.review || (a.falseRejects ?? 0) - (b.falseRejects ?? 0)
+      first(a) - first(b) ||
+      by(unsure(a), unsure(b)) ||
+      (a.falseRejects ?? 0) - (b.falseRejects ?? 0)
     );
   });
 }
@@ -440,7 +443,8 @@ export function bestMarks<T extends CandidateValidation>(
   }
   for (const m of tied) marks.set(m.modelId, 'tied');
   const second = tied[1];
-  if (second && top.review < second.review) marks.set(top.modelId, 'tiedFirst');
+  if (second && tied.every((m) => unsure(m) !== Infinity) && unsure(top) < unsure(second))
+    marks.set(top.modelId, 'tiedFirst');
   return marks;
 }
 
@@ -448,12 +452,19 @@ export function bestMarks<T extends CandidateValidation>(
  * 운영 모델과의 개수 차이 (보조 수치). 개수는 모델마다 0 이상이고, 차이만 부호를 가진다.
  * 화면은 부호 대신 "n 적음/많음"으로 말한다. 기준이 없거나 비교할 수 없으면 null.
  */
-export function differenceFrom(value: number | null, base: number | null): number | null {
-  return value === null || base === null ? null : value - base;
+export function differenceFrom(
+  value: number | null | undefined,
+  base: number | null | undefined,
+): number | null {
+  return value == null || base == null ? null : value - base;
 }
 
-/** 재검이 비교한 사진의 몇 %인가 (미검이 적어도 전부 재검일 수 있다) */
-export const reviewShare = (review: number, total: number): number | string => {
+/** 사람이 확인할 사진이 비교한 사진의 몇 %인가. 서버가 장수를 주지 않았으면 비율도 없다 (V20) */
+export const reviewShare = (
+  review: number | null | undefined,
+  total: number,
+): number | string | null => {
+  if (review == null) return null;
   if (total <= 0 || review <= 0) return 0;
   if (review >= total) return 100;
   const rounded = Math.round((review / total) * 100);
@@ -674,7 +685,9 @@ export function metricLine(split: 'val' | 'test', m: MetricSummary | null): stri
 /**
  * 모델 목록 한 줄의 숫자. 서버가 준 한 묶음의 평가만 쓰고 섞거나 더하지 않는다. 시험과 검증이 다 있으면 놓친 불량이
  * 많은 쪽을 보인다. 서버의 판단이 검증에서 더 놓쳤다고 하면(목록에 검증 숫자가 없어도) 그 검증의 수를 보인다: 상태는
- * `불량 놓침`인데 칸은 0장이면 안 된다. 분모는 서버의 판단(modelUse)이 같은 평가를 말할 때의 불량·양품 장수다. 모르면 비운다.
+ * `불량 놓침`인데 칸은 0장이면 안 된다. 놓친 장수가 같으면 시험에 다른 문제가 없을 때 검증을 보인다. 분모는 서버의 판단(modelUse)이
+ * 바로 그 평가에서 나왔을 때의 불량·양품 장수다. 같은 평가인지는 split으로 가린다: 총수와 놓친 장수는 다른 평가끼리도 같을
+ * 수 있다. 모르면 비운다.
  */
 export function listedFigures(item: ModelListItem) {
   if (item.filesUnreadable || item.inspectionRefusal?.reason === 'evaluation_unreadable')
@@ -685,12 +698,16 @@ export function listedFigures(item: ModelListItem) {
   const m = again?.metrics ?? (split === 'test' ? (test ?? val) : val);
   if (!m || m.total == null) return null;
   const use = item.modelUse;
+  const wrong = m.wrong ?? sortingCounts({ ...m, total: m.total })?.wrong ?? null;
+  // 놓친 장수가 같아도 시험에만 있는 문제(위치 못 찾음, 앞선 평가의 놓침, 오분류)는 검증으로 바꾸며 숨기지 않는다.
+  const onlyInTest = !!(m.missedLocations || m.earlierMissed || separateErrors(wrong, m.missed));
   if (
     use?.split === 'val' &&
     split === 'test' &&
     use.total != null &&
     use.missed != null &&
-    use.missed > (m.missed ?? 0)
+    // 시험에서 재지 않은 수를 검증의 0장으로 채우지 않는다.
+    (use.missed > (m.missed ?? 0) || (use.missed === m.missed && !onlyInTest))
   )
     return {
       split: 'val' as const,
@@ -704,14 +721,17 @@ export function listedFigures(item: ModelListItem) {
       missedLocations: null,
       earlierMissed: null,
     };
+  const shown = again || m === test ? ('test' as const) : ('val' as const);
   const same =
     !!use &&
+    // 평가를 밝히지 않은 답은 평가가 하나뿐일 때만 그 평가의 것이다.
+    (use.split == null ? !!again || !(test && val) : use.split === shown) &&
     use.missed === (m.missed ?? null) &&
     use.good != null &&
     use.defects != null &&
     use.good + use.defects === m.total;
   return {
-    split: again ? ('again' as const) : m === test ? ('test' as const) : ('val' as const),
+    split: again ? ('again' as const) : shown,
     total: m.total,
     missed: m.missed ?? null,
     missedOf: same ? use.defects : null,
@@ -719,7 +739,7 @@ export function listedFigures(item: ModelListItem) {
     falseOf: same ? use.good : null,
     // 자동 합격 보류로 사람에게 보낸 사진은 빼고 센다. 다시 평가한 기록의 review에는 그 사진이 들어 있다.
     review: (same ? use.review : null) ?? m.review ?? null,
-    wrong: m.wrong ?? sortingCounts({ ...m, total: m.total })?.wrong ?? null,
+    wrong,
     missedLocations: m.missedLocations ?? null,
     earlierMissed: m.earlierMissed ?? null,
   };

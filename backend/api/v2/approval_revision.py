@@ -30,6 +30,11 @@ def dispatching():
         previewing.reset(reading)
 
 
+def removal_preview():
+    current = _scope.get()
+    return previewing.get() and current is not None and current[0] in {"initial_overview", "access", "delete_project"}
+
+
 def scoped():
     return _scope.get() is not None
 
@@ -50,6 +55,17 @@ def scope(name, args, *, preview=False):
 # Job fields written by reads. Each one is a copy of something that already exists, and an
 # approval is never about it.
 READ_RECORDS = frozenset({"frozenResults", "evaluation", "comparisonScores", "durationRecorded"})
+
+# A hold and the policy that can place it remain material even while the
+# background watch is rebuilding its measurement window after ledger loss.
+DRIFT = {
+    "driftHold": "변화 감지에 따른 자동 합격 보류",
+    "driftHoldNumber": "변화 감지 보류 횟수",
+    "driftHoldHistory": "변화 감지 보류 이력",
+    "driftWatchSettings": "변화 감지 보류 설정",
+    "driftReference": "변화 감지 기준 자료",
+    "driftNotices": "변화 감지 통보 대기 내역",
+}
 
 # Order matters: it is the order of the revision and of the names in a refusal.
 PARTS = (
@@ -76,6 +92,7 @@ PARTS = (
         "secondCheckPercent", "secondCheckFollow", "secondCheckBlind", "partCheckAllowed", "goodOnlyStartingMode", "fieldAuditPercent", "fieldPendingHours", "fieldHoldout",
         "fieldCandidates", "fieldComparisons", "fieldFrozenAt",
     })),
+    *((key, label, frozenset({key})) for key, label in DRIFT.items()),
     ("reviews", "재검 기록", frozenset({"reviewResults", "reviewClaims", "archivedInspections"})),
     ("access", "접근 권한", frozenset({
         "projectRoles", "accessMode", "teamDefaultRole", "projectOwner", "accessHistory", "created_by", "account_user",
@@ -105,10 +122,99 @@ def _ended(job):
     return job
 
 
+# Catalogue tables containing only restartable background work. New tables are compared by default.
+PROGRESS = {
+    "original_transfer",  # progress of the copy, whose originals are compared separately
+    "transfer_rate",     # throughput of that copy
+    "suffixes",          # derived file-name lookup
+    "training_keys",     # lookup built from the training inputs
+    "photo_answers",     # prepared first-save responses
+    "photo_writes",      # cursor for preparing those responses
+    "missed_truths",     # cached evaluation answers
+    "missed_defects",    # misses derived from those answers
+    "missed_scans",      # cursor for scanning earlier evaluations
+}
+
+
+def _restart(entry):
+    # A new cursor after losing a ledger or watch store. A restore or an unidentified restart still counts.
+    return (isinstance(entry, dict) and entry.get("event") == "restarted"
+            and (entry.get("cause") == "ledger" or entry.get("cause") == "store" and "backupAt" in entry and entry.get("modelId")))
+
+
+def _earlier(entries):
+    return next((row["earlierDigest"] for row in reversed(entries) if _restart(row) and "earlierDigest" in row), None)
+
+
+def _history(entries):
+    # Keep the entire chain of material entries, including one displaced by a restart at the history limit.
+    prefix = _earlier(entries)
+    for entry in entries:
+        if not _restart(entry):
+            prefix = _digest([prefix, entry])
+    return prefix
+
+
+def keep_displaced(history, event):
+    """A cursor restart at capacity evicts a line. Carry its contribution to the approval on the new line."""
+    if _restart(event):
+        prefix = _earlier(history)
+        if not _restart(history[0]):
+            prefix = _digest([prefix, history[0]])
+        if prefix:
+            event["earlierDigest"] = prefix
+
+
+def _caution(entry):
+    # A caution enters and leaves the notification queue without a hold or a change to the policy.
+    return isinstance(entry, dict) and entry.get("type") == "drift_watch" and entry.get("state") == "caution"
+
+
+def deliveries(db, *, mail=False):
+    """Retry times and partial receipts are delivery progress. Keep every new ordinary or abandoned delivery."""
+    queue, failed = ("mail_outbox", "mail_failed") if mail else ("outbox", "failed_alerts")
+    pending, count = set(), 0
+    for oid, body in db.execute(f"select id, cast(body as blob) from mes.{queue}"):
+        count += 1
+        try:
+            if _caution(json.loads(body)):
+                continue
+        except (ValueError, TypeError, RecursionError):
+            pass  # unknown notices still count
+        pending.add(oid)
+    abandoned = frozenset(row[0] for row in db.execute(f"select id from mes.{failed}"))
+    return count, len(abandoned), frozenset(pending), abandoned
+
+
+def delivered(before, after):
+    # Pending deliveries may finish. A new delivery or any change to the abandoned set must be reviewed.
+    return bool(before and after and after[2] <= before[2] and after[3] == before[3])
+
+
 def parts(state):
     grouped = {code: {} for code, _, _ in PARTS} | {OTHER[0]: {}}
     owner = {key: code for code, _, keys in PARTS for key in keys}
+    # drift_watch.holds reads an untouched project as zero. Once the watch
+    # has written a hold, history or start, a missing number means unknown.
+    if not any(k in state for k in ("driftHoldNumber", "driftHold", "driftHoldHistory", "driftWatchStart")):
+        grouped["driftHoldNumber"]["driftHoldNumber"] = 0
     for key, value in state.items():
+        if key in ("driftWatch", "driftWatchStart"):
+            continue  # current measurements and the cursor, never the policy, reference or actual hold
+        if key == "driftHoldHistory" and isinstance(value, list):
+            value = _history(value)
+            if not value:
+                continue
+        if key == "driftNotices" and isinstance(value, list):
+            value = [entry for entry in value if not _caution(entry)]
+            if not value:
+                continue
+        if key == "uprightPixels":
+            continue  # orientation digest cache built after startup
+        if key == "photos" and isinstance(value, dict):
+            # Per-photo copy of that digest. The file hash, labels and every other photo field remain bound.
+            value = {pid: {k: v for k, v in row.items() if k != "pixelSha256"} if isinstance(row, dict) else row
+                     for pid, row in value.items()}
         if key in ("stateRevision", "photoLabels", "mapNotes"):
             continue  # counts every save, or is counted from the photos; the parts themselves are compared
         grouped[owner.get(key, OTHER[0])][key] = _jobs(value) if key == "jobs" and isinstance(value, dict) else value
@@ -129,7 +235,7 @@ FIELDS = {
     "partCheckAllowed": "부품 직접 확인 합격",
     "fieldAuditPercent": "현장 표본 확인 비율",
     "fieldPendingHours": "현장 표본 확인 기한", "goodOnlyStartingMode": "양품만으로 학습한 모델의 시작 조건",
-    "driftThresholds": "변화 감지 기준", "keepRecentModels": "최근 모델 보관 수",
+    "driftThresholds": "변화 감지 기준", "watchBehindSeconds": "감시 지연 알림 기준", "keepRecentModels": "최근 모델 보관 수",
     "activeModelId": "운영 모델 지정", "directionEnabled": "방향 표시", "variant": "분류 방식",
     "normal_label": "양품 이름표", "labelRevision": "이름표 목록", "normalRevision": "양품 이름표 지정", "review_threshold": "판정 기준",
     "missRateTarget": "놓친 불량 비율 목표", "targetReviewShare": "확인으로 보낼 양품 비율",
@@ -142,7 +248,7 @@ FIELD_KEYS = {"fieldAuditPercent", "fieldPendingHours", "goodOnlyStartingMode"}
 # inspection.freeze_policy keeps these for the whole run, and they decide what the operating model may pass.
 SAMPLING = tuple(sorted(FIELD_KEYS | {"secondCheckPercent"}))
 # Alert and retention settings, the deletion log, upload receipts and used request numbers change neither a training nor an inspection.
-UNRELATED = ("keepRecentModels", "driftThresholds", "artifactAudit", "artifactAuditOffset", "import_keys",
+UNRELATED = ("keepRecentModels", "watchBehindSeconds", "driftThresholds", "artifactAudit", "artifactAuditOffset", "import_keys",
              "usedRequests")
 STARTS = {"inspect_folder", "inspect_uploaded", "start_watch", "activate_model"}
 # What an inspection decision is judged by. The history is bound as well as the model: a model that was replaced
@@ -226,7 +332,7 @@ def _scoped_parts(state, name, args):
                 relevant.pop(key, None)
             grouped = parts(relevant)
             # OTHER keeps the rule of parts(): a key that nobody has classified yet is still covered.
-            bound = {k: grouped[k] for k in ("photos", "labels", "models", "criterion", OTHER[0])}
+            bound = {k: grouped[k] for k in ("photos", "labels", "models", "criterion", *DRIFT, OTHER[0])}
             if name in STARTS:
                 bound.update((k, _digest(state.get(k))) for k in SAMPLING)
             return bound

@@ -57,3 +57,38 @@ def test_watch_retry_keeps_one_photo_and_reports_while_stalled(tmp_path, monkeyp
         assert data["retry"] == dict(count=1, totalMs=10000, worstMs=10000)
     finally:
         shutdown.set()
+
+
+def test_overlapping_retries_keep_their_own_starts(monkeypatch):
+    times = watch_timing.Times()
+    now = 0
+    monkeypatch.setattr(watch_timing, "monotonic", lambda: now)
+    with times.measure("retry"):
+        now = 2
+        with times.measure("retry"):
+            now = 5
+        now = 7
+    times.end("retry")
+    assert times.snapshot()["retry"] == dict(count=2, totalMs=10000, worstMs=7000)
+
+
+def test_damaged_clocks_and_log_handlers_do_not_change_work(monkeypatch):
+    import pytest
+
+    times = watch_timing.Times()
+    with times.measure("model"):
+        times.since.clear()
+    times.totals.clear()
+    with pytest.raises(ValueError, match="work"):
+        with times.measure("retry"):
+            raise ValueError("work")
+    assert times.snapshot() is None
+
+    def broken(*args):
+        raise RuntimeError("log unavailable")
+
+    monkeypatch.setattr(watch_timing.logging.Logger, "warning", broken)
+    times.report("one")
+    monkeypatch.setattr(watch_timing, "monotonic", broken)
+    with times.measure("model"):
+        pass

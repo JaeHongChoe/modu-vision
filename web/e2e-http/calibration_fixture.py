@@ -33,13 +33,14 @@ def pause(db, model, now):
                (model, json.dumps(dict(since=0., suspended=True, suspendedAt=now.isoformat()))))
 
 
-def deleted_review(project, now, receipt):
-    """An old installation removed a pending inspection before a later confirmed reject."""
+def pending_review(project, now, receipt, *, deleted):
+    """A pending inspection before a later confirmed reject. ``deleted``: an old installation removed the pending one."""
     from backend.api.v2 import field_evidence, inspection
     earlier, later = "a" * 32, "b" * 32
-    with store.transaction(project) as state:
-        state.setdefault("archivedInspections", {})[earlier] = dict(
-            at=now.isoformat(), modelId=MODEL, deletedAt=now.isoformat())
+    if deleted:
+        with store.transaction(project) as state:
+            state.setdefault("archivedInspections", {})[earlier] = dict(
+                at=now.isoformat(), modelId=MODEL, deletedAt=now.isoformat())
     cfg = inspection.run_policy(project, MODEL, store.read_state(project))["fieldConfig"]
     with ledger.connection(store.v2_dir(project)) as db:
         for i, run in enumerate((earlier, later)):
@@ -56,7 +57,7 @@ def deleted_review(project, now, receipt):
 
 
 def seed(project_dir, *, no_safe_cutoff=False, only_good=False, perfect=False, paused=False, conflict=False,
-         deleted=False, caught=False, one_pass=False, held_out=False):
+         deleted=False, waiting=False, caught=False, one_pass=False, held_out=False):
     from backend.tests.test_operating_model import mark_designated
 
     app = create_app(project_dir=project_dir)
@@ -105,8 +106,8 @@ def seed(project_dir, *, no_safe_cutoff=False, only_good=False, perfect=False, p
                                                       actor="inspector")],
                                  prediction=prediction, score=score, verdict="합격" if truth == "OK" else "불합격",
                                  name=f"line-{i:04}.png"))
-    if deleted:
-        deleted_review(project, now, receipt)
+    if deleted or waiting:
+        pending_review(project, now, receipt, deleted=deleted)
     return project_id
 
 
@@ -118,7 +119,7 @@ if __name__ == "__main__" and "--pause-existing" in sys.argv:
 elif __name__ == "__main__":
     print(json.dumps(dict(project=seed(sys.argv[1], no_safe_cutoff="--hold" in sys.argv,
                                        only_good="--good" in sys.argv, perfect="--perfect" in sys.argv,
-                                       deleted="--deleted-review" in sys.argv,
+                                       deleted="--deleted-review" in sys.argv, waiting="--waiting-review" in sys.argv,
                                        paused="--paused" in sys.argv, conflict="--conflict" in sys.argv,
                                        held_out="--held-out" in sys.argv, caught="--caught" in sys.argv,
                                        one_pass="--one-pass" in sys.argv), model=MODEL)))
