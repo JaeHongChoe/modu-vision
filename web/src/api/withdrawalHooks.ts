@@ -2,10 +2,18 @@ import { useEffect, useRef, useSyncExternalStore } from 'react';
 import { focusManager, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useApi } from './context';
 import { leaveStatus, readStatusNow, statusQuery, statusReads } from './statusReads';
+import type { Api } from './types';
 import { withdrawalBook } from './withdrawalWarnings';
 
 /** 보이는 탭이 프로젝트의 경고를 다시 읽는 간격. 사본의 이동과 수신 확인은 서버가 알려 주지 않는다. */
 export const WITHDRAWAL_READ_MS = 30_000;
+
+/** 합격 폴더에 남은 사본의 수를 적는 문장이 묻는 곳. 수를 말해도 되는지는 WithdrawalBook.copies가 정한다. */
+export function usePassFolderCopies(api: Api, projectId: string) {
+  const book = withdrawalBook(api);
+  const copies = () => book.copies(projectId);
+  return useSyncExternalStore(book.subscribe, copies, copies);
+}
 
 /**
  * 프로젝트 전체의 경고(운영 현황의 답)를 읽는 한 곳. 프로젝트의 틀(ProjectWarnings)만 부르며, 다른 화면은 경고 때문에

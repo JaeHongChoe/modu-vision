@@ -79,10 +79,12 @@ const STATES = [
 
 /**
  * 답의 수와 목록이 서로 맞는가. 목록을 끝까지 실었으면 말한 수마다 그 수가 세는 행의 수와 같아야 하고, 다음 쪽이 있으면
- * 행이 수보다 많지 않아야 한다. moved와 acknowledged는 목록에 싣지 않는 사본의 수이므로 견주지 않는다.
+ * 행이 수보다 많지 않아야 한다. 반드시 실어야 하는 수(missing, waiting)나 다음 쪽의 번호(next)를 빠뜨린 답은 견줄 수 없으므로
+ * 맞지 않는 답이다. 빠뜨려도 되는 수는 있을 때만 견준다. moved와 acknowledged는 목록에 싣지 않는 사본의 수이므로 견주지 않는다.
  */
 const clear = ({ passCopyIssues: issues }: Answer): boolean => {
   if (!issues) return true;
+  if ([issues.next, issues.missing, issues.waiting].includes(undefined)) return false;
   const agrees = (count: number | undefined, counts: (copy: Copy) => boolean) => {
     const rows = issues.items.filter(counts).length;
     return count === undefined || (issues.next === null ? rows === count : rows <= count);

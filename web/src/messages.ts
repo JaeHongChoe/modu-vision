@@ -99,6 +99,9 @@ const amongModels = (compared: number | null) =>
 /** 사진·파일 수의 천 단위 구분 (2,016장) */
 const kn = (n: number) => n.toLocaleString('ko-KR');
 
+/** 합격 폴더에 남은 사본의 수를 지금의 수로 말할 수 없는 때, 그 수를 적을 자리마다 쓰는 말 */
+const copiesCounting = '사본 수 확인 중';
+
 /** 합격 취소의 두 경고 (domain/withdrawal.ts). 경고의 문장은 서버가 보내고, 여기에는 화면의 짧은 말만 둔다. */
 export const withdrawal = {
   /** 행의 표시이자 경고의 제목 */
@@ -114,12 +117,12 @@ export const withdrawal = {
     [
       '합격 취소 미완료',
       '프로젝트 전체',
-      copies === null
-        ? '사본 수 확인 중'
-        : copies > 0 && `사본 ${copies.toLocaleString('ko-KR')}개`,
+      copies === null ? copiesCounting : copies > 0 && `사본 ${copies.toLocaleString('ko-KR')}개`,
     ]
       .filter(Boolean)
       .join(' · '),
+  /** 운영 현황의 사본 알림에서 그 수를 적던 자리. 제목과 같은 말이다. */
+  counting: `합격 취소 미완료 · ${copiesCounting}`,
   toStatus: '운영 현황 보기',
   /** 연 검사에 딸린 한 줄. 번호는 이 창에서 방금 취소한 사진이다. */
   ofRun: (photos: string[]) =>

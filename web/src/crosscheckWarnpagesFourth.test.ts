@@ -68,6 +68,8 @@ it.each(['released', 'unconfirmed', 'missing', 'unclear'])(
         items: [{ run: 'r', photoId: 21, state }],
         next: null,
         inPassFolder: 0,
+        missing: 0,
+        waiting: 0,
         [state]: 1,
       },
     });
@@ -81,7 +83,7 @@ it.each(['released', 'unconfirmed', 'missing', 'unclear'])(
 it('열린 21건 중 첫 20건만 받으면 표시가 오래 남고 마지막 쪽까지 한 번에 받으면 사라진다', async () => {
   const t = tab();
   await t.write();
-  const page = { waiting: 21, inPassFolder: 21, items: others, next: 20 };
+  const page = { missing: 0, waiting: 21, inPassFolder: 21, items: others, next: 20 };
   await t.read({ ...both, passCopyIssues: page });
   expect(t.at()).toEqual([copy, notice]);
   await t.read({ passCopyWarning: copy, passCopyIssues: { ...page, next: null } });
@@ -97,7 +99,9 @@ it('열린 21건 중 첫 20건만 받으면 표시가 오래 남고 마지막 �
 it('W24 합격 폴더 수만 맞고 대기 수와 목록이 맞지 않는 답은 쓰기 표시를 거두지 않는다', async () => {
   const t = tab();
   await t.write();
-  await t.read({ passCopyIssues: { waiting: 1, inPassFolder: 0, items: [], next: null } });
+  await t.read({
+    passCopyIssues: { missing: 0, waiting: 1, inPassFolder: 0, items: [], next: null },
+  });
   // [copy]에서 바꿈: P6은 모든 표시에 적용됩니다 (조정자, 2026-12-31).
   expect(t.at()).toEqual([copy, notice]);
 });

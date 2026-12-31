@@ -255,6 +255,35 @@ describe('사본의 목록', () => {
     expect([d.notices(), d.count()]).toEqual([true, null]);
   });
 
+  it.each([
+    ['다음 쪽', { next: undefined }],
+    ['찾지 못한 사본의 수', { missing: undefined }],
+    ['대기 사본의 수', { waiting: undefined }],
+  ])('반드시 실어야 하는 값을 빠뜨린 답은 맞지 않는 답이다: %s', async (_, lacking) => {
+    const d = desk();
+    await d.rows(4);
+    await d.decide(3);
+    const right = { waiting: 1, inPassFolder: 1, items: [withdrawn] };
+    await d.status({ ...right, ...lacking });
+    expect([d.count(), d.notices(), d.marks()]).toEqual([
+      null,
+      true,
+      ['photo/1', 'photo/3', 'photo/4'],
+    ]);
+    await d.status({ ...right, ...lacking });
+    expect(d.unsettled()).toBe(true);
+    await d.status(right);
+    expect([d.count(), d.unsettled(), d.marks()]).toEqual([1, false, ['photo/1']]);
+  });
+
+  it('빠뜨려도 되는 수가 없는 답은 나머지로 표시를 거둔다', async () => {
+    const d = desk();
+    await d.decide(3);
+    // released와 folderChanged 따위를 싣지 않았고, 합격 폴더의 수도 없으므로 개수는 말하지 않는다.
+    await d.status({ waiting: 1, items: [withdrawn] });
+    expect([d.count(), d.unsettled(), d.marks()]).toEqual([0, false, ['photo/1']]);
+  });
+
   it('목록에 다음 쪽이 있는 답은 수를 보이고, 쓰기의 사본 표시만 남긴다', async () => {
     const d = desk();
     const items = Array.from({ length: 20 }, (_, i) => ({ ...withdrawn, photoId: i + 101 }));

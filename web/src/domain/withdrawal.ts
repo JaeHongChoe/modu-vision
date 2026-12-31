@@ -93,7 +93,11 @@ export class WithdrawalBook {
       0,
     );
   };
-  /** 프로젝트의 합격 폴더에 남은 사본의 수. null이면 마지막 답의 수를 지금의 수로 말할 수 없어 다시 세는 중이다. */
+  /**
+   * 프로젝트의 합격 폴더에 남은 사본의 수를 그대로 말해도 되는지를 정하는 한 곳. 그 수를 적는 모든 문장이 답의 수를 직접
+   * 읽지 않고 이것을 묻는다(화면은 withdrawalHooks.ts의 usePassFolderCopies). null이면 마지막 답의 수를 지금의 수로 말할
+   * 수 없어 다시 세는 중이고, 0이면 남은 사본이 없거나 답이 수를 말하지 않았다.
+   */
   copies = (project: string): number | null =>
     this.recount(project) ? null : (this.counted.get(project)?.count ?? 0);
   /** 다시 세어야 하면 그 까닭이 생긴 순번. 그 뒤에 보낸 읽기가 답한다. 셀 것이 없으면 0이다. */

@@ -235,7 +235,7 @@ test('프로젝트의 경고는 서버의 개수와 운영 현황으로 가는 �
       answer({
         passCopyWarning: COPY,
         correctionWarning: NOTICE,
-        passCopyIssues: { missing: 0, waiting: 3, inPassFolder: 3, total: 3, items: [] },
+        passCopyIssues: { missing: 0, waiting: 3, inPassFolder: 3, total: 3, items: [], next: 3 },
       }),
   });
   await expect(warning(page)).toHaveCount(1);
