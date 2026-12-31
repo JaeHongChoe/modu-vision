@@ -64,9 +64,7 @@ def outline_png(scores, threshold) -> tuple[bytes, int]:
 )
 def anomaly_flagged_outline(project_id: str, model_id: str, photo_id: str, request: Request):
     """Border of the flagged pixels of one validation photo, at the original resolution."""
-    import numpy as np
-
-    from . import routes, store
+    from . import anomaly_scores, routes, store
 
     project = routes._project(request)
     routes._model(request, project, model_id, kind="inspection")
@@ -75,19 +73,20 @@ def anomaly_flagged_outline(project_id: str, model_id: str, photo_id: str, reque
     root, rows, facts = routes._anomaly_data(project, model_id)
     threshold = facts.get("threshold")
     path = root / (photo_id + ".scores.npy")
+    row = next((r for r in rows if r["photoId"] == photo_id and r["score"] is not None), None)
     if (
         threshold is None
-        or not any(r["photoId"] == photo_id and r["score"] is not None for r in rows)
+        or row is None
         or path.is_symlink()
         or not path.is_file()
     ):
         raise not_found("이상 영역")
     stat = path.stat()
-    etag = f'"{stat.st_mtime_ns:x}-{stat.st_size:x}-{float(threshold)!r}"'
+    etag = f'"{stat.st_ctime_ns:x}-{stat.st_mtime_ns:x}-{stat.st_size:x}-{float(threshold)!r}"'
     headers = {"ETag": etag, "Cache-Control": "private, no-cache"}
     if request.headers.get("if-none-match") == etag:
         return Response(status_code=304, headers=headers)
-    scores = np.load(path, allow_pickle=False)
+    scores = anomaly_scores.read(project, model_id, root, row)
     data, count = outline_png(scores, float(threshold))
     headers.update({"X-Flagged-Pixels": str(count), "X-Score-Size": f"{scores.shape[1]}x{scores.shape[0]}"})
     return Response(data, media_type="image/png", headers=headers)

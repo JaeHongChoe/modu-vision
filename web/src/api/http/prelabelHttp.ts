@@ -54,7 +54,11 @@ export function createHttpPrelabel(http: Http): PrelabelApi {
         ...(input.budget === undefined ? {} : { budget: input.budget }),
       };
       return prelabelJob(
-        await http.post<ServerPrelabelJob>(`${base(projectId)}/prelabel-jobs`, body),
+        await http.create<ServerPrelabelJob>(
+          '사전 박스 작업이',
+          `${base(projectId)}/prelabel-jobs`,
+          body,
+        ),
       );
     },
     async getPrelabelJob(projectId, jobId) {
