@@ -29,8 +29,18 @@ export function unseenView(
 ): UnseenView {
   if ((now.scaleBrowserPixels ?? 0) < needed) return 'reduced';
   if (now.enlarged) return 'partial';
-  return now.originalNotSeen === null || now.originalNotSeen === 'loading' ? 'waiting' : 'lost';
+  return stillShowing(now) ? 'waiting' : 'lost';
 }
+/** 기다리면 본 것으로 세게 되는가. 원본을 받지 못했거나 미리 보기뿐이면 아니다. */
+const stillShowing = (now: Pick<StageValues, 'originalNotSeen'>) =>
+  now.originalNotSeen === null || now.originalNotSeen === 'loading';
+
+/**
+ * 줄여 본 물음을 띄운 채 필요한 배율까지 확대했고, 그 배율의 사진을 아직 다 표시하지 못했는가. 이때는 물음을 지우지
+ * 않고 말만 바꾼다. 물음이 사라지는 것은 본 것으로 세었다는 뜻이어서, 그 뒤의 한 번이 확인이 된다.
+ */
+export const enlargedAndShowing = (now: Parameters<typeof unseenView>[0], needed: number) =>
+  unseenView(now, needed) === 'partial' && stillShowing(now);
 
 /** 필요한 배율로 실제로 본 자리가 있어야 한다. 앞 사진에서 이어진 확대 배율은 세지 않는다. */
 function useSeenAtScale(photoId: string | undefined, ready: boolean, scale: number) {
@@ -85,6 +95,10 @@ function useSeenAtScale(photoId: string | undefined, ready: boolean, scale: numb
       const now = read();
       return now ? unseenView(now, scale) : 'reduced';
     },
+    enlargedAndShowing: () => {
+      const now = read();
+      return Boolean(now && enlargedAndShowing(now, scale));
+    },
     // 빠르게 줄였다가 같은 배율로 돌아오면 확대 화면이 같은 값을 다시 알리지 않는다.
     // 단추로 바꾼 직후에도 화면의 실제 배율과 원본을 본 면적을 읽는다.
     toScale: () => {
@@ -131,13 +145,21 @@ export function useReducedPhoto(options: {
     by: PersonAct;
     shownAt: number | null;
     view: UnseenView;
+    /** 줄여 본 물음에서 확대해 `waiting`이 되었다 */
+    enlarged?: boolean;
   } | null>(null);
   const percentNow = () => view.percent() ?? viewer.zoomFit;
   /** 보는 상태가 달라져 물음의 말이 맞지 않게 되면 물음은 끝난다. 다시 누르면 그때의 상태로 묻는다. */
   const follow = () => {
     const open = question.current;
     if (!open || open.id !== photoId || open.view === 'partial') return;
-    if (view.unseenNow() !== open.view) {
+    if ((open.view === 'reduced' || open.enlarged) && view.enlargedAndShowing()) {
+      if (open.enlarged) return;
+      question.current = { ...open, view: 'waiting', enlarged: true };
+      setAsked((a) => a && { ...a, view: 'waiting' });
+      return;
+    }
+    if (open.enlarged || view.unseenNow() !== open.view) {
       question.current = null;
       setAsked(null);
       return;

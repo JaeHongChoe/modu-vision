@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { unseenView } from './useReducedPhoto';
+import { enlargedAndShowing, unseenView } from './useReducedPhoto';
 import { labelEdit } from '../messages.labeledit';
 
 const at = (
@@ -24,6 +24,13 @@ describe('본 것으로 세지 않은 사진에 하는 말', () => {
     expect(unseenView(at(1, false, 'not-loaded'), 1)).toBe('lost');
     expect(unseenView(at(1, false, 'preview-only'), 1)).toBe('lost');
     expect(unseenView(at(null, false, 'size-unknown'), 1)).toBe('reduced');
+  });
+  it('확대한 배율의 사진을 기다리는 동안과, 기다려도 오지 않는 것을 가른다', () => {
+    expect(enlargedAndShowing(at(1, true), 1)).toBe(true);
+    expect(enlargedAndShowing(at(1, true, 'loading'), 1)).toBe(true);
+    expect(enlargedAndShowing(at(1, true, 'not-loaded'), 1)).toBe(false);
+    expect(enlargedAndShowing(at(0.9, true), 1)).toBe(false);
+    expect(enlargedAndShowing(at(1), 1)).toBe(false);
   });
   it('줄여 본 사진의 문장은 그대로다', () => {
     expect(labelEdit.reduced('45%', '100%')).toBe(

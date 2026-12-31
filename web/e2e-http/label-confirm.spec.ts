@@ -1462,7 +1462,7 @@ for (const task of ['detection', 'segmentation'] as const) {
     });
 }
 
-test('줄여 본 사진의 물음은 100%로 보면 원본이 오기 전에도 끝나고, 다시 누르면 지금 상태로 묻는다', async ({
+test('줄여 본 사진의 물음은 100%로 보면 말이 바뀌고, 원본까지 표시한 뒤 사라지면 한 번 눌러 확인한다', async ({
   page,
 }) => {
   const id = await project('detection', '물은 뒤 확대', largePhotos());
@@ -1480,12 +1480,34 @@ test('줄여 본 사진의 물음은 100%로 보면 원본이 오기 전에도 �
     await expect(question(page)).toContainText('줄여 보고 있습니다.');
     await question(page).getByRole('button', { name: '100%로 보기' }).click();
     await expect(percent(page)).toHaveText('100%');
-    await expect(question(page)).toHaveCount(0);
+    await expect(question(page)).toHaveText(NOT_SHOWN);
+    await expect(question(page).getByRole('button')).toHaveCount(0);
+    await readQuestion(page);
     await page.keyboard.press('Shift+N');
-    await expect(question(page)).toContainText('사진의 일부만 보고 있습니다.');
+    await page.waitForTimeout(500);
+    await expect(question(page)).toHaveText(NOT_SHOWN);
     expect((await photo(id, 1)).reviewed).toBe(false);
   } finally {
     release();
   }
   await expect(question(page)).toHaveCount(0);
+  expect((await photo(id, 1)).reviewed).toBe(false);
+  await page.keyboard.press('Shift+N');
+  await at(page, 2, 3);
+  expect((await photo(id, 1)).reviewed).toBe(true);
+});
+
+test('줄여 본 사진을 확대했으나 원본을 받지 못하면 물음이 끝나고, 다시 누르면 일부만 본다고 묻는다', async ({
+  page,
+}) => {
+  const id = await project('detection', '확대한 원본을 받지 못함', largePhotos());
+  await page.route('**/photos/*/full.jpg', (route) => route.abort());
+  await openBoxes(page, id);
+  await page.keyboard.press('Shift+N');
+  await question(page).getByRole('button', { name: '100%로 보기' }).click();
+  await expect(page.locator('.zs')).toHaveAttribute('data-original-not-seen', 'not-loaded');
+  await expect(question(page)).toHaveCount(0);
+  await page.keyboard.press('Shift+N');
+  await expect(question(page)).toContainText('사진의 일부만 보고 있습니다.');
+  expect((await photo(id, 1)).reviewed).toBe(false);
 });
