@@ -1550,7 +1550,7 @@ def _scan(root, db, folder, options, suffixes, byte_limit, dir_fd, may_admit, re
             back = bool(row) and (bool(row["absent"])
                                   or row["mark"] != mark and bool(row["done"] or away or row["mark"]))
             changed = not row or row["signature"] != encoded or back
-            returned = since = None
+            returned = None
             if changed and row and row["signature"] and _same_photo(json.loads(row["signature"]), sig):
                 # Either the photo or its mark is back: that says it is complete, not that it is the same one, and no
                 # size or time says it either. Or only the change time moved. The bytes say whether this is another.
@@ -1587,8 +1587,6 @@ def _scan(root, db, folder, options, suffixes, byte_limit, dir_fd, may_admit, re
                         _unless_paused(db)
                         db.commit()
                 elif atomic and not done:
-                    if known is None:   # nothing says that it is another photo: the wait may be the same one
-                        since = _waiting_since(row, quiet)
                     _supersede(db, relative, row, REPLACED, now, quiet)   # stored with its successor below
                     row = db.execute("select * from arrivals where name=?", (relative,)).fetchone()
             read_now = {}   # {so many first bytes: their digest}, so that no look reads a file twice
@@ -1606,7 +1604,7 @@ def _scan(root, db, folder, options, suffixes, byte_limit, dir_fd, may_admit, re
                 # The same file that grew (rename) is still the photo that was seen first.
                 growing = atomic and row and not row["done"]
                 # The same photo keeps the time it was first seen; ``due`` says when it changed last.
-                seen = _waiting_since(row, quiet) if row and not row["done"] else now if since is None else since
+                seen = _waiting_since(row, quiet) if row and not row["done"] else now
                 if row and not row["done"] and row["returned"] and not atomic:
                     returned = returned or row["previous_digest"]  # it was received, and is still only one file
                 if floor is None:

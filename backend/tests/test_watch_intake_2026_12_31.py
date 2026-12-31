@@ -295,6 +295,30 @@ def test_a_look_that_meets_a_growing_file_while_it_is_written_again_keeps_its_fi
     assert c.take() == 1 and c.db.execute("select receivedAt,digest from snapshots").fetchone()[:] == (began, digest(data))
 
 
+@pytest.mark.parametrize("what", ["grows", "is written over"])
+def test_a_file_that_changes_between_its_listing_and_its_reading(camera, monkeypatch, what):  # noqa: F811
+    """One that only got more bytes in that moment is no unknown photo at the next look."""
+    c, data, read = camera, picture(3), watch.whole_digest
+
+    def meanwhile(*args):
+        c.path.write_bytes(data[:70] if what == "grows" else bytes(50))
+        return read(*args)
+    c.path.write_bytes(data[:60])
+    with monkeypatch.context() as patch:
+        patch.setattr(watch, "whole_digest", meanwhile)
+        c.scan()
+    began = c.now
+    c.path.write_bytes(data)
+    c.scan(1)
+    c.scan(6)
+    assert c.take() == 1 and c.progress()["lostUnknown"] == (0 if what == "grows" else 1)
+    assert first_received(c) == began and c.progress()["lost"] == 0
+
+
+def first_received(c):
+    return c.db.execute("select receivedAt from snapshots").fetchone()[0]
+
+
 def test_a_whole_photo_that_is_emptied_is_lost_as_before(camera):  # noqa: F811
     c = camera
     c.path.write_bytes(picture(3))
@@ -316,7 +340,7 @@ def test_looks_further_apart_than_the_quiet_time_make_no_other_photo_of_a_file_t
     assert first_sight(c) == ((began, 0, 1) if grows else (c.now, 1, 2))
 
 
-def test_a_photo_whose_marker_was_away_waits_since_its_first_sight_also_without_a_copy(camera, monkeypatch):  # noqa: F811
+def test_a_photo_whose_marker_was_away_keeps_its_first_sight_until_nobody_can_say_that_it_is_the_same(camera, monkeypatch):  # noqa: F811
     c, marker = camera, camera.path.with_name("a.bmp.ready")
     c.mode = "marker"
     monkeypatch.setattr(watch, "secure", lambda *args, **options: (None, None, None, "read_failed"))
@@ -328,10 +352,11 @@ def test_a_photo_whose_marker_was_away_waits_since_its_first_sight_also_without_
     began = c.now
     marker.unlink()
     c.scan(1)
-    assert first_sight(c)[0] == began
-    marker.touch()
+    assert first_sight(c) == (began, 0, 1)
+    marker.touch()   # without a copy nothing says which photo it completes: the first is lost with its own time
     c.scan(1)
-    assert first_sight(c)[0] == began
+    assert first_sight(c) == (c.now, 1, 2)
+    assert c.j.execute("select seen from watch_superseded").fetchone()[0] == began
 
 
 # ------------------------------------------------------------------ the loops rest on the files of the project
@@ -340,11 +365,15 @@ def quiet_files(live):  # noqa: F811
     """Waits until nothing was written in the project for a while, and says how its files look then."""
     directory = store.v2_dir(live.project)
 
-    def twice():
-        marks = at_rest.records(directory), at_rest.inspections(directory)
+    def marks():
+        return at_rest.records(directory), at_rest.inspections(directory)
+    end = time.monotonic() + 30
+    while True:
+        before = marks()
         time.sleep(1.2)
-        return marks if marks == (at_rest.records(directory), at_rest.inspections(directory)) else None
-    return until(twice)
+        if marks() == before:
+            return before
+        assert time.monotonic() < end
 
 
 @pytest.mark.parametrize("way", ["settled", "marker"])

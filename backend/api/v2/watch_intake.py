@@ -134,8 +134,11 @@ def whole_digest(directory_fd, basename, expected, byte_limit, known=None):
     Only that one is read from end to end, unless its digest is ``known``. None: it is not, or nobody can tell. ``ends``: see ``_ends``; None when it cannot be read."""
     try:
         with os.fdopen(os.open(basename, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory_fd), "rb") as stream:
-            if signature(os.fstat(stream.fileno())) != expected:
-                return None, None
+            there = signature(os.fstat(stream.fileno()))
+            if there != expected:
+                # Got more since it was listed: what it had then is still where it was, or its next look could not tell that
+                # it grew. Anything else that happened to it says nothing.
+                return None, _ends(stream, expected[2]) if there[:2] == expected[:2] and there[2] > expected[2] else None
             ends = _ends(stream, expected[2])
             stream.seek(0)
             whole = _has_its_end(stream, expected[2])

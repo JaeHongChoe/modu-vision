@@ -2416,6 +2416,7 @@ export type InspectionCopy = {
   };
   regionHeld?: number;
   restoredHeld?: number;
+  notCopied?: Array<NotCopied>;
 };
 
 export type InspectionDevice = {
@@ -3925,6 +3926,12 @@ export type NewDefectReference = {
   photoId: string;
   kind: "good" | "defect" | "borderline";
   caption?: string;
+};
+
+export type NotCopied = {
+  id: number;
+  name: string;
+  message: string;
 };
 
 export type NotDelivered = {
