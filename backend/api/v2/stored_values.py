@@ -429,6 +429,7 @@ def photo(raw):
         result.child("passCriterion", _criterion)
     if result.get("name") is None:
         result.pop("name", None)   # the photo row itself still has its name
+    result.setdefault("verdict", None)   # a sorting result says null: every reader asks for the name
     if result.get("verdict") not in WORDS and not (result.get("verdict") is None and result.get("prediction")):
         result.wrong("verdict", "REVIEW")
     if result.get("verdict") in ("OK", "NG"):
