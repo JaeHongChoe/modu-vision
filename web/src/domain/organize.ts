@@ -7,6 +7,8 @@ import type {
 import type { BinCounts, PhotoFilter, PhotoMatch } from '../api/organize';
 import { UNLABELED } from './dataset';
 import { parseDay } from './format';
+import { operationBound } from './operationTime';
+import { siteZone } from './siteTime';
 
 /**
  * 자료 정리 조건. 화면의 상태와 주소(?q=&tag=…)는 이 모양 하나로 오간다.
@@ -46,6 +48,8 @@ export interface OrganizeFilter {
   checker: string;
   assignee: string;
   unassigned: boolean;
+  /** 모델 번호. 독립 시험 불량으로 세지 않은 그 모델의 시험 사진 (운영·결과 화면의 링크로 들어온다) */
+  leftOut: string;
 }
 
 export const EMPTY_FILTER: OrganizeFilter = {
@@ -67,6 +71,7 @@ export const EMPTY_FILTER: OrganizeFilter = {
   checker: '',
   assignee: '',
   unassigned: false,
+  leftOut: '',
 };
 
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
@@ -92,11 +97,11 @@ export function dayIssue(filter: Pick<OrganizeFilter, DayField>) {
   return null;
 }
 
-/** 이 브라우저의 날짜 하루의 시작(초). 다음 날 0시를 구하려면 days=1 */
-export function localDayStart(date: string, days = 0): number {
-  const [y, m, d] = date.split('-').map(Number) as [number, number, number];
-  // 서버가 받는 등록 시각의 범위 밖은 경계에 맞춘다. 현지 자정이 기준 시각보다 이를 수 있다.
-  const seconds = new Date(y, m - 1, d + days).getTime() / 1000;
+/** 현장 날짜 하루의 시작(초). 다음 날의 시작을 구하려면 days=1. 날짜 고르개가 보이는 날과 같은 날이다. */
+export function localDayStart(date: string, days: 0 | 1 = 0): number {
+  const bound = operationBound(date, days === 1, siteZone());
+  // 서버가 받는 등록 시각의 범위 밖은 경계에 맞춘다. 현장 자정이 기준 시각보다 이를 수 있다.
+  const seconds = bound ? Date.parse(bound) / 1000 : Infinity;
   return Math.max(0, Math.min(1e11, seconds));
 }
 
@@ -119,7 +124,8 @@ export function isActive(f: OrganizeFilter): boolean {
     f.reviewer ||
     f.checker ||
     f.assignee ||
-    f.unassigned,
+    f.unassigned ||
+    f.leftOut,
   );
 }
 
@@ -140,13 +146,14 @@ export function cleanFilter(f: OrganizeFilter): PhotoFilter {
     out.snapshotScope = f.scope;
   }
   if (f.labelState) out.labelState = f.labelState;
-  // 가져온 날짜는 이 브라우저의 하루로 센다: 시작일 0시부터 끝일 다음 날 0시 전까지
+  // 가져온 날짜는 현장 시간대의 하루로 센다: 시작일 0시부터 끝일 다음 날 0시 전까지
   if (validDay(f.addedFrom)) out.addedFrom = localDayStart(f.addedFrom);
   if (validDay(f.addedTo)) out.addedTo = localDayStart(f.addedTo, 1);
   if (f.reviewer) out.reviewer = f.reviewer;
   if (f.checker) out.checker = f.checker;
   if (f.assignee) out.assignee = f.assignee;
   if (f.unassigned) out.unassigned = true;
+  if (f.leftOut) out.leftOut = f.leftOut;
   return out;
 }
 
@@ -168,6 +175,7 @@ const PARAMS: Record<Exclude<keyof OrganizeFilter, 'untagged' | 'unassigned'>, s
   reviewer: 'by',
   checker: 'checker',
   assignee: 'assignee',
+  leftOut: 'left-out',
 };
 const ALL_PARAMS = [...Object.values(PARAMS), 'untagged', 'unassigned'];
 
@@ -201,6 +209,7 @@ export function filterFromParams(
     checker: get(PARAMS.checker),
     assignee: params.get('unassigned') === '1' ? '' : get(PARAMS.assignee),
     unassigned: params.get('unassigned') === '1',
+    leftOut: get(PARAMS.leftOut),
   };
 }
 

@@ -1,0 +1,206 @@
+# The tests that no lane of the full regression runs (.github/workflows/ci.yml), each with its reason.
+# A line in brackets holds the words of one skip that really happens, for the tests below it. Where the lanes stop at different
+# needs, the lines of all of them stand together. scripts/ci/outcomes.py compares the reasons one by one: a test that no lane
+# ran and that is not here is red, and so is a line whose test ran, is gone, or is skipped with other words.
+# The comments say how such tests are run. Only tests of the published tree belong here.
+
+# Needs a free GPU: run by hand in the GPU set (docs/rebuild/gpu-lane-2026-12-29.md).
+[requires an explicitly selected free CUDA GPU and the CUDA GetiTune interpreter]
+backend/tests/test_api_v2_segmentation.py::test_default_gpu_admission_and_training
+[GetiTune CUDA interpreter and a visible CUDA GPU are required]
+[Set MODU_GETITUNE_CUDA_PYTHON to the CUDA engine interpreter]
+backend/tests/test_getitune_cuda.py::test_cuda_cancel_releases_card_and_runs_queued_project
+backend/tests/test_getitune_cuda.py::test_cuda_journey[classification]
+backend/tests/test_getitune_cuda.py::test_cuda_journey[detection]
+[SAM cold-start engine and weights required]
+backend/tests/test_smartlabel_cold_start.py::test_generated_defect_survives_fresh_engine_processes[cuda]
+
+# Needs the pinned Codex installations: run by hand on the development server.
+[requires pinned development installation]
+backend/tests/test_assistant_codex_mcp.py::test_catalogue_in_isolated_thread[budget_one]
+backend/tests/test_assistant_codex_mcp.py::test_catalogue_in_isolated_thread[interrupt_delayed]
+backend/tests/test_assistant_codex_mcp.py::test_catalogue_in_isolated_thread[interrupt_immediate]
+backend/tests/test_assistant_codex_mcp.py::test_catalogue_in_isolated_thread[normal]
+[requires throwaway Codex 0.172]
+backend/tests/test_assistant_codex_permissions.py::test_image_permission_profile[outside]
+backend/tests/test_assistant_codex_permissions.py::test_image_permission_profile[scratch]
+[requires two development Codex installs]
+backend/tests/test_assistant_codex_tools.py::test_offline_model_tool_inventory[image_off]
+backend/tests/test_assistant_codex_tools.py::test_offline_model_tool_inventory[old]
+backend/tests/test_assistant_codex_tools.py::test_offline_model_tool_inventory[restricted_model]
+backend/tests/test_assistant_codex_tools.py::test_offline_model_tool_inventory[same_config]
+backend/tests/test_assistant_codex_tools.py::test_offline_model_tool_inventory[stock_model]
+[requires development server]
+backend/tests/test_assistant_subscription_launch.py::test_isolated_account_status
+backend/tests/test_assistant_subscription_launch.py::test_namespace_protocol
+backend/tests/test_assistant_subscription_launch.py::test_storage_without_bus_or_network[ephemeral-True-False]
+backend/tests/test_assistant_subscription_launch.py::test_storage_without_bus_or_network[file-True-True]
+backend/tests/test_assistant_subscription_launch.py::test_storage_without_bus_or_network[keyring-False-False]
+[requires pinned Linux Codex installation]
+backend/tests/test_assistant_subscription_sandbox.py::test_pinned_binary_in_namespace
+
+# Asks a live model provider with a key: run by hand.
+[회사 키와 명시적 실시간 시험 설정이 필요합니다.]
+backend/tests/test_team_assistant.py::test_live_provider
+
+# Needs the SAM2 and Grounding DINO weights, which no lane downloads: run by hand.
+[needs transformers and the local SAM2 / Grounding DINO folders (MV_SAM2_DIR, MV_GROUNDING_DINO_DIR)]
+backend/tests/test_foundation_real_models.py::test_a_phrase_without_its_final_period_still_finds_the_object
+backend/tests/test_foundation_real_models.py::test_comma_separated_and_korean_phrases_box_the_object_once_under_one_phrase
+backend/tests/test_foundation_real_models.py::test_sam2_click_and_phrase_masks_follow_the_object
+backend/tests/test_foundation_real_models.py::test_the_official_pinned_files_are_recognised_by_their_digest
+
+# Needs the installed text reader and its weights: run by hand.
+[optional PP-OCRv5 weights]
+backend/tests/test_ocr_family.py::test_installed_package
+backend/tests/test_ocr_family.py::test_installed_reader_inspects_new_serials
+[optional installed OCR training worker]
+backend/tests/test_ocr_family.py::test_ocr_fine_tune_and_compare
+
+# Needs the optional restoration engine: run by hand.
+[optional isolated restoration engine]
+backend/tests/test_v2_enhancement.py::test_paired_worker_and_package_never_overwrite
+
+# Needs the RF-DETR engine, which no lane installs: run by hand.
+[requires isolated RF-DETR OBB worker]
+backend/tests/test_v2_oriented.py::test_oriented_worker_journey[rfdetr_nano_obb-384]
+
+# Needs approved pretrained weights, which no lane downloads: run by hand.
+[This offline functional check needs the existing official ResNet18 cache]
+backend/tests/test_anomaly_offline_reconstruction.py::test_legacy_statistics_use_verified_original_cached_weights
+[Authentic public DINOv3 cache unavailable]
+backend/tests/test_pretrained_backbone_adapters.py::test_actual_cached_dino_checkpoint_records_hash_and_reconstructs_offline
+backend/tests/test_pretrained_backbone_adapters.py::test_dino_actual_runtime_export_keeps_weight_receipt_and_offline_forward
+[Set MODU_YOLO_PRETRAINED_CHECKPOINT to the official YOLO26n weights]
+backend/tests/test_pretrained_backbone_adapters.py::test_yolo_authentic_pretrained_encoder_transfer_and_custom_head_gradient
+[Authentic official YOLO26n fixture unavailable]
+backend/tests/test_pretrained_backbone_adapters.py::test_yolo_default_pretrained_download_uses_cache_outside_working_tree
+[Set VISION_QA_DINOV3_CHECKPOINT to an approved local pretrained file for this optional CPU gate; no model download]
+backend/tests/test_training_engine.py::test_real_cached_pretrained_classification_external_labels_cli
+[Approved local pretrained file unavailable; set VISION_QA_DINOV3_CHECKPOINT for DINOv3; no model download in this CPU gate]
+backend/tests/test_training_engine.py::test_real_cached_primary_rest_fit_and_downstream[anomaly]
+backend/tests/test_training_engine.py::test_real_cached_primary_rest_fit_and_downstream[segmentation]
+
+# Needs OpenVINO, which the locked environment of the hosted machines does not hold: run by hand.
+[ONNX Runtime with the OpenVINO execution provider is not installed]
+backend/tests/test_acceleration.py::test_real_openvino_runtime_on_the_trained_model
+[could not import 'openvino': No module named 'openvino']
+backend/tests/test_openvino_runtime.py::test_int8_requires_real_distinct_calibration_and_validation_and_records_drift
+backend/tests/test_openvino_runtime.py::test_int8_saved_whole_flow_runs_with_actual_distinct_calibration_pixels
+backend/tests/test_openvino_runtime.py::test_openvino_target_never_falls_back_to_cpu
+backend/tests/test_openvino_runtime.py::test_real_ir_conversion_keeps_full_flow_and_saved_metrics
+[OpenVINO is not installed in this qualification interpreter]
+backend/tests/test_runtime_precision_approval.py::test_approval_api_refuses_changed_holdout_and_active_revision
+backend/tests/test_runtime_precision_approval.py::test_fresh_precision_release_keeps_candidate_and_exact_acceptance
+[Explicit OpenVINO validation interpreter is required]
+backend/tests/test_whole_flow_runtime_review.py::test_actual_openvino_full_flow_review_and_package_reopen
+
+# Reads real photos that are not in the repository: run by hand.
+[Set MODU_VISION_REAL_TEST_DIR to opt in to real image QA.]
+backend/tests/test_flowchart_engine.py::test_real_manufacturing_images
+[Set VISION_AI_STUDIO_REAL_DATASET_DIR to opt in to real-data tests]
+backend/tests/test_industrial_adapters.py::TestFlexibleAnomalyDataset::test_real_operational_server_anomaly_inspection
+backend/tests/test_industrial_adapters.py::TestHierarchicalClassificationAdapter::test_real_operational_server_hierarchical_classification
+backend/tests/test_industrial_adapters.py::TestImportIndustrialEndpoint::test_import_industrial_endpoint_real_server
+[Set VISION_AI_STUDIO_REAL_DATASET_DIR to opt in to this real-data check]
+backend/tests/test_m12_e2e_integration.py::TestM12Stage1DataIngestion::test_stage1_hierarchical_classification_ingestion
+[Set VISION_AI_STUDIO_REAL_LARGE_IMAGE to opt in to this real-data check]
+backend/tests/test_m12_e2e_integration.py::TestM12Stage1DataIngestion::test_stage1_memory_safe_image_reading_45mp
+[Set VISION_AI_STUDIO_REAL_DEFECT_IMAGE to opt in to this real-data check]
+backend/tests/test_m12_e2e_integration.py::TestM12Stage2AutoLabeler::test_stage2_auto_select_contour_floodfill_otsu
+[Set VISION_AI_STUDIO_REAL_CROP_DIR to opt in to this real-data check]
+backend/tests/test_m12_e2e_integration.py::TestM12Stage3MultiTaskModels::test_stage3_anomaly_padim_real_normals_and_defect_scoring
+[Set a real diagnostic or defect image path to opt in]
+backend/tests/test_m12_e2e_integration.py::TestM12Stage5FlowchartChaining::test_stage5_multi_model_pipeline_real_manufacturing_images
+[Set VISION_AI_STUDIO_REAL_RUNTIME_PACKAGE_DIR to opt in to this real-data check]
+backend/tests/test_m12_e2e_integration.py::TestM12Stage6RuntimeExporter::test_stage6_standalone_infer_real_defect_execution
+backend/tests/test_m12_e2e_integration.py::TestM12Stage6RuntimeExporter::test_stage6_threshold_override_flag_alters_verdict
+
+# Fills a disk during a whole training, about an hour each: run by hand with MV_FAULT_FULL=1.
+[a full disk during training or inspection runs with MV_FAULT_FULL=1 (about an hour each)]
+backend/tests/test_acceptance_disk_faults.py::test_a_write_that_fails_part_way_keeps_every_record_true[operation-full]
+backend/tests/test_acceptance_disk_faults.py::test_a_write_that_fails_part_way_keeps_every_record_true[training-full]
+
+# Needs a Mac: no lane has one.
+[Darwin metadata integration]
+backend/tests/test_local_location_identity.py::test_real_darwin_metadata_on_disposable_directory
+[actual macOS inherited ACL fixture]
+backend/tests/test_local_web_state.py::test_generated_key_inherited_acl_is_refused_before_secret_write
+[actual macOS ACL fixtures]
+backend/tests/test_local_web_state.py::test_macos_acl_read_grant_is_refused_without_changing_existing_keys[default]
+backend/tests/test_local_web_state.py::test_macos_acl_read_grant_is_refused_without_changing_existing_keys[supplied]
+[Metal device unavailable]
+backend/tests/test_pretrained_backbone_adapters.py::test_dino_segmentation_dense_head_backward_on_mps
+
+# Needs the server on Windows, where only the line programs are tested.
+[Windows file sharing semantics]
+backend/tests/test_service_s1_09.py::test_a_status_file_read_while_it_is_replaced_never_fails_either_side_on_windows
+backend/tests/test_service_s1_09.py::test_windows_refuses_to_replace_a_file_a_reader_holds_and_the_retry_waits_it_out
+
+# Needs a file system that does not tell letter cases apart: no lane has one.
+[this file system tells letter cases apart: the other spelling is another folder]
+backend/tests/test_service_s2_01.py::test_an_example_folder_reached_under_another_letter_case_is_still_the_example
+
+# Needs the independent protocol libraries of the cross-check environment: run by hand.
+[pymcprotocol is in the cross-check environment only]
+integrations/tests/test_crosscheck.py::test_mc_frame_limits_and_end_codes_reach_pymcprotocol[ascii]
+integrations/tests/test_crosscheck.py::test_mc_frame_limits_and_end_codes_reach_pymcprotocol[binary]
+integrations/tests/test_crosscheck.py::test_mc_simulator_assembles_pymcprotocol_requests_split_into_single_bytes[ascii]
+integrations/tests/test_crosscheck.py::test_mc_simulator_assembles_pymcprotocol_requests_split_into_single_bytes[binary]
+integrations/tests/test_crosscheck.py::test_mc_words_and_bits_agree_with_pymcprotocol[ascii]
+integrations/tests/test_crosscheck.py::test_mc_words_and_bits_agree_with_pymcprotocol[binary]
+integrations/tests/test_crosscheck.py::test_pymcprotocol_spells_ascii_hex_device_numbers_in_decimal
+[pycomm3 is in the cross-check environment only]
+integrations/tests/test_crosscheck.py::test_pycomm3_session_identity_and_connection_agree
+[pylogix is in the cross-check environment only]
+integrations/tests/test_crosscheck.py::test_pylogix_large_array_needs_fragmented_reads_and_gets_them
+integrations/tests/test_crosscheck.py::test_pylogix_reads_and_writes_the_line_tags_over_a_connection
+[pyXGTClient is in the cross-check environment only]
+integrations/tests/test_crosscheck.py::test_xgt_continuous_and_individual_access_agree_with_pyxgtclient
+integrations/tests/test_crosscheck.py::test_xgt_limits_and_nak_replies_agree_with_pyxgtclient
+integrations/tests/test_crosscheck.py::test_xgt_simulator_assembles_pyxgtclient_requests_split_into_single_bytes
+[the cross-check environment is not on the path]
+integrations/tests/test_implicit.py::test_independent_scanner_ethernetip_opens_and_exchanges_cyclic_io
+
+# Needs the ab_server of libplctag, built from source: run by hand.
+[set MODU_AB_SERVER to libplctag's ab_server built from source]
+integrations/tests/test_crosscheck.py::test_our_gateway_link_against_libplctag_ab_server[single-byte-segments]
+integrations/tests/test_crosscheck.py::test_our_gateway_link_against_libplctag_ab_server[whole]
+
+# Needs a GenTL producer and the fake GigE camera: run by hand.
+[set MODU_GENTL_PRODUCER and MODU_FAKE_GV]
+integrations/tests/test_doctor.py::test_camera_discovery_finds_the_fake_gige_camera
+integrations/tests/test_gige.py::test_camera_restart_mid_part_never_attaches_an_old_frame
+integrations/tests/test_gige.py::test_discovery_names_the_fake_camera
+integrations/tests/test_gige.py::test_exposure_gain_and_pixel_format_are_applied[BayerGR8]
+integrations/tests/test_gige.py::test_exposure_gain_and_pixel_format_are_applied[BayerRG8]
+integrations/tests/test_gige.py::test_exposure_gain_and_pixel_format_are_applied[Mono16]
+integrations/tests/test_gige.py::test_exposure_gain_and_pixel_format_are_applied[Mono8]
+integrations/tests/test_gige.py::test_exposure_gain_and_pixel_format_are_applied[RGB8]
+integrations/tests/test_gige.py::test_free_run_stream_stop_and_restart
+integrations/tests/test_gige.py::test_software_trigger_gives_exactly_one_frame_per_trigger
+integrations/tests/test_gige.py::test_whole_line_with_the_real_collector
+
+# Needs MediaMTX and FFmpeg: run by hand.
+[set MODU_MEDIAMTX and MODU_FFMPEG]
+integrations/tests/test_doctor.py::test_camera_probe_reads_a_frame_from_an_rtsp_server
+integrations/tests/test_rtsp.py::test_network_cut_and_reset_between_camera_and_collector[h264]
+integrations/tests/test_rtsp.py::test_network_cut_and_reset_between_camera_and_collector[mjpeg]
+integrations/tests/test_rtsp.py::test_publisher_stall_never_hands_an_old_frame_to_a_new_part[h264]
+integrations/tests/test_rtsp.py::test_publisher_stall_never_hands_an_old_frame_to_a_new_part[mjpeg]
+integrations/tests/test_rtsp.py::test_rtsp_server_killed_and_restarted[h264]
+integrations/tests/test_rtsp.py::test_rtsp_server_killed_and_restarted[mjpeg]
+integrations/tests/test_rtsp.py::test_steady_stream_serves_every_part_and_passes_none[h264]
+integrations/tests/test_rtsp.py::test_steady_stream_serves_every_part_and_passes_none[mjpeg]
+integrations/tests/test_rtsp.py::test_stream_delay_is_recorded_for_several_connections[h264]
+integrations/tests/test_rtsp.py::test_stream_delay_is_recorded_for_several_connections[mjpeg]
+
+# Needs the offline wheels: run by hand on the development server.
+[set MODU_WHEELS on the development server]
+integrations/tests/test_install.py::test_manual_commands_run_as_written
+integrations/tests/test_install.py::test_offline_install_with_hashes_in_a_clean_venv_without_network
+
+# Needs three commits of the history, and a hosted runner has a snapshot without any: run by hand on a checkout that holds them.
+[The three historical releases are needed]
+backend/tests/test_crosscheck_life_2026_12_30.py::test_r808_earlier_copy[changed]
+backend/tests/test_crosscheck_life_2026_12_30.py::test_r808_earlier_copy[printed]

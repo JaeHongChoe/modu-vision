@@ -1,6 +1,8 @@
-import { describe, expect, it } from 'vitest';
-import { ApiError } from '../types';
+import { describe, expect, it, vi } from 'vitest';
+import { ApiError, ConfirmationRequired } from '../types';
 import { createFakeApi } from '../fake';
+import { isHeld } from '../../screens/result/PassEvidence';
+import { REREAD_LIMIT_MS } from '../../domain/within';
 import { createHttpApi } from './index';
 import type { ServerJob, ServerPhotoPage, ServerProject } from './serverTypes';
 
@@ -293,6 +295,7 @@ describe('HTTP 어댑터', () => {
       },
     };
     const plan = await api.getTrainingPlan('p1', '꼼꼼하게');
+    expect(plan.estimateRange).toEqual({ shortest: 120, longest: 140 });
     expect(plan).toMatchObject({ estimatedMinutes: 2, estimateRuns: 2, estimatedSeconds: 130 });
     estimate = {
       estimatedSeconds: 10.4,
@@ -432,9 +435,54 @@ describe('HTTP 어댑터', () => {
       });
     }
   });
+
+  it('후보를 직접 고르는 후보 시험도 화면이 받은 확인을 서버에 그대로 전달한다', async () => {
+    const s = fakeServer((k) =>
+      k.startsWith('POST')
+        ? { id: 'j9', projectId: 'p1', kind: 'search', state: 'queued', stage: 'queued' }
+        : emptyPage,
+    );
+    const api = createHttpApi({ fetch: s.fetchImpl });
+    const candidates = [{ epochs: 5 }];
+    await api.startSearch(
+      'p1',
+      { maxRuns: 1, candidates, confirmations: ['pretrained_required'] },
+      'manual-1',
+    );
+    const sent = s.calls.at(-1);
+    expect(sent?.url).toContain('/projects/p1/training/search');
+    expect(sent?.body).toMatchObject({ confirmations: ['pretrained_required'] });
+  });
+
+  it('확인이 필요하다는 거절은 무엇을 확인할지와 등록 방법을 함께 전한다', async () => {
+    const blocker = {
+      code: 'pretrained_required',
+      message: '운영 검사에 지정할 수 없습니다.',
+      howToRegister: '파일을 등록하십시오.',
+    };
+    const answer = (details: object) =>
+      createHttpApi({
+        fetch: fakeServer(
+          () =>
+            new Response(
+              JSON.stringify({ code: 'confirmation_required', message: '확인하십시오.', details }),
+              { status: 409, headers: { 'Content-Type': 'application/json' } },
+            ),
+        ).fetchImpl,
+      })
+        .startSearch('p1', { maxRuns: 1 }, 'manual-2')
+        .catch((error: unknown) => error);
+    const refused = await answer({ required: [blocker.code], designationBlocker: blocker });
+    expect(refused).toBeInstanceOf(ConfirmationRequired);
+    expect((refused as ConfirmationRequired).blocker).toEqual(blocker);
+    // 이전 서버는 무엇을 확인할지 보내지 않는다: 서버의 문장만 보인다
+    const older = await answer({ required: [blocker.code] });
+    expect(older).not.toBeInstanceOf(ConfirmationRequired);
+    expect(older).toMatchObject({ code: 'confirmation_required', message: '확인하십시오.' });
+  });
 });
 
-describe('HTTP 어댑터: 프로젝트 관리와 정상 이름표', () => {
+describe('HTTP 어댑터: 프로젝트 관리와 양품 이름표', () => {
   it('이름 바꾸기는 PATCH, 삭제는 DELETE이며 서버가 지운 양을 돌려준다', async () => {
     const s = fakeServer((k) =>
       k.startsWith('DELETE')
@@ -456,6 +504,69 @@ describe('HTTP 어댑터: 프로젝트 관리와 정상 이름표', () => {
       ['DELETE', '/projects/p1', undefined],
     ]);
   });
+  it('삭제 승인에는 확인한 전체 판정의 식별값과 예시만 보낸다', async () => {
+    const s = fakeServer(() => ({ name: '나사', removed: { photos: 0, models: 1 } }));
+    const api = createHttpApi({ fetch: s.fetchImpl });
+    const ids = Array.from({ length: 200 }, (_, i) => `inspection-${i + 1}`);
+    const correctionSet = 'a'.repeat(64);
+    await api.deleteProject('p1', {
+      name: '나사',
+      photos: 0,
+      models: 1,
+      excluded: 0,
+      holds: { pictures: 1, fileNames: 0, unidentified: 0, correctionSet },
+      undeliveredCorrections: null,
+      correctionSet,
+      correctionIds: ids.slice(0, 5),
+      allCorrectionIds: ids,
+    });
+    const params = new URLSearchParams(s.calls.at(-1)?.url.split('?')[1]);
+    expect(JSON.parse(params.get('expectedHolds')!).correctionSet).toBe(correctionSet);
+    expect(JSON.parse(params.get('expectedCorrectionIds')!)).toEqual(ids.slice(0, 5));
+    expect(params.toString()).not.toContain('inspection-200');
+  });
+  it('삭제 응답에서 전송하지 못한 정정 건수를 읽는다', async () => {
+    const s = fakeServer(() => ({
+      name: '나사',
+      removed: {
+        photos: 12,
+        models: 2,
+        secondChecks: null,
+        undecided: 4,
+        undeliveredCorrections: 3,
+        correctionIds: ['abc'],
+        correctionMessage: '판정 번호 abc 외 2건',
+      },
+    }));
+    const api = createHttpApi({ fetch: s.fetchImpl });
+    for (const n of [3, null]) {
+      const result = await api.deleteProject('p1', {
+        name: '나사',
+        photos: 12,
+        models: 2,
+        excluded: 0,
+        holds: null,
+        secondChecks: null,
+        undecided: 4,
+        undeliveredCorrections: n,
+        correctionIds: ['abc'],
+      });
+      expect(result).toMatchObject({
+        secondChecks: null,
+        undecided: 4,
+        undeliveredCorrections: 3,
+        correctionIds: ['abc'],
+        correctionMessage: '판정 번호 abc 외 2건',
+      });
+      const params = new URLSearchParams(s.calls.at(-1)?.url.split('?')[1]);
+      expect(JSON.parse(params.get('expectedHolds')!)).toEqual({
+        secondChecks: null,
+        undecided: 4,
+      });
+      expect(params.get('expectedUndeliveredCorrections')).toBe(JSON.stringify(n));
+      expect(params.get('expectedCorrectionIds')).toBe('["abc"]');
+    }
+  });
   it('학습 중인 프로젝트를 지우면 무엇을 하면 되는지 알려 준다', async () => {
     const s = fakeServer(
       () =>
@@ -469,17 +580,41 @@ describe('HTTP 어댑터: 프로젝트 관리와 정상 이름표', () => {
       message: expect.stringContaining('끝난 뒤에 할 수 있습니다') as string,
     });
   });
-  it('정상 이름표는 PATCH normalLabel로 보내고 null이면 지운다', async () => {
+  it('양품 이름표는 PATCH normalLabel로 보내고 null이면 지운다', async () => {
     const s = fakeServer((k) =>
       project({ normalLabel: k.includes('PATCH') ? '양품' : null, latestJob: null }),
     );
     const api = createHttpApi({ fetch: s.fetchImpl });
-    expect((await api.setNormalLabel('p1', '양품')).normalLabel).toBe('양품');
-    await api.setNormalLabel('p1', null);
+    expect((await api.setNormalLabel('p1', '양품', '"seen"')).normalLabel).toBe('양품');
+    await api.setNormalLabel('p1', null, '"seen"');
     expect(s.calls.filter((c) => c.method === 'PATCH').map((c) => c.body)).toEqual([
       { normalLabel: '양품' },
       { normalLabel: null },
     ]);
+  });
+  it('확인을 기다리는 사진이 있어 거절되면 두 장수를 나누어 알리고, 확인한 장수를 함께 보낸다', async () => {
+    const s = fakeServer((k) =>
+      k.includes('PATCH')
+        ? new Response(
+            JSON.stringify({
+              code: 'good_label_waiting',
+              message: '확인을 기다리는 사진이 있습니다.',
+              details: { openRequests: 0, unsettledMisses: 3 },
+            }),
+            { status: 409 },
+          )
+        : project({ latestJob: null }),
+    );
+    const api = createHttpApi({ fetch: s.fetchImpl });
+    await expect(api.setNormalLabel('p1', '양품', '"seen"', 2)).rejects.toMatchObject({
+      code: 'good_label_waiting',
+      openRequests: 0,
+      unsettledMisses: 3,
+    });
+    expect(s.calls.find((c) => c.method === 'PATCH')?.body).toEqual({
+      normalLabel: '양품',
+      unsettledMisses: 2,
+    });
   });
   it('프로젝트의 normalLabel을 화면 계약으로 옮긴다 (없으면 null)', async () => {
     const withLabel = createHttpApi({
@@ -593,6 +728,32 @@ describe('HTTP 어댑터: 묶음 업로드', () => {
   const isUpload = (c: { method: string; url: string }) =>
     c.method === 'POST' && c.url.includes('/imports?');
 
+  it('첫 묶음 뒤 양품을 지정해도 같은 드롭의 두 번째 묶음을 끝낸다', async () => {
+    let good = '';
+    const s = fakeServer((route) => {
+      if (route.includes('/imports/reserve')) return job(0);
+      if (route.includes('/imports?')) {
+        const query = new URLSearchParams(route.split('?')[1]);
+        if (query.has('expectedNormalLabel') && query.get('expectedNormalLabel') !== good)
+          return new Response(JSON.stringify({ code: 'label_role_changed' }), { status: 409 });
+        good = '양품';
+        return job(1);
+      }
+      return route.includes('/jobs/') ? job(1) : emptyPage;
+    });
+    const api = createHttpApi({ fetch: s.fetchImpl, pollMs: 1, uploadBatch: { files: 1 } });
+    const result = await api.importPhotos('p1', {
+      files: [file('양품/a.png'), file('양품/b.png')],
+      labelId: 'l:양품',
+      expectedNormalLabel: '',
+    });
+    expect(result.added).toBe(2);
+    const sent = s.calls.filter(isUpload);
+    expect(sent).toHaveLength(2);
+    expect(sent[0]?.url).toContain('&expectedNormalLabel=');
+    expect(sent[1]?.url).not.toContain('expectedNormalLabel');
+  });
+
   it('모두 건너뛴 묶음이 연속해도 다음 사진을 가져오고 처음 경로와 장별 이유를 유지한다', async () => {
     let batch = 0;
     const s = fakeServer((route) => {
@@ -700,6 +861,261 @@ describe('HTTP 어댑터: 묶음 업로드', () => {
     expect(result.interrupted).toBeFalsy();
   });
 
+  it('끊긴 묶음의 접수 내역이 답하지 않으면 정한 시간 뒤에 저장되었는지 모른다고 끝난다', async () => {
+    vi.useFakeTimers();
+    try {
+      const s = fakeServer((key) => {
+        if (key.includes('/imports/reserve')) return { id: 'r1' };
+        if (key.includes('/imports?')) throw new TypeError('network');
+        return emptyPage;
+      });
+      const hanging = ((input: RequestInfo | URL, init?: RequestInit) =>
+        String(input).includes('/jobs/')
+          ? new Promise<Response>(() => undefined)
+          : s.fetchImpl(input, init)) as typeof fetch;
+      const api = createHttpApi({ fetch: hanging, pollMs: 1 });
+      let result: object | undefined;
+      void api.importPhotos('p1', { files: [file('a.png')] }).then((r) => (result = r));
+      await vi.advanceTimersByTimeAsync(REREAD_LIMIT_MS - 1);
+      expect(result).toBeUndefined();
+      await vi.advanceTimersByTimeAsync(100);
+      expect(result).toMatchObject({ added: 0, interrupted: true, retryOriginal: true });
+      expect(s.calls.filter(isUpload)).toHaveLength(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  /** 첫 전송의 답을 잃은 뒤 같은 번호로 이어서 보낸다. step에서 서버가 답하지 않는다. */
+  async function continued(step: '사진 수' | '예약' | '전송' | '작업 조회', alive = false) {
+    let again = false;
+    const s = fakeServer((key) => {
+      if (key.includes('/imports/reserve')) return { id: again ? 'r2' : 'r1' };
+      if (key.includes('/imports?')) {
+        if (!again) throw new TypeError('network');
+        return { ...job(0), id: 'r2', state: 'running' };
+      }
+      if (key.includes('/jobs/r2') && alive)
+        return { id: 'r2', state: 'running', stage: 'indexing' };
+      if (key.includes('/jobs/')) throw new TypeError('network');
+      return emptyPage;
+    });
+    const at = { 사진_수: '/photos', 예약: '/reserve', 전송: '/imports?', 작업_조회: '/jobs/' };
+    const held = at[step.replace(' ', '_') as keyof typeof at];
+    const hanging = ((input: RequestInfo | URL, init?: RequestInit) =>
+      again && String(input).includes(held)
+        ? new Promise<Response>(() => undefined)
+        : s.fetchImpl(input, init)) as typeof fetch;
+    const api = createHttpApi({ fetch: hanging, pollMs: 1 });
+    const input = { files: [file('a.png')], idempotencyKey: 'drop' };
+    let first: object | undefined;
+    void api.importPhotos('p1', input).then((r) => (first = r));
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(first).toMatchObject({ added: 0, interrupted: true, retryOriginal: true });
+    again = true;
+    const end: { result?: object; error?: ApiError } = {};
+    void api.importPhotos('p1', input).then(
+      (r) => (end.result = r),
+      (e: ApiError) => (end.error = e),
+    );
+    return end;
+  }
+
+  it.each(['사진 수', '예약', '전송', '작업 조회'] as const)(
+    '이어서 보낸 묶음도 %s의 답이 없으면 정한 시간 뒤에 저장되었는지 모른다고 끝난다',
+    async (step) => {
+      vi.useFakeTimers();
+      try {
+        const at = await continued(step);
+        await vi.advanceTimersByTimeAsync(REREAD_LIMIT_MS - 1);
+        expect(at).toEqual({});
+        await vi.advanceTimersByTimeAsync(10);
+        if (step === '사진 수') expect(at.error).toMatchObject({ code: 'unreachable' });
+        else expect(at.result).toMatchObject({ added: 0, interrupted: true, retryOriginal: true });
+      } finally {
+        vi.useRealTimers();
+      }
+    },
+  );
+
+  it.each([undefined, 'failed', 'done'] as const)(
+    '이어서 보내는 예약이 거절되어도 앞의 전송은 그 작업을 읽어서만 정한다 (읽은 상태: %s)',
+    async (state) => {
+      let again = false;
+      const s = fakeServer((key) => {
+        if (key.includes('/imports/reserve')) return { id: 'r1' };
+        if (key.includes('/jobs/r1') && again && state)
+          return { ...job(1), id: 'r1', state, receivedPaths: ['a.png'] };
+        if (key.includes('/imports?') || key.includes('/jobs/')) throw new TypeError('network');
+        return emptyPage;
+      });
+      const full = { code: 'disk_nearly_full', message: '공간 부족' };
+      const refusing = (async (input: RequestInfo | URL, init?: RequestInit) =>
+        again && String(input).includes('/reserve')
+          ? Response.json(full, { status: 507 })
+          : s.fetchImpl(input, init)) as typeof fetch;
+      const api = createHttpApi({ fetch: refusing, pollMs: 1 });
+      const receipts: unknown[] = [];
+      const input = {
+        files: [file('a.png')],
+        idempotencyKey: 'drop',
+        onReceipt: (_: number, value: unknown) => void receipts.push(value),
+      };
+      expect(await api.importPhotos('p1', input)).toMatchObject({ retryOriginal: true });
+      const sent = s.calls.filter(isUpload).length;
+      again = true;
+      const next = api.importPhotos('p1', input);
+      if (state === 'failed') {
+        await expect(next).rejects.toMatchObject({ code: 'disk_nearly_full' });
+        expect(receipts.at(-1)).toEqual([]);
+      } else {
+        const result = await next;
+        const unknown = state === undefined;
+        expect(result.added).toBe(unknown ? 0 : 1);
+        expect(result.retryOriginal ?? false).toBe(unknown);
+        expect(!!result.refused).toBe(unknown);
+      }
+      expect(s.calls.filter(isUpload)).toHaveLength(sent);
+    },
+  );
+
+  it('이어서 보낸 묶음을 서버가 처리하고 있다고 답하는 동안은 한도를 넘겨도 끊지 않는다', async () => {
+    vi.useFakeTimers();
+    try {
+      const at = await continued('전송', true);
+      await vi.advanceTimersByTimeAsync(5 * REREAD_LIMIT_MS);
+      expect(at).toEqual({});
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('취소한 묶음의 작업 조회가 아직 답하지 않아도, 이어서 보낸 것은 정한 시간 뒤에 끝난다', async () => {
+    vi.useFakeTimers();
+    try {
+      let sent = 0;
+      const s = fakeServer((k) => {
+        if (k.includes('/imports/reserve')) return { ...job(0), id: `r${sent}`, state: 'queued' };
+        return k.includes('/imports?') ? { ...job(0), id: 'r0', state: 'running' } : emptyPage;
+      });
+      const hanging = ((input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (url.includes('/imports?')) sent++;
+        return url.includes('/jobs/') || (url.includes('/imports?') && sent > 1)
+          ? new Promise<Response>(() => undefined)
+          : s.fetchImpl(input, init);
+      }) as typeof fetch;
+      const api = createHttpApi({ fetch: hanging, pollMs: 1 });
+      const input = { files: [file('a.png')], idempotencyKey: 'drop' };
+      const ctrl = new AbortController();
+      void api.importPhotos('p1', { ...input, signal: ctrl.signal });
+      await vi.advanceTimersByTimeAsync(100);
+      ctrl.abort();
+      let result: object | undefined;
+      void api.importPhotos('p1', input).then((r) => (result = r));
+      await vi.advanceTimersByTimeAsync(REREAD_LIMIT_MS - 1);
+      expect(result).toBeUndefined();
+      await vi.advanceTimersByTimeAsync(10);
+      expect(sent).toBe(2);
+      expect(result).toMatchObject({ added: 0, interrupted: true, retryOriginal: true });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it.each([
+    ['접수 내역을 읽지 못하면 저장된 장수를 모른다고 한다', false],
+    ['작업이 중지되었다고 답하면 0장이라고 한다', true],
+  ] as const)('취소한 묶음의 %s', async (_, answers) => {
+    const ctrl = new AbortController();
+    const s = fakeServer((k) => {
+      if (k.includes('/imports/reserve')) return { ...job(0), id: 'r1', state: 'queued' };
+      if (k.endsWith('/cancel')) return {};
+      if (k.includes('/imports?')) {
+        ctrl.abort();
+        return { ...job(0), id: 'r1', state: 'running' };
+      }
+      if (k.includes('/jobs/')) {
+        if (!answers) throw new TypeError('network');
+        return { ...job(0), id: 'r1', state: 'stopped' };
+      }
+      return emptyPage;
+    });
+    const receipts: unknown[] = [];
+    const result = await createHttpApi({ fetch: s.fetchImpl, pollMs: 1 }).importPhotos('p1', {
+      files: [file('a.png')],
+      signal: ctrl.signal,
+      onReceipt: (b, receipt) => receipts.push([b, typeof receipt]),
+    });
+    expect(result).toMatchObject({ added: 0, cancelled: true });
+    expect(result.uncounted ?? false).toBe(!answers);
+    // 모르는 묶음은 나중에 다시 물을 수 있게 남긴다.
+    expect(receipts).toEqual(answers ? [] : [[0, 'function']]);
+  });
+
+  it('사진이 들어간 뒤의 사진 수를 읽지 못해도 가져오기를 실패했다고 하지 않는다', async () => {
+    let stored = false;
+    const s = fakeServer((k) => {
+      if (k.includes('/imports/reserve')) return { id: 'j9' };
+      if (k.startsWith('POST')) {
+        stored = true;
+        return job(1);
+      }
+      if (k.includes('/jobs/')) return job(1);
+      if (stored) throw new TypeError('network');
+      return emptyPage;
+    });
+    const api = createHttpApi({ fetch: s.fetchImpl, pollMs: 1 });
+    expect(await api.importPhotos('p1', { files: [file('a.png')] })).toMatchObject({
+      added: 1,
+      unlabeled: 0,
+      cancelled: false,
+    });
+  });
+
+  it.each(['movePhotos', 'removePhotos'] as const)(
+    '%s: 저장된 뒤의 목록이 끊겨도 변경은 저장되었다고 말한다',
+    async (action) => {
+      const api = createHttpApi({
+        fetch: (async (_: unknown, init?: RequestInit) => {
+          if (init?.method === 'POST') return new Response('{}', { status: 200 });
+          throw new TypeError('network');
+        }) as typeof fetch,
+      });
+      const change =
+        action === 'movePhotos'
+          ? api.movePhotos('p1', ['a', 'b'], 'l:양품')
+          : api.removePhotos('p1', ['a', 'b'], { a: 1, b: 1 });
+      await expect(change).rejects.toMatchObject({ code: 'photo_list_unread' });
+    },
+  );
+
+  it.each(['movePhotos', 'removePhotos'] as const)(
+    '%s: 저장된 뒤의 목록이 답하지 않으면 변경은 저장되었고 목록만 읽지 못했다고 말한다',
+    async (action) => {
+      vi.useFakeTimers();
+      try {
+        const answer = async () => new Response('{}', { status: 200 });
+        const api = createHttpApi({
+          fetch: ((_: unknown, init?: RequestInit) =>
+            init?.method === 'POST' ? answer() : new Promise(() => undefined)) as typeof fetch,
+        });
+        let code = '';
+        void (
+          action === 'movePhotos'
+            ? api.movePhotos('p1', ['a', 'b'], 'l:양품')
+            : api.removePhotos('p1', ['a', 'b'], { a: 1, b: 1 })
+        ).catch((error: ApiError) => (code = error.code));
+        await vi.advanceTimersByTimeAsync(REREAD_LIMIT_MS - 1);
+        expect(code).toBe('');
+        await vi.advanceTimersByTimeAsync(1);
+        expect(code).toBe('photo_list_unread');
+      } finally {
+        vi.useRealTimers();
+      }
+    },
+  );
+
   it('다음 묶음 예약 중 연결이 끊겨도 이전 접수 내역을 보존한다', async () => {
     let reservations = 0;
     const committed = { ...job(1), id: 'r1', receivedPaths: ['ok/a.png'] };
@@ -794,6 +1210,7 @@ describe('사이트 기능', () => {
       'cancelPretrainedUpload',
       'approveInstalledPretrained',
       'getAdminSummary',
+      'getHeldWork',
       'getInspectionRegion',
       'setInspectionRegion',
       'regionPreviewUrl',
@@ -820,6 +1237,7 @@ describe('사이트 기능', () => {
       'acceleration',
       'trainingInsight',
       'labelQuality',
+      'labelRequests',
       'projectAccess',
       'drafts',
     ] as const;
@@ -831,6 +1249,16 @@ describe('사이트 기능', () => {
       for (const part of parts) expect(api[part], `${adapter}.${part}`).toBeTruthy();
   });
 });
+
+it.each(['unknown', 'held'] as const)(
+  '평가가 없는 운영 모델의 자동 합격 상태(%s)를 근거와 따로 읽는다',
+  async (automaticPassState) => {
+    const s = fakeServer(() => project({ latestModelId: 'j1', automaticPassState }));
+    const read = await createHttpApi({ fetch: s.fetchImpl }).getProject('p1');
+    expect(read.passState).toBe(automaticPassState);
+    expect(isHeld(read)).toBe(automaticPassState === 'held');
+  },
+);
 
 it('나중에 프로젝트를 다시 읽어도 허용을 요청한 창에서 확인한 근거만 보낸다', async () => {
   const shown = '"release-first"';
@@ -868,4 +1296,49 @@ it('나중에 프로젝트를 다시 읽어도 허용을 요청한 창에서 확
   const call = s.calls.at(-1)!;
   expect(new Headers(call.headers).get('if-match')).toBe(shown);
   expect(call.body).toEqual(input);
+});
+
+it('잘못 분류한 사진을 볼 때 사진 판 번호가 없으면 수정 요청을 보내지 않는다', async () => {
+  const s = fakeServer(() => ({}));
+  const api = createHttpApi({ fetch: s.fetchImpl });
+  await expect(
+    api.resolveWrongPhoto('p', 'f', 'relabel', { label: '흠', revision: Number.NaN }),
+  ).rejects.toMatchObject({ code: 'revision_required' });
+  expect(s.calls).toHaveLength(0);
+});
+
+it('SV22 영역 제안의 재전송이 거절되면 현황을 읽고 같은 번호로 다시 누를 때까지 기다린다', async () => {
+  vi.useFakeTimers();
+  try {
+    let sends = 0;
+    const { calls, fetchImpl } = fakeServer(() => {
+      if (++sends === 1) throw new TypeError('끊김');
+      if (sends <= 3)
+        return Response.json(
+          { code: 'refused', message: '제안을 만들 수 없습니다.' },
+          { status: 409 },
+        );
+      return { id: 'answer' };
+    });
+    const refreshViews = vi.fn(async () => {});
+    const api = createHttpApi({ fetch: fetchImpl, refreshViews });
+    const start = () => api.smart!.prompt('p', 'a', { positive: [[1, 1]] });
+    const unknown = {
+      code: 'outcome_unknown',
+      message: expect.stringMatching(/제안을 만들 수 없습니다.*확인하지 못했습니다/),
+    };
+    const first = expect(start()).rejects.toMatchObject(unknown);
+    await vi.advanceTimersByTimeAsync(1000);
+    await first;
+    expect(sends).toBe(2);
+    await expect(start()).rejects.toMatchObject(unknown);
+    expect(refreshViews).toHaveBeenCalledTimes(2);
+    expect(refreshViews).toHaveBeenCalledWith('/projects/p/photos/a/smart-proposal');
+    expect(await start()).toMatchObject({ id: 'answer' });
+    const keys = calls.map((c) => new Headers(c.headers).get('Idempotency-Key'));
+    expect(keys[0]).toBeTruthy();
+    expect(new Set(keys).size).toBe(1);
+  } finally {
+    vi.useRealTimers();
+  }
 });

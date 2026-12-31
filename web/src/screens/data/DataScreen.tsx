@@ -1,22 +1,35 @@
+import { usePhotoRefresh } from './usePhotoRefresh';
+import { PhotoEvaluationNote } from '../train/StartChecks';
+import { retainedProject } from '../../api/projectFile';
 import { useEffect, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import type { InputIssues } from '../../api/generated';
 import { useApi, useCapabilities, useDataset, useMarkStep, useProject } from '../../api';
 import { pickFiles } from '../../components/files';
-import { ErrorBlock } from '../../components/StateMessage';
+import { ErrorBlock, PageState, RetryNotice } from '../../components/StateMessage';
+import { isUnknownOutcome } from '../../api/unknownOutcome';
 import { PageHeading } from '../../components/PageHeading';
 import { usePageToast } from '../../components/Toast';
 import { isEmptyDataset } from '../../domain/dataset';
 import { TASKS, setupTask } from '../../domain/tasks';
 import { usePageTitle } from '../../usePageTitle';
-import { anomaly as A, common, data as M, segmentation as S, upload as U } from '../../messages';
+import { labelEdit as L } from '../../messages.labeledit';
+import { EditorDuplicates, RemainingCopies } from './EditorDuplicates';
+import {
+  anomaly as A,
+  board,
+  common,
+  data as M,
+  segmentation as S,
+  upload as U,
+} from '../../messages';
 import { useNormalLabel } from './useNormalLabel';
 import { ClassificationBoard } from './ClassificationBoard';
 import { DataSkeleton } from './DataSkeleton';
 import { DetectionEditor } from './DetectionEditor';
 import { LabelExchange, type LabelFolder } from './LabelExchange';
-import { synthesisEntry } from '../../domain/checks';
-import { synthetic as SY } from '../../messages.synthetic';
+import { asksNormalLabel, synthesisEntry } from '../../domain/checks';
+import { GoodOnlyLead } from './GoodOnlyLead';
 import { canExchange, canSynthesize, labelFormatHint } from '../../domain/exchange';
 import { Button } from '../../components/Button';
 import { Drawer } from '../../components/Dialogs';
@@ -30,6 +43,7 @@ import { SegmentationEditor } from './SegmentationEditor';
 import { ReadingData } from '../reading/ReadingData';
 import { EnhancementData } from '../enhancement/EnhancementData';
 import { EmptyDrop, ImportError } from './ImportStates';
+import { PhotoOutcomeNotice } from './PhotoOutcomeNotice';
 import { UploadPanel } from './UploadPanel';
 import { useUpload } from './useUpload';
 import { dataTraining } from '../../domain/dataTraining';
@@ -53,13 +67,14 @@ import {
 } from '../../domain/importRoles';
 import { emptyDetection as ED } from '../../messages.editor';
 
-type Tool = 'import' | 'export' | 'synthetic' | 'snapshots' | 'infoCsv' | 'excluded';
+type Tool = 'duplicates' | 'import' | 'export' | 'synthetic' | 'snapshots' | 'infoCsv' | 'excluded';
 
 /** 2. 사진과 이름표. 문자 읽기는 영역과 규칙을 정하는 화면이 따로 있다. */
 export function DataScreen() {
   const { projectId = '' } = useParams();
   const project = useProject(projectId);
-  if (project.data?.task === 'reading') return <ReadingData project={project.data} />;
+  if (project.data?.task === 'reading')
+    return <ReadingData key={projectId} project={project.data} />;
   if (project.data?.task === 'enhancement') return <EnhancementData project={project.data} />;
   return <GenericDataScreen key={projectId} />;
 }
@@ -77,7 +92,7 @@ function FormatNotice({
   const location = useLocation();
   const navigate = useNavigate();
   const exclude = () =>
-    work?.exclude(excludableIds, () => {
+    work?.exclude(excludableIds, issues.revisions ?? {}, () => {
       const state = location.state as { photoId?: string } | null;
       if (state?.photoId && excludableIds.includes(state.photoId))
         void navigate(location, { replace: true, state: { ...state, photoId: undefined } });
@@ -124,7 +139,11 @@ function FormatNotice({
 function GenericDataScreen() {
   const { projectId = '' } = useParams();
   const project = useProject(projectId);
-  const requested = (useLocation().state as { photoId?: string } | null)?.photoId;
+  const location = useLocation();
+  const navigate = useNavigate();
+  const opening = location.state as { photoId?: string; openExcluded?: boolean } | null;
+  const requested = opening?.photoId;
+  const found = useRef<string | null>(null);
   const dataset = useDataset(projectId, requested);
   const markStep = useMarkStep(projectId);
   const normal = useNormalLabel(projectId, project.data, dataset.data);
@@ -133,6 +152,18 @@ function GenericDataScreen() {
   const hasSite = Boolean(useApi().site);
   const uploader = useUpload(projectId, {
     photosOnly: hasSite,
+    folderMode:
+      project.data?.task === 'anomaly'
+        ? 'anomaly'
+        : dataset.data?.kind === 'classification'
+          ? 'labels'
+          : 'flat',
+    labelName: (id) =>
+      dataset.data?.kind === 'classification'
+        ? (dataset.data.labels.find((label) => label.id === id)?.name ?? id)
+        : U.good,
+    expectedNormalLabel:
+      dataset.data?.kind === 'classification' ? (project.data?.normalLabel ?? '') : undefined,
     loneFolderLabels: () =>
       project.data?.task === 'goodbad' && dataset.data?.kind === 'classification'
         ? dataset.data.labels.map((l) => l.name)
@@ -160,17 +191,26 @@ function GenericDataScreen() {
     name: string | null;
   } | null>(null);
   const roles = pending?.roles ?? { good: 0, defect: 0, other: 0 };
+  const [copyId, setCopyId] = useState<string>();
+  const [compared, setCompared] = useState<string[]>();
   const [tool, setTool] = useState<Tool | null>(null);
   /** 방금 가져온 이름표에서 사진 가장자리에서 자른 도형 수 (보드 첫 줄에 한 번 더 보인다) */
   const [clipped, setClipped] = useState(0);
   /** 자료 정리: 조건(주소), 맞는 사진, 태그·촬영 정보 편집 창 */
   const org = useOrganize(projectId, project.data, dataset.data);
+  usePhotoRefresh(projectId, org.editorHeld || uploader.busy, dataset.data?.photoRevision);
   const [infoTarget, setInfoTarget] = useState<InfoTarget | null>(null);
   const [findOpen, setFindOpen] = useState(false);
   const [fileSlot, setFileSlot] = useState<HTMLDivElement | null>(null);
   /** 일괄 작업: 제외(되돌리기), 맡기기(팀 서버) */
   const { work, dialogs: workDialogs } = usePhotoWork(projectId, project.data);
   usePageTitle(M.title, project.data?.name);
+
+  useEffect(() => {
+    if (opening?.openExcluded !== true || !org.available || !work) return;
+    setTool('excluded');
+    void navigate(location, { replace: true, state: { ...opening, openExcluded: undefined } });
+  }, [opening, org.available, work, navigate, location]);
 
   useEffect(() => {
     if (!markedRef.current && project.data) {
@@ -194,17 +234,32 @@ function GenericDataScreen() {
     const l = state.labelId ? labelsRef.current.find((x) => x.id === state.labelId) : undefined;
     if (r.added > 0 && !r.failed?.length)
       toast(l ? U.doneLabel(l.name, r.added, r.skipped) : U.done(r.added, r.skipped, r.unlabeled));
-    if (!r.failed?.length && !r.skippedLines?.length && r.loneFolder?.asLabel !== false) dismiss();
+    if (
+      !r.failed?.length &&
+      !r.skippedLines?.length &&
+      !r.recordedDefects &&
+      r.loneFolder?.asLabel !== false
+    )
+      dismiss();
   }, [state, toast, dismiss]);
 
-  if (project.isError || dataset.isError)
+  const failed = (project.isError && !retainedProject(project)) || dataset.isError;
+  const retry = () => {
+    void project.refetch();
+    void dataset.refetch();
+  };
+  if (
+    failed &&
+    (!project.data ||
+      !dataset.data ||
+      (project.isError && !retainedProject(project) && !isUnknownOutcome(project.error)) ||
+      (dataset.isError && !isUnknownOutcome(dataset.error)))
+  )
     return (
-      <ErrorBlock
-        message={common.projectLoadFailed}
-        onRetry={() => {
-          void project.refetch();
-          void dataset.refetch();
-        }}
+      <PageState
+        title={M.title}
+        error={project.error?.message ?? dataset.error?.message ?? common.projectLoadFailed}
+        onRetry={retry}
       />
     );
   if (
@@ -214,23 +269,30 @@ function GenericDataScreen() {
   )
     return <DataSkeleton />;
 
-  if (requested && !Object.values(dataset.data.photos).some((p) => p.id === requested))
+  // 이름표를 추가하거나 옮긴 답에는 칸마다 앞쪽 사진만 있다. 한 번 찾은 사진이 그 목록에 없는 것은 없어진 것이 아니다.
+  if (requested && Object.values(dataset.data.photos).some((p) => p.id === requested))
+    found.current = requested;
+  if (requested && found.current !== requested)
     return dataset.isFetching ? (
       <DataSkeleton />
     ) : (
-      <ErrorBlock message={M.linkedMissing} onRetry={() => void dataset.refetch()}>
+      <PageState title={M.title} error={M.linkedMissing} onRetry={() => void dataset.refetch()}>
         <Link className="btn" to={`/p/${projectId}/data`}>
           {M.allPhotos}
         </Link>
-      </ErrorBlock>
+      </PageState>
     );
   const { task } = project.data;
   const ds = dataset.data;
   const info = TASKS[task];
+  const reviewCopy = (id?: string) => {
+    setCopyId(id);
+    setTool('duplicates');
+  };
 
   const openImport = () => {
     setPickError(null);
-    if (state.phase === 'error') dismiss();
+    if (state.phase === 'error' && !isUnknownOutcome(state.error)) dismiss();
     setTool('import');
   };
   const prepare = (files?: File[], labelId?: string) => {
@@ -281,7 +343,7 @@ function GenericDataScreen() {
     ) {
       const detected = anomalyFolderRoles(files);
       if (detected.good + detected.defect + detected.other > 0) {
-        if (state.phase === 'error') dismiss();
+        if (state.phase === 'error' && !isUnknownOutcome(state.error)) dismiss();
         setPending({ files, roles: detected, name: selectedFolder(files) });
         return;
       }
@@ -313,19 +375,27 @@ function GenericDataScreen() {
   };
 
   const empty = isEmptyDataset(ds);
+  // 첫 목록을 받기 전부터 보드 폭을 써서 전송 결과의 단추가 포인터 아래에서 움직이지 않게 한다.
+  const openingBoard =
+    empty &&
+    ds.kind === 'classification' &&
+    state.phase === 'finished' &&
+    state.result.added > 0 &&
+    dataset.isFetching;
   /** 조건이 있으면 맞는 사진만 남긴 데이터 (없으면 그대로) */
   const shown =
     org.dataset && ds.inputIssues
       ? { ...org.dataset, inputIssues: ds.inputIssues }
       : (org.dataset ?? ds);
   const organizing = org.available && !empty;
-  // 박스·마스크 편집기는 사진 칸이 남은 화면 높이를 채운다. 자료 정리 막대를 늘 펴 두면 사진이 화면 아래로 밀리므로,
-  // 조건이 없을 때는 머리글의 `사진 찾기` 단추 뒤에 접어 둔다. 조건이 있으면 늘 보인다.
-  const folding = organizing && (ds?.kind === 'detection' || ds?.kind === 'segmentation');
-  const finding = !folding || findOpen || org.active || Boolean(org.typed);
+  // 자료 정리 막대를 늘 펴 두면 사진이 화면 아래로 밀리므로, 조건이 없을 때는 머리글의 `사진 찾기` 단추 뒤에 접어 둔다.
+  // 조건이 있으면 늘 보인다.
+  const filtered = org.active || Boolean(org.typed);
+  if (filtered && !findOpen) setFindOpen(true);
+  const finding = findOpen || filtered;
   const labelFilesHint =
     task === 'location' ? ED.skippedLabels : task === 'segmentation' ? ED.skippedMasks : undefined;
-  const importError = state.phase === 'error' && (
+  const importError = !uploader.choice && state.phase === 'error' && (
     <ImportError
       error={state.error}
       onPick={() => pick(undefined, true)}
@@ -335,32 +405,23 @@ function GenericDataScreen() {
     />
   );
   let body;
-  if (empty && state.phase === 'running')
-    body = (
-      <div className="drop">
-        <UploadPanel uploader={uploader} labelFilesHint={labelFilesHint} />
-      </div>
-    );
-  else if (state.phase === 'error' && empty) body = importError;
+  if (empty && (uploader.busy || importError || openingBoard)) body = null;
   else if (empty && work?.progress) body = <p role="status">{work.progress}</p>;
   else if (empty && task !== 'anomaly')
     body = (
-      <>
-        <UploadPanel uploader={uploader} labelFilesHint={labelFilesHint} />
-        <EmptyDrop
-          task={task}
-          onImport={prepare}
-          onReadError={() => setPickError(U.unreadableFolder)}
-          onPick={() => pick()}
-          onPickFolder={task === 'location' ? () => pick(undefined, true) : undefined}
-          onLabeled={
-            (task === 'location' || task === 'segmentation') && hasSite && canExchange(task)
-              ? // 도구 메뉴의 이름표 가져오기 서랍을 연다 (형식 이름은 그 안에 있다)
-                openImport
-              : undefined
-          }
-        />
-      </>
+      <EmptyDrop
+        task={task}
+        onImport={prepare}
+        onReadError={() => setPickError(U.unreadableFolder)}
+        onPick={() => pick()}
+        onPickFolder={task === 'location' ? () => pick(undefined, true) : undefined}
+        onLabeled={
+          hasSite && canExchange(task)
+            ? // 도구 메뉴의 이름표 가져오기 서랍을 연다 (형식 이름은 그 안에 있다)
+              openImport
+            : undefined
+        }
+      />
     );
   else if (organizing && org.dayIssue) body = null;
   else if (organizing && org.active && (!org.current || org.current.matched === 0))
@@ -373,40 +434,43 @@ function GenericDataScreen() {
     );
   else if (shown.kind === 'classification')
     body = (
-      <>
-        {importError}
-        <ClassificationBoard
-          normal={normal}
-          projectId={projectId}
-          project={project.data}
-          dataset={shown}
-          base={org.active && ds.kind === 'classification' ? ds : undefined}
-          uploader={uploader}
-          onPick={pick}
-          onImport={prepare}
-          onReadError={() => setPickError(U.unreadableFolder)}
-        />
-      </>
+      <ClassificationBoard
+        normal={normal}
+        projectId={projectId}
+        project={project.data}
+        dataset={shown}
+        base={org.active && ds.kind === 'classification' ? ds : undefined}
+        uploading={uploader.busy}
+        onPick={pick}
+        onImport={prepare}
+        onReadError={() => setPickError(U.unreadableFolder)}
+        evaluation={
+          !ds.inputIssues &&
+          training.operate &&
+          !training.active &&
+          (task === 'anomaly' ||
+            (task === 'goodbad' &&
+              (project.data.normalLabel || project.data.legacyNormalLabels))) && (
+            <div className="photo-evaluation">
+              <PhotoEvaluationNote projectId={projectId} dataset={ds} />
+            </div>
+          )
+        }
+      />
     );
   else if (shown.kind === 'segmentation')
     body = (
-      <>
-        {importError}
-        <UploadPanel uploader={uploader} labelFilesHint={labelFilesHint} />
-        <SegmentationEditor
-          fileSlot={fileSlot}
-          projectId={projectId}
-          dataset={shown}
-          onPick={() => pick()}
-          uploading={uploader.busy || Boolean(work?.busy)}
-        />
-      </>
+      <SegmentationEditor
+        fileSlot={fileSlot}
+        projectId={projectId}
+        dataset={shown}
+        onPick={() => pick()}
+        uploading={uploader.busy || Boolean(work?.busy)}
+      />
     );
   else
     body = (
       <>
-        {importError}
-        <UploadPanel uploader={uploader} labelFilesHint={labelFilesHint} />
         {task === 'location' && (project.data.access?.actions.includes('operate') ?? true) && (
           <PrelabelPanel
             project={project.data}
@@ -452,26 +516,70 @@ function GenericDataScreen() {
     });
 
   const experiment = synthesisEntry(project.data, ds);
-  const showBoard = ds.kind === 'classification' && !empty;
+  /** 양품만 있거나 이름표가 하나뿐이다: 불량 사진 추가를 먼저 권한다 */
+  const goodOnly = experiment === 'available' || experiment === 'needNormal';
+  const showBoard = ds.kind === 'classification' && (!empty || openingBoard);
+  const choosingNormal = asksNormalLabel(
+    project.data,
+    labels.map((l) => l.name),
+    normal,
+  );
   const needsLabels = showBoard && !ds.anomaly && labels.length < 2 && caps.emptyLabels;
+  // 사진이 있으면 화면을 설명하지 않는다. 비어 있거나 이름표가 모자랄 때만 할 일을 말한다.
+  const lead = empty
+    ? task === 'anomaly'
+      ? A.lead
+      : task === 'segmentation'
+        ? S.lead
+        : task === 'location'
+          ? M.leadLocation
+          : M.leadClassify
+    : needsLabels && (labels.length ? M.leadSecondLabel : M.leadFirstLabel);
+  const leadLine = openingBoard ? (
+    <p className="lead" role="status">
+      {U.openingBoard}
+    </p>
+  ) : ds.inputIssues ? null : goodOnly ? (
+    <GoodOnlyLead confirmed={experiment === 'available'} />
+  ) : (
+    lead && <p className="lead">{lead}</p>
+  );
+  // 사진 칸을 다 읽으면 이 줄이 바뀌거나 없어진다. 전송 결과가 있는 동안에는 그 아래에 두어, 펼친 실패 목록이 움직이지 않게 한다.
+  const leadBelow = state.phase === 'finished';
   return (
     <section className={showBoard ? 'screen data-screen has-board' : 'screen data-screen'}>
       <div>
+        {failed && <RetryNotice message={common.projectLoadFailed} onRetry={retry} />}
         {/* 프로젝트 이름은 상단에 있다. 본문 머리에는 검사 유형만 둔다. */}
-        <p className="eyebrow">
-          {normal.setNormal.isPending
-            ? M.normalPending
-            : showBoard
-              ? TASKS[setupTask(project.data, labels.length)].title
-              : info.title}
-        </p>
+        {!showBoard && (
+          <p className="eyebrow">{normal.setNormal.isPending ? M.normalPending : info.title}</p>
+        )}
         <div className="title-row">
           <PageHeading>{M.title}</PageHeading>
+          {showBoard && (
+            <p className="eyebrow">
+              {normal.setNormal.isPending
+                ? M.normalPending
+                : choosingNormal
+                  ? M.normalNeeded
+                  : TASKS[setupTask(project.data, labels.length)].title}
+            </p>
+          )}
           {(ds.kind === 'detection' || ds.kind === 'segmentation') && (
             <div ref={setFileSlot} className="editor-file-slot" role="status" />
           )}
+          {ds.kind !== 'classification' && !!ds.duplicateCount && work && (
+            <Button
+              className="editor-duplicates"
+              size="sm"
+              disabled={work.busy || org.editorHeld || uploader.busy}
+              onClick={() => reviewCopy()}
+            >
+              {L.review(ds.duplicateCount)}
+            </Button>
+          )}
           <ThumbSizeControl hidden={!showBoard} />
-          {folding && (
+          {organizing && (
             <Button
               className="title-find"
               size="sm"
@@ -486,30 +594,16 @@ function GenericDataScreen() {
           )}
           <MenuButton label={D.tools} items={tools} disabled={work?.busy || org.editorHeld} />
         </div>
-        {!ds.inputIssues && (
-          <p className="lead">
-            {task === 'anomaly'
-              ? A.lead
-              : experiment === 'available'
-                ? SY.prepareNote
-                : experiment === 'needNormal'
-                  ? SY.needNormal
-                  : task === 'segmentation'
-                    ? S.lead
-                    : task === 'location'
-                      ? M.leadLocation
-                      : empty
-                        ? M.leadClassify
-                        : needsLabels
-                          ? labels.length
-                            ? M.leadSecondLabel
-                            : M.leadFirstLabel
-                          : training.active || !training.operate
-                            ? M.leadClassifyEdit
-                            : M.leadClassifyFilled}
-          </p>
-        )}
+        {!leadBelow && leadLine}
       </div>
+      {compared && (
+        <RemainingCopies
+          projectId={projectId}
+          ids={compared}
+          openExcluded={() => setTool('excluded')}
+          close={() => setCompared(undefined)}
+        />
+      )}
       {ds.inputIssues && (
         <FormatNotice
           issues={ds.inputIssues}
@@ -525,8 +619,18 @@ function GenericDataScreen() {
           </Button>
         </div>
       )}
+      <PhotoOutcomeNotice projectId={projectId} />
       <TrainingEditsLine project={project.data} />
       <SampleLine project={project.data} />
+      {/* 첫 사진을 읽어 칸을 그릴 때도 펼친 전송 결과와 검색·쪽·단추 초점을 유지한다. */}
+      {importError}
+      <UploadPanel
+        uploader={uploader}
+        inDrop={empty}
+        allowance={empty && !showBoard && task !== 'anomaly' && !importError}
+        labelFilesHint={labelFilesHint}
+      />
+      {leadBelow && leadLine && <div className="lead-below">{leadLine}</div>}
       {conflictingFolders && (
         <Drawer
           open
@@ -703,15 +807,17 @@ function GenericDataScreen() {
           }
         }}
         title={
-          tool === 'snapshots'
-            ? O.snapshot.title
-            : tool === 'excluded'
-              ? W.excluded.title
-              : tool === 'infoCsv'
-                ? O.csv.title
-                : tool
-                  ? D.drawerTitle[tool]
-                  : ''
+          tool === 'duplicates'
+            ? board.checkDuplicates
+            : tool === 'snapshots'
+              ? O.snapshot.title
+              : tool === 'excluded'
+                ? W.excluded.title
+                : tool === 'infoCsv'
+                  ? O.csv.title
+                  : tool
+                    ? D.drawerTitle[tool]
+                    : ''
         }
         closeLabel={D.close}
         wide
@@ -722,6 +828,11 @@ function GenericDataScreen() {
             task={task}
             mode={tool}
             initial={labelFolder}
+            onNext={(train) => {
+              setTool(null);
+              setLabelFolder(null);
+              if (train) void navigate(`/p/${projectId}/train`);
+            }}
             onPhotosOnly={(files) => {
               setTool(null);
               setLabelFolder(null);
@@ -746,6 +857,30 @@ function GenericDataScreen() {
           />
         )}
         {tool === 'infoCsv' && <InfoCsvPanel projectId={projectId} onDone={() => setTool(null)} />}
+        {tool === 'duplicates' && work && (
+          <EditorDuplicates
+            projectId={projectId}
+            selected={copyId}
+            work={work}
+            held={org.editorHeld || uploader.busy}
+            exclude={(photo, ids) => {
+              setTool(null);
+              work.exclude(
+                [photo.id],
+                { [photo.id]: photo.revision },
+                () => {
+                  setCompared(ids);
+                  if (requested === photo.id)
+                    void navigate(location, {
+                      replace: true,
+                      state: { ...opening, photoId: undefined },
+                    });
+                },
+                () => setCompared(ids),
+              );
+            }}
+          />
+        )}
         {tool === 'excluded' && <ExcludedPanel projectId={projectId} project={project.data} />}
       </Drawer>
       {workDialogs}
@@ -792,6 +927,7 @@ function GenericDataScreen() {
                 canEdit: org.canEdit,
                 clear: org.clear,
                 editInfo: setInfoTarget,
+                reviewCopy,
                 ...(org.loadBin ? { loadBin: org.loadBin } : {}),
                 ...(org.binIds ? { binIds: org.binIds } : {}),
                 loadingBins: org.loadingBins,

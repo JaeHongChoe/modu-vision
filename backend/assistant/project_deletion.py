@@ -19,7 +19,10 @@ def preview(core, user, target):
     try:
         with store.project_lock(project):
             access.require_action(access.role(store.metadata(project)[0], user), "manage")
-            return project_removal.preview(project)
+        review = project_removal.preview(project)
+        with store.project_lock(project):
+            access.require_action(access.role(store.metadata(project)[0], user), "manage")
+            return review
     except ApiV2Error as exc:
         raise HTTPException(exc.status, exc.message) from None
 
@@ -43,4 +46,9 @@ def receipt(project, response):
     if (not isinstance(response, dict) or response.get("deleted") != project
             or response.get("recoverable") is not False or type(response.get("complete")) is not bool):
         raise HTTPException(422, UNKNOWN)
-    return dict(project=project, complete=response["complete"])
+    removed = response.get("removed") or {}
+    return dict(project=project, complete=response["complete"],
+                secondChecks=removed.get("secondChecks"), undecided=removed.get("undecided"),
+                undeliveredCorrections=removed.get("undeliveredCorrections"),
+                **({"unverifiedDecisionIds": removed["unverifiedDecisionIds"]} if removed.get("unverifiedDecisionIds") else {}),
+                correctionIds=removed.get("correctionIds", []), correctionMessage=removed.get("correctionMessage", ""))

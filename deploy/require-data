@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+# install runs before the application interpreter or its packages exist.
+set -euo pipefail
+here=$(cd "$(dirname "$0")" && pwd)
+data=$(realpath -m -- "$1")
+shift
+cd "$here/.."
+python=python3
+if [[ -x $here/../.offline-python/bin/python3.13 ]]; then python="$here/../.offline-python/bin/python3.13"; fi
+exec "$python" -IB "$here/prepared.py" "$data" "$@"
