@@ -95,7 +95,6 @@ def test_repeated_function_name_different_modules_and_redefinition(package):
     assert report(package)[1]  # Python already replaced the first definition before collection.
 
 
-@pytest.mark.xfail(strict=True, raises=Unnoticed, reason="Q68 Different pairs in different lanes share a test name")
 def test_distinct_pairs_in_separate_collections(package, monkeypatch):
     monkeypatch.setattr(outcomes, "LANES", {"backend": (1, 1), "engine": (1, 1)})
     (package / FILE).write_text("""
@@ -149,7 +148,6 @@ class TestChild(Base): pass
     assert not good and "its own function cannot be identified" in "\n".join(lines)
 
 
-@pytest.mark.xfail(strict=True, raises=Unnoticed, reason="Q69 A different module with the same basename can supply the body")
 def test_decorator_uses_standin_from_another_directory(package):
     helper = package / "examples"
     helper.mkdir()
@@ -188,7 +186,6 @@ def test_run_folders_and_other_folders(machine):
     assert record.public("/api/items/4") == "/api/items/4"
 
 
-@pytest.mark.xfail(strict=True, raises=Unnoticed, reason="Q70 A user name remains in a role suffix and plain environment text")
 @pytest.mark.parametrize("line", ["cache /lab/temps/jobs/synthetic-user/x", "USER=synthetic-user"], ids=["cache", "plain"])
 def test_user_in_output(machine, line):
     if "synthetic-user" in record.public(line) or "synthetic-user" in record.reason(line):
@@ -214,7 +211,6 @@ def test_load(source):
         raise Unnoticed(", ".join(leaked))
 
 
-@pytest.mark.xfail(strict=True, raises=Unnoticed, reason="Q72 A space conceals traversal out of a run folder")
 def test_space_before_parent_segments(machine):
     line = record.public("missing /lab/work/test files/../../other-mount/data")
     if "other-mount" in line:
@@ -244,7 +240,6 @@ def test_later_attempt_and_equal_start_times(state, word):
     assert related_checks.gate_decision([previous, tied], "s")[0]  # First returned wins the tie.
 
 
-@pytest.mark.xfail(strict=True, raises=Unnoticed, reason="Q73 Creation time is described as a start even when no start is known")
 def test_unstarted_queue_entry():
     queued = run_info(2, 2, "queued")
     queued["run_started_at"] = None
@@ -266,7 +261,6 @@ def test_one_bracket_is_one_reason(tmp_path):
     assert outcomes.join(two, outcomes.known(path)) == ([], [])
 
 
-@pytest.mark.xfail(strict=True, raises=Unnoticed, reason="Q70 Captured output of a failure can publish the user")
 def test_failure_printing_environment(package, monkeypatch):
     monkeypatch.setenv("SAMPLE_ACCOUNT", "synthetic-user")
     monkeypatch.setenv("SAMPLE_NODE", "synthetic-node")
@@ -287,7 +281,6 @@ def test_state():
         raise Unnoticed("Only the host was removed from captured output")
 
 
-@pytest.mark.xfail(strict=True, raises=Unnoticed, reason="Q71 A host used at runtime becomes a protected parameter ID")
 def test_dynamic_host_in_id(package, monkeypatch):
     monkeypatch.setenv("SAMPLE_NODE", "synthetic-node")
     (package / FILE).write_text("""
@@ -304,7 +297,6 @@ def test_node(node):
         raise Unnoticed("A runtime host was preserved as if written literally in the source")
 
 
-@pytest.mark.xfail(strict=True, raises=Unnoticed, reason="Q74 A later retry outside the first page is never considered")
 def test_later_retry_on_an_older_page(monkeypatch):
     import json
     from types import SimpleNamespace
@@ -328,7 +320,6 @@ def test_later_retry_on_an_older_page(monkeypatch):
         raise Unnoticed("The newest start is absent from the single page")
 
 
-@pytest.mark.xfail(strict=True, raises=Unnoticed, reason="Q75 A change of role mapping in the test splits its own record")
 def test_identity_across_changes_of_roles(package):
     (package / FILE).write_text("""
 from pathlib import Path

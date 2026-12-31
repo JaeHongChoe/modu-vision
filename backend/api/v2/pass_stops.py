@@ -858,7 +858,8 @@ def _release(stops, given):
 def _signal(stops, given):
     """A watch without a completion method cannot know that the file it read was complete: such a pass needs a person."""
     from . import watch
-    return watch.NO_SIGNAL if given.judged and given.judged.get("withoutSignal") else None
+    # A record of an earlier version does not say it. One that says anything but no may be such a photo.
+    return watch.NO_SIGNAL if given.judged and given.judged.get("withoutSignal", False) is not False else None
 
 
 def _line_offered(stops, given):

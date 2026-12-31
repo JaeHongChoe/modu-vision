@@ -1,4 +1,5 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
+import type { TodayReview } from '../src/api/projectAccess';
 import { openFaultApp } from './fault-app';
 
 /** 확인 목록 화면의 두 번째 교차 검토(LG). 서버의 답은 시험이 정한다. */
@@ -74,7 +75,6 @@ for (const viewport of [
       const said = await todo(page).innerText();
       await page.evaluate(() => (window as unknown as { letThrough: () => void }).letThrough());
       await expect(todo(page)).toContainText('재검 7장');
-      test.fail(true, 'LG1');
       expect(said).not.toContain(NONE);
     });
 
@@ -97,7 +97,6 @@ for (const viewport of [
       const said = await todo(page).innerText();
       await context.setOffline(false);
       await expect(todo(page)).toContainText('재검 12장');
-      test.fail(true, 'LG2');
       expect(said).toContain('재검 12장');
     });
 
@@ -118,7 +117,6 @@ for (const viewport of [
       const said = await todo(page).innerText();
       await context.setOffline(false);
       await expect(todo(page)).toContainText('재검 12장');
-      test.fail(true, 'LG2');
       expect(said).toContain('재검 12장');
     });
 
@@ -197,6 +195,98 @@ for (const viewport of [
       await free(todo(page).getByRole('button', { name: /확인 시작/ }));
       await capture(page, 'todo-large');
     });
+
+    // -------------------------------------------------------------- 세 번째 읽기(LG9부터)
+
+    test('LG9 불합격 두 번째 확인이 기다리는 검사자에게 운영 현황이 확인할 사진이 없다고 하지 않는다', async ({
+      page,
+    }) => {
+      await page.addInitScript(() => {
+        let faults: Window['runFaults'];
+        Object.defineProperty(window, 'runFaults', {
+          get: () => faults,
+          set: (value: Window['runFaults']) => {
+            faults = value;
+            value.api.projectAccess!.queue = async (_, options) => ({
+              items:
+                options?.kind === 'line'
+                  ? []
+                  : [
+                      {
+                        id: 'second/inspection/r-7/1',
+                        kind: 'second',
+                        source: 'inspection',
+                        decision: 'NG',
+                        confirmsReject: true,
+                        claimedBy: null,
+                        run: 'r',
+                        photoId: '7',
+                        group: { total: 4, mine: 0, rejected: 0, runCount: 4 },
+                      },
+                    ],
+            });
+          },
+        });
+      });
+      await openFaultApp(page, '/p/recent-screw/operate?fake=fast&role=inspector');
+      await setRuns(page, 0);
+      await home(page);
+      await page.goBack();
+      await expect(todo(page)).toBeVisible();
+      await page.waitForTimeout(1_500);
+      await capture(page, 'reject-checks');
+      const said = await todo(page).innerText();
+      expect(said).not.toContain('불러오지 못했습니다');
+      expect(said).not.toContain(NONE);
+    });
+
+    test('확인 목록의 다시 읽기가 12초 걸려도 목록, 거르기, 준비 안내가 남고 요청이 겹치지 않는다', async ({
+      page,
+    }) => {
+      await today(page, ['preparing', 'hold', 'ready']);
+      const again = page.getByRole('radio', { name: '다시 확인 1장' });
+      await again.check({ force: true });
+      await expect.poll(() => calls(page), { timeout: 10_000 }).toBe(2);
+      await page.waitForTimeout(12_000);
+      expect(await calls(page)).toBe(2);
+      await expect(again).toBeChecked();
+      await expect(page.locator('.queue-row')).toHaveCount(1);
+      await expect(page.getByText(/이전 결정 기록을 정리하는 중입니다/)).toBeVisible();
+      await page.evaluate(() => (window as unknown as { letThrough: () => void }).letThrough());
+      await expect(page.getByRole('radio', { name: '다시 확인 2장' })).toBeChecked();
+    });
+
+    test('LG10 다시 읽기에 한 번 실패한 뒤 다시 시도하면 고른 종류가 그대로다', async ({
+      page,
+    }) => {
+      await today(page, ['preparing', 'fail', 'ready']);
+      await page.getByRole('radio', { name: '다시 확인 1장' }).check({ force: true });
+      const retry = page.getByRole('button', { name: '다시 시도' }).first();
+      await expect(retry).toBeVisible({ timeout: 10_000 });
+      await capture(page, 'read-failed');
+      await retry.click();
+      const again = page.getByRole('radio', { name: '다시 확인 2장' });
+      await expect(again).toBeVisible();
+      await capture(page, 'after-retry');
+      const kept = await again.isChecked();
+      expect(kept).toBe(true);
+    });
+
+    test('LG11 준비 중인 프로젝트를 오늘에서 확인하지 못한 프로젝트라고도 하지 않는다', async ({
+      page,
+    }) => {
+      await today(page, ['preparing', 'preparing', 'preparing'], true);
+      const preparing = page.getByText(/이전 결정 기록을 정리하는 중입니다/);
+      await expect(preparing).toContainText('기록 정리 시험');
+      const failed = page
+        .locator('.held-note')
+        .filter({ hasText: '기록 정리 시험' })
+        .filter({ hasText: '확인하지 못했습니다' });
+      await page.waitForTimeout(1_500);
+      await capture(page, 'two-states');
+      const count = await failed.count();
+      expect(count).toBe(0);
+    });
   });
 
 /** 단추의 가운데와 네 귀퉁이를 다른 요소가 덮지 않는다. */
@@ -217,4 +307,88 @@ async function free(buttons: Locator) {
     });
     expect(covered, `단추 ${i + 1}`).toBe(0);
   }
+}
+
+const calls = (page: Page) =>
+  page.evaluate(() => (window as unknown as { todayCalls: number }).todayCalls);
+
+type Answer = 'preparing' | 'hold' | 'fail' | 'ready';
+
+/**
+ * 오늘을 연다. 두 번째 프로젝트는 기록을 정리하는 중이고, 확인 목록의 답은 `answers`의 순서대로 온다.
+ * `summary`이면 실제 서버처럼 홈 요약이 같은 프로젝트를 미집계로 보낸다(`home_summary.py`의 `records_preparing`).
+ */
+async function today(page: Page, answers: Answer[], summary = false) {
+  await page.addInitScript(
+    ({ order, withSummary }) => {
+      let faults: Window['runFaults'];
+      const w = window as unknown as { todayCalls: number; letThrough: () => void };
+      w.todayCalls = 0;
+      Object.defineProperty(window, 'runFaults', {
+        get: () => faults,
+        set: (value: Window['runFaults']) => {
+          faults = value;
+          const { api } = value;
+          const list = api.listProjects.bind(api);
+          const name = '기록 정리 시험';
+          api.listProjects = async () => {
+            const base = (await list()).find((p) => p.id === 'recent-screw')!;
+            return [base, { ...base, id: 'preparing', name }];
+          };
+          if (withSummary)
+            api.site!.getHome = async () => {
+              const [base] = await api.listProjects();
+              return {
+                places: 2,
+                items: [
+                  {
+                    projectId: base!.id,
+                    name: base!.name,
+                    access: base!.access,
+                    stage: 'inspection',
+                    nextAction: 'start_inspection',
+                    latestRun: null,
+                    reviewRunId: null,
+                    reviewRun: null,
+                    coverUrl: null,
+                    reviewCount: 0,
+                    needsReviewCount: 0,
+                    awaitingReviewCount: 0,
+                  },
+                ],
+                uncounted: [{ projectId: 'preparing', name }],
+                trainingDevice: null,
+                stoppedProjects: [],
+              } as never;
+            };
+          const photo = (kind: 'inspection' | 'blocked', id: string) => ({
+            id: `${kind}/r-${id}`,
+            kind,
+            run: 'r',
+            photoId: id,
+            claimedBy: null,
+          });
+          const own = [photo('inspection', '1'), photo('blocked', '2')];
+          api.projectAccess!.today = async (): Promise<TodayReview> => {
+            const answer = order[Math.min(w.todayCalls++, order.length - 1)];
+            if (answer === 'fail') throw new Error('연결 끊김');
+            if (answer === 'hold') await new Promise<void>((done) => (w.letThrough = done));
+            return answer === 'preparing'
+              ? {
+                  groups: { 'recent-screw': own },
+                  unavailable: { preparing: 'records_preparing' as const },
+                  leftOut: {},
+                }
+              : {
+                  groups: { 'recent-screw': own, preparing: [photo('blocked', '3')] },
+                  unavailable: {},
+                  leftOut: {},
+                };
+          };
+        },
+      });
+    },
+    { order: answers, withSummary: summary },
+  );
+  await openFaultApp(page, '/?fake=fast');
 }

@@ -757,13 +757,13 @@ def save_watch_limit(project_id: str, request: Request, body: watch_progress.Wat
     return watch_progress.WatchLimit(seconds=body.seconds)
 
 
-def _copies_of_stopped(project):
+def _copies_of_stopped(project, *, offset=0):
     from . import live_copies
 
     if unstarted.ledger_lost(project):
-        return live_copies.left_by_receipts(project)
+        return live_copies.left_by_receipts(project, offset=offset)
     try:
-        return live_copies.issues(project)
+        return live_copies.issues(project, offset=offset)
     except (OSError, sqlite3.Error, ValueError, KeyError, TypeError, ApiV2Error):
         return None   # the ledger is damaged as well: the reason of the project says what to do
 
@@ -856,7 +856,7 @@ def operations_status(project_id: str, request: Request) -> OperationsStatus:
                 result["disputedMissCount"] = disputed_misses(db, model, state)
             result["dailyRejections"] = daily_rejections(db, time.time())[1]
             result["passesChanged"] = notice_follow.changes(db)
-            if db.execute("select 1 from mes.notice_corrections limit 1").fetchone():
+            if decision_records.correction_warnings(db):
                 result["correctionWarning"] = decision_records.CORRECTION_WARNING
             if release_gate.line() and (window := line_commissioning.current(db)):
                 result["lineCommissioning"] = dict(keyName=window["keyName"], openedAt=window["openedAt"],
@@ -905,6 +905,8 @@ def list_pass_copies(project_id: str, request: Request, offset: Annotated[int, Q
     """The next page of the operation status's ``passCopyIssues``."""
     from . import access, live_copies
 
+    if stopped := getattr(request.state, "project_stopped", None):
+        return _copies_of_stopped(request.state.scoped_project, offset=offset) if stopped.projectId else None
     project = routes._project(request)
     role = access.role(store.metadata(project)[0], getattr(request.state, "team_actor", None))
     return live_copies.issues(project, paths=role in ("admin", "manager"), offset=offset)
@@ -1061,7 +1063,7 @@ STORAGE_MESSAGES = {
 }
 COPIES_WAIT = {
     "full": "출력 폴더가 있는 디스크의 여유 공간이 부족합니다.",
-    "unavailable": "출력 폴더를 열거나 쓸 수 없습니다.",
+    "unavailable": inspection.COPY_UNAVAILABLE,
 }
 
 
@@ -1078,9 +1080,13 @@ def _storage_notices(current):
             f"폴더에 있는 사본 {row['total']:,}장. 관리 → 저장 공간의 검사 사본 정리에서 답하십시오.")
     for source in current.get("watches", ()):
         if row := source.get("copiesWaiting"):
+            message = f"출력 폴더 ‘{row['name']}’에 검사 사본을 쓰지 못했습니다. {COPIES_WAIT[row['cause']]}"
+            # Only a known copy failure belongs here, never an unrelated stop or a raw system error.
+            if row["cause"] == "unavailable" and source.get("stopReason") in (
+                    inspection.copy_failure(row["name"], cause) for cause in inspection.COPY_FAILURES):
+                message = source["stopReason"]
             found["copies_not_written", source["id"]] = "copies_not_written", (
-                f"출력 폴더 ‘{row['name']}’에 검사 사본을 쓰지 못했습니다. {COPIES_WAIT[row['cause']]} "
-                f"기다리는 사본 {row['count']:,}장.")
+                f"{message} 기다리는 사본 {row['count']:,}장.")
     return found
 
 

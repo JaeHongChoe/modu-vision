@@ -4,6 +4,7 @@ import { assistantLocal as L } from '../messages.assistantLocal';
 import type { ApprovalItem, Timeline, TimelineItem } from './timeline';
 
 const R = L.removal;
+const unknownQueue = '통보·메일 전송 대기 건수와 실패 건수를 확인할 수 없습니다.';
 
 const count = (value: unknown): value is number =>
   typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
@@ -36,16 +37,17 @@ export function removalPreview(item: ApprovalItem): string[] | null {
     secondChecks,
     undecided,
     correctionMessage,
+    undeliveredCorrections,
   } = removal as Record<string, unknown>;
   if (!count(photos) || !count(excluded) || !count(models) || !count(snapshots)) return null;
   if (!count(originals)) return null;
   if (!count(inspections)) return null;
   const unknownLedger =
-    decisions === null &&
+    (decisions === null || count(decisions)) &&
     pending === null &&
     failed === null &&
     typeof correctionMessage === 'string' &&
-    !!correctionMessage;
+    (!!correctionMessage || (count(decisions) && undeliveredCorrections === 0));
   if (!unknownLedger && (!count(decisions) || !count(pending) || !count(failed))) return null;
   const unknownWork = secondChecks === null && undecided === null;
   if (!unknownWork && (!count(secondChecks) || !count(undecided))) return null;
@@ -59,8 +61,13 @@ export function removalPreview(item: ApprovalItem): string[] | null {
     ...(originals ? [R.originals(originals)] : []),
     count(decisions) ? R.records(inspections, decisions) : R.unknownLedger(inspections),
     count(secondChecks) && count(undecided) ? R.openWork(secondChecks, undecided) : R.unknownWork,
+    ...(undeliveredCorrections === 0 ? ['미전송 정정 통보 0건'] : []),
     ...(typeof correctionMessage === 'string' && correctionMessage ? [correctionMessage] : []),
-    ...(count(pending) && count(failed) ? [R.alerts(pending, failed)] : []),
+    ...(count(pending) && count(failed)
+      ? [R.alerts(pending, failed)]
+      : count(decisions) && correctionMessage !== unknownQueue
+        ? [unknownQueue]
+        : []),
     R.effect,
     R.backup,
     M.approval.irreversible,

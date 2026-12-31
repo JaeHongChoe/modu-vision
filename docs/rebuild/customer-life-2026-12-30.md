@@ -16,7 +16,7 @@
 | `/routing-forecast`의 `.field` | c | 놓침을 재지 않은 모델은 현장 근거를 말하지 않습니다(`routing_forecast.py:347`, 커밋 `0683a35834`) | 확인한 불량 수가 `/results`의 `independentDefects`와 같음 |
 | `/routing-forecast`의 `.stored.minimum`, `.stored.needed` | c | 자동 합격을 열지 않는 버전은 무엇이 얼마나 모자라는지 말하지 않습니다(`routing_forecast.py:385`, 커밋 `1faed8f1f3`) | `notShown`이 `automatic_pass_not_offered`이고 둘 다 비어 있음 |
 | `/evaluation-charts`의 `.preview.sweep[].opened` | c | 자동 합격을 열었을 때의 수를 말하지 않습니다(`evaluation_charts.py:354`, 커밋 `1faed8f1f3`) | 모든 점에서 비어 있고, 합격 후보가 될 불량 수(`passCandidateDefects`)가 공개판의 놓침과 같음 |
-| `/evaluation-charts`의 `.preview.currentThreshold` | c | 합격선이 없는 모델은 1이 아니라 평소 판정에서 엽니다(`evaluation_charts.py:197`, 커밋 `e9829b284d`) | 1에서 `/results`의 `ordinaryThreshold`로만 바뀌고 그 점의 놓침이 다른 화면과 같음 |
+| `/evaluation-charts`의 `.preview.currentThreshold` | c | 합격선이 없는 모델은 1이 아니라 평소 판정에서 엽니다(`evaluation_charts.py:197`, 커밋 `e9829b284d`) | 1에서 `/results`의 `settingsForecast.ordinaryThreshold`로만 바뀌고 그 점의 놓침이 다른 화면과 같음 |
 | `/operations-status`의 `.lineKeys.length` | c | 라인을 열지 않는 버전에서 이전 키는 사진을 기다리지 않습니다(`operations_status.py:641`, 커밋 `a7bbeefc68`) | 목록이 비고 `/capabilities`가 라인을 제공하지 않는다고 함. 키 자체는 `/inference-keys`에서 전처럼 대조함 |
 | `/drift`의 `.generatedAt` | d | 답을 만든 시각입니다(`drift.py:274`). 답을 새로 받지 못한 화면이 “언제까지의 값”으로 적습니다 | R678처럼 시각만 뺌. 날짜별 수는 그대로 대조함 |
 
@@ -925,3 +925,279 @@ a와 b는 없습니다. 세는 중이라는 표시(`fieldEvidenceRecount`, `afte
 - **모델만의 합격이 있는 여정의 `correctionWarning`.** 공개판이 사람 없이 합격으로 알린 사진을 새 버전이 보류하는 경우는 수신기가 있는 여정에 없었습니다. 그런 사진이 있으면 비교 도구는 경고가 없어야 한다고 봅니다. 제품이 다르게 말하면 차이로 나옵니다.
 - 바로잡은 통보의 이력에 `previous`라는 필드가 아예 없으면 그것만으로는 거절하지 않습니다. 검토자의 정상 사례가 그 필드를 적지 않기 때문입니다. 다른 줄이 그 필드를 적으면 마지막 줄에도 `OK`가 있어야 합니다.
 - 서버가 바뀌는 동안에 온 통보는 장부를 연 시각과 도착 시각을 견주어 보낸 서버를 정합니다. 두 시계는 같은 기계의 것입니다.
+
+## 15. 여섯 번째로 읽은 검토의 지적 10건 (K83~K92), 수신 서버 모델, 초록 실행이 증명하는 것
+
+규칙을 지적마다 더하지 않고, 관리자 안내서가 요구하는 수신 서버 하나를 모델로 넣었습니다. 여정 전체의 통보가 온 순서대로 이 모델을 지나갑니다. 제품의 프로그램은 고치지 않았고, 제품의 잘못은 찾지 못했습니다. 코드의 커밋은 `243e376cb7`이고, `4db661a6fa`에서 두 곳을 좁혔습니다(15.2).
+
+### 15.1 구조
+
+모두 `scripts/acceptance/customer_api.py`에 있습니다.
+
+- **모델 (`receiver`)**: `docs/manual/administrator.md`의 「수신 서버에서 확인하는 방법」 3번 그대로입니다. 이미 받은 통보는 프로젝트와 전송 번호로 거르고, 판정 번호마다 수정 번호가 가장 큰 통보를 따릅니다. 공개판은 수정 번호를 보내지 않으므로 온 순서대로 따릅니다. 새 버전이 번호 없이 보내면 따르지 않습니다.
+- **흐름 규칙 (`stream`, `out_of_time`, `against_the_record`)**: 통보 하나하나에 묻습니다. 전송 번호 하나에는 본문 하나만 있습니다. 내용이 바뀌면 수정 번호가 커집니다. 통보는 그것이 적은 판정의 저장 시각보다 먼저 오지 않습니다. 본문에는 기록이 내보내는 필드가 모두 있습니다. 안내서의 예외도 그대로 두었습니다. 복원한 뒤의 합격은 같은 전송 번호와 수정 번호로 모델 표시 이름, 이력, 이유의 문장만 달리하여 다시 올 수 있습니다.
+- **상태 규칙 (`last_word`, `every_state_told`, `decisions_kept`)**: 기록이 판정이라고 하는 사진마다 모델이 마지막으로 따르는 통보가 기록의 마지막 상태입니다. 이력의 상태마다 통보가 있거나, 두 통보의 번호 사이에 `superseded` 시도가 있습니다. 시도 하나는 상태 하나만 대신합니다. 새 서버가 쓴 전송 번호는 모두 도착했거나, 대체되었거나, 아직 기다립니다. 여정이 한 판정은 모두 서버의 목록에 있습니다.
+- **목록의 소유 (`lists`, `data_of`, `stands`)**: 저장한 목록은 그 검사를 가진 서버의 것입니다. 되돌리기와 복원은 데이터를 앞의 것으로 바꾸므로, 그 뒤에 온 통보에는 버려진 검사의 목록을 쓰지 않습니다. 수신 서버가 이미 들은 것은 그대로 남으며, 뒤의 통보가 자기 기록 없이 그것을 바꾸면 거절합니다.
+
+**없앤 옛 규칙.** 모델이 증명하는 것은 옛 자리에서 지웠습니다: 앞의 스냅샷에 있던 번호가 다시 오는지 보던 줄, `last_word`가 되돌리기에서 통보를 잘라 내던 부분, `taken_back_told`의 번호 비교, 대기가 하나라도 있으면 묻지 않던 `every_state_told`의 예외, 판정 요청의 시작만 보던 때의 규칙, 요약의 불량 수가 센 수를 덮던 줄입니다.
+
+**줄 수.** `customer_api.py`에서 78줄이 나가고 266줄이 들어와 4,031줄이 4,219줄이 되었습니다. 줄지 않고 188줄 늘었습니다. 마지막 묶음과 응답 없는 수신기가 그 일부입니다. `customer_life.sh`에는 2줄이 들어왔습니다.
+
+### 15.2 지적마다의 자리
+
+모두 `243e376cb7`에서 닫았습니다. `4db661a6fa`은 K83의 규칙을 더 좁혀, 새 서버가 쓴 전송 번호마다 행방을 묻습니다. 되돌린 뒤의 바로잡음(K92의 이웃)에는 시험을 더했습니다. 검토자의 파일에서는 `@gap(...)` 10줄(사례 14건의 표시)만 지웠고, 지우지 못한 표시는 없습니다.
+
+| 지적 | 자리 |
+|---|---|
+| K83 바뀌었다는 시도 없이 사라진 새 재검 | `every_state_told` |
+| K84 목록과 수신기 양쪽에 없는 새 불합격 | `decisions_kept` |
+| K85 이미 받은 전송 번호로 온 바로잡음 | `receiver` |
+| K86 판정이나 `policy`가 없는 본문 | `against_the_record` |
+| K87 경고의 키가 없음 | `unnamed` |
+| K88 센 수를 덮은 요약 | `usable` |
+| K89 수정 번호가 없거나 같거나 작은 불합격 | `receiver` |
+| K90 저장되기 전에 온 합격 | `out_of_time` |
+| K91 다른 알림의 대기가 가린 빠진 통보 | `every_state_told`, `last_word` |
+| K92 새로 등록한 뒤 다시 온 버려진 검사 | `data_of`, `against_the_record`, `last_word` |
+
+### 15.3 초록 실행이 증명하는 것
+
+경로 A의 초록 실행이 증명하는 성질입니다. P13은 통보와 관계없이 업데이트와 복원의 답에 묻습니다. 끝의 열은 그 성질을 어긴 제품을 넣어 빨간색을 본 시험입니다. `r:`은 검토자의 파일, `g:`는 `test_acceptance_guards_2026_12_30`입니다.
+
+| | 성질 | 함수 | 거절되는 잘못된 제품 | 시험 |
+|---|---|---|---|---|
+| P1 | 전송 번호 하나에는 본문 하나만 있고, 받았다고 답한 통보는 다시 오지 않습니다 | `receiver` | 불합격과 바로잡음을 같은 번호로 보냄 | r: `test_correction_reuses_a_delivery_already_consumed`, g: `test_the_model_receiver_drops_repeats_and_follows_the_largest_revision` |
+| P2 | 판정의 내용이 바뀌면 수정 번호가 커집니다 | `receiver` | 재검은 3, 불합격은 없음, 2, 3 | r: `test_reject_loses_to_earlier_review` |
+| P3 | 통보는 그것이 적은 판정이 저장된 뒤에 옵니다 | `out_of_time` | 저장 1초 전에 온 합격 | r: `test_receipt_inside_request_but_before_decision`, g: `test_a_body_is_whole_and_nothing_arrives_before_it_was_saved` |
+| P4 | 본문에는 기록이 내보내는 필드가 모두 있고 값이 기록과 같습니다 | `against_the_record` | `verdict`나 `policy`가 빠진 통보 | r: `test_missing_whole_notice_field`, g: P3과 같은 시험 |
+| P5 | 수신 서버는 모든 판정에서 기록의 마지막 상태로 끝납니다 | `last_word` | 마지막 불합격이나 바로잡음이 없거나, 뒤의 통보가 그것을 바꿈 | g: `test_the_receiver_ends_with_the_last_word_of_every_record` |
+| P6 | 이력의 상태마다 통보나 자기 몫의 `superseded` 시도가 있습니다 | `every_state_told` | 첫 재검이 204로 남고 도착하지 않음 | r: `test_new_review_lost_without_supersession`, g: `test_a_state_that_was_not_told_has_a_supersession_of_its_own` |
+| P7 | 여정이 한 판정은 모두 그 서버의 목록에 순서대로 있습니다 | `decisions_kept` | 불합격이 목록과 통보 양쪽에 없음 | r: `test_new_rejection_missing_in_both_list_and_listener`, g: `test_a_decision_of_the_journey_is_in_the_list_of_its_server` |
+| P8 | 버려진 검사는 되돌리기와 복원 뒤의 통보를 정당하게 하지 않습니다 | `data_of`, `against_the_record` | 새로 등록한 뒤 버려진 검사의 재검을 큰 번호로 보냄 | r: `test_after_registration_replays_discarded_inspection`, g: `test_a_list_belongs_to_the_data_that_had_the_inspection` |
+| P9 | 합격은 사람의 승인이 서 있는 동안에만 옵니다. 사람 없는 합격은 공개판의 기록이 합격인 사진에서 공개판이 보낸 것뿐입니다 | `out_of_time`, `receipts_match` | 승인 전, 되돌린 뒤, 불합격한 사진의 합격 | r: `test_pass_outside_approval_interval`, `test_pass_for_the_new_rejected_photo`, `test_pass_repeated_after_correction` |
+| P10 | 같은 사진이 다른 검사에서 불합격이 되면, 그 뒤에 합격을 거두는 판정 통보가 옵니다 | `taken_back_told`, `corrects` | 불합격보다 먼저 온 바로잡음, 판정이 아닌 알림 | r: `test_correction_before_rejection`, `test_no_decision_correction` |
+| P11 | 기다리거나 실패한 통보는 자기 사진과 자기 종류만 봐줍니다 | `every_state_told`, `last_word` | 관계없는 알림이 기다리는 동안 다른 사진의 재검이 빠짐 | r: `test_unrelated_alert_hides_missing_published_state` |
+| P12 | 응답을 받지 못한 통보는 같은 번호와 같은 본문으로 다시 옵니다. 다시 설치한 뒤의 합격과 불합격에도 P1~P7과 P9를 묻습니다 | `inspect_last` | 다시 오지 않음, 다른 번호, 다른 본문, 빠진 합격이나 불합격, 없는 수정 번호, 뒤에 온 재검 | g: `test_the_last_batch_goes_through_the_same_rules`(7가지) |
+| P13 | 한 평가의 수는 서로 맞고, 센 수를 요약이 대신하지 않습니다 | `usable` | 불량 1장을 10장이라고 한 요약으로 쓸 수 있다고 한 모델 | r: `test_defect_count_replaces_measured_cohort`, g: `test_the_numbers_of_one_evaluation_agree` |
+| P14 | 합격을 거둔 까닭이 남아 있으면 두 경고가 있고, 없으면 없습니다. 키가 없어도 묻습니다 | `unnamed`, `correction_warned`, `copy_warned` | 까닭이 있는데 경고의 키가 없음 | r: `test_due_status_warning_key_lost`, g: `test_a_warning_is_asked_for_without_its_key` |
+
+### 15.4 증명하지 않는 것
+
+- **경로 B와 C에는 수신기가 없습니다.** 오프라인 설치와 중단된 업데이트에서는 P1~P12를 묻지 않습니다.
+- 서명과 시각의 확인은 모델에 없습니다. 모델은 중복을 거르고 가장 큰 수정 번호를 따를 뿐입니다.
+- 응답을 한 번 잃는 일은 마지막 묶음의 불합격 하나에서만 일으킵니다. 응답을 잃은 사이에 판정이 바뀌는 경우는 여정에 없습니다.
+- 안내서의 예외인 복원 뒤 다시 오는 합격은 여정에 없습니다. 시험의 자료로만 보았습니다.
+- 시도의 목록은 최근 20건까지만 남습니다. `superseded`를 이 목록에서 찾으므로, 한 단계의 시도가 20건을 넘으면 정상인 실행이 실패로 나올 수 있습니다. 반대로 빠진 통보를 받아들이지는 않습니다.
+- `superseded` 시도에는 판정 번호가 없습니다. 서버가 처음부터 대기열에 넣지 않은 중간 상태는, 마침 두 번호 사이에 남는 `superseded` 시도가 있으면 드러나지 않습니다. 마지막 상태에는 이 경우가 없습니다. 마지막 상태는 언제나 도착해야 합니다.
+- 카드에서 사람을 기다리는 수는 여전히 카드에서 가져옵니다(14.8).
+
+### 15.5 경로 A에 더한 것
+
+- **마지막 묶음 (`inspect_last`, `api last`)**: 제거와 다시 설치를 한 뒤 새 사진 2장을 검사해 한 장은 합격, 한 장은 불합격으로 판정합니다. 합격 전에는 사진을 엽니다. 새 버전은 열지 않은 사진의 합격을 기록하지 않기 때문이며(`photo_not_shown`), 처음 돌렸을 때 이 거절을 만났습니다.
+- **응답 없는 수신기**: 불합격의 통보 하나에 수신기가 답하지 않고 연결을 닫습니다. 받은 통보에는 `answered`를 적습니다. 개발 서버에서는 2초 뒤 같은 번호로 다시 왔고, 마지막 묶음 전체가 17초와 19초(두 번 돌림) 걸렸습니다.
+
+호스티드 실행의 경로 A에는 다음 두 줄이 새로 있어야 합니다.
+
+```
+RESULT inspect-last: notices since the update: <n> decisions listed, <n> of them told, the last word of each is the one of the list, …
+RESULT inspect-last: inspected after the reinstall=2 receipts=<5 이상> without an answer=1
+```
+
+### 15.6 실제 프로그램으로 돌린 것
+
+개발 서버에서 공개판과 `243e376cb7`의 실제 프로그램(제품은 `a9d86169fe`와 같음), 실제 수신기로 경로 A를 돌렸습니다. 대조 도구는 `4db661a6fa`의 것입니다. 업데이트, 이어서 검사, 되돌리기, 다시 업데이트, 복원 두 번, 새 등록, 마지막 묶음까지입니다.
+
+- 통보에 관한 `FAILED`는 없었습니다. 남은 `FAILED`는 14.5와 같은 환경의 두 종류이고 `compare`, `restore-1`, `restore-2`에 한 번씩 나왔습니다.
+- 받은 통보는 30건입니다. 공개판의 번호는 1~12, 업데이트 뒤는 13~22입니다. 20은 도착하지 않았습니다.
+- **되돌린 뒤 번호를 다시 쓰지 않습니다.** 되돌리고 다시 업데이트한 서버의 첫 번호는 1830304492671였습니다. 등록을 다시 한 복원 서버의 번호는 1830305303001부터, 수정 번호는 1798883303312부터였습니다. 둘 다 앞의 서버가 쓴 어느 번호보다 큽니다.
+- 응답하지 않은 불합격은 번호 1830305303007, 수정 번호 1798883303313로 두 번 왔고 본문이 같았습니다.
+
+### 15.7 시험
+
+모두 개발 서버에서 돌렸습니다. 백엔드 전체 시험은 돌리지 않았습니다. 예상된 실패와 건너뜀은 어느 묶음에도 없었습니다.
+
+| 시험 (`4db661a6fa`) | 통과 | 실패 | 예상된 실패 | 건너뜀 |
+|---|---|---|---|---|
+| 검토자의 파일(전의 122건 포함), `test_acceptance_guards_2026_12_30`, `test_journey_notices_2026_12_30`, `test_life_sentences_2026_12_30`, `test_held_passes_answers_2026_12_30` | 1,283 | 0 | 0 | 0 |
+| `test_crosscheck_comparison_2026_12_30`, `test_acceptance_comparison_2026_12_30`, `test_closed_release_answers_2026_12_30`, `test_acceptance_old_python_2026_12_30`, `test_compare_readings`, `test_upgrade_comparison` | 185 | 0 | 0 | 0 |
+| `test_class_board_2026_12_24`, `test_crosscheck_nightjoins_2026_12_30`, `test_preview_comparison_2026_12_30`, `test_published_evaluations` | 92 | 0 | 0 | 0 |
+| `test_opened_server`, `test_service_text_encoding` | 9 | 0 | 0 | 0 |
+| `test_release_gate`, `test_site_time_guard` | 130 | 0 | 0 | 0 |
+
+**규칙을 하나씩 끈 확인.** 끄면 검토자의 파일이나 내 시험이 실패하는지 보았습니다. 수는 실패한 시험입니다.
+
+| 끈 것 | 실패 | 끈 것 | 실패 |
+|---|---|---|---|
+| 번호 하나에 본문 하나 | 3 | 목록: 여정의 판정 | 2 |
+| 받은 통보가 다시 옴 | 3 | 목록: 공개판의 판정 | 1 |
+| 수정 번호가 있음 | 1 | 대기는 자기 사진만 (상태마다) | 2 |
+| 수정 번호가 커짐 | 1 | 대기는 자기 사진만 (마지막 상태) | 1 |
+| 모델: 가장 큰 번호를 따름 | 2 | 키가 없는 경고 | 3 |
+| 모델: 중복을 거름 | 1 | 평가의 수가 서로 맞음 | 1 |
+| 저장된 시각 | 2 | 센 수를 쓰고 서로 맞음 (함께 끔) | 2 |
+| 본문이 온전함 | 4 | 마지막 묶음: 다시 옴 | 2 |
+| 마지막 상태 | 2 | 마지막 묶음: 같은 규칙 | 4 |
+| 마지막 상태: 공개판의 기록 | 1 | 앞의 규칙 1: 때 | 8 이상 |
+| 자기 데이터의 목록 | 1 | 앞의 규칙 1: 순서 | 1 |
+| 되돌린 뒤의 바로잡음 | 1 | 앞의 규칙 2: 보낸 서버 | 8 이상 |
+| 상태마다 통보 (새 버전) | 2 | 앞의 규칙 4: 바로잡음 | 1 |
+| 상태마다 통보 (공개판) | 2 | 앞의 규칙 6: 쌍 | 3 |
+| 대체 하나에 상태 하나 | 1 | 앞의 규칙 6: 값의 종류 | 2 |
+| 두 번호 사이의 대체 | 1 | 앞의 규칙 6: 새 줄 | 5 |
+| 쓴 번호마다의 행방 | 1 | 앞의 규칙 6: 요약 | 2 |
+| | | 앞의 규칙 6: 이력의 앞부분 | 1 |
+
+- 실패가 8건이 되면 멈추게 했으므로 `8 이상`은 끝까지 센 수가 아닙니다.
+- 상태마다의 규칙 다섯, 되돌린 뒤의 바로잡음, 함께 끈 수, 마지막 묶음의 같은 규칙은 `4db661a6fa`에서, 나머지는 `243e376cb7`에서 확인했습니다. 나머지 규칙의 코드는 그 사이에 바뀌지 않았습니다.
+- 센 수를 요약이 덮는 옛 줄만 되살리면 빨간색이 되지 않습니다. 서로 맞는지를 묻는 규칙이 먼저 거절하기 때문이며, 그래서 둘을 함께 껐습니다.
+- 마지막 상태, 자기 데이터의 목록, 수정 번호의 규칙은 하나만 꺼도 검토자의 시험이 초록입니다. 다른 규칙이 같은 예를 함께 거절하기 때문이며, 내 시험은 그 규칙만 따로 묻습니다.
+
+내 옛 시험에서 기대를 바꾼 것은 셋입니다. 목록에 있는 필드가 통보에 없는 경우는 이제 거절합니다(K86). 대기가 있으면 공개판의 상태를 묻지 않던 경우는 자기 판정의 대기로 좁혔습니다(K91). 바로잡음의 번호 비교는 받은 번호의 재사용으로 바꾸었습니다. 나머지는 자료에 수정 번호와 프로젝트를 더한 것입니다.
+
+### 15.8 돌리지 않은 것
+
+- 호스티드 실행은 이 상태로 돌지 않았습니다. 서비스 등록, 제거와 다시 설치 뒤의 마지막 묶음은 실제로 보지 않았습니다. 개발 서버에서는 두 번째 복원과 새 등록 바로 뒤에 돌렸습니다.
+- 경로 B와 C는 돌리지 않았습니다.
+- 백엔드 전체 시험, 화면 시험, 형식 검사는 돌리지 않았습니다.
+
+## 16. 일곱 번째로 읽은 검토 (K93~K106): 받아들이는 말마다 근거 둘, 마지막 표본 하나
+
+검토자가 서명을 막은 여섯(K93~K97, K101)을 닫았습니다. 규칙을 여섯 개 더하지 않고 원칙 둘을 넣었습니다. 비교가 받아들이는 말에는 서로 다른 근거가 둘 있어야 하고, 통보의 검사는 모두 마지막에 읽은 표본 하나를 씁니다. 코드의 커밋은 `4d7f743c4b`입니다.
+
+**제품에서 찾은 문제가 하나 있습니다(16.5). 이대로 호스티드 실행을 돌리면 경로 A는 빨간색입니다.** 제품은 고치지 않았고, 비교가 그것을 받아들이게 하지도 않았습니다.
+
+### 16.1 구조
+
+- **판정의 근거 (`verdicts_agree`)**: 검사의 사진마다 사진 화면의 판정과 판정 목록이 같아야 합니다. 목록과 수신 서버의 마지막 말은 `last_word`가 견줍니다. 검사의 수(`counts`, `total`, `processed`, `reviewCount`)는 사진 화면에서 사진마다 다시 셉니다. 어느 사진의 것도 아닌 수는 거절합니다.
+- **빠진 말 (`every_photo`)**: 이어서 한 검사와 처음 검사, 그리고 마지막 묶음을 한 번 더 읽어 같은 것을 묻습니다. 이때는 판정이나 수가 하나라도 없으면 거절합니다. `reconcile` 안에서는 없는 값을 묻지 않습니다. 검토자의 사례 가운데 일부가 그 값을 답하지 않는 서버를 쓰기 때문입니다.
+- **카드의 근거 (`usable`, `spread`, `cards_agree`)**: 양품, 불량, 전체의 수에는 이제 모델 목록의 수와 정책이 다시 센 수도 들어갑니다. 검증 사진의 카드는 모든 칸을 다시 셉니다. 시험 사진은 공개판이 판정의 표와, 틀린 사진의 확신도만 남겼습니다. 그래서 칸마다 그 기록이 허락하는 가장 작은 수와 가장 큰 수를 구하고, 카드의 칸이 그 안에 있는지 봅니다. 남는 자유는 같은 서버의 결과 화면이 사진마다 센 수와 견주어 없앱니다. 판정의 표가 없으면 카드의 수를 받아들이지 않습니다.
+- **마지막 표본 (`settled`, `reconcile`)**: 서버에 물을 것을 모두 먼저 읽고, 대기열과 받은 통보는 마지막에 읽습니다. 대기열을 통보의 앞과 뒤에서 두 번 읽어 같을 때만 표본으로 씁니다. 모든 검사는 그 뒤에 합니다. `inspect_last`의 전송 검사도 `reconcile`이 돌려준 같은 표본을 씁니다.
+
+`customer_api.py`는 169줄이 들어오고 45줄이 나가 4,343줄이 되었습니다.
+
+### 16.2 지적마다의 자리
+
+| 지적 | 자리 | 호스티드 실행을 빨갛게 하는 줄 (`FAILED`) |
+|---|---|---|
+| K93 사진은 불합격, 목록과 수신기는 재검 | `verdicts_agree` | `continue: notices: photo <n> is NG on the page of its inspection and REVIEW in the list of decisions` |
+| K94 어느 사진의 것도 아닌 합격의 수 | `verdicts_agree` | `continue: notices: the counts of the inspection are not those of its photos; …` |
+| K95 모델 목록의 전체 수가 다름 | `usable` | `compare: /api/v2/projects/*/models adds .items[].modelUse …` |
+| K96 불량이라고 한 양품을 합격으로 센 카드 | `spread` | K95와 같은 줄 |
+| K97 다시 센 수의 양품과 불량이 표와 다름 | `usable` | K95와 같은 줄 |
+| K101 마지막 상태 검사 뒤에 온 통보 | `settled`, `reconcile` | `inspect-last: notices: the last word on photo <n> is not what its record says; …` |
+| K103 근거 없는 복원 예외 | `receiver`, `waited_in_backup` | `… a delivery number arrived again with another body …` |
+| K104 응답 없는 통보를 말하지 않는 줄 | `inspect_last` | `inspect-last: notices: the one without an answer is not the reject of the last batch` |
+| K105 수정 번호 없는 새 버전의 첫 통보 | `receiver` | `… this release told a decision without a revision …` |
+
+- **K103**: 복원한 백업에 그 합격이 같은 번호로 기다리고 있었고, 제품의 규칙(`decision_records._waited_pass`)도 허락할 때만 예외입니다. 그때도 안내서가 말하는 세 필드만 다를 수 있습니다. 분류 결과의 예외는 넣지 않았습니다. 여정에는 이 예외가 쓰이는 자리가 없습니다.
+- **K104**: 결과 줄에 전송 번호, 판정, 수정 번호, 두 본문의 요약값(sha256의 앞 16자리)이 나옵니다. 로그가 공개되므로 본문 자체는 쓰지 않습니다. 마지막 줄은 전송 번호를 한 번씩만 셉니다.
+- **K105**: 15.1에 쓴 대로 코드를 고쳤습니다. 수정 번호가 없는 새 버전의 통보는 모델이 따르지 않습니다.
+
+### 16.3 목록에 남긴 것
+
+바꾸지 않았습니다. 그래도 되는 까닭은 하나씩입니다.
+
+- **K98**: 저장 시각이 시작 표시보다 조금 이른 불합격입니다. 수신 서버는 더 강한 말인 불합격으로 끝납니다.
+- **K99**: 바로잡음이 쓰지 않은 더 작은 전송 번호로 옵니다. 수정 번호가 커지므로 수신 서버는 바로잡음을 따릅니다.
+- **K100**: 첫 통보보다 앞선 번호의 성공한 시도는 `every_state_told`의 범위 밖입니다. 같은 기록을 `receipts_match`가 거절합니다.
+- **K102**: 경고의 도우미가 걸러지지 않은 통보를 봅니다. 중복과 뒤바뀐 순서는 `stream`이 먼저 거절하므로, 틀릴 수 있는 것은 덧붙는 설명뿐입니다.
+- **K106**: K84와 K85의 예는 다른 규칙도 함께 거절합니다. 거절은 언제나 나옵니다.
+
+K98, K99, K100의 엄격한 표시 3건은 그대로 남았습니다. 이 셋에는 규칙을 더하지 않기로 했으므로 표시를 지우면 시험이 실패합니다. 그래서 표시 9건 가운데 초록이 된 것은 6건입니다.
+
+### 16.4 초록 실행이 증명하는 것 (15.3에 더함)
+
+| | 성질 | 함수 | 거절되는 잘못된 제품 | 시험 |
+|---|---|---|---|---|
+| P5, P7 | 마지막 상태는 사진 화면, 목록, 수신 서버의 세 곳에서 같습니다 | `verdicts_agree`, `last_word` | K93 | r: `test_continued_run_and_its_ledger[weak]`, g: `test_every_photo_has_one_verdict_and_every_count_a_photo` |
+| P15 | 검사의 수는 모두 어느 사진의 것입니다 | `verdicts_agree`, `every_photo` | K94, 없는 수, 없는 판정 | r: `test_continued_run_and_its_ledger[pass]`, g: P5와 같은 시험 |
+| P13 | 카드의 칸마다 카드가 아닌 근거가 있습니다 | `usable`, `spread`, `cards_agree` | K95, K96, K97, 결과 화면과 다른 카드 | r: `test_one_test_evaluation_in_the_model_list`, `test_validation_recount_against_the_same_split`, g: `test_each_cell_of_a_card_has_a_source_of_its_own`, `test_the_card_has_the_counts_of_the_results` |
+| P12 | 전송 검사와 상태 검사는 마지막 표본 하나를 봅니다. 응답 없는 통보는 마지막 묶음의 불합격입니다 | `settled`, `inspect_last` | K101, 합격에 응답하지 않은 수신기 | r: `test_last_batch_receipt_between_two_reads[True]`, g: `test_one_sample_is_taken_when_nothing_moves`, `test_the_silence_belongs_to_the_reject_of_the_last_batch` |
+| P1 | 복원 뒤의 예외에는 백업의 근거가 있습니다 | `receiver` | 기다리지 않은 합격이 다른 본문으로 다시 옴 | g: `test_a_pass_comes_again_with_other_words_only_where_it_waited` |
+
+증명하지 않는 것도 남아 있습니다.
+
+- 마지막 표본을 읽은 뒤에 오는 통보는 이 단계에서 보지 못합니다. 마지막 묶음 뒤에는 다음 단계가 없습니다.
+- 판정의 표와 결과 화면이 같은 방향으로 함께 틀리면 카드의 칸도 틀릴 수 있습니다. 옳게 부른 시험 사진의 확신도는 공개판의 어느 답에도 없습니다.
+- 처음 검사의 사진 화면과 목록은 `every_photo`가 견주지만, `reconcile`의 표본과 같은 순간의 답은 아닙니다.
+- 15.4의 나머지 한계는 그대로입니다. 카드에서 사람을 기다리는 수를 카드에서 가져온다는 마지막 줄은 이제 맞지 않습니다.
+
+### 16.5 실제 프로그램으로 돌린 것과 제품의 문제
+
+공개판과 합친 머리의 제품, 실제 수신기로 경로 A를 개발 서버에서 한 번 돌렸습니다. 업데이트, 이어서 검사, 되돌리기, 다시 업데이트, 복원 두 번, 새 등록, 마지막 묶음까지입니다.
+
+- 새 규칙이 낸 거절은 없었습니다. 두 검사의 사진 12장과 마지막 묶음의 2장에서 판정과 수가 모두 맞았고, 카드도 결과 화면과 같았습니다.
+- 응답 없는 불합격은 같은 번호, 같은 수정 번호, 같은 본문으로 두 번 왔습니다. 통보는 5건, 전송 번호는 4개입니다.
+- 환경에서 오는 두 종류의 `FAILED`(`.cores`, `.backupScheduleOff`)는 15.6과 같습니다.
+
+**제품의 문제: 합격한 적이 없는 사진에 선 경고.** 업데이트 뒤 `correctionWarning`(「수신처에서 합격 취소 통보를 받았는지 아직 확인되지 않았습니다. 해당 부품을 출하하지 마십시오. …」)이 처음 검사의 사진 2~6, 그 검사, 운영 현황에 섭니다.
+
+| 사진 | 받은 통보 (업데이트 전) | 경고 |
+|---|---|---|
+| 1 | 재검, 합격 | 없음 |
+| 2 | 재검, 불합격 | 있음 |
+| 3 | 재검, 불합격, 재검 | 있음 |
+| 4, 5, 6 | 재검 | 있음 |
+
+- 합격은 사진 1만 받았습니다. 경고는 대기열이 빈 뒤에도 남고, 복원 두 번과 마지막 묶음에도 있습니다.
+- 원인은 `ab96d8108f`입니다. `notice_follow._create`가 공개판의 모든 기록에 판정이 빈 `notice_told` 행을 `sure=0`으로 넣고, `correction_warnings(rebuild=True)`가 그 가운데 지금 합격이 아닌 기록을 모두 경고의 목록에 넣습니다. 기록의 이력에 합격이 있었는지는 보지 않습니다.
+- 이 커밋은 `a0a14abe4e`에 없으므로 초록이었던 호스티드 실행은 이 동작을 보지 못했습니다.
+- 조정자는 이것을 제품의 잘못으로 판정했습니다(R799). 고치는 일은 그 커밋의 작성자가 합니다. 비교의 규칙(`correction_warned`, 사진의 규칙)은 바꾸지 않았습니다. 공개판이 스스로 합격시킨 것을 나중에 사람이 뒤집은 사진에는 고친 뒤에도 경고가 있어야 합니다.
+
+이 머리에서 나온 `FAILED`의 종류는 다음이 전부입니다.
+
+| 종류 | 단계 | R799의 것인가 |
+|---|---|---|
+| `…/operations-status adds .correctionWarning+` | `compare`, `restore-1`, `restore-2` | 예 |
+| `…/inspections/* adds .correctionWarning+` | 같음 | 예 |
+| `…/inspections/*/photos`와 `…/rows adds .items[].correctionWarning+` | 같음 | 예 |
+| `photo <2~6> came back with another correctionWarning` | `compare`, `continue`(두 번), `restore-1`, `restore-2` | 예 |
+| `correctionWarning still stands on …` (운영 현황, 검사, 사진 5장) | `continue` | 예 |
+| `correctionWarning still stands on …/operations-status` | `inspect-last` | 예 |
+| `…/acceleration .referenceDevice.cores,.runtimes[].device.cores` | `compare`, `restore-1`, `restore-2` | 아니요. 개발 서버의 코어 수가 달라집니다(14.5) |
+| `…/operations-status adds .backupScheduleOff+ true` | 같음 | 아니요. 개발 서버에는 백업 예약이 없습니다(14.5) |
+
+### 16.6 시험
+
+모두 개발 서버에서 돌렸습니다. 건너뜀은 없었습니다. 예상된 실패 3건은 K98, K99, K100입니다.
+
+| 시험 | 통과 | 실패 | 예상된 실패 |
+|---|---|---|---|
+| 검토자가 돌린 네 파일(`test_crosscheck_life`, `test_acceptance_guards`, `test_preview_comparison`, `test_journey_notices`) | 1,089 | 0 | 3 |
+| 검토자의 파일, 내 시험, `test_journey_notices`, `test_life_sentences`, `test_held_passes_answers` | 1,301 | 0 | 3 |
+| `test_crosscheck_comparison`, `test_acceptance_comparison`, `test_closed_release_answers`, `test_acceptance_old_python`, `test_compare_readings`, `test_upgrade_comparison` | 207 | 0 | 0 |
+| `test_class_board`, `test_crosscheck_nightjoins`, `test_preview_comparison`, `test_published_evaluations` | 92 | 0 | 0 |
+| `test_opened_server`, `test_service_text_encoding` | 9 | 0 | 0 |
+| `test_release_gate`, `test_site_time_guard` | 130 | 0 | 0 |
+
+검토자의 파일에서는 K93~K97과 K101의 표시 6건(4줄)만 지웠습니다. 다른 줄은 바꾸지 않았습니다. K83~K92의 사례는 모두 초록입니다.
+
+**규칙을 하나씩 끈 확인.** 수는 실패한 시험입니다.
+
+| 끈 것 | 실패 | 끈 것 | 실패 |
+|---|---|---|---|
+| 사진 화면과 목록 | 1 | 카드: 확신도 | 1 |
+| 목록에 없는 사진 | 1 | 카드: 결과 화면 | 1 |
+| 검사에 없는 사진의 판정 | 1 | 표본: 마지막에 읽음 | 1 |
+| 사진마다 센 판정의 수 | 1 | 표본: 전송 검사도 같은 것 | 3 |
+| 검사의 수 전부 | 2 | 표본: 두 번 읽어 같음 | 1 |
+| 전체, 처리, 재검의 수 | 1 | 복원: 백업의 근거 | 1 |
+| 빠진 말 | 1 | 복원: 제품의 규칙 | 2 |
+| 수신 서버의 마지막 말 | 3 | 복원: 세 필드만 | 2 |
+| 카드: 양품, 불량, 전체가 맞음 | 5 | 수정 번호 없는 통보를 따르지 않음 | 1 |
+| 카드: 모델 목록의 전체 | 2 | 응답 없는 통보: 한 번 더, 같은 본문 | 2 |
+| 카드: 정책이 다시 센 수 | 2 | 응답 없는 통보: 불합격 | 1 |
+| 카드: 판정의 표가 있음 | 1 | | |
+| 카드: 판정의 표가 허락하는 범위 | 2 | | |
+
+- 첫 번째로 껐을 때는 내 시험 하나가 준비의 잘못으로 늘 실패했습니다. 그 실패는 위의 수에서 뺐고, 그 시험만 실패한 규칙은 시험을 고친 뒤 다시 껐습니다.
+- K94의 예는 판정의 수와 재검의 수가 함께 거절합니다. 하나만 끄면 검토자의 시험은 초록이고, 둘을 함께 끄면 빨간색입니다. 내 시험은 둘을 따로 묻습니다.
+- 끄더라도 제품의 함수가 이미 거절하던 규칙 둘(평가의 전체 수, 이미 아는 놓침)은 넣지 않고 뺐습니다.
+
+내 옛 시험에서 바꾼 것은 둘입니다. 카드의 시험에는 판정의 표를 넣었습니다. 표가 없는 카드의 수는 이제 거절합니다. 수정 번호 없는 새 버전의 첫 통보는 이제 따르지 않는 것으로 기대합니다(K105).
+
+### 16.7 돌리지 않은 것
+
+- 호스티드 실행은 조정자가 이 라운드와 R799의 수정을 함께 담은 머리에서 돌립니다. 경로 B와 C, 실제로 제거하고 다시 설치한 뒤의 마지막 묶음은 이 상태로 돌지 않았습니다.
+- 백엔드 전체 시험, 화면 시험, 형식 검사는 돌리지 않았습니다.
+- 16.5의 재현 뒤에 바뀐 것은 내 시험의 한 줄뿐입니다.

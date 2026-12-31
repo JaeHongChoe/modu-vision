@@ -8,10 +8,11 @@ import { reviewedAfter } from '../../domain/reviewedState';
 import { useOneConfirmPerAct, useReducedPhoto } from '../../components/useReducedPhoto';
 import { useLeftUnconfirmed } from './useLeftUnconfirmed';
 import { useQueryClient } from '@tanstack/react-query';
+import { storeWrite } from '../../api/cacheWrite';
 import { synthetic as SY } from '../../messages.synthetic';
 import { synthesisEntry } from '../../domain/checks';
 import { keys, type Dataset } from '../../api';
-import { useMaskProposalHistory } from './useMaskProposalHistory';
+import { useMaskProposalHistory, type Snapshot as MaskSnapshot } from './useMaskProposalHistory';
 import { useMaskTools } from './useMaskTools';
 import { useEditorPhoto } from './openPhoto';
 import { AssistEditor } from './AssistEditor';
@@ -27,7 +28,7 @@ import {
   type DraftHost,
 } from './LabelDrafts';
 import { drafts as DM } from '../../messages.assist';
-import { useEditorDataset, useReloadEditedPhoto } from '../../api';
+import { useEditorDataset, useReloadInTime, type MaskAttempt } from '../../api';
 import { ExpertFlag } from '../access/ExpertFlag';
 import { useAwaitsAnswer } from '../access/useQuestions';
 import { question as Q } from '../../messages.secondlabel';
@@ -85,6 +86,9 @@ interface Props {
   fileSlot: HTMLDivElement | null;
 }
 
+const sameStrokes = (a: readonly unknown[], b: readonly unknown[]) =>
+  a.length === b.length && a.every((stroke, i) => stroke === b[i]);
+
 const idle: MaskCanvasState = {
   photoId: '',
   revision: -1,
@@ -121,7 +125,8 @@ export function SegmentationEditor({
   const project = useProject(projectId).data;
   const navigate = useNavigate();
   const toast = usePageToast();
-  const save = useSaveMask(projectId);
+  const lateSave = useRef<Parameters<typeof useSaveMask>[1]>(undefined);
+  const save = useSaveMask(projectId, (attempt, found) => lateSave.current?.(attempt, found));
   const exportMask = useExportMask(projectId);
   const { photos, classes, masks } = dataset;
   const experiment = synthesisEntry(project, dataset);
@@ -147,6 +152,12 @@ export function SegmentationEditor({
   const tools = useMaskTools(projectId);
   const toTraining = useRef(false);
   const saving = useRef(false);
+  /** 마지막으로 보낸 저장: 저장 전 마스크와 저장한 뒤에 할 일 */
+  const sent = useRef<{
+    strokes: MaskAttempt['edit']['strokes'];
+    before: MaskSnapshot | null;
+    done: (mask: MaskInfo) => void;
+  }>();
   // 편집 칸(사진 띠, 사진, 옆 막대)은 남은 화면 높이를 채운다. 아래 `다음` 막대 자리는 남긴다.
   const fit = useRef<HTMLDivElement>(null);
   useFitHeight(fit, { reserve: FOOTBAR_RESERVE });
@@ -166,7 +177,7 @@ export function SegmentationEditor({
     !!dataset.more && cur >= dataset.more.fresh && !dataset.more.ahead?.[photo?.id ?? ''];
   const retryList =
     dataset.more && more.isError && !more.isFetching ? () => void more.refetch() : undefined;
-  const reload = useReloadEditedPhoto(projectId);
+  const reload = useReloadInTime(projectId, save.readLate);
   const cache = useQueryClient();
   const [armed, setArmed] = useState(false);
   const assist = useAssistLeave();
@@ -299,7 +310,7 @@ export function SegmentationEditor({
       reopenedByDraft.current = info.reviewed;
       history.accepted(revision);
       if (!info.maskUrl.startsWith('data:'))
-        cache.setQueryData<Dataset>(keys.dataset(projectId), (d) =>
+        storeWrite<Dataset>(cache, keys.dataset(projectId), (d) =>
           d?.kind === 'segmentation'
             ? {
                 ...d,
@@ -415,7 +426,8 @@ export function SegmentationEditor({
     const backup = changes
       ? Promise.race([recovery.keep(), new Promise((resolve) => setTimeout(resolve, 1000))])
       : null;
-    void Promise.all([changes ? history.capture() : null, backup]).then(([before]) =>
+    void Promise.all([changes ? history.capture() : null, backup]).then(([before]) => {
+      sent.current = { strokes, before, done };
       save.mutate(
         {
           photoId: id,
@@ -439,8 +451,31 @@ export function SegmentationEditor({
             setSubmitting(false);
           },
         },
-      ),
-    );
+      );
+    });
+  };
+
+  // 답을 잃은 저장이 늦게 온 답에 그대로 있다. 그 뒤로 더 그리거나 다시 보내지 않았을 때만 저장됨으로 맺는다.
+  // 다음 사진으로 옮기지는 않는다: 저장을 누른 때에서 한참 지났고 사람이 다른 것을 보고 있을 수 있다.
+  lateSave.current = (attempt, found) => {
+    const now = canvas.current?.strokes() ?? [];
+    const was = sent.current;
+    if (saving.current || attempt.photoId !== photo.id || canvas.current?.drawing()) return;
+    if (!was || was.strokes !== attempt.edit.strokes || !sameStrokes(now, was.strokes)) return;
+    history.saved(photo.id, was.before, attempt.edit.revision, found.mask.revision);
+    recovery.saved(photo.id);
+    setLastSave({ id: photo.id, revision: found.mask.revision, at: new Date() });
+    void save.keepLate(photo.id, found);
+  };
+
+  /** 저장 여부를 모르는 것을 다시 보낸다. 그 뒤로 더 그렸으면 그때의 확인은 새 획까지 본 것이 아니다. */
+  const sendAgain = () => {
+    const was = sent.current;
+    const edit = save.variables?.edit;
+    if (!was || !edit) return;
+    const now = canvas.current?.strokes() ?? [];
+    if (sameStrokes(now, was.strokes)) send(edit.reviewed, was.done);
+    else saveStrokes();
   };
 
   const saveStrokes = (done?: () => void, beforeTraining = false) => {
@@ -592,17 +627,23 @@ export function SegmentationEditor({
       recovery.restored();
   };
 
+  const unknown = save.error instanceof ApiError && save.error.code === 'mask_unknown';
+  const unknownSave = unknown && Boolean(save.variables?.drawing);
+  /** 되돌리기·다시 실행의 저장. 다시 보낼 획이 없으므로 서버의 마스크를 다시 읽어 확인한다. */
+  const unknownStep = unknown && !unknownSave;
   // 거절된 저장은 그 사진에서만 말한다. 다시 불러오지 못한 저장은 어느 사진에서나 편집을 막으므로 어디서나 보인다.
   const saveLine =
     save.isError && !busySaving && (reloadFailed || save.variables?.photoId === photo.id) ? (
       <div className="save-line error" role="alert">
         <span>
-          {!reloadFailed &&
-            !(save.error instanceof ApiError && save.error.code === 'mask_unknown') &&
-            M.saveFailed}{' '}
-          {save.error.message}
+          {!reloadFailed && !unknown && M.saveFailed} {save.error.message}
         </span>
-        {reloadFailed && (
+        {unknownSave && (
+          <Button size="sm" disabled={editBlocked} onClick={sendAgain}>
+            {M.retrySave}
+          </Button>
+        )}
+        {(reloadFailed || unknownStep) && (
           <Button
             size="sm"
             disabled={reload.isPending}
@@ -772,7 +813,7 @@ export function SegmentationEditor({
               history.accepted(revision);
               if (info.reviewed) toast(L.reopenedByAssist(number));
               if (!info.maskUrl.startsWith('data:'))
-                cache.setQueryData<Dataset>(keys.dataset(projectId), (d) =>
+                storeWrite<Dataset>(cache, keys.dataset(projectId), (d) =>
                   d?.kind === 'segmentation'
                     ? {
                         ...d,

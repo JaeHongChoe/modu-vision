@@ -260,7 +260,7 @@ def rows_for_model(project, model_id, result, entry, state, policy):
     if not normal or policy.get("reviewThreshold") is None:
         return [dict(row, verdict=None, verdictAtThreshold=None, defective=None) for row in raw], False
     # No pass line: the ordinary decision, and a defect called good is missed (``verdict.called_good_counts``).
-    ordinary = (result.get("validationPolicy") or {}).get("ordinaryThreshold")
+    ordinary = (result.get("settingsForecast") or {}).get("ordinaryThreshold")
     from .missed_evidence import still_missed
     kept = still_missed(project, model_id, {r["photoId"] for r in raw if r.get("photoId") and r["truth"] in normal})
     result_rows = []

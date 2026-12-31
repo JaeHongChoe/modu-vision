@@ -306,6 +306,8 @@ export type AssistantProjectUsage = {
 export type AssistantRemoval = {
   project: string;
   complete: boolean;
+  secondChecks: number | null;
+  undecided: number | null;
   undeliveredCorrections: number | null;
   correctionIds: Array<string>;
   correctionMessage: string;
@@ -3831,6 +3833,7 @@ export type ModelResultsResponse = {
   deletedAt?: string | null;
   cleanupPending?: boolean;
   validationPolicy?: { [key: string]: unknown } | null;
+  settingsForecast?: SettingsForecast | null;
   photos?: Array<ResultPhoto> | null;
   explanationPhotos?: Array<ExplanationPhoto> | null;
   mistakes?: Array<{ [key: string]: unknown }> | null;
@@ -5005,6 +5008,14 @@ export type ProjectDeleted = {
   kept: Array<string>;
 };
 
+export type ProjectHolds = {
+  unidentified: number;
+  fileNames: number;
+  pictures: number;
+  secondChecks?: number | null;
+  undecided?: number | null;
+};
+
 export type ProjectJob = {
   id: string;
   kind: "training";
@@ -5422,7 +5433,7 @@ export type RemovalSummary = {
   excluded: number;
   photos: number;
   models: number;
-  holds: RejectHolds | null;
+  holds: ProjectHolds | null;
   undecided?: number | null;
   secondChecks?: number | null;
   operating?: boolean | null;
@@ -5861,6 +5872,8 @@ export type RoutingForecast = {
   fastest?: Array<"add_defects_and_retrain" | "retrain_without_misses" | "confirm_defects" | "finish_pass_candidates">;
   progress?: PassProgress | null;
   notShown?: "automatic_pass_not_offered" | null;
+  settingsRevision?: string | null;
+  evaluationId?: string | null;
 };
 
 export type RunningWork = {
@@ -5979,6 +5992,17 @@ export type Settings_Output = {
   secondCheckPercent: number;
   secondCheckBlind?: boolean | null;
   partCheckAllowed?: boolean | null;
+};
+
+export type SettingsForecast = {
+  settingsRevision: string;
+  ordinaryThreshold: number;
+  counts: {
+    [key: string]: number;
+  };
+  testCounts?: {
+    [key: string]: number;
+  } | null;
 };
 
 export type Settlement = {
@@ -6284,6 +6308,7 @@ export type StartCheck = {
   running: boolean;
   done?: number | null;
   total?: number | null;
+  recount?: string | null;
 };
 
 export type StatedDefect = {

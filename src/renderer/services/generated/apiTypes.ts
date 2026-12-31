@@ -5405,6 +5405,8 @@ export type RoutingForecast = {
   fastest?: Array<"add_defects_and_retrain" | "retrain_without_misses" | "confirm_defects" | "finish_pass_candidates">;
   progress?: PassProgress | null;
   notShown?: "automatic_pass_not_offered" | null;
+  settingsRevision?: string | null;
+  evaluationId?: string | null;
 };
 
 export type RunRequest = {
@@ -5874,6 +5876,7 @@ export type StartCheck = {
   running: boolean;
   done?: number | null;
   total?: number | null;
+  recount?: string | null;
 };
 
 export type StartRequest = {

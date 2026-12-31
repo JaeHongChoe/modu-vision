@@ -77,7 +77,8 @@ for (const count of [0, 1, 3])
     await card(page).getByLabel(M.reason).fill('바뀌는 점과 사진을 직접 확인했습니다.');
     await card(page).getByLabel(M.password).fill('secret');
     const submit = card(page).getByRole('button', { name: M.submit, exact: true });
-    await submit.scrollIntoViewIfNeeded();
+    // 창의 끝에 걸치면 소수점 아래의 자리 때문에 비율이 모자란다. 가운데까지 내린다.
+    await submit.evaluate((button) => button.scrollIntoView({ block: 'center' }));
     await expect(submit).toBeInViewport({ ratio: 0.99 });
     await expect(card(page).getByRole('button', { name: M.cancel })).toBeInViewport({
       ratio: 0.99,

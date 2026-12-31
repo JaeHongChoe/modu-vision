@@ -36,14 +36,15 @@ function UpgradeCheck() {
   const since = check?.at;
   useEffect(() => {
     if (since === undefined || !data || dataUpdatedAt <= since) return;
-    if (data.running) updateStartCheck(data.done ?? null, data.total ?? null);
+    if (data.running)
+      updateStartCheck(data.done ?? null, data.total ?? null, data.recount ?? undefined);
     else {
       clearStartCheck();
       void cache.invalidateQueries();
     }
   }, [cache, data, dataUpdatedAt, since]);
   if (!check) return null;
-  const { done, total } = check;
+  const { done, total, recount } = check;
   const known = done !== null && total !== null && total > 0;
   return (
     <div className="session-bars">
@@ -53,14 +54,19 @@ function UpgradeCheck() {
         ) : (
           <p>
             <b>{M.title}</b>{' '}
-            {known ? (done < total ? M.progress(done, total) : M.finishing) : M.counting} {M.body}
+            {known
+              ? recount || done < total
+                ? M.progress(done, total, recount)
+                : M.finishing
+              : M.counting}{' '}
+            {M.body}
           </p>
         )}
         {known && (
           <ProgressBar
             value={done / total}
             label={M.bar}
-            valueText={M.progress(done, total)}
+            valueText={M.progress(done, total, recount)}
             style={{ width: 160, flex: 'none' }}
           />
         )}

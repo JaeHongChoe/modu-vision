@@ -1,6 +1,6 @@
 import { PreparingRecords, preparingRecords, waitForRecords } from '../access/recordPreparation';
 import { useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useWaitingQuery } from '../../api/cacheWrite';
 import { useApi } from '../../api';
 import type { QueueItem } from '../../api/projectAccess';
 import { Button } from '../../components/Button';
@@ -49,7 +49,7 @@ export function LinePending({
   const api = useApi().projectAccess!;
   const zone = clock?.legacy ? undefined : clock?.timeZone;
   const [page, setPage] = useState(0);
-  const query = useQuery({
+  const query = useWaitingQuery({
     ...waitForRecords,
     queryKey: ['review-queue', id, 'line', 'page', page],
     queryFn: () => api.queue(id, { kind: 'line', page: { limit: PAGE + 1, offset: page * PAGE } }),

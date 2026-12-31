@@ -193,7 +193,7 @@ def whole_folder(older, then=lambda: None):  # noqa: F811
 
     def first():
         shutil.copytree(older.root, keep)
-        shutil.copy(older.older, older.file)
+        older.whole_older_folder()
         for name in ("two.png", "three.png"):
             (cam / name).unlink()
         (older.root / "3").unlink()   # the older folder had no such picture

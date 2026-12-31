@@ -1,4 +1,5 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { storeWrite, useMutation } from './cacheWrite';
 import { useApi } from './context';
 import type { ModelInputSizes, SmallestDefect } from './generated';
 import type { Http } from './http/client';
@@ -72,7 +73,7 @@ export function useStateSmallestDefect(projectId: string, expectedPixels?: numbe
     mutationFn: (pixels: number | null) => api!.state(projectId, pixels, expectedPixels),
     onError: () => cache.invalidateQueries({ queryKey: keyOf(projectId) }),
     onSuccess: (now) => {
-      cache.setQueryData(keyOf(projectId), now);
+      storeWrite(cache, keyOf(projectId), now);
       void cache.invalidateQueries({ queryKey: ['results', projectId, 'input-sizes'] });
     },
   });

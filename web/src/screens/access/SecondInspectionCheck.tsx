@@ -7,7 +7,8 @@ import {
 } from './recordPreparation';
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { storeWrite, useMutation } from '../../api/cacheWrite';
 import { useApi } from '../../api';
 import { settleDecision } from '../../api/hooks';
 import { usePrefetchReviewPhoto } from '../../api/photoViewHooks';
@@ -215,11 +216,14 @@ export function SecondInspectionCheck({
     queryFn: () => loadChecks(),
     enabled: Boolean(access),
     staleTime: 30_000,
+    // 답하고 이어서 연 사진이면 방금 답한 뒤에 읽은 목록이다 (advance). 다른 화면에서 왔으면 새로 읽고 나서 남은 수를 말한다.
+    refetchOnMount: passed.given ? true : 'always',
     refetchInterval: 30_000,
   });
+  const counts = passed.given !== undefined || queue.isFetchedAfterMount;
   const preparing = preparingRecords(queue.failureReason);
   const left =
-    queue.data && !queue.isError && !preparing ? checkCount(queue.data.items) : undefined;
+    counts && queue.data && !queue.isError && !preparing ? checkCount(queue.data.items) : undefined;
   const release = useMutation({
     mutationFn: () => access!.act(projectId, { item: item.id, action: 'release' }),
     onSuccess: () => navigate('/'),
@@ -273,8 +277,7 @@ export function SecondInspectionCheck({
             await access!.act(projectId, { item: next.id, action: 'claim' });
         }
       }
-      await cache.cancelQueries({ queryKey: key, exact: true });
-      cache.setQueryData(key, list);
+      storeWrite(cache, key, list, { reread: false });
       return { next, choice };
     },
     onSuccess: ({ next, choice }) => {

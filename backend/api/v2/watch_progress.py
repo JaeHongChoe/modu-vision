@@ -10,6 +10,8 @@ import time
 
 from pydantic import BaseModel, Field
 
+from . import stored_values
+
 LIMIT_KEY = "watchBehindSeconds"
 DEFAULT_LIMIT = 300
 PACE_SECONDS = 300.
@@ -120,17 +122,20 @@ _late = {}
 def finished(db, since, now):
     """In the transaction that ends the wait of a photo, whatever became of it. The next check for notices is told of it,
     also when nothing waits any more. A wait below the least limit is nobody's news."""
+    since = stored_values.moment(since)
     if since is None or now - since <= 60:
         return
     db.execute("create table if not exists watch_waits(id integer primary key check(id=1), since real, seconds real)")
     db.execute("""insert into watch_waits values(1,?,?) on conflict(id) do update set since=excluded.since,seconds=excluded.seconds
-                  where excluded.seconds>seconds""", (since, now - since))
+                  where excluded.seconds>seconds or typeof(seconds) not in ('real','integer')""", (since, now - since))
 
 
 def longest(db, root):
     kept = (db.execute("select since,seconds from watch_waits").fetchone()
             if db.execute("select 1 from sqlite_master where name='watch_waits'").fetchone() else None)
-    return max((tuple(row) for row in (kept, _late.get(str(root))) if row), key=lambda row: row[1], default=(None, 0))
+    if kept:   # a length that cannot be read is no wait that anybody can tell of
+        kept = stored_values.moment(kept[0]), stored_values.moment(kept[1]) or 0
+    return max((row for row in (kept, _late.get(str(root))) if row), key=lambda row: row[1], default=(None, 0))
 
 
 def reported(db, root, seconds):
@@ -138,7 +143,7 @@ def reported(db, root, seconds):
     if (_late.get(str(root)) or (None, 0))[1] <= seconds:
         _late.pop(str(root), None)
     if db.execute("select 1 from sqlite_master where name='watch_waits'").fetchone():
-        db.execute("delete from watch_waits where seconds<=?", (seconds,))
+        db.execute("delete from watch_waits where seconds<=? or typeof(seconds) not in ('real','integer')", (seconds,))
         db.commit()
 
 

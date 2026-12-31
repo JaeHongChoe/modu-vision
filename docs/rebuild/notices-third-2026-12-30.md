@@ -95,3 +95,65 @@ W1 `93ffdba077`, W2 `71919d3d63`. 공동 기준점 `ab8749a584`까지 합친 코
 | `test_site_time_guard.py` | 71 |
 
 기존 LR3 예상 실패는 `backend/tests/test_crosscheck_listwaits_2026_12_30.py::test_the_cause_put_right_gives_the_photos_back[criterion-False]`와 `backend/tests/test_crosscheck_listwaits_2026_12_30.py::test_the_cause_put_right_gives_the_photos_back[good label-False]`이다. 두 표시를 그대로 두었다. 모든 동시 실행 순서나 여러 구형 표가 동시에 빠진 장부까지 입증하지 않았다. 전체 백엔드와 변경 없는 웹은 실행하지 않았다. 시험을 마치고 작업 폴더의 프로세스 목록에서 확인용 셸만 남은 것을 확인했다. 셸 종료 후 개발 서버 작업 사본을 지웠다.
+
+## 장부 유실 뒤 첫 승인 · 12월 31일
+
+`63968d88d5`까지 충돌 없이 당긴 뒤 개발 서버(mvr)에서 카드와 승인 사이의 항목별 값과 쓰기 순서를 기록했다. 원래 사례 `backend/tests/test_removal_notices.py::test_real_assistant_approval_and_delivery[missing]`에서 같은 412가 났다.
+
+1. 검사 자료를 다시 대조하는 `CarriedCompare`가 사라진 장부를 검사 기록으로 다시 만들었다. 유실 표시는 남았고 카드의 미전송 정정 수는 계속 미확인이었다. 이어서 `DriftWatch.tick`이 장부가 바뀐 것을 확인하고 `_start_again`에서 측정 시작점(`driftWatchStart`), 보류 이력의 재시작 한 줄(`driftHoldHistory`), 최초 보류 횟수 0(`driftHoldNumber`)을 썼다. 세 값이 모두 ‘그 밖의 프로젝트 설정’에 들어 있었다.
+2. 같은 장부를 연속 세 번 확인해도 재시작 이력은 1·1·1건이었다. 첫 승인에 실패한 두 순서 모두 다음 카드로 삭제됐다. 현장 점수를 다시 세는 일은 이 값을 쓰지 않는다. 첫 쓰기 연결에서 집계와 영수증을 함께 저장하고, 다음 연결에서 다시 쓰지 않는 것을 확인했다.
+3. 재시작 직전과 직후의 실제 프로젝트로 비교한 승인 값 8개 중 프로젝트 삭제·학습 시작·폴더 검사가 달라졌다. 이름표 추가·재검 설정·검사 판정·사진 삭제·접근 설정은 같았다. 따라서 업데이트 뒤 장부 유실까지 겹치면 다른 카드도 거절될 수 있었다.
+4. `2bd787205a2d`는 승인 값과 삭제 직전 대조에서 현재 측정값(`driftWatch`), 측정 시작점, 장부 유실로 재시작한 이력만 제외한다. 보류 횟수는 첫 기록이 전혀 없을 때만 0과 같다. 실제 보류·횟수·이력·보류 설정·기준 자료·전송 대기는 각각 이름을 붙여 대조한다. 알려지지 않은 설정도 계속 대조한다. 삭제용 미리보기는 상태 표시용 색인과 현장 집계 영수증만 없으면 손상된 원문까지 원본에서 직접 읽는다.
+5. 출하 상태 도우미 경로에서 유실 후 재구성·본문 손상·정상 장부 각각에 대해 두 표가 없음·승인 사이에 생성·처음부터 있음의 아홉 순서와 업데이트 후 첫 집계부터 승인까지 확인했다. 장부가 없었던 경우 첫 요청에서 장부를 다시 만들되 유실 표시를 지우지 않는다. 수정 중 선별 시험 14건이 통과했다.
+
+수정 전 진단용 실행은 1통과 3실패(원래 사례와 임시 `backend/tests/test_removal_notices.py::test_observe_missing[delay]`, `backend/tests/test_removal_notices.py::test_observe_missing[full]`)였다. 플러그인을 끈 실행은 3통과 2실패(같은 `[full]`과 임시 `backend/tests/test_removal_notices.py::test_direct_restart`)였다. 원래 사례는 두 번째에 통과했지만 시점을 고정하면 플러그인 없이도 첫 승인에서 재현됐다. 임시 계측은 제출본에서 뺐다.
+
+### 삭제 응답 전체 대조
+
+`bbb60cc4d098`에서 `test_crosscheck_lineorig_round2_2026_12_22.py`는 기대 사전만 고쳤다. `test_team_assistant.py`도 사전 전체를 계속 대조한다. 두 곳 모두 미전송 정정이 없을 때의 `correctionIds=[]`, `correctionMessage=""`, `undeliveredCorrections=0`을 확인한다.
+
+백엔드와 연동 시험에서 삭제 응답과 대기 건수, 원본 수, 완료 여부를 검색했다. 위 두 파일 외에 삭제 응답을 읽는 `test_assistant_project_removal.py`, `test_assistant_subscription.py`, `test_assistant_cards_match_writes_2026_12_22.py`, `test_crosscheck_astra_round2_2026_12_22.py`, `test_crosscheck_astra_round3_2026_12_22.py`, `test_removal_notices.py`를 살폈다. 앞 두 파일의 전체 대조에는 세 항목이 이미 들어 있었다. 다른 파일에서는 같은 누락을 찾지 못했다.
+
+### 개발 서버 검증
+
+개발 서버(mvr)에서 `approval_revision`이나 `field_evidence`를 언급하는 백엔드 시험과 지정 파일, 추가 요청 두 파일을 합친 154개를 네 묶음으로 실행했다. 한 번에 최대 네 프로세스를 썼다. 제품은 `2bd787205a2d` 그대로다. 앞 105개는 그 커밋에서, 뒤 49개는 두 시험의 기대값을 고친 `bbb60cc4d098`에서 실행했다. 첫 실행 합계는 **7,590통과, 61예상 실패, 4건 건너뜀, 7실패, 준비 오류 23건**이다. 아래 재실행은 이 수에 더하지 않았다. 추가 요청 두 파일은 각각 `test_crosscheck_lineorig_round2_2026_12_22.py` 51통과, `test_team_assistant.py` 46통과·1건 건너뜀이다. 수정한 두 사례 모두 통과했다.
+
+`2bd787205a2d`에서 지정한 17개 파일(mvr)은 751통과, 2예상 실패, 1실패, 1준비 오류였다. 통과 건수는 `test_removal_notices` 39, `test_crosscheck_notices_2026_12_30` 58, `test_notices_third_2026_12_30` 27, `test_assistant_project_removal` 16, `test_assistant_subscription` 15, `test_crosscheck_longlocks_2026_12_30` 47, `test_list_waits_2026_12_30` 27, `test_crosscheck_listwaits_2026_12_30` 66(기존 LR3 예상 실패 2), `test_journey_notices_2026_12_30` 65, `test_life_sentences_2026_12_30` 82, `test_upgrade_changes_2026_12_23` 101, `test_field_evidence` 54, `test_upgrade_first_start_2026_12_23` 15, `test_opened_server` 4, `test_service_text_encoding` 5, `test_release_gate` 59, `test_site_time_guard` 71이다.
+
+- `backend/tests/test_upgrade_first_start_2026_12_23.py::test_no_file_leaves_an_output_folder_before_the_new_release_starts`는 업데이트 비교 중 사본이 이동하는 기존 실패다.
+- `backend/tests/test_crosscheck_longlocks_2026_12_30.py::test_two_waits_of_one_watch_do_not_stop_it[True]`는 감시 시작 요청이 409여서 준비 중 멈췄다. 플러그인을 끄고 단독으로 다시 실행해 1건 통과했다.
+- R764 `backend/tests/test_label_save_form_2026_12_29.py::test_a_function_that_kept_answers_rest_on_does_not_change_unnoticed`와 R772 `backend/tests/test_complete_counts_2026_12_29.py::test_delivery_loops_leave_the_opening_ledger_to_its_start`는 각각 시작 화면과 장시간 대기 작업에서 확인한 기존 실패다. 지시에 따라 재실행하지 않았다.
+
+`test_unreadable_files_2026_12_24.py`는 첫 실행에서 27통과, 4실패, 준비 오류 22건이었다. 같은 개발 서버에서 플러그인을 끄고 한 파일만 다시 실행하니 48통과, 5실패였다. 준비 오류 22건은 모두 감시 시작 요청의 409였다. 재실행에서는 21건이 통과했고 1건은 시작 후 홈과 운영 상태의 중단 내역이 달랐다(417행). 나머지 네 실패에서는 검사 파일을 열지 못한 첫 회에 출력 사본이 이미 재검으로 이동했다(150·182행). 재실행 직전 여유 공간은 322 GB였다. 홈과 운영 상태가 달랐던 `backend/tests/test_unreadable_files_2026_12_24.py::test_one_project_keeps_no_page_from_everybody[inspection-at a start]`는 플러그인을 켜고 한 건만 다시 실행해도 실패했다. 운영 상태에 `inspections_unreadable`이 나왔는데 홈의 `stoppedProjects`가 비어 있었다. 사본 이동과 홈의 중단 내역은 이번 수정 범위 밖이라 원인과 해결 여부는 열어 둔다.
+
+| 개발 서버 사례 | 첫 실행 | 단독 파일 재실행 |
+| --- | --- | --- |
+| `backend/tests/test_unreadable_files_2026_12_24.py::test_a_file_that_opens_in_the_next_round_moves_nothing` | 실패 | 실패 |
+| `backend/tests/test_unreadable_files_2026_12_24.py::test_a_receiver_hears_of_a_project_that_never_came_to_its_comparison[keys_missing]` | 준비 오류 | 통과 |
+| `backend/tests/test_unreadable_files_2026_12_24.py::test_a_receiver_hears_of_a_project_that_never_came_to_its_comparison[no_json]` | 준비 오류 | 통과 |
+| `backend/tests/test_unreadable_files_2026_12_24.py::test_an_inspection_file_that_does_not_open_is_waited_for_one_round[a_folder]` | 실패 | 실패 |
+| `backend/tests/test_unreadable_files_2026_12_24.py::test_an_inspection_file_that_does_not_open_is_waited_for_one_round[closed_place]` | 실패 | 실패 |
+| `backend/tests/test_unreadable_files_2026_12_24.py::test_an_inspection_file_that_does_not_open_is_waited_for_one_round[no_right]` | 실패 | 실패 |
+| `backend/tests/test_unreadable_files_2026_12_24.py::test_an_inspection_that_does_not_open_keeps_no_list_from_anybody[a_folder]` | 준비 오류 | 통과 |
+| `backend/tests/test_unreadable_files_2026_12_24.py::test_an_inspection_that_does_not_open_keeps_no_list_from_anybody[closed_place]` | 준비 오류 | 통과 |
+| `backend/tests/test_unreadable_files_2026_12_24.py::test_an_inspection_whose_file_opens_again_after_a_start_goes_on[a live inspection-the project file as well]` | 준비 오류 | 통과 |
+| `backend/tests/test_unreadable_files_2026_12_24.py::test_an_inspection_whose_file_opens_again_after_a_start_goes_on[an inspection the stop left unfinished-the inspection alone]` | 준비 오류 | 통과 |
+| `backend/tests/test_unreadable_files_2026_12_24.py::test_an_inspection_whose_file_opens_again_after_a_start_goes_on[an inspection the stop left unfinished-the project file as well]` | 준비 오류 | 통과 |
+| `backend/tests/test_unreadable_files_2026_12_24.py::test_nobody_is_told_to_restore_a_project_that_only_could_not_be_summarized[a busy catalogue]` | 준비 오류 | 통과 |
+| `backend/tests/test_unreadable_files_2026_12_24.py::test_nobody_is_told_to_restore_a_project_that_only_could_not_be_summarized[a folder of the installation]` | 준비 오류 | 통과 |
+| `backend/tests/test_unreadable_files_2026_12_24.py::test_nobody_is_told_to_restore_a_project_that_only_could_not_be_summarized[a full disk]` | 준비 오류 | 통과 |
+| `backend/tests/test_unreadable_files_2026_12_24.py::test_nobody_is_told_to_restore_a_project_that_only_could_not_be_summarized[an index out of range]` | 준비 오류 | 통과 |
+| `backend/tests/test_unreadable_files_2026_12_24.py::test_nobody_is_told_to_restore_a_project_that_only_could_not_be_summarized[another fault of the program]` | 준비 오류 | 통과 |
+| `backend/tests/test_unreadable_files_2026_12_24.py::test_one_project_keeps_no_page_from_everybody[catalogue-while it runs]` | 준비 오류 | 통과 |
+| `backend/tests/test_unreadable_files_2026_12_24.py::test_one_project_keeps_no_page_from_everybody[inspection-at a start]` | 준비 오류 | 실패 |
+| `backend/tests/test_unreadable_files_2026_12_24.py::test_one_project_keeps_no_page_from_everybody[inspection-while it runs]` | 준비 오류 | 통과 |
+| `backend/tests/test_unreadable_files_2026_12_24.py::test_one_project_keeps_no_page_from_everybody[ledger-at a start]` | 준비 오류 | 통과 |
+| `backend/tests/test_unreadable_files_2026_12_24.py::test_one_project_keeps_no_page_from_everybody[ledger-while it runs]` | 준비 오류 | 통과 |
+| `backend/tests/test_unreadable_files_2026_12_24.py::test_start_retries_a_live_inspection_without_a_restore_notice[calculation]` | 준비 오류 | 통과 |
+| `backend/tests/test_unreadable_files_2026_12_24.py::test_truncated_photo_stays_unreadable_across_rounds[photos-result]` | 준비 오류 | 통과 |
+| `backend/tests/test_unreadable_files_2026_12_24.py::test_truncated_photo_stays_unreadable_across_rounds[status_counts-bucket]` | 준비 오류 | 통과 |
+| `backend/tests/test_unreadable_files_2026_12_24.py::test_what_waits_in_an_inspection_that_does_not_open_is_held_in_a_new_one_and_on_the_line[closed_place]` | 준비 오류 | 통과 |
+| `backend/tests/test_unreadable_files_2026_12_24.py::test_what_waits_in_an_inspection_that_does_not_open_is_held_in_a_new_one_and_on_the_line[no_right]` | 준비 오류 | 통과 |
+
+
+다른 도우미 작업은 승인 값만 비교했다. 모든 작업을 실제로 승인하거나 모든 동시 실행 순서를 재현하지는 않았다. 전체 백엔드, 웹, 연동 시험은 실행하지 않았다. 작업 폴더의 프로세스를 확인했을 때 확인용 셸만 남아 있었다. 셸 종료 뒤 개발 서버 작업 사본을 지웠다.

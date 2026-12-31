@@ -5,7 +5,8 @@ import { useStagePhoto } from '../../components/useStagePhoto';
 import { pixelsFor } from '../../domain/pixels';
 import type { Renditions } from '../../domain/photoRenditions';
 import { useFitHeight } from '../data/useFitHeight';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { storeWrite, useMutation } from '../../api/cacheWrite';
 import { useApi, useProject } from '../../api';
 import type { QueueItem } from '../../api/projectAccess';
 import type { LabelAgreementView, LabelCheckPhoto, LabelCheckView } from '../../api/labelQuality';
@@ -138,7 +139,7 @@ function Checker({
         boxes: mode === 'box' ? marks.boxes : [],
         regions: mode === 'region' ? marks.regions : [],
       }),
-    onSuccess: (next) => cache.setQueryData(checkKey(projectId, view.item), next),
+    onSuccess: (next) => storeWrite(cache, checkKey(projectId, view.item), next),
   });
   const result = view.result ?? null;
   const width = view.photo.width ?? 1000;

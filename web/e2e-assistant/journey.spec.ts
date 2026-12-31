@@ -2439,6 +2439,8 @@ test('도우미는 저장 공간 부족으로 연결 상태나 집계를 읽을 
 });
 
 const noLostCorrections = {
+  secondChecks: 0,
+  undecided: 0,
   undeliveredCorrections: 0,
   correctionIds: [],
   correctionMessage: '',

@@ -1,6 +1,7 @@
 import { useMutationWithError } from './saveMutation';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query';
+import { storeWrite, useMutation } from './cacheWrite';
 import { useApi } from './context';
 import { useSiteApi } from './siteHooks';
 import { ApiError } from './types';
@@ -162,7 +163,7 @@ export function useUpgradeChange() {
       change.kind === 'approve'
         ? site.approveUpgradeComparison(change.reportId, change.reason, change.password)
         : site.setUpgradeReference(change.projectId, change.runId, change.expectedRunId),
-    onSuccess: (data) => qc.setQueryData(setupKeys.upgrades, data),
+    onSuccess: (data) => storeWrite(qc, setupKeys.upgrades, data),
     onError: () => void qc.invalidateQueries({ queryKey: setupKeys.upgrades }),
   });
 }
@@ -198,7 +199,7 @@ export function useBackupAction(onChanged?: (seen: SeenSetting) => void) {
       if (action.kind === 'drill') return site.startBackupDrill(action.password);
       return site.cancelBackupDrill();
     },
-    onSuccess: (controls) => qc.setQueryData(setupKeys.controls, controls),
+    onSuccess: (controls) => storeWrite(qc, setupKeys.controls, controls),
     onError: async (error) => {
       await qc.invalidateQueries({ queryKey: setupKeys.controls });
       if (error instanceof ApiError && error.code === 'backup_keep_changed') {
@@ -237,7 +238,7 @@ export function useSetCopyRetention(onChanged?: (seen: SeenSetting) => void) {
       earlier: EarlierCopies;
     }) => site.setCopyRetention(password, days, earlier, seen),
     onSuccess: (setting) => {
-      qc.setQueryData(setupKeys.copies, setting);
+      storeWrite(qc, setupKeys.copies, setting);
       void qc.invalidateQueries({ queryKey: setupKeys.copyReports });
     },
     onError: async (error) => {
@@ -266,7 +267,7 @@ export function useUpgradeCheck() {
   return useMutation({
     retry: false,
     mutationFn: () => site.runUpgradeCheck(),
-    onSuccess: (view) => qc.setQueryData(setupKeys.upgrade, view),
+    onSuccess: (view) => storeWrite(qc, setupKeys.upgrade, view),
     onError: () => void qc.invalidateQueries({ queryKey: setupKeys.upgrade }),
   });
 }
@@ -292,7 +293,7 @@ export function useConfirmCopyRemoval() {
     retry: false,
     mutationFn: ({ password, seen }: { password: string; seen: SeenRemoval }) =>
       site.confirmCopyRemoval(password, seen),
-    onSuccess: (reports) => qc.setQueryData(setupKeys.copyReports, reports),
+    onSuccess: (reports) => storeWrite(qc, setupKeys.copyReports, reports),
     // 그사이 폴더나 점검이 달라졌으면 새로 읽은 내용을 다시 확인하게 한다.
     onError: () => void qc.invalidateQueries({ queryKey: setupKeys.copyReports }),
   });

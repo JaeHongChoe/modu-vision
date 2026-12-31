@@ -24,7 +24,6 @@ import { weak as W } from '../../messages.weak';
 import {
   type ReactNode,
   useContext,
-  useSyncExternalStore,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -134,7 +133,7 @@ import { returnedCause, returnedWithoutCause } from '../../domain/returnedPass';
 import { reviewNext as RN } from '../../messages.reviewnext';
 import { AfterSettlement, CopyAway, NextRun, ReviewEnd, answerCounts } from './ReviewNext';
 import { DefinitionToggle, useDefinition } from './Definition';
-import { WithdrawalMark, WithdrawalWarnings } from './WithdrawalWarnings';
+import { WithdrawalMark, WithdrawalOfRun } from './WithdrawalWarnings';
 
 /** 되돌리기 단추의 일: 본인의 확정을 되돌리거나, 다른 사람의 확정에 다른 의견을 기록한다. */
 const undoAct = (row: InspectionRow) => (row.undoRecords === 'disagreement' ? 'dispute' : 'undo');
@@ -268,19 +267,16 @@ export function ReviewMode({
   const summary = useInspection(project.id, run.id);
   const summaryAt = summary.dataUpdatedAt;
   const readLost = disconnected(summary.error) || disconnected(linkedError);
-  const online = useSyncExternalStore(
-    (listen) => onlineManager.subscribe(listen),
-    () => onlineManager.isOnline(),
-    () => true,
+  // 브라우저가 연결이 끊겼다고 알리면 서버에 물어본다. 판정을 막는 것은 닿지 않은 요청이며 그 표시가 아니다. 다시 연결되었을
+  // 때에는 모든 조회가 스스로 다시 읽는다. 가고 있는 조회는 끊지 않는다: 안내가 두 번 나타나면 누름을 그만큼 더 거절한다.
+  const { refetch: askServer } = summary;
+  useEffect(
+    () => onlineManager.subscribe((online) => void (online || askServer({ cancelRefetch: false }))),
+    [askServer],
   );
   const offline =
     !secondCheck &&
-    (!online ||
-      readLost ||
-      summary.isPaused ||
-      lostAt > summaryAt ||
-      disconnected(more?.error) ||
-      disconnected(more?.syncError));
+    (readLost || lostAt > summaryAt || disconnected(more?.error) || disconnected(more?.syncError));
   const retryRows = useRef(more);
   retryRows.current = more;
   useEffect(() => {
@@ -996,7 +992,7 @@ export function ReviewMode({
   if (!row)
     return (
       <Card pad className="stack">
-        <WithdrawalWarnings projectId={project.id} run={run.id} />
+        <WithdrawalOfRun projectId={project.id} run={run.id} />
         <p>{M.reviewStartNone}</p>
         <div>
           <Button onClick={onClose}>{closeLabel}</Button>
@@ -1165,7 +1161,7 @@ export function ReviewMode({
           </Button>
         </div>
       </div>
-      <WithdrawalWarnings projectId={project.id} run={run.id} />
+      <WithdrawalOfRun projectId={project.id} run={run.id} />
       <div className="review-notes">
         {more?.syncError && (
           <p className="small form-error" role="alert">

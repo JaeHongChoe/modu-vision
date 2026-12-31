@@ -64,7 +64,7 @@ import { RunsTable } from '../inspection/RunsTable';
 import { SecondCheckNotice } from '../inspection/SecondCheckNotice';
 import { ReviewMode, ReviewImage } from '../inspection/ReviewMode';
 import { CheckRejects, CopyAway } from '../inspection/ReviewNext';
-import { WithdrawalMark, WithdrawalWarnings } from '../inspection/WithdrawalWarnings';
+import { WithdrawalMark, WithdrawalOfRun } from '../inspection/WithdrawalWarnings';
 import { reviewNext as RN } from '../../messages.reviewnext';
 import { stageNav } from '../../messages.workscreen';
 import { shortcutKey } from '../../domain/reviewKeys';
@@ -836,7 +836,7 @@ function ReadOnlyInspectionPhoto({
           />
         </div>
         {run.trial && <p className="small">{operation.trial.note}</p>}
-        <WithdrawalWarnings projectId={project.id} run={run.id} />
+        <WithdrawalOfRun projectId={project.id} run={run.id} />
         <div className="review-grid" ref={fit}>
           <div className="review-image" aria-busy={state === 'loading'}>
             {state === 'error' ? (
@@ -1119,7 +1119,7 @@ function Rows({ project, run, read }: { project: Project; run: InspectionRun; re
           </div>
         )}
       </div>
-      <WithdrawalWarnings projectId={project.id} run={run.id} />
+      <WithdrawalOfRun projectId={project.id} run={run.id} />
       <div className="row">
         <RunStatus run={run} reception={reception.of(run.id)} />
         <span className="small muted num">{inspection.runProgress(run.processed, run.total)}</span>

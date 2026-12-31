@@ -10,6 +10,7 @@ itself, its fixtures (also those that nobody asks for by name) and the hooks of 
   of that lane tells, also for the tests of a file that only opens there.
 - A test whose body skips before any condition runs nowhere.
 - A function that skips, and names a lane's variable with all it rests on, needs its file in that lane.
+- A variable that the same file sets, for itself or for its own child process, is no request to a lane.
 - What no lane runs on purpose stands in ``skipped-everywhere.txt``. The fixtures that skip for another reason and the
   variables that no lane sets stand below with where they run. A new one is told until somebody writes it down.
   Only published files are named below. The exception of a file that is not published lies beside it, in
@@ -23,6 +24,7 @@ from __future__ import annotations
 
 import ast
 from concurrent.futures import ThreadPoolExecutor
+from functools import lru_cache
 import inspect
 import json
 import os
@@ -68,7 +70,7 @@ VARIABLES = {
     'MODU_YOLO_PRETRAINED_CHECKPOINT': 'by hand, with the weights', 'VISION_QA_DINOV3_CHECKPOINT': 'by hand, with the weights',
     'P08_CAPTURE_EVIDENCE': 'by hand', 'MODU_VISION_REAL_TEST_DIR': REAL, 'VISION_AI_STUDIO_REAL_DATASET_DIR': REAL,
     'VISION_AI_STUDIO_REAL_QC_DIR': REAL, 'MV_CODEX_PROBE_INSTALL': CODEX, 'MV_DEV': CODEX, 'MV_FAULT_FULL': 'by hand, about an hour each',
-    'MV_PUBLISHED_BACKEND_ARCHIVE': 'wherever the history has the published version', 'GITHUB_ACTIONS': 'on the hosted machines',
+    'MV_PUBLISHED_BACKEND_ARCHIVE': 'on the hosted machines, which fetch that commit, and wherever the history has it', 'GITHUB_ACTIONS': 'on the hosted machines',
     'RUNNER_TOOL_CACHE': 'on the hosted machines',
 }
 # Read by a test that can skip, and not what it skips for.
@@ -162,6 +164,20 @@ def _closed(root, file):
                 yield node.name, told
 
 
+@lru_cache
+def _given(path):
+    """The variables that this file sets for itself or for a process of its own: such a name is no request to a lane."""
+    found = set()
+    for node in ast.walk(ast.parse(path.read_text(encoding='utf-8'))):
+        if isinstance(node, ast.Call):
+            found |= {own.arg for own in node.keywords}
+            if ast.unparse(node.func).split('.')[-1] == 'setenv' and node.args and isinstance(node.args[0], ast.Constant):
+                found.add(node.args[0].value)
+        elif isinstance(node, ast.Dict):
+            found |= {key.value for key in node.keys if isinstance(key, ast.Constant)}
+    return found
+
+
 def _beside(root):
     """``{(test file, fixture): where it runs}`` of the files that are not published. The published tree has none."""
     found = {}
@@ -216,6 +232,7 @@ def nowhere(root=None, processes=2):
             needs = [lane for lane, marker in suite.MARKERS.items() if marker in text]
             found += [(file, name, f'needs the {lane} lane') for lane in needs if file not in lanes[lane]]
             asked = set(VARIABLE.findall(text)) - ORDINARY
+            asked -= _given(root / place) - VARIABLES.keys()
             if any(marker in text for marker in suite.MARKERS.values()) or asked & VARIABLES.keys() or (Path(place).stem.removeprefix('test_'), fixture) in fixtures:
                 continue
             if fixture and not asked:

@@ -147,6 +147,56 @@ def test_the_own_function_is_found_where_it_is_defined(lanes, tmp_path, source):
     assert good and not found, text
 
 
+BESIDE = "from pathlib import Path\ndef test_it(): Path('called').touch()\n"
+
+
+@pytest.mark.parametrize("source, credited", [
+    ("from there.test_use import test_it\n", True),
+    ("from there.test_use import test_it as other\ndef swap(test): return other\n@swap\ndef test_it(): assert False\n", False),
+    ("from there.test_use import test_it\nother = test_it\ndef swap(test): return other\n@swap\ndef test_it(): assert False\n", False),
+    ("import there.test_use\ntest_it = there.test_use.test_it\n", False),
+], ids=["imported", "a stand-in", "imported and defined", "assigned"])
+def test_a_file_of_the_same_name_elsewhere_is_another_file(lanes, tmp_path, source, credited):
+    (tmp_path / "tree/there").mkdir()
+    (tmp_path / "tree/there/test_use.py").write_text(BESIDE)
+    found, good, text = lanes(source)
+    assert (tmp_path / "tree/called").is_file(), "it ran, whatever is said about it"
+    assert (found, good) == (({}, True) if credited else ({FILE + "::test_it": UNKNOWN}, False)), text
+
+
+def test_a_name_is_made_once_and_a_test_cannot_change_it(lanes):
+    found, good, text = lanes("""import getpass, os, platform
+from scripts.ci import record
+@pytest.mark.parametrize('a', ['/lab/work/x', os.path.expanduser('~') + '/x', platform.node() + ' x'])
+def test_it(a, monkeypatch):
+    monkeypatch.setattr(record, '_known', lambda: {'/lab/work': 'work'})
+    monkeypatch.setattr(platform, 'node', lambda: 'another')
+    monkeypatch.setattr(getpass, 'getuser', lambda: 'another')
+def test_skips(monkeypatch):
+    monkeypatch.setattr(record, '_known', lambda: {})
+""")
+    assert good and not found, text
+
+
+def lane_ids(first, second):
+    """One test with other parameters in the engine lane."""
+    return (f"import os\nhere = {second!r} if os.getenv('{ENGINE}') else {first!r}\n"
+            "@pytest.mark.parametrize('b', [here[1]])\n@pytest.mark.parametrize('a', [here[0]])\ndef test_it(a, b):\n"
+            f"    if not os.getenv('{ENGINE}'): pytest.skip('no engine')\n")
+
+
+@pytest.mark.parametrize("first, second, told", [
+    (("a-b", "c"), ("a", "b-c"), True), (("a", "b-c"), ("a-b", "c"), True), (("a-b", "c"), ("a-b", "c"), False)], ids=["one", "turned", "the same"])
+def test_one_name_for_two_lists_of_ids_proves_neither(lanes, first, second, told):
+    name, source = f"{FILE}::test_it[a-b-c]", lane_ids(first, second)
+    found, good, text = lanes(source)
+    assert good is not told and list(found) == [name] * told, text
+    if told:
+        assert "One name stands for different parameters in two lanes" in text and "Give the parameters ids that differ" in text
+        assert '["a-b", "c"] in outcomes-' in text and '["a", "b-c"] in outcomes-' in text
+        assert not lanes(source, found)[1], "no line of the list covers it"
+
+
 def test_an_imported_wrapper_gives_no_credit(lanes, tmp_path):
     (tmp_path / "tree/other_tests.py").write_text(OPAQUE + "@opaque\ndef test_there(): pass\n")
     assert lanes("from other_tests import test_there as test_it\n")[0] == {FILE + "::test_it": UNKNOWN}
@@ -189,6 +239,10 @@ WINDOWS = {"D:\\a\\site\\repo": "work", "C:\\Users\\Some One": "home", "C:\\User
     (LINUX, "at /mnt/home/someone/x", "at <path>"),
     (LINUX, "at /home/someone/site/repo/../../x", "at <path>"),
     (LINUX, "at /tmp/a/../../mnt/x", "at <path>"),
+    (LINUX, "at /tmp/a b/../../mnt/x", "at <path>"),
+    (LINUX, "at /tmp/a b/c d/.. and more", "at <path>"),
+    (LINUX, "from /tmp/a, not ../b or a/...", "from <tmp>/a, not ../b or a/..."),
+    (WINDOWS, "a D:\\a\\site\\repo\\x y\\..\\..\\other z", "a <path>"),
     (LINUX, "docs/tmp/x and ../tmp/y", "docs/tmp/x and ../tmp/y"),
     (WINDOWS, "a D:\\a\\site\\repo\\tests\\x y.py:3: b C:\\Users\\Some One\\z", "a <work>\\tests\\x y.py:3: b <home>\\z"),
     (WINDOWS, repr("D:\\a\\site\\repo\\t\\new") + " == 1", "'<work>\\\\t\\\\new' == 1"),
@@ -212,6 +266,45 @@ def test_a_name_is_the_same_in_every_lane(tmp_path):
                        env=dict(os.environ, PYTHONPATH=str(ROOT), TMPDIR=folder, HOME=f"/home/someone{number}"))
         rows = ElementTree.parse(tmp_path / f"{number}.xml").iter("test")
         assert [row.get("name") for row in rows] == ["test_use.py::test_it[/tmp/x]", "test_use.py::test_it[<home>/x]"]
+
+
+@pytest.mark.parametrize("text, told", [
+    ("machine-7 of tester: USER=tester", "<host> of <user>: USER=<user>"), ("/tmp/jobs/tester/x", "<tmp>/jobs/<user>/x"),
+    ("testers, my_tester and retester", "testers, my_tester and retester"), ("<user>@<host> in <tmp>/a", "<user>@<host> in <tmp>/a"),
+])
+def test_the_account_and_the_host_are_whole_words(monkeypatch, text, told):
+    monkeypatch.setattr(record, "_known", lambda: {"/tmp": "tmp"})
+    monkeypatch.setattr(record.platform, "node", lambda: "machine-7")
+    monkeypatch.setattr(record.getpass, "getuser", lambda: "tester")
+    assert record.public(text) == record.reason(text) == told == record.public(told)
+    monkeypatch.setattr(record.getpass, "getuser", lambda: "me")
+    assert record.public("me and tester") == "me and tester", "two letters are left"
+
+
+def test_the_base_folder_of_pytest_is_a_folder_of_the_run_and_its_parent_is_not(tmp_path):
+    """The Windows lanes name one below the common data folder, outside of the work folder, the home and the temporary folder."""
+    for name in ("tree", "t", "common data"):
+        (tmp_path / name).mkdir()
+    (tmp_path / "tree/test_use.py").write_text("""import pytest
+@pytest.mark.parametrize('at', ['a b', '..', '../../beside', '../../checks-old', 'a b/../../../beside'])
+def test_it(tmp_path, at): pytest.skip(f'no {tmp_path}/{at}/x')
+""")
+    subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", f"--basetemp={tmp_path / 'common data/checks'}", "-p", "scripts.ci.record",
+                    "--record", "0.xml", "test_use.py"], cwd=tmp_path / "tree", check=True, capture_output=True,
+                   env=dict(os.environ, PYTHONPATH=str(ROOT), TMPDIR=str(tmp_path / "t"), HOME="/home/someone0"))
+    told = [row.get("why") for row in ElementTree.parse(tmp_path / "tree/0.xml").iter("test")]
+    assert sorted(told) == ["no <path>"] * 4 + ["no <tmp>/test_it_a_b_0/a b/x"]
+
+
+def test_a_neighbour_of_the_base_folder_is_no_folder_of_the_run(monkeypatch):
+    monkeypatch.setattr(record, "BASES", ["/srv/common data/checks"])
+    record._known.cache_clear()
+    try:
+        assert record.public("/srv/common data/checks/x == 1") == "<tmp>/x == 1"
+        for other in ("/srv/common data", "/srv/common data/other/x", "/srv/common data/checks-old/x"):
+            assert record.public(f"at {other}") == "at <path>"
+    finally:
+        record._known.cache_clear()
 
 
 def test_the_folders_of_this_run_are_known():
@@ -336,7 +429,7 @@ def test_a_record_of_an_earlier_attempt_is_told(lanes, monkeypatch, tmp_path):
     assert not outcomes.report(tmp_path / "results", tmp_path / "tree", {})[1], "only the join ran again"
 
 
-def test_a_record_holds_four_fields_and_nothing_else(tmp_path):
+def test_a_record_holds_five_fields_and_nothing_else(tmp_path):
     """The record of a hosted run is public. Every value below is made up."""
     (tmp_path / "test_use.py").write_text(f"""import platform, pytest, sys
 def test_fails(record_property, tmp_path):
@@ -364,7 +457,8 @@ def test_windows(): pytest.skip(r'no C:\\Users\\private name\\tool')
     assert "private" not in text and str(tmp_path) not in text and platform.node() not in text
     tree = ElementTree.fromstring(text)
     assert tree.tag == "outcomes" and tree.attrib == {"attempt": "7"} and {row.tag for row in tree} == {"test"}
-    assert not any(row.text or row.tail or len(row) or row.attrib.keys() - {"name", "outcome", "entered", "why"} for row in tree)
+    assert not any(row.text or row.tail or len(row) or row.attrib.keys() - {"name", "outcome", "entered", "why", "ids"} for row in tree)
+    assert {row.get("name"): row.get("ids") for row in tree if row.get("ids")} == {f"test_use.py::test_skips[{part}]": f'["{part}"]' for part in ("one", "two", "three")}
     below = next(row for row in tree if row.get("name") == "test_use.py::test_skips[three]")
     assert re.fullmatch(r"no <tmp>/pytest-\d+/test_skips_three_0/tool x", below.get("why"))
     tree.remove(below)
@@ -373,6 +467,17 @@ def test_windows(): pytest.skip(r'no C:\\Users\\private name\\tool')
         "test_use.py::test_ends": ("failed", "yes", None), "test_use.py::test_expected": ("expected failure", "yes", None),
         "test_use.py::test_fails": ("failed", "yes", None), "test_use.py::test_skips[one]": ("skipped", "yes", "no tool in <path>"),
         "test_use.py::test_skips[two]": ("skipped", "yes", "not on <host>"), "test_use.py::test_windows": ("skipped", "yes", "no <path>")}
+
+
+def test_the_backend_lane_has_what_its_tests_would_skip_for():
+    """The published version and Python 3.10. Without them 26 tests skip on every hosted machine."""
+    steps = workflow("ci.yml")["jobs"]["backend"]["steps"]
+    tests = next(at for at, step in enumerate(steps) if "scripts.ci.suite backend" in step.get("run", ""))
+    fetch, = [step for step in steps[:tests] if "git fetch" in step.get("run", "")]
+    assert fetch["run"].splitlines() == ["version=$(cat scripts/acceptance/published_version)", 'git fetch --no-tags --depth=1 origin "$version"',
+                                         'git cat-file -e "$version^{commit}"']
+    assert fetch.keys() == {"name", "run"}, "it runs always, and its failure ends the job"
+    assert {"python-version": "3.10", "architecture": "x64", "update-environment": False} in [step.get("with") for step in steps[:tests]]
 
 
 def test_every_lane_leaves_its_results_and_nothing_else():
@@ -437,6 +542,31 @@ def test_the_whole_package_is_not_started_and_cannot_be_merged_without_the_full_
         runs["workflows/ci.yml/"] = full
         assert related_checks.main(gate) == (0 if passes else 1), full
     assert set(asked) == {f"repos/o/r/actions/workflows/ci.yml/runs?head_sha={SHA}&per_page=50"}
+
+
+def test_the_gate_reads_the_whole_history_of_a_head_or_refuses(monkeypatch, capsys):
+    """GitHub lists by creation, and a run that is started again keeps its place."""
+    history, asked = [], []
+
+    def answer(command, **_):
+        page = int((re.search(r"&page=(\d+)$", command[2]) or [0, 1])[1])
+        asked.append(page)
+        return subprocess.CompletedProcess(command, 0, json.dumps(history[(page - 1) * 50:page * 50]))
+    monkeypatch.setattr(related_checks.subprocess, "run", answer)
+    gate = ["full-regression", "--repo", "o/r", "--sha", SHA]
+    for older, pages in ((48, 1), (49, 2), (50, 2), (120, 3)):
+        history[:], asked[:] = [started("success", 2)] * older + [started("failure", 3)], []
+        assert related_checks.main(gate) == 1 and "it ended with failure" in capsys.readouterr().out
+        assert asked == list(range(1, pages + 1))
+    history[:], asked[:] = [started("success", 2)] * (50 * related_checks.HISTORY_PAGES), []
+    assert related_checks.main(gate) == 1
+    assert capsys.readouterr().out.startswith(f"Refused: {SHA} has 500 full regressions or more") and len(asked) == related_checks.HISTORY_PAGES
+
+
+def test_a_run_without_a_start_was_created():
+    run = dict(started("None", 2), run_started_at=None, created_at="2026-12-30T02:00:00Z")
+    assert ", created 2026-12-30T02:00:00Z, is the newest" in related_checks.gate_decision([run], SHA)[1]
+    assert ", at an unknown time, is the newest" in related_checks.gate_decision([dict(run, created_at=None)], SHA)[1]
 
 
 @pytest.mark.parametrize("runs, passes", [

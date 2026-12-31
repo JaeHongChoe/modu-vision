@@ -5,7 +5,7 @@ import { PassNote } from '../../components/ReleaseNote';
 import { release } from '../../messages.release';
 import { unknownScaleMeaning } from '../../messages.seen';
 import { OperationalNotices } from './OperationalNotices';
-import { OperatingPill } from './FilesChangedNotice';
+import { ModelStanding } from '../../components/ModelStanding';
 import { NoInspectionModel } from './BeforeDesignation';
 import { lastDeletedModel } from '../result/DeletedModel';
 import { trainingInProgress } from '../../domain/tasks';
@@ -25,7 +25,6 @@ import { ModelHoldLine, target } from '../access/TodayQueue';
 import { modelHold } from '../../messages.access';
 import { useSecondQueue } from '../inspection/useSecondQueue';
 import { useReception } from '../inspection/useReception';
-import { receptionFailed } from '../../messages.inputState';
 import { recordsQuery } from '../../domain/trends';
 import { SharedReadCode } from '../sharedReadCode';
 import { Fragment, useCallback, useContext, useId, useRef, useSyncExternalStore } from 'react';
@@ -38,12 +37,13 @@ import { PretrainedAdminLink, usePretrainedNeedsText } from '../../components/Pr
 import { permission } from '../../messages.access';
 import { common } from '../../messages';
 import {
-  useMutation,
   useQuery,
   useQueryClient,
   type QueryFilters,
   type UseQueryResult,
 } from '@tanstack/react-query';
+import { useMutation } from '../../api/cacheWrite';
+import { statusQuery } from '../../api/statusReads';
 import { useOperationDay } from '../../api/operationDay';
 import { inputAlerts, inputZone, lineKeyNames, type InputClock } from './inputAlerts';
 import { lineChangeUnconfirmed } from '../../api/line';
@@ -111,7 +111,6 @@ import { fieldSample, supportsOpenSummary } from './evidenceSample';
 import { FieldGroupingNote, ReadOnlyEvidence } from './ReadOnlyEvidence';
 import { TrendsLink, TrendsSummary } from './TrendsSummary';
 import { WatchDelay } from './WatchDelay';
-import { WithdrawalWarnings } from '../inspection/WithdrawalWarnings';
 
 /**
  * 운영 → 현황 (운영의 첫 화면). 작업자가 먼저 볼 것은 일감이다:
@@ -175,8 +174,7 @@ function Overview({ project, outage }: { project: Project; outage: React.ReactNo
   const api = useApi();
   const cache = useQueryClient();
   const status = useQuery({
-    queryKey: ['operations-status', project.id],
-    queryFn: () => api.operationsStatus(project.id),
+    ...statusQuery(api, project.id),
     refetchInterval: 15_000,
   });
   // 두 요청 사이에 다른 담당자가 지정할 수 있다. 이전 모델의 합격 상태를 현재 상태로 표시하지 않는다.
@@ -288,7 +286,6 @@ function Overview({ project, outage }: { project: Project; outage: React.ReactNo
           project.task === 'enhancement' && <p className="lead">{M.restoration.lead}</p>
         )}
       </PageHead>
-      <WithdrawalWarnings projectId={project.id} />
       {outage}
       {storageNotice}
       {(status.data?.normalLabelRequired || project.normalLabelRequired) && (
@@ -837,7 +834,7 @@ function Todo({
   const second = useSecondQueue(project);
   const secondPreparing = second.read && preparingRecords(second.query.failureReason);
   const secondError = second.read && second.query.isError;
-  const secondPending = second.read && !secondError && !second.query.isFetchedAfterMount;
+  const secondPending = second.read && !secondError && second.query.isPending;
   const stops = secondPreparing ? [] : second.stops;
   const available = countWaiting(second.photos).total;
   const photo = second.photos[0];
@@ -999,7 +996,7 @@ function Todo({
       {linePreparing || secondPreparing ? (
         <PreparingRecords />
       ) : (
-        (linePending || secondPending) &&
+        (linePending || secondPending || removed.isPending) &&
         !runs.isPending && (
           <p className="small muted" role="status">
             {M.loading}
@@ -1043,7 +1040,7 @@ function Todo({
       {line.open.error && <FormError>{line.open.error.message}</FormError>}
       {secondPreparing ? null : secondError ? (
         <div className="row">
-          <FormError>{second.enabled ? M.todo.secondError : M.runsFailed}</FormError>
+          <FormError>{second.shared ? M.todo.secondError : M.runsFailed}</FormError>
           {!shared?.(second.query.error) && !storageWarning(second.query.error) && (
             <Button
               size="sm"
@@ -1339,7 +1336,7 @@ function Status({
           <dt>{M.state.model}</dt>
           <dd>
             <b>{activeId ? modelName(activeId) : M.state.noModel}</b>{' '}
-            {stopped && <OperatingPill stopped />}{' '}
+            {stopped && <ModelStanding operating stopped />}{' '}
             {entry && (
               <span className="muted">
                 {M.state.designated(
@@ -1530,6 +1527,7 @@ function Inputs({
   const navigate = useNavigate();
   const manage = project.access?.actions.includes('manage') ?? true;
   const watches = (runs.data ?? []).filter(watching);
+  // 읽지 못했다는 안내와 다시 읽는 단추는 위의 운영 알림에 있다. 여기서는 검사마다 모른다고만 한다.
   const reception = useReception(project.id, watches);
   const last = (runId: string) => {
     if (today.isError) return M.inputs.unknown;
@@ -1621,14 +1619,6 @@ function Inputs({
             );
           })}
         </ul>
-      )}
-      {reception.error && (
-        <ReadFailure
-          error={reception.error}
-          message={receptionFailed}
-          onRetry={reception.retry}
-          projectId={project.id}
-        />
       )}
       {runs.isSuccess && watches.length > 0 && <p className="small muted">{M.inputs.watchNote}</p>}
       {lineShown && (

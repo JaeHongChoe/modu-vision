@@ -19,7 +19,7 @@ from typing import Literal
 from PIL import Image
 from pydantic import BaseModel, Field
 
-from . import record_recovery, restored_passes, watch_progress
+from . import record_recovery, restored_passes, stored_values, watch_progress
 from .errors import ApiV2Error
 from .watch_intake import FileChanged, Snapshot, UndecodablePhoto, digest_now, grew, is_there, opens, secure, signature, snapshot, whole_digest
 
@@ -109,11 +109,41 @@ def _move_waits(root, db, part):
         db.commit()
 
 
+_NO_TIME = "({0} is not null and (typeof({0}) not in ('real','integer') or {0}<0))"
+# Device, inode, size, modification and change time.
+_NO_SIGNATURE = """case when signature is null or signature='' then 0 when not json_valid(signature) then 1
+    when json_type(signature)!='array' then 1
+    else json_array_length(signature)<5 or """ + " or ".join(f"json_type(signature,'$[{n}]')!='integer'" for n in range(5)) + " end"
+_NO_COPY = """case when keeping is null then 0 when not json_valid(keeping) then 1 when json_type(keeping)!='array' then 1
+    else json_array_length(keeping)!=3 or json_type(keeping,'$[0]')!='text' end"""
+
+
+def _readable(run, journal, now):
+    """At a start: a value in the rows of this watch that is none of its kind is taken out, so that it ends no look and no
+    round. Its photo stays in the count and is asked for again: without its signature a file is compared by its bytes, without
+    its first sighting it waits since now, and a copy that no row names any more is kept for a person (``clean_spool``)."""
+    for db, statement in (
+            (journal, f"update arrivals set signature='' where {_NO_SIGNATURE}"),
+            (journal, f"update arrivals set keeping=null where {_NO_COPY}"),
+            (journal, f"update arrivals set due=?1 where due is null or {_NO_TIME.format('due')}"),
+            *((journal, f"update arrivals set {name}=null where {_NO_TIME.format(name)}") for name in ("seen", "unread")),
+            (journal, "update arrivals set attempts=0 where typeof(attempts)!='integer' or attempts<0"),
+            (journal, "update arrivals set done=0 where done is null or done not in (0,1,2)"),
+            *((journal, f"update watch_superseded set {name}=null where {_NO_TIME.format(name)}") for name in ("seen", "unread")),
+            (journal, f"update watch_superseded set at=?1 where at is null or {_NO_TIME.format('at')}"),
+            (run, f"""update snapshots set receivedAt=null where {_NO_TIME.format('receivedAt')}
+                      and pid in (select id from photos where result is null)"""),
+            *((run, f"update input_activity set {name}=null where {_NO_TIME.format(name)}") for name in ("last_photo", "resumed"))):
+        db.execute(statement, (now,) if "?1" in statement else ())
+        db.commit()
+
+
 def no_later_than_now(root, run, journal):
     """At a start: a stored time that lies in the future counts as now (the clock was put back while the service was off).
     ``_scan`` does the same with the end of a quiet time."""
     now = clock(root).now()
     ensure_activity(run)
+    _readable(run, journal, now)
     _move_waits(root, journal, "intake")
     _move_waits(root, run, "run")
     for db, statement in (
@@ -215,9 +245,12 @@ NO_SIGNAL = "no_completion_signal"
 
 
 def without_signal(recipe):
-    """Did this inspection take its photos in by the way without a completion method (``settled``)?"""
+    """Did this inspection take its photos in by the way without a completion method (``settled``)? A way that cannot be read,
+    or that this version does not know, says of no file that it was complete."""
     options = recipe.get("watch")
-    return bool(options) and (options.get("publication") or "settled") == "settled"
+    if options is None:
+        return "watch" in stored_values.marks(recipe)
+    return options not in ({}, False) and not (isinstance(options, dict) and options.get("publication") in ("rename", "marker"))
 
 
 # Where publication is atomic, every publication is secured here when it is first seen (watch_intake.secure) and read
@@ -318,8 +351,9 @@ def replaced_photos(db):
     if not db.execute("select 1 from sqlite_master where name='watch_replaced'").fetchone():
         return None
     def at(value):
+        value = stored_values.moment(value)
         return None if value is None else datetime.fromtimestamp(value, timezone.utc).isoformat()
-    recent = db.execute("""select r.name, received, replaced, cause, json_extract(result,'$.reason') from watch_replaced r
+    recent = db.execute("""select r.name, received, replaced, cause, case when json_valid(result) then json_extract(result,'$.reason') end from watch_replaced r
                            join photos on photos.id=pid order by pid desc limit 5""").fetchall()
     return dict(count=db.execute("select count(*) from watch_replaced").fetchone()[0],
                 recent=[dict(name=row[0], receivedAt=at(row[1]), replacedAt=at(row[2]), cause=row[3],
@@ -351,7 +385,7 @@ def waiting_counts(db, intake=None, *, late=0.):
         waiting = _not_taken(db, intake["waiting"])
         later = _later(db, intake["given"])
         secured = sum(bool(row[1]) for row in waiting)
-        unsecured, oldest = len(waiting) - secured, min((row[2] for row in waiting), default=None)
+        unsecured, oldest = len(waiting) - secured, min(filter(None, (stored_values.moment(row[2]) for row in waiting)), default=None)
     queue = _not_taken(db, intake["queue"])
     lost = sum(bool(gone) for _, gone, _ in queue)
     if "watch_replaced" in names:
@@ -360,9 +394,10 @@ def waiting_counts(db, intake=None, *, late=0.):
         recorded = 0
     judged, since = db.execute("""select count(*),min(receivedAt) from photos left join snapshots on pid=id
                                   where result is null""").fetchone()
-    own = intake.get("late", 0.)
-    ages = [*(at - own for at in (oldest, *(at for _, gone, at in queue if not gone)) if at is not None),
-            *([] if since is None else [since - late])]
+    own, times = intake.get("late", 0.), (oldest, *(at for _, gone, at in queue if not gone))
+    # A photo whose time cannot be read is counted, and says nothing about how long the oldest one waits.
+    ages = [*(at - own for at in map(stored_values.moment, times) if at is not None),
+            *([] if stored_values.moment(since) is None else [since - late])]
     return dict(seen=None if intake["seen"] is None else intake["seen"] + later, unsecured=unsecured, lost=lost + recorded,
                 lostUnknown=intake["unknown"], keptCopies=intake["kept"],
                 unjudged=secured + len(queue) - lost + judged,
@@ -404,6 +439,8 @@ def _republished(row, sig, publication, begins_with):
     first bytes of the file still have the digest of the copy that was kept?"""
     if publication == "settled" or not row or row["done"] == 1:
         return False
+    if not row["signature"]:   # it could not be read (``_readable``): the copy it has is a photo of its own
+        return bool(row["spool"])
     earlier = json.loads(row["signature"])
     if _same_photo(earlier, sig):
         return False
@@ -486,6 +523,8 @@ def _cannot_tell(row, sig, grew):
     """The file under this name was not known to be whole at the last look and has other bytes now. Is it still being written,
     or did another photo take its place? Only one that grew behind the bytes it had is surely the first.
     ``grew(size, ends)``: did it?"""
+    if not row["signature"]:   # what stood here could not be read (``_readable``)
+        return True
     earlier = json.loads(row["signature"])
     return not row["whole"] and not _same_photo(earlier, sig) and not grew(earlier[2], row["ends"])
 
@@ -551,7 +590,7 @@ def _read_secured(root, row, byte_limit):
     fd = os.open(root / SPOOL, os.O_RDONLY | os.O_DIRECTORY)
     try:
         info = os.stat(row["spool"], dir_fd=fd, follow_symlinks=False)
-        if row["linked"] and not _same_photo(signature(info), json.loads(row["signature"])):
+        if row["linked"] and row["signature"] and not _same_photo(signature(info), json.loads(row["signature"])):
             raise FileChanged  # a link shares its bytes with the folder, and they were written again
         if "checked" in row.keys() and row["checked"]:   # its own copy, decoded when it was secured
             with os.fdopen(os.open(row["spool"], os.O_RDONLY | os.O_NOFOLLOW, dir_fd=fd), "rb") as stream:
@@ -714,7 +753,7 @@ def clean_spool(root, db, journal=None, *, ended=False):
                 noted = {row[0] for row in queue.execute("select name from watch_kept")}
         # after the queue: a photo is recorded before its row there ends
         kept |= {row[0] for row in db.execute("""select json_extract(result,'$.keptFile') from snapshots
-                                                 join photos on photos.id=pid where digest is null
+                                                 join photos on photos.id=pid where digest is null and json_valid(result)
                                                  and json_extract(result,'$.keptFile') is not null""")}
         unknown = []
         for name in sorted(there - kept - noted):
@@ -825,7 +864,7 @@ def _pending_twin(root, db, digest, now, before_commit):
 
 def _needless_after(root, db, row):
     """The photo of this row was recorded, and the service ended before its copy was let go. None: the record names it."""
-    found = db.execute("""select digest,json_extract(result,'$.keptFile') from snapshots join photos on photos.id=pid
+    found = db.execute("""select digest,case when json_valid(result) then json_extract(result,'$.keptFile') end from snapshots join photos on photos.id=pid
                           where arrival=?""", (row["key"],)).fetchone()
     if found is None:
         found = db.execute("""select digest,null from snapshots where pid=(select original_pid from watch_skips where arrival=?)""",

@@ -1,4 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
+import { useWaitingQuery } from './cacheWrite';
 import { useOperationDay } from './operationDay';
 import { storageWarning } from './storageWarning';
 import { useApi } from './context';
@@ -13,7 +14,8 @@ export function useOverviewTrends(projectId: string) {
 export function useOperationTrends(projectId: string, days: number, interval = 60_000) {
   const trends = useApi().trends;
   const calendar = useOperationDay(projectId, !!trends);
-  return useQuery({
+  // 남은 라인 재검의 수도 이 답에서 온다.
+  return useWaitingQuery({
     queryKey: ['decisions', projectId, 'trends', days, calendar.data?.day],
     queryFn: () => (trends as NonNullable<typeof trends>).trends(projectId, days),
     enabled: Boolean(trends),

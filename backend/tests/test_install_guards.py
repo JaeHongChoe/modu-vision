@@ -443,3 +443,47 @@ def test_the_installer_checks_the_loaded_cudnn_not_just_the_package(monkeypatch)
         device.check_cudnn("nvidia-cudnn-cu13==9.13.0.50")
     library.cudnnGetVersion = lambda: 91300
     device.check_cudnn("nvidia-cudnn-cu13==9.13.0.50")
+
+
+@linux
+def test_manual_stop_waits_for_the_scheduled_backup_to_restart_the_service(service):
+    root, env, tmp = service
+    executable(tmp / "bin/hold", """#!/bin/bash
+touch "$REACHED"
+for attempt in {1..300}; do
+    [[ ! -e $REACHED ]] && exit 0
+    sleep .1
+done
+exit 1
+""")
+    with subprocess.Popen(["bash", "deploy/backup", "--stop-service", str(tmp / "a.tar.gz")], cwd=root,
+                          env={**env, "VISION_AI_PYTHON": str(tmp / "bin/hold"), "MV_BACKUP_KIND": "scheduled"}) as backup:
+        try:
+            deadline = time.monotonic() + 30
+            while not (tmp / "reached").exists():
+                assert backup.poll() is None and time.monotonic() < deadline
+                time.sleep(.05)
+            assert (tmp / "state").read_text() == "inactive\n"
+            for _ in range(2):
+                refused = run(service, "teamctl", "stop")
+                assert refused.returncode != 0
+                assert all(text in refused.stderr for text in
+                           ("백업이 진행", "다시 시작", "systemctl --user status modu-team-backup.service",
+                            "deploy/backup --stop-service", "실행한 터미널", "deploy/teamctl stop"))
+                assert refused.stderr.strip() in (ROOT / "docs/deploy.md").read_text(encoding="utf-8")
+        finally:
+            (tmp / "reached").unlink(missing_ok=True)
+        assert backup.wait(timeout=30) == 0
+    assert (tmp / "state").read_text() == "active\n"
+    assert run(service, "teamctl", "stop").returncode == 0
+    assert (tmp / "state").read_text() == "inactive\n"
+
+
+@linux
+def test_manual_stop_cancels_the_pending_restart_of_a_killed_backup(service):
+    root, _, tmp = service
+    assert interrupted_backup(service, signal.SIGKILL, group=True) == "inactive"
+    assert (root / ".team-service-stopped.log").exists()
+    assert run(service, "teamctl", "stop").returncode == 0
+    assert run(service, "resume-after-backup").returncode == 0
+    assert (tmp / "state").read_text() == "inactive\n"

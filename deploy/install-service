@@ -115,6 +115,9 @@ for allowed in "${roots[@]}"; do
     case $(realpath -m -- "$allowed")/ in
         /tmp/*|/var/tmp/*) echo "검사 폴더로 임시 폴더(/tmp, /var/tmp)를 쓸 수 없습니다. 서비스에서는 보이지 않습니다: $allowed" >&2; exit 2;;
     esac
+    if [[ ! -d $allowed ]]; then
+        echo "지정한 검사 폴더를 찾을 수 없습니다(‘$allowed’). 서비스에서 쓸 수 있는 경로를 제한한 경우, 서비스 시작 후 이 폴더를 만들거나 연결하면 서비스를 다시 시작해야 쓸 수 있습니다." >&2
+    fi
     writable+=" $(word "-$allowed")"
 done
 # The administrator screens install pretrained weights here, also when the folder lies outside the data folder.

@@ -1,10 +1,18 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { ApiError } from '../../api';
 import type { UpgradeComparisons } from '../../api/setup';
 import { createFakeSetup, FAKE_UPGRADE_NOTICES } from '../../api/fake/setup';
+import { formatEventTime } from '../../domain/format';
 import { upgradeComparison as M } from '../../messages.adminSetup';
-import { ApprovalScope, UpgradeComparisonCard } from './UpgradeComparisonCard';
+import {
+  Approval,
+  ApprovalNotice,
+  ApprovalScope,
+  sentOutcome,
+  UpgradeComparisonCard,
+} from './UpgradeComparisonCard';
 
 let data: UpgradeComparisons;
 vi.mock('../../api/setupHooks', () => ({
@@ -31,6 +39,15 @@ const fake = (upgradeBlocked: boolean, team = true) =>
 describe('업그레이드 전후 판정 대조', () => {
   beforeEach(async () => {
     data = await fake(true).getUpgradeComparisons();
+  });
+
+  it('이전 보고서를 승인할 때만 최신 보고서도 확인하도록 안내한다', () => {
+    expect(page()).not.toContain(M.newerReport);
+    data.reports.push({ ...data.reports[0]!, id: 'earlier' });
+    const html = page();
+    expect(html.split(M.newerReport)).toHaveLength(2);
+    expect(html.indexOf(M.newerReport)).toBeGreaterThan(html.indexOf(M.approve));
+    expect(html.lastIndexOf(M.approve)).toBeGreaterThan(html.indexOf(M.newerReport));
   });
 
   it('막힌 전환은 바뀐 사진과 승인 단추를 보인다', () => {
@@ -150,6 +167,85 @@ describe('업그레이드 전후 판정 대조', () => {
     expect(page()).toContain(`${M.finding.capture_failed} · 전체 프로젝트 · ${M.cause(cause)}`);
     expect(scope()).toContain(M.withoutComparison);
     expect(scope()).not.toContain('승인하지 않은 변화가 나오면 다시 막습니다');
+  });
+
+  it.each([
+    ['read', []],
+    ['reading', [M.rereading]],
+    ['failed', [M.notReread]],
+    ['otherSending', [M.otherSending]],
+  ] as const)('보고서가 %s이면 승인을 보낼 수 있는지와 그 까닭을 적는다', (reading, said) => {
+    const html = renderToStaticMarkup(
+      <Approval
+        report={data.reports[0]!}
+        reading={reading}
+        open
+        setOpen={() => {}}
+        onSend={() => {}}
+        onAnswer={() => {}}
+      />,
+    );
+    for (const line of [M.rereading, M.notReread, M.otherSending])
+      expect(html.includes(line)).toBe((said as readonly string[]).includes(line));
+    expect(html).toContain(M.reason);
+  });
+
+  const notice = (props: Partial<Parameters<typeof ApprovalNotice>[0]>) =>
+    renderToStaticMarkup(
+      <ApprovalNotice sent={null} replaced={null} gone={null} onClose={() => {}} {...props} />,
+    );
+  const refused = (status: number | undefined, code = 'upgrade_comparison_not_approvable') =>
+    Object.assign(new ApiError(code, '이미 승인한 보고서입니다.'), { status });
+
+  it('서버가 받았다고 답한 승인만 기록했다고 하고, 답이 없거나 서버가 실패하면 알 수 없다고 한다', () => {
+    expect(sentOutcome('r', undefined)).toEqual({ report: 'r', kind: 'recorded' });
+    expect(sentOutcome('r', refused(409))).toMatchObject({ kind: 'notRecorded', closed: true });
+    expect(sentOutcome('r', refused(401, 'password'))).toMatchObject({
+      kind: 'notRecorded',
+      closed: false,
+    });
+    for (const error of [
+      refused(500),
+      refused(503),
+      refused(undefined, 'unreachable'),
+      new Error(),
+    ])
+      expect(sentOutcome('r', error).kind).toBe('unknown');
+  });
+
+  it('거절된 승인은 서버의 까닭과 먼저 승인한 사람과 때를 함께 말한다', () => {
+    const at = '2026-12-31T01:02:00Z';
+    const sent = {
+      ...sentOutcome('r', refused(409)),
+      approval: { by: '다른 관리자', at, reason: '근거' },
+    };
+    const html = notice({ sent });
+    expect(html).toContain(
+      '방금 보낸 승인은 기록되지 않았습니다. 이미 승인한 보고서입니다. ' +
+        M.approvedBy('다른 관리자', formatEventTime(at)!),
+    );
+    expect(html).toContain('role="alert"');
+    expect(html).toContain('닫기');
+    expect(html).not.toContain(M.reportChanged);
+    expect(notice({ sent: { report: 'r', kind: 'recorded' } })).toContain('role="status"');
+  });
+
+  it('최신 보고서가 바뀐 때에만 새 보고서를 확인하라고 하고, 없어진 보고서는 그대로 말한다', () => {
+    const changed = notice({ replaced: 'next' });
+    expect(changed).toContain(`${M.reportChanged} ${M.readChanged}`);
+    expect(changed).toContain('report-changed');
+    expect(changed).not.toContain('방금 보낸 승인');
+    const gone = notice({ gone: 'older', sent: sentOutcome('r', refused(409)) });
+    expect(gone).toContain('이전 보고서를 더 이상 읽을 수 없습니다.');
+    expect(gone).toContain(M.sentApproval.notRecorded);
+    expect(gone).not.toContain(M.readChanged);
+    expect(gone).not.toContain('report-changed');
+  });
+
+  it('업그레이드의 판정 장치를 다르게 쓴 안내도 다른 안내와 같이 서버가 쓴 그대로 보인다', () => {
+    const device = '확인 필요 · 서비스의 판정 장치 cuda:0에서 대조하지 못해 cpu에서 대조했습니다.';
+    data.reports[0]!.notices = [FAKE_UPGRADE_NOTICES[0]!, device];
+    expect(page()).toContain(`<li>${device}</li>`);
   });
 
   it('로그인 없는 단일 사용자 설치에는 표시하지 않는다', async () => {

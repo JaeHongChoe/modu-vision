@@ -199,9 +199,7 @@ def _project(request: Request, *, read_only=False, removing=False) -> dict:
         if (exc.code not in (carried.CHECK_FAILED, "record_file_unreadable")
                 or not (removing or unstarted.removal_read(request))):
             raise
-        from .decision_records import corrections_on_removal
-        if corrections_on_removal(project, store.metadata(project)[0]).receiver is not None:
-            raise
+        return project  # no import, move or transfer can start on this exception
     if read_only:
         return project
     import_files.recover(project)
@@ -637,14 +635,15 @@ def _create_project(request: Request, name: str, task: str, *, staging_root: Pat
 
 class StartCheck(BaseModel):
     """Whether the project's inspections are being read again after an upgrade or a restore, and how far
-    (counted in inspections). While it runs every other request of the project answers 503
+    (inspections, or the unit named by recount). While it runs every other request of the project answers 503
     ``upgrade_check_running``."""
     running: bool
     done: int | None = None
     total: int | None = None
+    recount: str | None = None
 
 
-@router.get("/projects/{project_id}/start-check", openapi_extra=policy('direct'))
+@router.get("/projects/{project_id}/start-check", response_model_exclude_unset=True, openapi_extra=policy('direct'))
 def project_start_check(project_id: str, request: Request) -> StartCheck:
     # Not through ``_project``: this is the one request of the project that answers during the check.
     project = getattr(request.state, "scoped_project", None)
@@ -652,7 +651,7 @@ def project_start_check(project_id: str, request: Request) -> StartCheck:
         raise ApiV2Error(404, "not_found", "프로젝트를 찾을 수 없습니다.")
     from . import carried
     state = carried.checking(project)
-    return dict(running=bool(state), **(state or {}))
+    return dict(running=bool(state), **(state or dict(done=None, total=None)))
 
 
 @router.get("/projects/{project_id}", responses=output.json_response(output.ProjectResponse), openapi_extra=policy('read'))
@@ -1087,7 +1086,7 @@ def delete_project(project_id: str, request: Request, expectedName: str | None =
         # Read without storing anything: the project is refused or deleted, never changed first.
         state = store.preview_state(project)
         _check_approval_revision(request, state)
-        from .project_removal import inventory, reviewed_removal, summary
+        from .project_removal import accepts_statements, check_summary, inventory, reviewed_removal, summary
         from .decision_records import corrections_on_removal, settle_removal
         corrections = corrections_on_removal(project, state)
         shown = summary(project, state, corrections)
@@ -1096,22 +1095,13 @@ def delete_project(project_id: str, request: Request, expectedName: str | None =
         missing = expectedUndeliveredCorrections is None and reviewed_removal.get() is None
         legacy = any(value is not None for value in (expectedName, expectedPhotos, expectedModels, expectedExcluded, expectedHolds))
         unknown = corrections.count is None and (corrections.receiver is not False or corrections.lost_ledger)
-        try:
-            ids_changed = expectedCorrectionIds is not None and json.loads(expectedCorrectionIds) != list(corrections.ids)
-        except (ValueError, RecursionError):
-            ids_changed = True
-        if (missing and (legacy and corrections.count != 0 or unknown) or ids_changed
-                or expectedUndeliveredCorrections is not None and expectedUndeliveredCorrections != json.dumps(corrections.count)):
-            raise ApiV2Error(409, "project_removal_changed", "정정 통보 내역을 다시 확인한 뒤 삭제를 승인하십시오.", details=shown)
-        try:
-            holds = json.loads(expectedHolds) if expectedHolds is not None else shown["holds"]
-        except ValueError:
-            raise ApiV2Error(422, "invalid_request", "합격 보류 건수를 다시 확인하십시오.") from None
+        if (missing and (legacy and corrections.count != 0 or unknown)
+                or not check_summary(shown, expectedHolds, expectedUndeliveredCorrections, expectedCorrectionIds)):
+            raise ApiV2Error(409, "project_removal_changed", "삭제할 자료가 바뀌었습니다. 수량을 다시 확인하십시오.", details=shown)
         if (expectedName is not None and expectedName != shown["name"]
                 or expectedPhotos is not None and expectedPhotos != shown["photos"]
                 or expectedExcluded is not None and expectedExcluded != shown["excluded"]
-                or expectedModels is not None and expectedModels != shown["models"]
-                or holds != shown["holds"]):
+                or expectedModels is not None and expectedModels != shown["models"]):
             raise ApiV2Error(409, "project_removal_changed", "삭제할 자료가 바뀌었으니 이름과 수량을 다시 확인하십시오.",
                              details=shown)
         project["name"] = shown["name"]
@@ -1122,19 +1112,29 @@ def delete_project(project_id: str, request: Request, expectedName: str | None =
         # First an atomic rename to a hidden name, so a half-removed folder is never listed or opened as a project.
         tombstone = root / f".deleted-{project['id']}-{uuid.uuid4().hex[:8]}"
         from .inspection import actor
-        from .project_removal import guard_removal, open_work, write_record
-        holds = shown["holds"]
-        settle_removal(project, removed, corrections)
-        work = open_work(project)
-        if work:
-            removed.update(secondChecks=work[0], undecided=work[1])
-        if number:   # Before the folder goes: a deletion that nobody can tell of later is not begun.
-            try:
-                request.app.state.context_registry.request_deleted(number, project["id"])
-            except (OSError, sqlite3.Error) as exc:
-                raise ApiV2Error(503, "storage_unavailable",
-                                 "삭제 기록을 저장하지 못해 프로젝트를 지우지 않았습니다. 저장 공간을 확인한 뒤 다시 시도하십시오.") from exc
-        with guard_removal(project):
+        from .project_removal import guard_removal, write_record
+        settle_removal(project, removed, corrections, state=state)
+        with guard_removal(project) as review:
+            current = review.corrections if review else corrections_on_removal(project, state)
+            final = summary(project, state, current, review=review)
+            if not accepts_statements(shown, final):
+                raise ApiV2Error(409, "project_removal_changed", "삭제할 자료가 바뀌었습니다. 수량을 다시 확인하십시오.", details=final)
+            work = final["secondChecks"], final["undecided"]
+            holds = final["holds"]
+            if holds:
+                holds = {key: value for key, value in holds.items() if key not in ("secondChecks", "undecided")}
+            parts = list(current.unreadable)
+            if None in work:
+                parts.append("두 번째 확인 대기 및 판정하지 않은 재검")
+            removed.update(secondChecks=work[0], undecided=work[1], **current.fields())
+            if parts:
+                removed["unreadableParts"] = parts
+            if number:   # Before the folder goes: a deletion that nobody can tell of later is not begun.
+                try:
+                    request.app.state.context_registry.request_deleted(number, project["id"])
+                except (OSError, sqlite3.Error) as exc:
+                    raise ApiV2Error(503, "storage_unavailable",
+                                     "삭제 기록을 저장하지 못해 프로젝트를 지우지 않았습니다. 저장 공간을 확인한 뒤 다시 시도하십시오.") from exc
             os.replace(folder, tombstone)
         write_record(root, project, actor(request), removed, work, holds, request=number)
         shutil.rmtree(tombstone, ignore_errors=True)
@@ -3784,6 +3784,8 @@ def model_results(project_id: str, model_id: str, request: Request, includeCurre
                 project, model_id, lambda: classification_assessment.read(project, live, model_id, recorded))
             if assessment:
                 result = dict(result, validationPolicy=assessment.policy)
+                if assessment.forecast:
+                    result["settingsForecast"] = dict(assessment.forecast, settingsRevision=_policy_revision(live))
         result = dict(result, operatingEvidence=_operating_evidence(project, model_id, result, live, tell_waiting=tell_waiting))
         if includeCurrentLabels and project["task"] == "classification":
             # Keep frozenResults and every mistake's training answer unchanged. The correction UI
@@ -4469,8 +4471,8 @@ def _anomaly_predict(project, model_id, data, name, policy_state=None, runtime=N
             keep_answer(output)
             # Not a defect measurement, and never a pass: a person looks at the capture.
             output.update(verdict="REVIEW", reason=anomaly.CAPTURE_FAULT, heldModelGood=False, captureFault=fault)
-    except inspection_writes.InspectionStopped:
-        raise
+    except (inspection_writes.InspectionStopped, NotKnownYet):
+        raise   # an evaluation that a job is making is no failure of this photo
     except Exception:
         logging.getLogger(__name__).exception("PatchCore prediction failed")
         output["processingError"] = "processing_failed"
