@@ -1,6 +1,7 @@
 """R220. Count the reasons for withdrawing a pass from every stored version, including settlements and undo."""
 from collections import Counter
 from contextlib import closing
+import hashlib
 import json
 import sqlite3
 
@@ -112,6 +113,8 @@ def _put_in_run(case, row):
     name = row["inspection"]["photos"][0]["name"]
     row = json.loads(json.dumps(row).replace(old, case.root.name).replace(name, "part.png"))
     case.settings(**state_of(row))
+    # The record names its photo by a number. In this fixture it is about the file of the fixture.
+    row["ledger"]["photoHash"] = hashlib.sha256((case.root / "1").read_bytes()).hexdigest()
     tables = row["inspection"]
     with inspection.connection(case.root) as db:
         decision_records.begin_run_write(db, case.root)
@@ -119,6 +122,7 @@ def _put_in_run(case, row):
         db.execute(photo_history.HISTORY)
         db.execute(photo_history.ACTIONS)
         spec = json.loads(db.execute("select spec from run").fetchone()[0])
+        spec.pop("recordsPhotoDigests")   # these releases kept no digest in the inspection
         spec.update(tables["run"])
         db.execute("update run set spec=?", (json.dumps(spec),))
         for table, rows in tables.items():

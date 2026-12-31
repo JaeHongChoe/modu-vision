@@ -1,5 +1,5 @@
 """R806: one damaged stored value ends no page, no look and no round. It proves no pass, and its neighbours go on."""
-from contextlib import closing
+from contextlib import closing, nullcontext
 import json
 import shutil
 import sqlite3
@@ -206,11 +206,14 @@ def test_the_copy_round_takes_no_damaged_record_for_a_pass_and_copies_its_neighb
 
 
 @pytest.mark.parametrize("value", [["rename"], 7, None, "no_such_word", "settled", {}, True])
-def test_a_way_of_intake_that_cannot_be_read_gives_no_sign_that_a_file_was_complete(value):
+def test_a_way_of_intake_that_cannot_be_read_gives_no_sign_that_a_file_was_complete(value, tmp_path):
     recipe = dict(watch=dict(publication=value))
     assert watch.without_signal(recipe)
     assert not watch.without_signal(dict(watch=dict(publication="rename"))) and not watch.without_signal({})
     assert watch.without_signal(sv.recipe(dict(recipe, watch=value))) is (value not in (None, {}))
-    said = SimpleNamespace(judged=dict(withoutSignal=value))
-    assert pass_stops._signal(None, said) == watch.NO_SIGNAL
-    assert [pass_stops._signal(None, SimpleNamespace(judged=judged)) for judged in (None, {}, dict(withoutSignal=False))] == [None] * 3
+    # What the record of a pass says is taken when it is an answer. Any other value, or none, asks the watch of its inspection.
+    asked = SimpleNamespace(project=dict(project_dir=str(tmp_path)), once=lambda key, ask: ask(), originals=nullcontext,
+                            _original=lambda run, pid: (None, recipe, None))
+    for judged in (None, {}, dict(withoutSignal=value)):
+        assert pass_stops._signal(asked, SimpleNamespace(judged=judged, photo=("run", 1), intake=None)) == watch.NO_SIGNAL
+    assert pass_stops._signal(None, SimpleNamespace(judged=dict(withoutSignal=False))) is None

@@ -1346,7 +1346,8 @@ def decision_summary(project_id: str, request: Request,
         if verdict in ("합격", "OK") and (
                 isinstance(answered, dict) and held_by_answer(answered, settings)
                 or human is None and prior is None and carried is None and not sorting and source in ("run", "watch")
-                and held.photo(identifier, read.get("modelId"), isinstance(read.get("passBasis"), dict), read.get("intake"))):
+                and held.photo(identifier, read.get("modelId"), isinstance(read.get("passBasis"), dict), read.get("intake"),
+                               came=not held.rest, judged=read.get("passBasis"))):
             counts.waiting += 1
             continue
         if line_sample_held(dict(source=source, verdict=verdict, fieldAssignment=assignment)):

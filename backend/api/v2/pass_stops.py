@@ -266,7 +266,8 @@ class Stops:
 
         def check():
             if counting:
-                # A sum opens no inspection: it follows the ledger (THE LIMIT above).
+                # A sum opens no inspection: it follows the ledger (THE LIMIT above). One question is the exception: how the photos
+                # of a folder came in, asked once of each inspection and kept (``_way_of_intake``).
                 return self._first(replace(self._given(record, kept=False), unread=False), to_line)
             with self.originals():
                 given = self._given(record)
@@ -856,10 +857,40 @@ def _release(stops, given):
 
 
 def _signal(stops, given):
-    """A watch without a completion method cannot know that the file it read was complete: such a pass needs a person."""
+    """A watch without a completion method cannot know that the file it read was complete: such a pass needs a person. One answer
+    for the list, the counts, the outputs and the copies: what the settings of the inspection say about its watch
+    (``watch.without_signal``). A pass of this version has that answer in its record. For an earlier one the inspection is
+    asked, once for all its photos; where it is gone, only a photo that no watch took in is known to have been complete."""
     from . import watch
-    # A record of an earlier version does not say it. One that says anything but no may be such a photo.
-    return watch.NO_SIGNAL if given.judged and given.judged.get("withoutSignal", False) is not False else None
+    said = given.judged.get("withoutSignal") if given.judged else None
+    if type(said) is not bool:
+        run, pid = given.photo
+        said = stops.once(("signal", run), lambda: _way_of_intake(stops, run, pid, given.intake))
+    return watch.NO_SIGNAL if said else None
+
+
+def _way_of_intake(stops, run, pid, intake):
+    from . import watch
+    if isinstance(intake, dict) and intake.get("input") == drift_watch.RUN:
+        return False   # its record says that no watch took the photo in: no file is opened for a sum
+    path = store.v2_dir(stops.project) / "inspections" / run / "run.sqlite"
+    try:
+        info = path.stat()
+        state = str(path), info.st_ino, info.st_size, info.st_mtime_ns
+    except OSError:
+        state = None
+    if state not in _ways:
+        with stops.originals():
+            _, recipe, _ = stops._original(run, pid)
+        if recipe is None or state is None:
+            return True
+        _ways[state] = watch.without_signal(recipe)
+        while len(_ways) > 4096:
+            _ways.pop(next(iter(_ways)), None)
+    return _ways.get(state, True)
+
+
+_ways = {}   # {the file of an inspection as it was read: did its photos come in without a signal}, so no list opens it twice
 
 
 def _line_offered(stops, given):
@@ -912,10 +943,10 @@ CONDITIONS = (
     Condition("region_evaluated", _of(PHOTO, by=(OWN,)), _region_evaluated, every=True, ends=LASTS),
     Condition("field_evidence", _of(PHOTO, by=(OWN,)), _field, every=True, ends=frozenset({field_evidence.CHECK_RUNNING})),
     Condition("rejected_elsewhere", _of(LINE, PHOTO, by=(OWN, PERSON)), _rejected, every=False, ends=LASTS),
+    # After what people said: that is about this photo, and this about how the folder is watched.
+    Condition("completion_signal", _of(PHOTO, by=(OWN,)), _signal, every=False, ends=LASTS),
     # Last: every reason above is one a person can act on.
     Condition("release", _of(LINE, PHOTO, by=(OWN,)), _release, every=True, ends=LASTS),
-    # After the release: while that is closed, nothing about the way of taking photos in would open a pass.
-    Condition("completion_signal", _of(PHOTO, by=(OWN,)), _signal, every=False, ends=LASTS),
     Condition("line_offered", _of(LINE, by=(OWN, REPEATED, PERSON)), _line_offered, to_line=True, every=False,   # it has no file
               ends=LASTS),
 )
