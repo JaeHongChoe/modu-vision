@@ -173,6 +173,7 @@ def test_line_pass_rules_match_lookup_revision():
     kept[7] = "6ec80e702cf7ce262c13880263b1927cfa02f2a100daddd1c0aea505806a1da3"
     kept[8] = kept[7]   # R695, what the review list shows of an inspected photo: the rules of a line pass did not change
     kept[9] = kept[8]   # Stored spellings and inspection settings changed the lookup, not the line pass rules.
+    kept[10] = kept[9]   # Which rows are no record: the rules of a line pass did not change.
     assert earlier_line_answers() == kept.get(trends.LOOKUP_REVISION), (
         "If line pass answers changed, raise operation_trends.LOOKUP_REVISION and record the new digest here.")
 

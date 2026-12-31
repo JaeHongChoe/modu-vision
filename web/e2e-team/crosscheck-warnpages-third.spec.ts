@@ -142,7 +142,6 @@ test('W18 같은 프로젝트의 다른 화면을 열 때 진행 중인 옛 답�
   slow.release();
   await expect(page.getByText(W.waiting)).toHaveCount(0);
   await page.waitForTimeout(500);
-  test.fail(true, 'W18 화면 전환 때 먼저 보낸 운영 현황 조회와 합쳐진다');
   expect(reads).toBeGreaterThan(1);
 });
 
@@ -407,7 +406,6 @@ test('W15 거절된 승인을 다른 사람이 기록한 승인과 구별한다'
   await expect(changed).toHaveCount(1);
   await expect(card).toContainText(external.reason);
   const text = await changed.innerText();
-  test.fail(true, 'W15 다른 관리자가 승인한 앞 보고서에 내 승인이 기록됐다고 한다');
   expect(text).not.toContain(M.sentApproval.recorded);
 });
 
@@ -421,7 +419,6 @@ test('W16 이전 보고서를 다른 사람이 먼저 승인해도 내 요청이
   await expect(card).toContainText(external.reason);
   await expect(changed).toHaveCount(0);
   const text = await card.innerText();
-  test.fail(true, 'W16 이전 칸이 사라지며 본인의 승인 거절도 사라진다');
   expect(text).toMatch(
     /이미 승인한 보고서입니다|승인하지 못했습니다|보낸 승인은 기록되지 않았습니다/,
   );
@@ -435,7 +432,6 @@ test('W17 거절 뒤 모든 보고서를 읽지 못하면 보낸 승인의 결�
   await expect(card.getByText(M.unreadable(2))).toBeVisible();
   await expect(card.locator('form')).toHaveCount(0);
   const text = await card.innerText();
-  test.fail(true, 'W17 빈 보고서 목록이 오면 거절된 승인에 대한 안내가 없다');
   expect(text).toMatch(/해당 보고서가 없습니다|승인하지 못했습니다|방금 보낸 승인/);
 });
 
@@ -461,7 +457,6 @@ test('W19 보이는 탭에서 경고가 생기기 전의 느린 답 뒤에도 30
   const early = await page.getByText(COPY).isVisible();
   await page.clock.fastForward(8000);
   await expect(page.getByText(COPY)).toHaveCount(1);
-  test.fail(true, 'W19 경고 전의 조회가 끝난 때부터 다시 30초를 기다린다');
   expect(early).toBe(true);
 });
 
@@ -496,7 +491,6 @@ test('W20 최신 보고서가 그대로인데 목록에서 빠진 이전 보고�
   await deny(true);
   await expect(a.getByLabel(M.reason)).toHaveValue('최신 보고서의 근거를 확인했습니다.');
   const text = await changed.allTextContents();
-  test.fail(true, 'W20 이전 보고서만 읽을 수 없을 때도 최신 보고서 앞에 교체 안내가 붙는다');
   expect(text.join(' ')).not.toContain(M.readChanged);
 });
 
@@ -595,6 +589,5 @@ test('W21 다른 검사에만 사본이 남았다는 전체 답 뒤에는 이 �
   await expect.poll(() => reads).toBeGreaterThan(before);
   await expect(page.getByText(W.project(1))).toBeVisible();
   const text = await page.locator('[data-withdrawal-here]').allTextContents();
-  test.fail(true, 'W21 다른 검사에만 사본이 남아도 이 검사에 미완료 사진이 있다고 한다');
   expect(text.join(' ')).not.toContain(W.ofRun([]));
 });

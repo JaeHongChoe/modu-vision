@@ -7,6 +7,7 @@ import { place, shownAt } from '../domain/withdrawal';
 import { withdrawal as M } from '../messages';
 import { fitNow } from './data/useFitHeight';
 import { operatePath } from './operation/paths';
+import { useStatusFailureTold } from './statusFailure';
 import { ReadFailure } from './StorageReadNotice';
 import './project-warnings.css';
 
@@ -23,18 +24,23 @@ export function ProjectWarnings({ projectId, page }: { projectId: string; page: 
   const { sentences } = useMemo(() => shownAt(kept, place.project(projectId)), [kept, projectId]);
   const unknown = book.unknown(projectId);
   const failed = query.isError;
+  // 화면이 같은 조회의 실패를 이미 말하면 문장과 단추를 더하지 않는다.
+  const told = useStatusFailureTold(projectId);
+  const tell = failed && !told;
   const status = operatePath(projectId);
   const link = page.replace(/\/$/, '') !== status && (sentences.length > 0 || unknown);
   // 차지하는 높이가 달라지면 사진의 자리를 바로 다시 맞춘다.
-  useLayoutEffect(fitNow, [[...sentences, unknown, failed].join('\n')]);
-  const copies = kept.some((item) => item.field === 'passCopyWarning')
-    ? (query.data?.passCopyIssues?.inPassFolder ?? 0)
-    : 0;
+  useLayoutEffect(fitNow, [[...sentences, unknown, tell].join('\n')]);
+  // 다시 읽지 못했으면 앞의 답에 있던 개수는 지금의 수가 아니다.
+  const copies =
+    !failed && kept.some((item) => item.field === 'passCopyWarning')
+      ? (query.data?.passCopyIssues?.inPassFolder ?? 0)
+      : 0;
   return (
     <div className="project-warnings">
       {/* 위 여백에 놓여 자리를 차지하지 않는다. 답이 와서 없어져도 아래의 사진과 단추가 움직이지 않는다. */}
       {waiting && <span className="withdrawal-wait small muted">{M.waiting}</span>}
-      {(sentences.length > 0 || unknown || failed) && (
+      {(sentences.length > 0 || unknown || tell) && (
         <div className="stack-sm" data-withdrawal="">
           {sentences.length > 0 && (
             <div className="warn" role="alert">
@@ -50,7 +56,7 @@ export function ProjectWarnings({ projectId, page }: { projectId: string; page: 
               {link && <Link to={status}>{M.toStatus}</Link>}
             </p>
           )}
-          {failed && (
+          {tell && (
             <ReadFailure
               error={query.error}
               message={M.readFailed}

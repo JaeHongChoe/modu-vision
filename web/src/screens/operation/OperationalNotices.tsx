@@ -27,6 +27,7 @@ import { formatDateTime, formatUnix } from '../../domain/format';
 import { result } from '../../messages';
 import { overview as M } from '../../messages.operation';
 import { ReadFailure } from '../StorageReadNotice';
+import { useTellsStatusFailure } from '../statusFailure';
 import { operatePath } from './paths';
 import { PassChanges, changeTitle } from './PassChanges';
 import { NoticeGroup, type Notice } from './NoticeGroup';
@@ -64,6 +65,7 @@ export function OperationalNotices({
 }) {
   const api = useApi();
   const copy = M.deliveryFailures;
+  useTellsStatusFailure(project.id, status.isError);
   const retry = useMutation({
     mutationFn: (id: number) => api.retryOperationalAlert(project.id, id),
     onSettled: () => status.refetch(),

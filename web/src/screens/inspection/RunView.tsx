@@ -12,9 +12,9 @@ import { permission } from '../../messages.access';
 import { usePersonName } from '../TeamSession';
 import { DeletedRun, RunLifecycle } from './RunLifecycle';
 import { WatchPanel } from './WatchPanel';
-import { ReadFailure } from '../StorageReadNotice';
+import { ReceptionFailure } from './ReceptionFailure';
 import { useReception } from './useReception';
-import { liveLead, receptionFailed } from '../../messages.inputState';
+import { liveLead } from '../../messages.inputState';
 import { CopyFolderHold } from './CopyFolderHold';
 import { useReviewEntry, useReviewReturn } from './useReviewEntry';
 import { entryReady, useStartWait } from './useStartWait';
@@ -493,14 +493,7 @@ function Run({
               <WatchPanel projectId={project.id} run={run} />
             ) : (
               <>
-                {input.error && (
-                  <ReadFailure
-                    error={input.error}
-                    message={receptionFailed}
-                    onRetry={input.retry}
-                    projectId={project.id}
-                  />
-                )}
+                <ReceptionFailure projectId={project.id} reception={input} />
                 <p className="small muted">{permission.manage}</p>
               </>
             ))}

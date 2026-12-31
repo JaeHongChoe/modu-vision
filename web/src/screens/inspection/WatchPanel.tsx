@@ -1,5 +1,5 @@
-import { inputState, receptionFailed } from '../../messages.inputState';
-import { ReadFailure } from '../StorageReadNotice';
+import { inputState } from '../../messages.inputState';
+import { ReceptionFailure } from './ReceptionFailure';
 import { useReception } from './useReception';
 import { useState } from 'react';
 import {
@@ -139,14 +139,7 @@ export function WatchPanel({ projectId, run }: { projectId: string; run: Inspect
           {L.live.markerUnknown}
         </p>
       )}
-      {input.error && (
-        <ReadFailure
-          error={input.error}
-          message={receptionFailed}
-          onRetry={input.retry}
-          projectId={projectId}
-        />
-      )}
+      <ReceptionFailure projectId={projectId} reception={input} />
       {paused && <p role="status">{L.live.pausedBody}</p>}
       {interrupted && <p className="small warn">{L.live.interruptedBody}</p>}
       {!resume && !stopping && <p className="small muted">{L.live.pauseNote}</p>}

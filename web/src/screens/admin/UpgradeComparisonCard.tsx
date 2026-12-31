@@ -8,6 +8,7 @@ import { Fold } from '../../components/Fold';
 import { LoadingBlock } from '../../components/StateMessage';
 import { ReadFailure } from '../StorageReadNotice';
 import { formatEventTime } from '../../domain/format';
+import { common } from '../../messages';
 import { upgradeComparison as M } from '../../messages.adminSetup';
 
 type Report = UpgradeComparisons['reports'][number];
@@ -216,8 +217,8 @@ export function Approval({
   open: boolean;
   setOpen: (open: boolean) => void;
   onSend: () => void;
-  /** 답이 왔다. 그사이 이 칸이 없어졌어도 부른다. */
-  onAnswer: () => void;
+  /** 답이 왔다. 실패했으면 그 까닭이 온다. 그사이 이 칸이 없어졌어도 부른다. */
+  onAnswer: (error?: unknown) => void;
 }) {
   const change = useUpgradeChange();
   const [reason, setReason] = useState('');
@@ -242,8 +243,7 @@ export function Approval({
         onSend();
         change
           .mutateAsync({ kind: 'approve', reportId: report.id, reason: reason.trim(), password })
-          .catch(() => undefined) // 까닭은 change.error로 보인다.
-          .finally(onAnswer);
+          .then(() => onAnswer(), onAnswer);
       }}
     >
       <h4 className="h4" id={`${id}-title`}>
@@ -280,11 +280,6 @@ export function Approval({
           onChange={(event) => setPassword(event.target.value)}
         />
       </div>
-      {change.isError && (
-        <p role="alert" className="form-error">
-          {problem(change.error, M.approveFailed)}
-        </p>
-      )}
       <div className="row">
         <Button type="submit" variant="primary" disabled={!ready}>
           {change.isPending ? M.submitting : M.submit}
@@ -308,17 +303,76 @@ export function Approval({
   );
 }
 
+/** 마지막으로 보낸 승인이 어떻게 되었는지. 서버가 그 요청에 답한 것만 적고, 다시 읽은 목록으로 짐작하지 않는다. */
+export interface Sent {
+  report: string;
+  kind: keyof typeof M.sentApproval;
+  /** 서버가 말한 까닭 */
+  reason?: string;
+  /** 승인할 수 없는 보고서라 거절했다 */
+  closed?: boolean;
+  /** 이미 승인되어 거절된 보고서를 승인한 사람과 때 */
+  approval?: Report['approval'];
+}
+export function sentOutcome(report: string, error: unknown): Sent {
+  if (error === undefined) return { report, kind: 'recorded' };
+  const status = error instanceof ApiError ? (error.status ?? 0) : 0;
+  // 답이 오지 않았거나 서버가 처리하다 실패했으면 기록했는지 알 수 없다.
+  const kind = status >= 400 && status < 500 ? 'notRecorded' : 'unknown';
+  const closed = error instanceof ApiError && error.code === 'upgrade_comparison_not_approvable';
+  return { report, kind, reason: problem(error, M.approveFailed), closed };
+}
+
 /**
- * 승인을 적던 보고서가 다른 보고서로 바뀌었다. 새 보고서가 이미 승인되었어도, 방금 보낸 승인이 기록된 것으로 읽히지
- * 않게 새 보고서 앞에서 먼저 말한다. 적던 칸이 없어지므로 초점도 여기로 옮긴다.
+ * 승인 칸에 일어난 일을 말하는 카드의 한 줄: 보고서가 바뀌었거나 읽을 수 없게 된 것과 마지막으로 보낸 승인의 결과. 칸이
+ * 닫히거나 목록이 바뀌어도 다시 보내거나 닫을 때까지 남는다. 보고서가 바뀌면(`replaced`) 새 보고서 앞으로 초점을 옮긴다.
  */
-export function ReportChanged({ sent }: { sent: keyof typeof M.sentApproval | null }) {
+export function ApprovalNotice({
+  sent,
+  replaced,
+  gone,
+  onClose,
+}: {
+  sent: Sent | null;
+  /** 적던 최신 보고서를 대신한 보고서 */
+  replaced: string | null;
+  /** 적던 보고서를 읽을 수 없게 되었다 */
+  gone: 'older' | 'all' | null;
+  onClose: () => void;
+}) {
   const note = useRef<HTMLParagraphElement>(null);
-  useEffect(() => note.current?.focus(), []);
+  const text = [
+    replaced && M.reportChanged,
+    sent && M.sentApproval[sent.kind],
+    sent?.reason,
+    sent?.approval && M.approvedBy(sent.approval.by, formatEventTime(sent.approval.at) ?? '') + '.',
+    gone && M.reportGone(gone === 'older'),
+    replaced && M.readChanged,
+  ]
+    .filter(Boolean)
+    .join(' ');
+  useEffect(() => {
+    if (replaced) note.current?.focus();
+  }, [replaced]);
+  // 보낸 단추나 칸이 없어져 초점이 갈 곳을 잃었을 때만 받는다. 다른 칸에 적고 있으면 그대로 둔다.
+  useEffect(() => {
+    if (document.activeElement === document.body) note.current?.focus({ preventScroll: true });
+  }, [text]);
+  const good = sent?.kind === 'recorded' && !replaced && !gone;
   return (
-    <p role="alert" tabIndex={-1} ref={note} className="prelabel-note warn report-changed">
-      {[M.reportChanged, sent && M.sentApproval[sent], M.readChanged].filter(Boolean).join(' ')}
-    </p>
+    <div className={'approval-notice' + (replaced ? '' : ' stays')}>
+      <p
+        role={good ? 'status' : 'alert'}
+        tabIndex={-1}
+        ref={note}
+        className={'prelabel-note' + (good ? '' : ' warn') + (replaced ? ' report-changed' : '')}
+      >
+        {text}
+      </p>
+      <Button size="sm" onClick={onClose}>
+        {common.close}
+      </Button>
+    </div>
   );
 }
 
@@ -488,36 +542,40 @@ export function UpgradeComparisonCard() {
   const query = useUpgradeComparisons();
   const data = query.data;
   /** 열린 승인 칸. newest: 최신 보고서의 자리에서 열었다. */
-  const [forms, setForms] = useState<{ id: string; newest: boolean; sent: boolean }[]>([]);
-  /** 승인을 적던 보고서가 바뀌었다. sent: 바뀌기 전에 승인을 보낸 보고서 */
-  const [changed, setChanged] = useState<{ sent: string | null } | null>(null);
+  const [forms, setForms] = useState<{ id: string; newest: boolean }[]>([]);
+  const [sent, setSent] = useState<Sent | null>(null);
+  const [replaced, setReplaced] = useState<string | null>(null);
+  const [gone, setGone] = useState<'older' | 'all' | null>(null);
   const [sending, setSending] = useState<string | null>(null);
   if (data && !data.teamInstall) return null;
   const reports = data?.reports ?? [];
   const [latest, ...earlier] = reports;
   const listed = (id: string) => reports.find((report) => report.id === id);
-  // 최신의 자리에서 밀려났거나 목록에서 없어진 보고서의 칸은 닫고, 최신의 칸이었으면 새 보고서의 칸을 대신 연다.
-  const lost = latest
-    ? forms.filter((form) => form.id !== latest.id && (form.newest || !listed(form.id)))
+  // 최신의 자리에서 밀려났거나 최신의 자리로 온 보고서와 목록에서 없어진 보고서의 칸은 적던 것을 잃는다.
+  const lost = data
+    ? forms.filter((form) => form.newest !== (form.id === latest?.id) || !listed(form.id))
     : [];
   // 승인을 마친 보고서의 칸은 끝났다. 다음 보고서는 적던 중에 바뀐 것이 아니다.
   const left = forms.filter((form) => !lost.includes(form) && !listed(form.id)?.approval);
-  if (latest && lost.length) {
-    setChanged({ sent: lost.find((form) => form.sent)?.id ?? null });
-    const writing =
-      lost.some((form) => form.newest) && latest.result === 'blocked' && !latest.approval;
-    setForms(writing ? [...left, { id: latest.id, newest: true, sent: false }] : left);
+  if (lost.length) {
+    const swapped = latest && lost.some((form) => form.newest || form.id === latest.id);
+    if (swapped) setReplaced(latest.id);
+    if (!latest) setGone('all');
+    else if (lost.some((form) => !form.newest && !listed(form.id))) setGone('older');
+    const writing = swapped && latest.result === 'blocked' && !latest.approval;
+    setForms(writing ? [...left, { id: latest.id, newest: true }] : left);
   } else if (left.length < forms.length) setForms(left);
-  const before = changed?.sent ? listed(changed.sent) : undefined;
-  const outcome = !before ? 'unknown' : before.approval ? 'recorded' : 'notRecorded';
-  const approval = (report: Report, newest: boolean) => {
-    const put = (form: { sent: boolean } | null) => {
+  // 이미 승인된 보고서라 거절했으면 다시 읽은 목록에 있는 승인한 사람과 때를 한 번 옮겨 적는다.
+  const approval = sent?.closed && listed(sent.report)?.approval;
+  if (sent && approval && !sent.approval) setSent({ ...sent, approval });
+  const approve = (report: Report, newest: boolean) => {
+    const put = (open: boolean) => {
       setForms((all) => [
         ...all.filter((other) => other.id !== report.id),
-        ...(form ? [{ id: report.id, newest, ...form }] : []),
+        ...(open ? [{ id: report.id, newest }] : []),
       ]);
       // 바뀌었다는 말은 새 보고서의 칸을 쓰거나 닫을 때까지 남는다.
-      if (newest) setChanged(null);
+      if (newest) setReplaced(null);
     };
     const reading = query.isFetching ? 'reading' : query.isError ? 'failed' : 'read';
     return (
@@ -526,12 +584,17 @@ export function UpgradeComparisonCard() {
         report={report}
         reading={sending && sending !== report.id ? 'otherSending' : reading}
         open={forms.some((form) => form.id === report.id)}
-        setOpen={(open) => put(open ? { sent: false } : null)}
+        setOpen={put}
         onSend={() => {
-          put({ sent: true });
+          put(true);
+          setSent(null);
+          setGone(null);
           setSending(report.id);
         }}
-        onAnswer={() => setSending(null)}
+        onAnswer={(error) => {
+          setSending(null);
+          setSent(sentOutcome(report.id, error));
+        }}
       />
     );
   };
@@ -564,10 +627,19 @@ export function UpgradeComparisonCard() {
               {M.unreadableProjects(data.unreadableProjects ?? [])}
             </p>
           )}
-          <h3 className="h4">{M.latest}</h3>
-          {changed && latest && (
-            <ReportChanged key={'changed-' + latest.id} sent={changed.sent ? outcome : null} />
+          {(sent || replaced || gone) && (
+            <ApprovalNotice
+              sent={sent}
+              replaced={replaced}
+              gone={gone}
+              onClose={() => {
+                setSent(null);
+                setReplaced(null);
+                setGone(null);
+              }}
+            />
           )}
+          <h3 className="h4">{M.latest}</h3>
           {latest ? (
             <ReportFacts report={latest} />
           ) : (
@@ -579,7 +651,7 @@ export function UpgradeComparisonCard() {
                 {M.approved}
               </p>
             ) : (
-              approval(latest, true)
+              approve(latest, true)
             ))}
           {earlier.length > 0 && (
             <Fold summary={M.earlierCount(earlier.length)}>
@@ -590,7 +662,7 @@ export function UpgradeComparisonCard() {
                     {report.result === 'blocked' && (
                       <>
                         <p className="small">{M.newerReport}</p>
-                        {!report.approval && approval(report, false)}
+                        {!report.approval && approve(report, false)}
                       </>
                     )}
                   </div>

@@ -306,6 +306,25 @@ export const upgradeCheck = {
 
 export const readingHolds = '보류 확인 중…';
 
+export function removalStatement(value: unknown, phase: 'lost' | 'preview' | 'result' = 'result') {
+  const row = (value ?? {}) as Record<string, unknown>;
+  const amount = (label: string, n: unknown) =>
+    knownSize(n) ? `${label} ${count(n)}장입니다.` : `${label} 건수는 확인하지 못했습니다.`;
+  const correction =
+    typeof row.correctionMessage === 'string' && row.correctionMessage
+      ? row.correctionMessage
+      : row.undeliveredCorrections === 0
+        ? '미전송 정정 통보 0건입니다.'
+        : correctionWarning(
+            knownSize(row.undeliveredCorrections) ? row.undeliveredCorrections : null,
+            phase === 'result',
+          );
+  return (
+    (phase === 'lost' ? '승인 전에 확인한 내용입니다. ' : '') +
+    `${amount('두 번째 확인 대기', row.secondChecks)} ${amount('판정하지 않은 재검', row.undecided)} ${correction}`
+  );
+}
+
 export function correctionWarning(n: number | null | undefined, deleted: boolean) {
   if (n === 0) return '';
   if (!knownSize(n))
@@ -319,20 +338,11 @@ export function correctionWarning(n: number | null | undefined, deleted: boolean
 /** 프로젝트 삭제 확인: 남은 일과 운영 모델. 서버가 세지 못한 수는 세지 못했다고 말한다 */
 export function projectRemovalWork(seen?: Partial<RemovalSummary>) {
   const { undecided, secondChecks, operating, undeliveredCorrections } = seen ?? {};
+  const active = operating ? '이 프로젝트에는 지금 운영 중인 모델이 있습니다. ' : '';
+  if (secondChecks !== undefined || undecided !== undefined)
+    return active + removalStatement(seen, 'preview') + ' ';
   const warning = seen?.correctionMessage || correctionWarning(undeliveredCorrections, false);
-  const waiting = [
-    undecided && `사람이 판정하지 않은 재검 ${count(undecided)}장`,
-    secondChecks && `두 번째 사람의 확인을 기다리는 ${count(secondChecks)}장`,
-  ].filter(Boolean);
-  return (
-    (warning ? warning + ' ' : '') +
-    (operating ? '이 프로젝트에는 지금 운영 중인 모델이 있습니다. ' : '') +
-    (undecided === null
-      ? '남은 재검 수는 확인하지 못했습니다. '
-      : waiting.length
-        ? `${waiting.join('과 ')}이 남아 있습니다. `
-        : '')
-  );
+  return active + (warning ? warning + ' ' : '');
 }
 
 export function removalWarning(holds?: RejectHolds | null) {

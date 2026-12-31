@@ -1536,7 +1536,6 @@ def test_continued_notices_across_the_return(sixth):
     assert not sixth.later()
 
 
-@gap("K83")
 def test_new_review_lost_without_supersession(sixth):
     # Delivery 3 has a successful attempt, no receipt, and no supersession.
     sixth.events.pop(2)
@@ -1547,7 +1546,6 @@ def test_new_review_lost_without_supersession(sixth):
     reject(sixth.compare() or sixth.later())
 
 
-@gap("K84")
 def test_new_rejection_missing_in_both_list_and_listener(sixth):
     # The marked NG succeeded. The list and the last receipt are both still the initial review.
     sixth.listed[1] = sixth.initial
@@ -1557,7 +1555,6 @@ def test_new_rejection_missing_in_both_list_and_listener(sixth):
     reject(sixth.compare() or sixth.later())
 
 
-@gap("K85")
 def test_correction_reuses_a_delivery_already_consumed(sixth):
     # These two bodies arrived after the compare snapshot, before the return.
     sixth.events[-1]["delivery"] = sixth.events[-2]["delivery"]
@@ -1589,7 +1586,6 @@ def test_sender_projection_by_stage(sixth, monkeypatch, stage, field):
     assert any(field in error for error in life.against_the_record("p", [forged]))
 
 
-@gap("K86")
 @pytest.mark.parametrize("field", ["policy", "verdict"])
 def test_missing_whole_notice_field(sixth, field):
     # Initial review of the newly inspected photo, followed by the recorded reject.
@@ -1627,13 +1623,11 @@ def test_due_and_spurious_status_warnings(due_status, field, due):
     assert any(field in error for error in due_status(due, **right))
 
 
-@gap("K87")
 @pytest.mark.parametrize("field", ["correctionWarning", "passCopyWarning"])
 def test_due_status_warning_key_lost(due_status, field):
     reject(due_status(True, **{k: life.warning(k) for k in life.WARNINGS if k != field}))
 
 
-@gap("K88")
 def test_defect_count_replaces_measured_cohort(check, monkeypatch):
     # One real defect in the test set, ten in a conflicting summary. No new exposure was measured.
     photos = [dict(split="test", label="양품")] * 10 + [dict(split="test", label="불량")]
@@ -1646,7 +1640,6 @@ def test_defect_count_replaces_measured_cohort(check, monkeypatch):
     reject(check(P + "/models", dict(items=[model]), dict(items=[dict(model, modelUse=clean_card("test"))])))
 
 
-@gap("K89")
 @pytest.mark.parametrize("revision", [None, 2, 3])
 def test_reject_loses_to_earlier_review(sixth, revision):
     # The documented receiver keeps the highest revision. Initial review has 3.
@@ -1657,7 +1650,6 @@ def test_reject_loses_to_earlier_review(sixth, revision):
     reject(sixth.compare() or sixth.later())
 
 
-@gap("K90")
 def test_receipt_inside_request_but_before_decision(sixth):
     # The listener records receipt a second before the approval on the same clock.
     marks = [json.loads(line) for line in (life.root / "acts").read_text().splitlines()]
@@ -1676,7 +1668,6 @@ def test_receipt_inside_request_but_before_decision(sixth):
     reject(sixth.compare() or sixth.later())
 
 
-@gap("K91")
 def test_unrelated_alert_hides_missing_published_state(sixth, monkeypatch):
     # A second published photo is missing its review, with neither attempt nor pending decision for it.
     ng = dict(life_history(1, "NG"), at="2026-12-30T01:00:03Z")
@@ -1699,7 +1690,6 @@ def test_unrelated_alert_hides_missing_published_state(sixth, monkeypatch):
             *life.notices_follow(saved, live, []), *life.receipts_match(saved, live, old, len(old))])
 
 
-@gap("K92")
 def test_after_registration_replays_discarded_inspection(sixth):
     # After the test delivery, before the removal backup. The restored database never had new-1.
     def stale(log):

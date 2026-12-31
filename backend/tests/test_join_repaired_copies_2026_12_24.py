@@ -71,6 +71,31 @@ def test_the_receipts_move_a_file_only_in_its_own_folder_and_it_goes_back_with_t
     assert not marked(floor, part)
 
 
+@pytest.mark.parametrize("count", [20, 21])
+def test_a_stopped_project_lists_all_waiting_receipts(plant, monkeypatch, count):  # noqa: F811
+    odd = plant.odd
+    root = inspection.home(odd.project) / odd.run.split("/")[-1]
+    copy, = live_copies._by_receipt(root)
+    receipts = [dict(copy, pid=i, name=f"{i}.png") for i in range(1, count + 1)]
+    monkeypatch.setattr(live_copies, "_by_receipt", lambda path: receipts if path == root else [])
+    monkeypatch.setattr(live_copies, "_out_together", lambda *_: set())
+    monkeypatch.setattr(live_copies, "_took_by_receipt", lambda *_: False)
+    damaged_ledger(odd)
+    until(lambda: live_copies.left_by_receipts(odd.project), 60)
+    url = odd.base + "/operations-status"
+    status = plant.client.get(url).raise_for_status().json()
+    assert status["stopped"]["projectId"] == odd.project["id"]
+    first = status["passCopyIssues"]
+    assert first["waiting"] == first["inPassFolder"] == count
+    assert [item["photoId"] for item in first["items"]] == list(range(1, 21))
+    assert first["next"] == (20 if count == 21 else None)
+    if count == 21:
+        second = plant.client.get(url + "/pass-copies", params={"offset": first["next"]}).raise_for_status().json()
+        assert second["waiting"] == second["inPassFolder"] == count
+        assert [item["photoId"] for item in second["items"]] == [21]
+        assert second["next"] is None
+
+
 def test_such_a_file_that_somebody_moved_on_meanwhile_does_not_go_back(plant):  # noqa: F811
     odd = plant.odd
     back = damaged_ledger(odd)

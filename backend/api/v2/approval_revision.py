@@ -30,6 +30,11 @@ def dispatching():
         previewing.reset(reading)
 
 
+def removal_preview():
+    current = _scope.get()
+    return previewing.get() and current is not None and current[0] in {"initial_overview", "access", "delete_project"}
+
+
 def scoped():
     return _scope.get() is not None
 
@@ -117,6 +122,75 @@ def _ended(job):
     return job
 
 
+# Catalogue tables containing only restartable background work. New tables are compared by default.
+PROGRESS = {
+    "original_transfer",  # progress of the copy, whose originals are compared separately
+    "transfer_rate",     # throughput of that copy
+    "suffixes",          # derived file-name lookup
+    "training_keys",     # lookup built from the training inputs
+    "photo_answers",     # prepared first-save responses
+    "photo_writes",      # cursor for preparing those responses
+    "missed_truths",     # cached evaluation answers
+    "missed_defects",    # misses derived from those answers
+    "missed_scans",      # cursor for scanning earlier evaluations
+}
+
+
+def _restart(entry):
+    # A new cursor after losing a ledger or watch store. A restore or an unidentified restart still counts.
+    return (isinstance(entry, dict) and entry.get("event") == "restarted"
+            and (entry.get("cause") == "ledger" or entry.get("cause") == "store" and "backupAt" in entry and entry.get("modelId")))
+
+
+def _earlier(entries):
+    return next((row["earlierDigest"] for row in reversed(entries) if _restart(row) and "earlierDigest" in row), None)
+
+
+def _history(entries):
+    # Keep the entire chain of material entries, including one displaced by a restart at the history limit.
+    prefix = _earlier(entries)
+    for entry in entries:
+        if not _restart(entry):
+            prefix = _digest([prefix, entry])
+    return prefix
+
+
+def keep_displaced(history, event):
+    """A cursor restart at capacity evicts a line. Carry its contribution to the approval on the new line."""
+    if _restart(event):
+        prefix = _earlier(history)
+        if not _restart(history[0]):
+            prefix = _digest([prefix, history[0]])
+        if prefix:
+            event["earlierDigest"] = prefix
+
+
+def _caution(entry):
+    # A caution enters and leaves the notification queue without a hold or a change to the policy.
+    return isinstance(entry, dict) and entry.get("type") == "drift_watch" and entry.get("state") == "caution"
+
+
+def deliveries(db, *, mail=False):
+    """Retry times and partial receipts are delivery progress. Keep every new ordinary or abandoned delivery."""
+    queue, failed = ("mail_outbox", "mail_failed") if mail else ("outbox", "failed_alerts")
+    pending, count = set(), 0
+    for oid, body in db.execute(f"select id, cast(body as blob) from mes.{queue}"):
+        count += 1
+        try:
+            if _caution(json.loads(body)):
+                continue
+        except (ValueError, TypeError, RecursionError):
+            pass  # unknown notices still count
+        pending.add(oid)
+    abandoned = frozenset(row[0] for row in db.execute(f"select id from mes.{failed}"))
+    return count, len(abandoned), frozenset(pending), abandoned
+
+
+def delivered(before, after):
+    # Pending deliveries may finish. A new delivery or any change to the abandoned set must be reviewed.
+    return bool(before and after and after[2] <= before[2] and after[3] == before[3])
+
+
 def parts(state):
     grouped = {code: {} for code, _, _ in PARTS} | {OTHER[0]: {}}
     owner = {key: code for code, _, keys in PARTS for key in keys}
@@ -128,12 +202,19 @@ def parts(state):
         if key in ("driftWatch", "driftWatchStart"):
             continue  # current measurements and the cursor, never the policy, reference or actual hold
         if key == "driftHoldHistory" and isinstance(value, list):
-            # _start_again records the new cursor once after a lost ledger.
-            # Keep placements, acknowledgements, releases and unknown events.
-            value = [entry for entry in value if not (isinstance(entry, dict)
-                     and entry.get("event") == "restarted" and entry.get("cause") == "ledger")]
+            value = _history(value)
             if not value:
                 continue
+        if key == "driftNotices" and isinstance(value, list):
+            value = [entry for entry in value if not _caution(entry)]
+            if not value:
+                continue
+        if key == "uprightPixels":
+            continue  # orientation digest cache built after startup
+        if key == "photos" and isinstance(value, dict):
+            # Per-photo copy of that digest. The file hash, labels and every other photo field remain bound.
+            value = {pid: {k: v for k, v in row.items() if k != "pixelSha256"} if isinstance(row, dict) else row
+                     for pid, row in value.items()}
         if key in ("stateRevision", "photoLabels", "mapNotes"):
             continue  # counts every save, or is counted from the photos; the parts themselves are compared
         grouped[owner.get(key, OTHER[0])][key] = _jobs(value) if key == "jobs" and isinstance(value, dict) else value

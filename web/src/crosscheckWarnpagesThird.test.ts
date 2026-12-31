@@ -61,23 +61,21 @@ it('진행 중인 빈 답과 이름이 없는 전체 답은 쓰기 경고를 먼
     ...both,
     passCopyIssues: { waiting: 20, inPassFolder: 20, items, next: null },
   });
-  expect(a.at()).toEqual([copy, notice]);
+  // 4차 결정 2: 쓰기 뒤에 보낸 빠짐없는 답에 이 사진이 없으면 사본의 표시만 거두고 통보의 표시는 남긴다.
+  expect(a.at()).toEqual([notice]);
   await a.project({});
   expect(a.at()).toEqual([]);
 });
 
 // left_by_receipts는 첫 20건만 싣고 다음 쪽 번호를 주지 않는다.
-it.fails(
-  'W13 중지된 프로젝트의 영수증 21건 중 처음 20건만 실은 답은 21번의 사본 표시를 지우지 않는다',
-  async () => {
-    const a = tab();
-    const photo = place.photo('p', 'r', 21);
-    a.book.read(a.book.begin(), [[photo, { passCopyWarning: copy }]]);
-    await a.project({
-      stopped: { reason: 'unreadable', inspections: [] },
-      passCopyWarning: copy,
-      passCopyIssues: { waiting: 21, inPassFolder: 21, items, next: null },
-    });
-    expect(a.at()).toEqual([copy]);
-  },
-);
+it('W13 중지된 프로젝트의 영수증 21건 중 처음 20건만 실은 답은 21번의 사본 표시를 지우지 않는다', async () => {
+  const a = tab();
+  const photo = place.photo('p', 'r', 21);
+  a.book.read(a.book.begin(), [[photo, { passCopyWarning: copy }]]);
+  await a.project({
+    stopped: { reason: 'unreadable', inspections: [] },
+    passCopyWarning: copy,
+    passCopyIssues: { waiting: 21, inPassFolder: 21, items, next: null },
+  });
+  expect(a.at()).toEqual([copy]);
+});

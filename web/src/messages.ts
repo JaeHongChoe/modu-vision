@@ -116,9 +116,18 @@ export const withdrawal = {
   ofRun: (photos: string[]) =>
     '이 검사에 합격 취소가 완료되지 않은 사진이 있습니다.' +
     (photos.length ? ` 방금 취소한 사진: ${photos.join(', ')}` : ''),
-  ofLine: (photos: string[]) => `합격 취소가 완료되지 않은 라인 사진: ${photos.join(', ')}`,
-  /** 접힌 목록의 제목 옆 */
+  /** 쓰기의 답만 있고 서버의 다음 답이 아직 없는 때. 사본이 어디에 남았는지는 말하지 않는다. */
+  justNow: (what: '사진' | '라인 사진', photos: string[], copy: boolean, notice: boolean) =>
+    [
+      photos.length > 0 && `방금 취소한 ${what}: ${photos.join(', ')}.`,
+      copy && '사본이 합격 폴더에 남아 있는지 확인하고 있습니다.',
+      notice && '수신처에 취소가 전달되었는지 확인하고 있습니다.',
+    ]
+      .filter(Boolean)
+      .join(' '),
+  /** 접힌 목록의 제목 옆. 수는 센 때의 것이므로 시각과 함께만 적는다. */
   among: (photos: number) => `합격 취소 미완료 ${photos.toLocaleString('ko-KR')}장`,
+  amongAt: (time: string) => `${time} 기준`,
   amongCounting: '합격 취소 미완료 · 확인 중',
   /** 대기 사진 중에 있는지는 모르고 검사에 있는 것만 아는 때 */
   amongRun: '이 검사에 합격 취소 미완료 사진 있음',

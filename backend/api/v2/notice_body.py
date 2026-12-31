@@ -72,7 +72,12 @@ def _named(value, fields):
 
 def decision(record):
     """A decision notice from a record of the ledger (or from what an earlier version queued)."""
-    return _named(record, DECISION)
+    from . import stored_values
+    notice = _named(record, DECISION)
+    if notice and "verdict" in notice and not notice.get("sorting"):
+        word = stored_values.verdict(notice["verdict"])
+        notice["verdict"] = word if word in stored_values.LABELS else "재검"
+    return notice
 
 
 def alert(notice):

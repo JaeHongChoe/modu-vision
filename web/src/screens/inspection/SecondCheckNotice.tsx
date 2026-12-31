@@ -148,7 +148,8 @@ export function SecondCheckNotice({ projectId, run }: Props) {
       {pending > 0 && (
         <details className="adv" onToggle={(event) => setOpen(event.currentTarget.open)}>
           <summary>
-            <span>{M.secondCheckList}</span> <WithdrawalAmong projectId={projectId} run={run} />
+            <span>{M.secondCheckList}</span>{' '}
+            <WithdrawalAmong projectId={projectId} run={run} open={open} />
           </summary>
           {open && <PendingPhotos projectId={projectId} run={run} />}
         </details>

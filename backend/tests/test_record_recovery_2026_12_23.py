@@ -673,14 +673,22 @@ def test_a_damaged_record_never_opens_a_report_to_the_second_person(reviewers):
 
 def spoil(project, identifier, *, cut=False, table="decisions", column="body", key="id"):
     """One byte that no UTF-8 has, as a damaged page leaves it. In a name SQLite still reads the row as valid JSON
-    (``cut``: the text also ends there), and Python cannot read the column at all. Returns the bytes that are stored."""
+    (``cut``: the text also ends there), and Python cannot read the column at all. Returns the bytes that are stored.
+
+    The indexes over the ledger stay as they are, as they do beside a damaged page. SQLite refuses to index a text that is cut
+    off, so the row is written while this connection does not know them, in one transaction and with their entries put back:
+    a running server that finds them gone would make them again, before this row is written or over it."""
     path = store.v2_dir(project) / decision_records.FILE
-    db = sqlite3.connect(path)
+    db = sqlite3.connect(path, timeout=30)
+    over_json = "type='index' and tbl_name='decisions' and sql like '%json%'"
     with db:
+        db.execute("begin immediate")
         if cut:
-            for name, in db.execute("select name from sqlite_master where type='index' and tbl_name='decisions' "
-                                    "and sql like '%json%'").fetchall():
-                db.execute(f'drop index "{name}"')
+            shape = db.execute("pragma schema_version").fetchone()
+            db.execute("pragma writable_schema=on")
+            indexes = db.execute(f"select rowid,type,name,tbl_name,rootpage,sql from sqlite_master where {over_json}").fetchall()
+            db.execute(f"delete from sqlite_master where {over_json}")
+            db.execute("pragma writable_schema=reset")
         raw, = db.execute(f"select cast({column} as blob) from {table} where {key}=?", (identifier,)).fetchone()
         at = re.search(rb'"name": ?"', raw).end()   # SQLite's own ``json_set`` writes no space
         spoiled = raw[:at] + b"\xff" + (b"" if cut else raw[at:])
@@ -688,6 +696,10 @@ def spoil(project, identifier, *, cut=False, table="decisions", column="body", k
         assert bool(db.execute(f"select json_valid({column}) from {table} where {key}=?", (identifier,)).fetchone()[0]) is not cut
         with pytest.raises(sqlite3.OperationalError):
             db.execute(f"select {column} from {table} where {key}=?", (identifier,)).fetchone()
+        if cut:
+            db.execute("pragma writable_schema=on")
+            db.executemany("insert into sqlite_master(rowid,type,name,tbl_name,rootpage,sql) values(?,?,?,?,?,?)", indexes)
+            assert indexes and db.execute("pragma schema_version").fetchone() == shape
     db.close()
     return spoiled
 
