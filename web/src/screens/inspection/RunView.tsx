@@ -1377,10 +1377,11 @@ function CopyResult({ project, run }: { project: Project; run: InspectionRun }) 
   const active = isOpenRun(run);
   const blocked = run.needsReviewCount ?? 0;
   const copyError = copy.error instanceof ApiError ? copy.error : null;
-  const changedPhotos = copy.data?.notCopied ?? [];
+  const notCopied = copy.data?.notCopied ?? [];
+  const reasons = [...new Set(notCopied.map((photo) => photo.message))];
   const missingOriginals = copy.data?.copied
     ? run.processed -
-      changedPhotos.length -
+      notCopied.length -
       Object.values(copy.data.copied).reduce((total, n) => total + n, 0)
     : 0;
   const copiedTo = copy.data ? outputFolderLabel(folders.data, copy.data.folder) : '';
@@ -1467,15 +1468,21 @@ function CopyResult({ project, run }: { project: Project; run: InspectionRun }) 
       {copy.data && !copy.isPending && (
         <div
           className="stack small"
-          role={missingOriginals || changedPhotos.length ? 'alert' : 'status'}
+          role={missingOriginals || notCopied.length ? 'alert' : 'status'}
         >
           <strong className={missingOriginals ? 'form-error' : undefined}>
             {missingOriginals ? CR.partial(copiedTo, missingOriginals) : CR.done(copiedTo)}
           </strong>
-          {changedPhotos.length > 0 && (
-            <strong className="form-error">
-              {CR.changed(changedPhotos.map((photo) => photo.name))}
+          {reasons.map((reason) => (
+            <strong className="form-error" key={reason}>
+              {CR.notCopied(
+                reason,
+                notCopied.filter((photo) => photo.message === reason).map((photo) => photo.name),
+              )}
             </strong>
+          ))}
+          {notCopied.length > 3 && (
+            <NotCopied photos={notCopied.map((p) => CR.notCopiedOne(p.name, p.message))} />
           )}
           <span className="mono">{CR.where(copy.data.snapshot)}</span>
           {copy.data.copied && <span>{CR.counts(copy.data.copied)}</span>}
@@ -1494,10 +1501,28 @@ function CopyResult({ project, run }: { project: Project; run: InspectionRun }) 
               </Button>
             </>
           ) : (
-            <p className="form-error">{copyError ? copyError.message : M.copyFailed}</p>
+            <div className="stack small">
+              <p className="form-error">{copyError ? copyError.message : M.copyFailed}</p>
+              {(copyError?.details.length ?? 0) > 3 && (
+                <NotCopied photos={copyError?.details ?? []} />
+              )}
+            </div>
           )}
         </div>
       )}
     </>
+  );
+}
+
+/** 문장에는 앞의 세 장만 적는다. 나머지 이름과 까닭은 여기에 모두 있다. */
+export function NotCopied({ photos }: { photos: readonly string[] }) {
+  return (
+    <Fold summary={CR.notCopiedAll(photos.length)}>
+      <ul className="small" style={{ maxHeight: '16rem', overflowY: 'auto' }}>
+        {photos.map((photo, at) => (
+          <li key={at}>{photo}</li>
+        ))}
+      </ul>
+    </Fold>
   );
 }

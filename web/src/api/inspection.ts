@@ -498,7 +498,7 @@ export interface InspectionCopy {
   regionHeld?: number;
   /** 복원한 뒤 사람이 다시 판정하지 않아 합격이나 종류 대신 재검 폴더에 넣은 사진 수 */
   restoredHeld?: number;
-  /** 저장된 파일이 판정한 사진과 달라 복사하지 않은 사진 */
+  /** 복사하지 않은 사진과 까닭 (파일 없음, 판정 뒤 바뀜, 판정한 사진인지 확인할 수 없음, 기록을 읽을 수 없음) */
   notCopied?: { id: number; name: string; message: string }[];
 }
 

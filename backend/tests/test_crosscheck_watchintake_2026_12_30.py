@@ -25,6 +25,17 @@ def digest(data):
     return hashlib.sha256(data).hexdigest()
 
 
+def steady(case):
+    """A clock that only runs forward, by what the case lets pass. Setting ``case.now`` back is somebody setting the clock."""
+    last, passed = case.now, 0.
+
+    def read():
+        nonlocal last, passed
+        last, passed = case.now, passed + max(0., case.now - last)
+        return passed
+    return read
+
+
 @pytest.fixture
 def intake(tmp_path, monkeypatch):
     root, folder = tmp_path / "inspection", tmp_path / "camera"
@@ -32,6 +43,7 @@ def intake(tmp_path, monkeypatch):
     folder.mkdir()
     case = SimpleNamespace(root=root, folder=folder, now=10000., mode="settled", pace=watch_progress.Pace())
     monkeypatch.setattr(watch, "time", SimpleNamespace(time=lambda: case.now))
+    monkeypatch.setattr(watch, "monotonic", steady(case))   # both clocks stand still between two steps
 
     def start(initial=False):
         case.db = db = sqlite3.connect(root / "run.sqlite")

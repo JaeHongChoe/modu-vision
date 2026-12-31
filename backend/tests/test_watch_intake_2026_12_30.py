@@ -526,6 +526,7 @@ def test_a_stop_at_any_step_leaves_no_photo_that_is_neither_judged_nor_counted(t
     data, left = picture(7), [None]
     now = SimpleNamespace(at=10000.)
     monkeypatch.setattr(watch, "time", SimpleNamespace(time=lambda: now.at))
+    monkeypatch.setattr(watch, "monotonic", lambda: now.at)   # both clocks stand still between two steps
 
     def counted(original):
         def step(*args, **kwargs):

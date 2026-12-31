@@ -61,12 +61,9 @@ def opens(directory_fd, basename):
         return False
 
 
-def is_there(directory_fd, basename, expected):
-    """Does the name still belong to the file with these attributes?"""
-    try:
-        return signature(os.stat(basename, dir_fd=directory_fd, follow_symlinks=False))[:4] == tuple(expected[:4])
-    except OSError:
-        return False
+def open_now(directory_fd, basename):
+    """The file that has this name at this moment, for a comparison of its bytes."""
+    return os.fdopen(os.open(basename, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory_fd), "rb")
 
 
 TAIL = 4096
@@ -195,11 +192,9 @@ def secure(folder, directory_fd, basename, expected, byte_limit, *, link, note=l
         return kept, digest, 0, None
     except OSError as exc:
         with suppress(OSError):
-            if is_there(directory_fd, basename, expected):   # a piece of a copy, while the photo itself is still there
-                target.unlink(missing_ok=True)
-            elif digest and hashlib.sha256(target.read_bytes()).hexdigest() == digest:
-                return kept, digest, 0, None   # the error came after the last byte, and this is the only copy left
-            # else the caller decides
+            if digest and hashlib.sha256(target.read_bytes()).hexdigest() == digest:
+                return kept, digest, 0, None   # the error came after the last byte: it is a whole copy
+            # else a piece of one: only ``watch._let_go`` removes it
         return None, None, None, "no_space" if exc.errno in (errno.ENOSPC, errno.EDQUOT) else "read_failed"
 
 

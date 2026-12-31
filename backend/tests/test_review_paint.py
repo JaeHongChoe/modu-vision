@@ -13,7 +13,7 @@ def test_existing_anomaly_mask_only_paints_threshold_hits(tmp_path):
     mask.paste((255, 0, 0, 220), (32, 0, 64, 64))
     key = image_cache.save_mask(tmp_path, "test", mask)
     item = dict(id=1, modelId="test", heatmapUrl="/api/v2/heatmaps/" + key)
-    picture = Image.open(io.BytesIO(inspection.render_image(root, item, 64, True)))
+    picture = Image.open(io.BytesIO(inspection.render_image(root, item, 64, True, data=(root / str(item["id"])).read_bytes())))
     assert picture.getpixel((48, 20))[0] > 200
     assert abs(picture.getpixel((12, 20))[2] - 128) < 4
     assert image_cache.read_intact(image_cache.mask_path(tmp_path, "test", key), key)
@@ -22,7 +22,7 @@ def test_existing_anomaly_mask_only_paints_threshold_hits(tmp_path):
 def test_patch_only_paints_threshold_hits(tmp_path):
     Image.new("RGB", (64, 64), "gray").save(tmp_path / "1", "PNG")
     item = dict(id=1, threshold=0.5, scoreMap=[[0, 0, 32, 64, .4], [32, 0, 32, 64, .9]])
-    picture = Image.open(io.BytesIO(inspection.render_image(tmp_path, item, 64, True)))
+    picture = Image.open(io.BytesIO(inspection.render_image(tmp_path, item, 64, True, data=(tmp_path / str(item["id"])).read_bytes())))
     assert picture.getpixel((48, 20))[0] > 165
     assert abs(picture.getpixel((12, 20))[0] - 128) < 4
 
@@ -45,7 +45,7 @@ def test_dense_only_paints_high_cells(tmp_path):
     data = io.BytesIO()
     grid.save(data, "PNG")
     item = dict(id=1, threshold=.5, denseScoreMap=dict(png=base64.b64encode(data.getvalue()), cellSize=32))
-    picture = Image.open(io.BytesIO(inspection.render_image(tmp_path, item, 64, True)))
+    picture = Image.open(io.BytesIO(inspection.render_image(tmp_path, item, 64, True, data=(tmp_path / str(item["id"])).read_bytes())))
     assert picture.getpixel((48, 20))[0] > 165
     assert abs(picture.getpixel((12, 20))[0] - 128) < 4
 
@@ -57,9 +57,9 @@ def test_the_outlines_alone_hide_nothing(tmp_path):
     for places in (dict(boxes=[found]), dict(regions=[dict(found, confidence=.9)]),
                    dict(candidates=[dict(x=32, y=8, width=24, height=48, peakScore=.9)])):
         item = dict(id=1, threshold=.5, scoreMap=[[32, 0, 32, 64, .9]], **places)
-        lines = Image.open(io.BytesIO(inspection.render_image(tmp_path, item, 64, True, paint=False)))
+        lines = Image.open(io.BytesIO(inspection.render_image(tmp_path, item, 64, True, data=(tmp_path / str(item["id"])).read_bytes(), paint=False)))
         assert abs(lines.getpixel((44, 30))[0] - 128) < 4, places
         red, green, _ = lines.getpixel((33, 30))
         assert red > 200 and green < 80, places
-        painted = Image.open(io.BytesIO(inspection.render_image(tmp_path, item, 64, True)))
+        painted = Image.open(io.BytesIO(inspection.render_image(tmp_path, item, 64, True, data=(tmp_path / str(item["id"])).read_bytes())))
         assert painted.getpixel((44, 30))[0] > 165, places

@@ -21,7 +21,7 @@ from backend.assistant.catalogue import policy
 from backend.kept_line_photos import unverified_photo
 from . import stored_values
 from . import (decision_records, designation, display_names, duplicate_labels, evaluation_jobs, field_evidence,
-               history_entries, inspection, line_originals, model_manifests, pass_stops, photo_pages, receiving,
+               history_entries, image_cache, inspection, line_originals, model_manifests, pass_stops, photo_pages, receiving,
                record_recovery, label_names, review_claims, response_models, routes, store, verdicts)
 from .decision_reasons import reason_message
 from .designation import FieldAssessment
@@ -593,20 +593,22 @@ def record(project, did, expected=None, *, require_revision=False, plain=None):
                              details={"staleDecisionId": did})
     with decision_records.connection(store.v2_dir(project)) as db:
         _require_pass(project, d, photo, store.metadata(project)[0], db)
-    file=root/str(int(pid))
-    if not file.is_file() or file.is_symlink() or store.sha256_file(file)!=d["photoHash"]:
-        raise ApiV2Error(409,"original_unavailable","기록과 일치하는 원본을 찾을 수 없습니다.")
-    from .original_input import INPUT_GUIDANCE, stored_issue
-    if issue := stored_issue(file):
+    from .original_input import INPUT_GUIDANCE, issue_of
+    try:
+        data = image_cache.judged_bytes(root, int(pid), content=d["photoHash"])
+    except (OSError, ApiV2Error):
+        raise ApiV2Error(409, "original_unavailable", "기록과 일치하는 원본을 찾을 수 없습니다.") from None
+    if issue := issue_of(data):
         raise ApiV2Error(422, issue, INPUT_GUIDANCE[issue])
-    return d,photo,file
+    return d, photo, _Original(data, run)
 
 
-class _LineOriginal:
-    """The kept bytes of a line photo, read the way the stored file of an inspection photo is read here."""
+class _Original:
+    """The bytes of a decided photo that were compared with its record. Nobody opens the stored file again.
+    ``run``: the inspection it belongs to, or ``line``."""
 
-    def __init__(self, data):
-        self.data = data
+    def __init__(self, data, run="line"):
+        self.data, self.run = data, run
 
     def open(self, mode="rb"):
         return io.BytesIO(self.data)
@@ -643,7 +645,7 @@ def _line_record(project, d, expected, require_revision):
         raise ApiV2Error(409, "original_unavailable", f"원본이 없어 사용할 수 없습니다. {state.message or ''}".strip(), details=stale)
     if _photo_fault(data, d["photoHash"]):  # also refuses the inputs that ``record`` refuses for a stored file
         raise ApiV2Error(409, "original_unavailable", "기록과 일치하는 원본을 찾을 수 없습니다.", details=stale)
-    return d, photo, _LineOriginal(data)
+    return d, photo, _Original(data)
 
 
 def _part(d):
@@ -892,7 +894,7 @@ def send_candidate(project_id:str, request:Request, body:Send) -> FieldCandidate
                          "검사에서 불합격이나 재검으로 분류한 뒤 사람이 판정한 사진만 바로 보낼 수 있습니다. 그 밖의 사진은 검토 대상으로 표시하십시오.")
     stored, seen = read
     actor=inspection.actor(request)
-    run = "line" if d["source"] == "api" else file.parent.name
+    run = file.run
     event=dict(run=run,decisionId=d["decisionId"],decision=_proposed(seen),**_origin(stored,seen),
                reviewer=seen.get("reviewer"),reviewedAt=seen.get("reviewedAt"),sentBy=actor,flagged=body.flagged)
     if hidden:
@@ -1165,11 +1167,7 @@ def freeze_holdout(project_id:str,request:Request,body:Freeze) -> HoldoutSize:
                 if item["decisionId"] in lines:
                     lines[item["decisionId"]][2].path.replace(folder/digest)
                     continue
-                _,_,src=selected(item["decisionId"])
-                data=src.read_bytes()
-                if hashlib.sha256(data).hexdigest()!=digest:
-                    raise ApiV2Error(409,"original_changed","평가 원본이 변경되었습니다.")
-                (folder/digest).write_bytes(data)
+                (folder/digest).write_bytes(selected(item["decisionId"])[2].read_bytes())
             state.update(fieldHoldout=frozen,fieldFrozenAt=time.time())
     return {"count":len(frozen)}
 

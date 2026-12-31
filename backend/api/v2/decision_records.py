@@ -805,8 +805,10 @@ def derive(db, root, project_id, spec, pid, data=None):
     if data is not None:
         digest = hashlib.sha256(data).hexdigest()
     elif not digest and not runs.without_photo(item) and store.file_there(root / str(pid)):
-        with (root / str(pid)).open("rb") as stream:
-            digest = hashlib.file_digest(stream, "sha256").hexdigest()
+        from . import image_cache, photo_tiles
+        # Only of an inspection from before digests were recorded. Elsewhere the file of now proves nothing about then.
+        if photo_tiles.recorded_digest(root, pid, db) is None:
+            digest = hashlib.sha256(image_cache.judged_bytes(root, pid, db)).hexdigest()
     history, acts = [], {}
     if db.execute("select 1 from sqlite_master where name='decisions'").fetchone():
         history = [dict(row) for row in db.execute("select * from main.decisions where pid=? order by revision",(pid,))]

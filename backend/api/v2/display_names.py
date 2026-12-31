@@ -188,11 +188,12 @@ def _short_part(value, budget):
     return value.encode("utf-8")[:max(0, budget - 3)].decode("utf-8", errors="ignore") + "…"
 
 
-def export_scope(unprocessed, missing=0, changed=0, unreadable=0):
+def export_scope(unprocessed, missing=0, changed=0, unreadable=0, unproven=0):
     """Keep skipped inputs, unavailable originals and photos whose file is not known to be the judged one visible even after the export leaves the product."""
     return ((f"미처리 {unprocessed:,}장_" if unprocessed else "") +
             (f"원본 없음 {missing:,}장_" if missing else "") +
             (f"판정 후 바뀜 {changed:,}장_" if changed else "") +
+            (f"판정한 사진인지 모름 {unproven:,}장_" if unproven else "") +
             (f"기록 읽을 수 없음 {unreadable:,}장_" if unreadable else ""))
 
 

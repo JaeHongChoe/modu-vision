@@ -337,7 +337,9 @@ def test_looks_further_apart_than_the_quiet_time_make_no_other_photo_of_a_file_t
     c.path.write_bytes(data[:70] if grows else picture(9)[:20] + bytes(50))
     os.utime(c.path, ns=(info.st_atime_ns, info.st_mtime_ns + 6 * 10**9))
     c.scan(6)
-    assert first_sight(c) == ((began, 0, 1) if grows else (c.now, 1, 2))
+    # A file that no look found whole is one waiting photo from its first sight on (Z58). That it may have been another one is told.
+    assert first_sight(c) == (began, 0, 1)
+    assert c.progress()["lostUnknown"] == (0 if grows else 1)
 
 
 def test_a_photo_whose_marker_was_away_keeps_its_first_sight_until_nobody_can_say_that_it_is_the_same(camera, monkeypatch):  # noqa: F811

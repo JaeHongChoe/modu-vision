@@ -152,6 +152,22 @@ def _read(path):
     return path.read_bytes()
 
 
+def _judged(root, pid):
+    """The judged photo of an inspection, from the one function that hands out its bytes (``image_cache.judged_bytes``)."""
+    from .image_cache import judged_bytes
+    path = root / str(pid)
+    if path.is_symlink() or not path.is_file() or path.stat().st_size > 128 * 1024 ** 2:
+        raise Unavailable("unreadable")
+    try:
+        return judged_bytes(root, pid)
+    except FileNotFoundError:
+        raise Unavailable("unreadable") from None
+    except ApiV2Error as exc:
+        if exc.code != "photo_changed":
+            raise
+        raise Unavailable("photo_changed") from None
+
+
 def _png(key, model, data, target, *, project=None, region=None):
     """Allow direct callers to use the same admission, including decode and encoding."""
     try:
@@ -385,14 +401,13 @@ def _inspection_source(project, jid, pid, archives, request):
     region = inspection.scored_region(spec, item)
     if not region and (item.get("inspectionRegion") or (spec.get("policyState") or {}).get(inspection_region.KEY)):
         raise Unavailable("unreadable")
+    data = _judged(root, pid)   # the drawing, every check of it and the answer rest on these bytes and no others
     if "classificationCAM" in item and "mapModel" not in details:
         # The old release stored the drawing itself. No inference with today's files.
-        data = _read(path)
-
         def check_saved():
             if not details.get("pixels"):
                 raise Unavailable("unrecorded")
-            if _read(path) != data or explanation_access.picture(data) != details["pixels"]:
+            if _judged(root, pid) != data or explanation_access.picture(data) != details["pixels"]:
                 raise Unavailable("photo_changed")
             explanation_access.require_free(project, request, data, row=(jid, pid))
 
@@ -400,13 +415,14 @@ def _inspection_source(project, jid, pid, archives, request):
     model = _load(project, model_id, details.get("mapModel"))
 
     def check():
-        # The file as it is now, not the bytes read at the start: a photo replaced meanwhile gets no map.
-        current = _read(path)
-        explanation_access.require_recorded(project, model_id, details, current)
+        # A photo replaced meanwhile gets no map, also when nothing recorded which bytes were judged.
+        if _judged(root, pid) != data:
+            raise Unavailable("photo_changed")
+        explanation_access.require_recorded(project, model_id, details, data)
         # The row itself is asked in its own run: that holds even where the ledger's index is behind.
-        explanation_access.require_free(project, request, current, row=(jid, pid))
+        explanation_access.require_free(project, request, data, row=(jid, pid))
 
-    return model, _read(path), item["prediction"], region, check
+    return model, data, item["prediction"], region, check
 
 
 def _inspected(jid, pid, request):

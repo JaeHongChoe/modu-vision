@@ -9,6 +9,7 @@ from functools import partial
 import base64
 import io
 import json
+import sqlite3
 from pathlib import Path
 
 from PIL import Image, ImageOps
@@ -59,18 +60,31 @@ class Table:
     thumbnails: dict = field(default_factory=dict)
 
 
-def thumb(path, root):
-    if path is None or path.is_symlink() or not path.resolve().is_relative_to(root.resolve()):
+def judged_thumb(root, pid):
+    """The small picture beside a verdict. None: the photo that was judged cannot be shown, whatever file lies there now, and
+    also when the record of the inspection is gone."""
+    from .errors import ApiV2Error
+    from .image_cache import judged_bytes
+    path = root / str(pid)
+    if path.is_symlink() or not (root / "run.sqlite").is_file():
         return None
     try:
-        source = path
-        if path.name.isdecimal() and (root / "run.sqlite").is_file():   # a photo beside its verdict
-            from .errors import ApiV2Error
-            from .image_cache import judged_bytes
-            try:
-                source = io.BytesIO(judged_bytes(root, int(path.name)))
-            except ApiV2Error:
-                return None
+        return _picture(io.BytesIO(judged_bytes(root, pid)))
+    except (ApiV2Error, OSError, sqlite3.Error):
+        return None
+
+
+def thumb(path, root):
+    """The small picture of a registered photo. A file of an inspection is no such one (``judged_thumb``)."""
+    if path is None or path.is_symlink() or not path.resolve().is_relative_to(root.resolve()):
+        return None
+    if path.name.isdecimal():
+        return judged_thumb(root, int(path.name))
+    return _picture(path)
+
+
+def _picture(source):
+    try:
         with Image.open(source) as image:
             from .photo_format import representation_error
             if representation_error(image):
@@ -1080,7 +1094,7 @@ def make_inspection(request, project, root, generated, job_id=None):
             for row in decisions.rows:
                 row.extend(periods.photo(row[0])[:2])
         for index, row in enumerate(misses):
-            image = thumb(root/str(row[0]),root)
+            image = judged_thumb(root, row[0])
             if image:
                 decisions.thumbnails[index] = image
         info.rows.append(["검사 사진",len(decisions.rows)])

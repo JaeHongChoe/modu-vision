@@ -231,11 +231,13 @@ export const copyResult = {
     `${folder.endsWith('폴더') ? folder : `‘${folder}’ 폴더`}에 판정별 복사를 마쳤습니다.`,
   partial: (folder: string, missing: number) =>
     `‘${folder}’에 일부 사진만 복사했습니다. 저장된 원본이 없는 ${num(missing)}장은 복사하지 못했습니다. 입력 폴더와 검사 기록을 확인하십시오.`,
-  /** 저장된 파일이 판정한 사진과 다른 사진 */
-  changed: (names: readonly string[]) =>
-    `저장된 파일이 판정한 사진과 달라 ${num(names.length)}장은 복사하지 않았습니다: ${names.slice(0, 3).join(', ')}${
+  /** 복사하지 않은 사진: 서버가 사진마다 까닭을 하나씩 알려 준다 */
+  notCopied: (reason: string, names: readonly string[]) =>
+    `${reason} ${num(names.length)}장: ${names.slice(0, 3).join(', ')}${
       names.length > 3 ? ` 외 ${num(names.length - 3)}장` : ''
-    }. 서버에 보관한 검사 사진을 바꾼 작업이 있었는지 확인하십시오.`,
+    }`,
+  notCopiedAll: (count: number) => `복사하지 않은 사진 ${num(count)}장 전체 보기`,
+  notCopiedOne: (name: string, reason: string) => `‘${name}’ ${reason}`,
   where: (snapshot: string) => `만든 하위 폴더: ${snapshot}`,
   /** 하위 폴더(합격·불합격·재검 또는 종류)마다 복사한 사진 수와 합계 */
   counts: (copied: Readonly<Record<string, number>>) => {

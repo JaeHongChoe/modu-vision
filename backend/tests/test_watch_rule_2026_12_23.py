@@ -153,9 +153,10 @@ class World:
         put()
         self.differs(path, put)
         if self.mode == "settled":
-            # Nobody can tell a photo from one that is still written: what stood here was not finished.
+            # What stood here was not finished, unless it had been there for its whole quiet time and every look could read it:
+            # then it is a photo of its own, and the entry of another one says nothing about it.
             for earlier in self.versions.values():
-                earlier.unfinished = earlier.unfinished or earlier.name == name
+                earlier.unfinished = earlier.unfinished or earlier.name == name and (not earlier.complete or earlier.faulted)
         self.versions[hashlib.sha256(data).hexdigest()] = SimpleNamespace(
             name=name, number=self.levels, first=None, last=None, since=None, complete=False, faulted=False,
             unfinished=False, file=self.file_of(path))
@@ -293,6 +294,7 @@ class World:
         with closing(watch_journal.connect(self.root)) as intake:
             waiting = [(row["name"], row["seen"]) for row in intake.execute("select name,seen from arrivals where done!=1")]
             waiting += [(row["name"], row["seen"]) for row in intake.execute("select name,seen from watch_superseded")]
+            undecided, = intake.execute("select unknown from intake").fetchone()
         if len(set(digests)) != len(digests):
             raise Broken("the same photo stands in two records")
         spare = records + waiting   # what no photo has claimed yet
@@ -316,11 +318,17 @@ class World:
                 # that is still written: it waits since its first sight, which can be before these bytes were there. One
                 # entry stands for one photo, and only for the file that was seen then: it is one that was still written
                 # while it is this very file and did not get shorter. Any other one was another photo with an entry of its own.
+                # The same file is not the same photo. A photo that every look could read is known by its bytes and has an entry
+                # of its own. One that could not be read and was replaced before its quiet time was over is an unfinished file: one
+                # waiting photo. After its quiet time its entry stands for this one only where the product says so itself: it
+                # counts every photo of which it could not tell (``lostUnknown``).
                 since = [entry for entry in spare if entry[0] == relative and entry[1] < version.first
-                         and any(earlier.name == version.name and earlier.unfinished and earlier.first is not None
+                         and any(earlier.name == version.name and earlier.unfinished and earlier.faulted
+                                 and earlier.first is not None and (undecided or not earlier.complete)
                                  and earlier.first <= entry[1] <= earlier.last and earlier.file[:2] == version.file[:2]
                                  and earlier.file[2] <= version.file[2] for earlier in self.versions.values())]
                 if self.mode == "settled" and since:
+                    undecided = max(0, undecided - 1)
                     spare.remove(max(since, key=lambda entry: entry[1]))
                     continue
                 raise Broken(f"photo {version.number} ({relative}) was seen and is nowhere")
@@ -386,6 +394,7 @@ def run(service, seed, mode):
         with pytest.MonkeyPatch.context() as patch:
             patch.setattr(service.app.state, "inspection_shutdown", world)
             patch.setattr(watch, "time", SimpleNamespace(time=lambda: world.now))
+            patch.setattr(watch, "monotonic", lambda: world.now)   # nobody sets the clock in these sequences
             patch.setattr(watch, "scan", lambda *a, **kw: world.scanned(lambda: scan(*a, **kw)))
             patch.setattr(os, "open", open_file)
             patch.setattr(os, "link", link)

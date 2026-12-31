@@ -66,7 +66,8 @@ test('W22 복귀 직후 다른 화면을 열어도 복귀 조회의 답 한 번 
     },
     path(p) + 'model/package',
   );
-  await expect.poll(() => reads).toBe(3);
+  // 3에서 바꿈: 열린 조회는 둘까지라는 규칙을 따릅니다 (조정자, 2026-12-31).
+  await expect.poll(() => reads).toBe(2);
   await page.clock.fastForward(6000);
   back.release();
   await answered.wait;
@@ -314,12 +315,14 @@ test('W22 화면을 옮기지 않아도 61초 걸리는 조회 한 번과 30초 
   await page.clock.fastForward(30000);
   await expect.poll(() => reads).toBe(2);
   await page.clock.fastForward(30000);
-  await expect.poll(() => reads).toBe(3);
+  // 3에서 바꿈: 열린 조회는 둘까지라는 규칙을 따릅니다 (조정자, 2026-12-31).
+  await expect.poll(() => reads).toBe(2);
   await page.clock.fastForward(1000);
   old.release();
   await expect(page.getByText(W.waiting)).toHaveCount(0);
   await page.clock.fastForward(30000);
-  await expect.poll(() => reads).toBe(4);
+  // 4에서 바꿈: 열린 조회는 둘까지라는 규칙을 따릅니다 (조정자, 2026-12-31).
+  await expect.poll(() => reads).toBe(3);
   second.release();
   await answered.wait;
   await page.waitForTimeout(500);

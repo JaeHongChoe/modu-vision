@@ -3211,13 +3211,27 @@ def _unfit(project, row, fd, folder, name):
     if kept is not None and kept.get("read", (None,))[0] == file:
         return kept["read"][1]
     digests = _digests(_root(project, row), row["pid"])
-    if digests:
+    if _unproven(project, row):
+        why = OTHER_FILE
+    elif digests:
         why = None if _same_file(fd, folder, name, digests) else OTHER_FILE
     else:
         why = _other_picture(project, row, fd, folder, name)
     if kept is not None:
         kept["read"] = file, why
     return why
+
+
+def _unproven(project, row):
+    """Is there an inspection, and nobody can say which bytes it judged? The answer of the function that hands out the photo
+    (``image_cache.judged_bytes``): what it refuses does not go into the pass folder either."""
+    from . import photo_tiles
+    root = _root(project, row)
+    if root.is_symlink() or not store.run_file(root) or os.path.islink(root / "run.sqlite"):
+        return False
+    wait = max(0, getattr(_asking, "read_until", 0) - time.monotonic())   # as ``_digests``
+    with closing(sqlite3.connect((root / "run.sqlite").resolve().as_uri() + "?mode=ro", uri=True, timeout=wait)) as db:
+        return photo_tiles._recorded_digests(db, root, [row["pid"]])[row["pid"]] == photo_tiles.NONE_MATCHES
 
 
 def _other_picture(project, row, fd, folder, name):

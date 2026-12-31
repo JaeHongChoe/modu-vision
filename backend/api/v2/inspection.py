@@ -747,9 +747,11 @@ def copy_watch_results(root, db, output_fd, *, opened, records=None, recipe=None
     """Sort each judged photo of a watch once. Which folder is ``watch_copy_label``; how a copy gets there and what is
     on record about it belongs to ``live_copies`` (``finish_earlier_attempt``, ``StagedCopy``, ``record_copy``).
     ``opened``: the registered folder of ``output_fd``. It raises ``FolderNotConfirmed`` when its mark is gone meanwhile.
-    A photo whose judged bytes nobody has any more gets no copy, and is done; the others are copied, and then it is told.
+    A photo whose judged bytes nobody has any more, or whose file is gone, gets no copy, and is done; the others are copied, and
+    then it is told. One that never had a file here is told where it was lost (``watch_replaced``) and not here.
     One whose record cannot be read gets none either where nobody knows which bytes were judged: the results show it as
     unreadable, and the watch goes on."""
+    from . import photo_tiles
     from .image_cache import judged_bytes
     from .lifecycle import check_space
 
@@ -776,15 +778,17 @@ def copy_watch_results(root, db, output_fd, *, opened, records=None, recipe=None
             continue
         src = root / str(pid)
         if not src.is_file():
+            if photo_tiles.recorded_digest(root, pid, db):   # else it was lost before the server had it: ``watch_replaced``
+                changed.append(dict(id=pid, name=photo, message=COPY_MISSING))
             live_copies.record_copy(project, db, root, pid, "", None)
             continue
         try:
             data = judged_bytes(root, pid, db)
-        except ApiV2Error:
+        except ApiV2Error as exc:
             if _unreadable(db, pid):
                 logging.warning("The record of photo %s of inspection %s cannot be read, so it was not copied", pid, root.name)
             else:
-                changed.append(photo)
+                changed.append(dict(id=pid, name=photo, message=_why_not_copied(exc)))
             live_copies.record_copy(project, db, root, pid, "", None)
             continue
         check_space(output_fd, required=len(data))
@@ -811,20 +815,40 @@ def copy_watch_results(root, db, output_fd, *, opened, records=None, recipe=None
                     actual = _copy_folder(output_fd, staged.label, staged.name, staged.written)
                     publication.copies = [(f"{actual}/{staged.name}", staged.written)]
     if changed:
-        raise ApiV2Error(409, "photo_changed", _not_copied(changed))
+        logging.warning("Not copied from inspection %s: %s", root.name, ", ".join(f"{row['id']} ({row['message']})" for row in changed))
+        raise ApiV2Error(409, "photo_changed", _not_copied(changed) + " " + COPY_WHOLE_LIST)
 
 
+# Why a photo is not in a copy. Each is told only where it is true.
+COPY_MISSING = "서버에 보관한 파일이 없어 복사하지 않았습니다."
 COPY_CHANGED = "판정한 뒤 파일이 바뀌어 복사하지 않았습니다."
+COPY_UNPROVEN = "판정한 사진인지 확인할 수 없어 복사하지 않았습니다."
+COPY_WHOLE_LIST = "전체 목록은 감시를 멈춘 뒤 이 검사의 결과를 폴더로 복사하면 그 결과에 나옵니다."
+
+
+def _why_not_copied(exc):
+    from .image_cache import Unproven
+    return COPY_UNPROVEN if isinstance(exc, Unproven) else COPY_CHANGED
+
+
 
 
 def _unreadable(db, pid):
     return values(db.execute("select * from photos where id=?", (pid,)).fetchone()).get("reason") == stored_values.UNREADABLE
 
 
-def _not_copied(names):
-    more = f" 외 {len(names) - 3:,}장" if len(names) > 3 else ""
-    return (f"다음 사진은 {COPY_CHANGED} {', '.join(f'‘{name}’' for name in names[:3])}{more}. "
-            "서버에 보관한 검사 사진을 바꾼 작업이 있었는지 확인하십시오.")
+def _not_copied(rows):
+    """The first names of each reason and how many more there are. The whole list goes with the answer (``notCopied``)."""
+    told = []
+    for message, what_next in ((COPY_MISSING, "서버의 검사 보관 폴더에서 사진 파일을 지운 작업이 있었는지 확인하십시오."),
+                               (COPY_CHANGED, "서버에 보관한 검사 사진을 바꾼 작업이 있었는지 확인하십시오."),
+                               (COPY_UNPROVEN, "사진을 다시 검사하십시오."),
+                               (stored_values.MESSAGE, None)):
+        names = [f"‘{row['name']}’" for row in rows if row["message"] == message]
+        if names:
+            more = f" 외 {len(names) - 3:,}장" if len(names) > 3 else ""
+            told.append(f"{message} {', '.join(names[:3])}{more}." + (f" {what_next}" if what_next else ""))
+    return " ".join(told)
 
 
 def _copy_folder(output_fd, label, name, written):
@@ -3912,14 +3936,13 @@ def inspection_image(
                 raise ApiV2Error(422, "region_preview_unavailable", "검사 당시 가린 곳을 확인할 수 없습니다.")
     if item.get("reason") == "too_large":
         raise ApiV2Error(422, "unreadable", "이미지를 열 수 없습니다.")
-    from .image_cache import cached, judged, read_as
-    path = root / str(item["id"])
+    from .image_cache import cached, judged, shown_bytes
     now = judged(root, item, content)
     # ``paint=false`` leaves the outlines alone: for a page that was not told the size of the photo and cannot draw them.
     variant = inspection_region.digest_of(region) if region else "lines" if overlay and not paint else int(overlay)
     key = f"inspection-v3/{project_id}/{jid}/{pid}-{now}-{size}-{variant}.jpg"
     return shown.photo_response(request, routes._project(request), shown.inspected(jid, pid),
-                                cached(key, lambda: render_image(root, item, size, overlay, region=region, paint=paint, data=read_as(path, now))),
+                                cached(key, lambda: render_image(root, item, size, overlay, region=region, paint=paint, data=shown_bytes(root, item["id"], now))),
                                 content=now,
                                 counts=size >= shown.MIN_SIDE and not region)
 
@@ -3958,9 +3981,9 @@ def paints(request, root, item):
         return not undecided_samples(db, state, root.name, [item["id"]])
 
 
-def render_image(root, item, size, overlay, *, region=None, outlines=True, paint=True, data=None):
+def render_image(root, item, size, overlay, *, data, region=None, outlines=True, paint=True):
     try:
-        with Image.open(root / str(item["id"]) if data is None else io.BytesIO(data)) as source:
+        with Image.open(io.BytesIO(data)) as source:
             image = ImageOps.exif_transpose(source).convert("RGB")
     except (ValueError, OSError, Image.DecompressionBombError):
         raise ApiV2Error(422, "unreadable", "이미지를 열 수 없습니다.")
@@ -5128,7 +5151,7 @@ def sorted_copy(root, folder, parent_fd, *, project_name, unprocessed, opened, r
     copied = {}
     written, folders = [], {}
     missing = 0
-    changed = []   # their file is no longer the photo that was judged, or nobody can read which one was (``unreadable``)
+    changed = []   # every photo that is not in the copy, and why (``missing``, ``unreadable``: how many of them)
     unreadable = 0
     passes = []
     files = []   # (photo, file name, photo name, folder), stored before the copy becomes visible
@@ -5151,13 +5174,14 @@ def sorted_copy(root, folder, parent_fd, *, project_name, unprocessed, opened, r
                 if src.is_symlink() or not src.is_file():
                     # A watch may have a review record even when no bytes could be saved.
                     missing += 1
+                    changed.append(dict(id=pid, name=name, message=COPY_MISSING))
                     continue
                 try:
                     data = judged_bytes(root, pid, db)
-                except ApiV2Error:
+                except ApiV2Error as exc:
                     unread = _unreadable(db, pid)
                     unreadable += unread
-                    changed.append(dict(id=pid, name=name, message=stored_values.MESSAGE if unread else COPY_CHANGED))
+                    changed.append(dict(id=pid, name=name, message=stored_values.MESSAGE if unread else _why_not_copied(exc)))
                     continue
                 if label == LABEL["OK"]:
                     passes.append(pid)
@@ -5170,14 +5194,15 @@ def sorted_copy(root, folder, parent_fd, *, project_name, unprocessed, opened, r
                 copied[label] = copied.get(label, 0) + 1
                 region_held += reason in inspection_region.STOPS
                 restored_held += reason == restored_passes.HELD
-            if not copied and changed:
-                raise ApiV2Error(409, "photo_changed", stored_values.MESSAGE if unreadable == len(changed) else _not_copied(
-                    [row["name"] for row in changed if row["message"] == COPY_CHANGED]))
+            if not copied and len(changed) > missing:
+                raise ApiV2Error(409, "photo_changed", _not_copied(changed), details=dict(notCopied=changed))
             if not copied:
                 raise ApiV2Error(409, "copy_originals_missing",
-                                 "검사에 저장된 원본 사진이 없어 복사하지 못했습니다. 입력 폴더와 검사 기록을 확인하십시오.")
+                                 "검사에 저장된 원본 사진이 없어 복사하지 못했습니다. "
+                                 + (_not_copied(changed) or "입력 폴더와 검사 기록을 확인하십시오."), details=dict(notCopied=changed))
             # Keep the scope in the published name even when the project or input folder needs shortening.
-            scope = display_names.export_scope(unprocessed, missing, len(changed) - unreadable, unreadable)
+            scope = display_names.export_scope(unprocessed, missing, sum(row["message"] == COPY_CHANGED for row in changed),
+                                               unreadable, sum(row["message"] == COPY_UNPROVEN for row in changed))
             limit = os.fpathconf(parent_fd, "PC_NAME_MAX")
             minimum = 64 + len(os.fsencode(prefix + scope))
             if 0 <= limit < minimum:

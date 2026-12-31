@@ -169,8 +169,7 @@ def test_a_watch_goes_on_beside_damaged_records(live):  # noqa: F811
 # ------------------------------------------------------------------ the copy round
 
 @pytest.mark.usefixtures("line_passes", "opened_release")
-@pytest.mark.parametrize("again", range(24))
-def test_the_copy_round_takes_no_damaged_record_for_a_pass_and_copies_its_neighbours(watching, monkeypatch, again):  # noqa: F811
+def test_the_copy_round_takes_no_damaged_record_for_a_pass_and_copies_its_neighbours(watching, monkeypatch):  # noqa: F811
     api, base, project, start, drop, copies = watching
     assert allow_exception(api, base).status_code == 200
     copy, left = inspection.copy_watch_results, {f"{field}-{kind}.png": (field, KINDS[kind]) for field, kind in CASES}

@@ -38,6 +38,15 @@ def stored_issue(path):
     return None
 
 
+def issue_of(data):
+    """``stored_issue`` of bytes that the caller holds already."""
+    try:
+        with Image.open(io.BytesIO(data)) as image:
+            return representation_error(image)
+    except (OSError, ValueError, SyntaxError, Image.DecompressionBombError):
+        return None
+
+
 def require_original(image):
     if image.format not in ACCEPTED_FORMATS:
         raise ApiV2Error(422, "unsupported_format", "PNG, JPEG, BMP, TIFF, WebP 사진만 사용할 수 있습니다.")

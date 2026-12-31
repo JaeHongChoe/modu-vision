@@ -83,7 +83,9 @@ def _agree(root, db, run, watch):
     - The inspection does not know a photo that was handed over to it. Its row waits again: the file is judged when it is still
       in the folder, and is told as lost with its name and time when it is not (``_scan``). A photo whose name another one has
       by now is told as lost at once.
-    - The intake still waits with a photo that the inspection has: that one is finished here."""
+    - The intake still waits with a photo that the inspection has: that one is finished here.
+    - The inspection has a photo whose ticket this intake never gave: it came and was handed over after the intake was copied.
+      It gets its finished row here (``_known_elsewhere``), so that its file, when it is still in the folder, is no new photo."""
     queue = db.execute("select key from watch_superseded").fetchall()
     columns = {table: {row[1] for row in run.execute(f"pragma table_info({table})")} for table in ("snapshots", "watch_skips")}
     known = {row[0] for table, there in columns.items() if "arrival" in there
@@ -108,6 +110,7 @@ def _agree(root, db, run, watch):
             db.execute("delete from arrivals where name=?", (row["name"],))
         else:
             db.execute("update arrivals set key=null where name=?", (name,))
+    _known_elsewhere(root, db, run, watch, columns)
     if gone:
         db.execute("delete from arrival_seen where name=''")   # they came at some moment since the start of the watch
     for name, ticket in db.execute("select name,ticket from arrivals where done!=1 and ticket is not null").fetchall():
@@ -124,6 +127,32 @@ def _agree(root, db, run, watch):
     given = max((int(key[1:13]) for key in known | waiting | own if _numbered(key)), default=0)
     db.execute("update intake set given=? where given<? or typeof(given)!='integer'", (given, given))   # a photo of the inspection keeps its number
     db.commit()
+
+
+def _known_elsewhere(root, db, run, watch, columns):
+    given = stored_values.count(db.execute("select given from intake").fetchone()[0])
+    own = {key for row in db.execute("select key,ticket from arrivals") for key in row if key} | {
+        key for key, in db.execute("select key from watch_superseded")}
+    later = []
+    if "arrival" in columns["snapshots"]:
+        later += run.execute("""select arrival,name,digest,receivedAt from snapshots join photos on photos.id=pid
+                                where arrival>=? and arrival<'u'""", (f"t{(given or 0) + 1:012d}-",)).fetchall()
+    if "arrival" in columns["watch_skips"]:
+        later += run.execute("""select k.arrival,k.name,s.digest,k.seen from watch_skips k left join snapshots s on s.pid=k.original_pid
+                                where k.arrival>=? and k.arrival<'u'""", (f"t{(given or 0) + 1:012d}-",)).fetchall()
+    # In the order in which they were seen: the last one under a name is the one whose file can still be there.
+    for ticket, name, digest, seen in sorted(map(tuple, later), key=lambda row: row[0]):
+        if ticket in own or not _numbered(ticket) or not isinstance(name, str):
+            continue
+        row = db.execute("select * from arrivals where name=?", (name,)).fetchone()
+        now = watch.clock(root).now()
+        if row is not None and row["done"] != 1:   # another photo waited under this name: that one was replaced
+            watch._supersede(db, name, row, watch.REPLACED, now, 0)
+            row = db.execute("select * from arrivals where name=?", (name,)).fetchone()
+        watch._name_taken(db, name, row)
+        seen = stored_values.moment(seen)
+        db.execute("""insert or replace into arrivals(name,signature,due,attempts,done,previous_digest,seen,key,absent)
+                      values(?,'',?,0,1,?,?,?,?)""", (name, seen or now, digest, seen, ticket, watch.ELSEWHERE))
 
 
 def _numbered(key):

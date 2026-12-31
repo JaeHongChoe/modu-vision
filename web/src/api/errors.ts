@@ -1,5 +1,6 @@
 import { own } from '../domain/own';
 import { errors as M } from '../messages';
+import { copyResult } from '../messages.inspect';
 import { siteErrors } from '../messages.site';
 import { ApiError } from './types';
 
@@ -17,6 +18,13 @@ export function errorReferences(code: string, details?: Record<string, unknown>)
   if (code === 'label_confirmation_required') {
     const ids = details?.photoIds;
     return Array.isArray(ids) ? ids.filter((id): id is string => typeof id === 'string') : [];
+  }
+  if (Array.isArray(details?.notCopied)) {
+    return details.notCopied.flatMap((photo: { name?: unknown; message?: unknown } | null) =>
+      typeof photo?.name === 'string' && typeof photo.message === 'string'
+        ? [copyResult.notCopiedOne(photo.name, photo.message)]
+        : [],
+    );
   }
   const stale = details?.staleDecisionId;
   return typeof stale === 'string' ? [stale] : [];

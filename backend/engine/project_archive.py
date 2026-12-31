@@ -177,12 +177,10 @@ def _create_archive(project: dict[str, Any], destination_dir: Path, *, retention
 
     inventory: list[tuple[str, Path, int]] = []
     source_bytes = total_bytes = 0
-    for prefix, folder in (("project", project_dir), ("source", source_dir)):
-        if folder is None:
-            continue
-        # Restored source lives inside the workspace. Archive it once under source/.
-        for path in _files(folder, excluded_root=source_dir if prefix == "project" else None,
-                           skip_sqlite_journals=prefix == "project"):
+
+    def note(prefix, folder, paths):
+        nonlocal source_bytes, total_bytes
+        for path in paths:
             relative = path.relative_to(folder).as_posix()
             # These are live coordination handles, not restorable data. Windows
             # prohibits reading their locked byte while backup owns the locks.
@@ -211,6 +209,25 @@ def _create_archive(project: dict[str, Any], destination_dir: Path, *, retention
             inventory.append((f"{prefix}/{relative}", path, size))
             if len(inventory) > MAX_FILES:
                 raise ArchiveError("Backup exceeds the file count limit", 413)
+
+    for prefix, folder in (("project", project_dir), ("source", source_dir)):
+        if folder is not None:
+            # Restored source lives inside the workspace. Archive it once under source/.
+            note(prefix, folder, _files(folder, excluded_root=source_dir if prefix == "project" else None,
+                                        skip_sqlite_journals=prefix == "project"))
+    # A folder watch goes on meanwhile. A photo of it moves in one direction: into the intake and its copy (``.spool``), then
+    # into a numbered file and its row in run.sqlite, and only then does the copy go. Taken in that same order, with what came
+    # since the list was made, the rows and the bytes in the archive belong together: what was handed over in between is in the
+    # inspection with its file, and its ticket says so to the intake (``watch_journal``). Neither side waits for the other.
+    watches = {path.parent for member, path, _ in inventory if member.startswith("project/") and path.name == "intake.sqlite"
+               and (path.parent / "run.sqlite").is_file()}
+
+    def step(path):
+        if path.parent.name == ".spool" and path.parent.parent in watches:
+            return str(path.parent.parent), 1
+        return (str(path.parent), {"intake.sqlite": 0, "run.sqlite": 2}.get(path.name, 3)) if path.parent in watches else ("", 4)
+
+    inventory.sort(key=lambda entry: step(entry[1]))   # stable: every other file stays in its order
     destination_dir.mkdir(parents=True, exist_ok=True)
     archive_name = re.sub(r"[^\w-]+", "_", project["name"]).strip("_") or "project"
     archive = destination_dir / f"{archive_name}-{time.strftime('%Y%m%d-%H%M%S', time.gmtime())}-{uuid.uuid4().hex[:6]}.mvision.zip"
@@ -219,7 +236,20 @@ def _create_archive(project: dict[str, Any], destination_dir: Path, *, retention
     sqlite_staging = Path(tempfile.mkdtemp(prefix=".database-snapshot-", dir=destination_dir))
     try:
         with ZipFile(temporary, "w", compression=ZIP_STORED, allowZip64=True) as output:
-            for member, path, size in inventory:
+            listed = {path for _, path, _ in inventory}
+            turn = 0
+            while turn < len(inventory):
+                member, path, size = inventory[turn]
+                turn += 1
+                stored, moves = path, step(path)[1]
+                if moves == 1:
+                    try:   # it can go at any moment
+                        path = Path(shutil.copyfile(path, sqlite_staging / uuid.uuid4().hex))
+                    except FileNotFoundError:
+                        total_bytes -= size
+                        continue   # handed over since the intake was read: run.sqlite, read after this, has the photo
+                    total_bytes += path.stat().st_size - size
+                    size = path.stat().st_size
                 if member == 'project/runtime_service/service.json':
                     sanitized = sqlite_staging / 'portable-service.json'
                     sanitized.write_bytes(portable_service(path))
@@ -234,6 +264,17 @@ def _create_archive(project: dict[str, Any], destination_dir: Path, *, retention
                     size = snapshot_size
                     if total_bytes > MAX_TOTAL_BYTES:
                         raise ArchiveError("Backup exceeds the total size limit", 413)
+                    if moves in (0, 2):
+                        folder, late, end = stored.parent / ".spool" if moves == 0 else stored.parent, [], len(inventory)
+                        if moves == 0 and folder.is_dir() and not folder.is_symlink():
+                            late = sorted(folder.iterdir())
+                        elif moves == 2:
+                            with closing(sqlite3.connect(path)) as conn:
+                                late = [folder / str(number) for number, in conn.execute("select id from photos order by id")]
+                        note("project", project_dir, [file for file in late if file not in listed and file.is_file()
+                                                      and not file.is_symlink()])
+                        listed.update(file for _, file, _ in inventory[end:])
+                        inventory[turn:] = sorted(inventory[turn:], key=lambda entry: step(entry[1]))
                 before = path.stat()
                 try:
                     check_credentials(path, member)

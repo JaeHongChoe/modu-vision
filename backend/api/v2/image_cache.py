@@ -14,6 +14,7 @@ from .errors import ApiV2Error
 
 CHANGED = "사진 파일이 바뀌었습니다. 사진을 다시 여십시오."
 NOT_JUDGED = "저장된 파일이 검사한 사진과 달라 표시할 수 없습니다."
+UNPROVEN = "저장된 파일이 검사한 사진인지 확인할 수 없어 표시하지 않습니다."
 UNREADABLE = "이미지를 열 수 없습니다."
 _contents = {}
 _guard = threading.Lock()
@@ -54,37 +55,49 @@ def pinned(path, content):
 
 def judged(root, item, content):
     """``pinned`` for a photo of an inspection, which keeps the digest of the bytes that were judged. A file with other bytes
-    is not that photo, whether the caller asks for a content or not. The bytes themselves: ``read_as`` with the answer."""
+    is not that photo, whether the caller asks for a content or not. The bytes themselves: ``judged_bytes`` with the answer."""
     from . import photo_tiles
     now = pinned(root / str(item["id"]), content)
     _only_judged(photo_tiles.recorded_digest(root, item["id"]), now)
     return now
 
 
-def judged_bytes(root, pid, db=None):
-    """The photo that belongs to a verdict, for everything that hands it on beside that verdict (a copy, a report): the bytes
-    that were judged, or 409. ``db``: the open inspection of the caller."""
+class Unproven(ApiV2Error):
+    """Nothing says which bytes were judged, or two records disagree. The file itself may be the photo."""
+
+    def __init__(self):
+        super().__init__(409, "photo_changed", UNPROVEN)
+
+
+def judged_bytes(root, pid, db=None, *, content=None):
+    """THE ONE HAND that gives out the bytes of a judged photo: for a picture, a copy, a report, an explanation. What was
+    compared with the records is what the caller gets, so nobody opens the path again. 409 when they are not the judged ones
+    (``Unproven``: nobody can tell), or not the ones that ``content`` names. FileNotFoundError: there is no file.
+    ``db``: the open inspection of the caller."""
     from . import photo_tiles
     recorded = photo_tiles.recorded_digest(root, pid, db)
     data = (root / str(pid)).read_bytes()
-    _only_judged(recorded, hashlib.sha256(data).hexdigest())
+    now = hashlib.sha256(data).hexdigest()
+    _only_judged(recorded, now)
+    if content and content != now:
+        raise ApiV2Error(409, "photo_changed", CHANGED)
     return data
+
+
+def shown_bytes(root, pid, content):
+    """``judged_bytes`` for a picture that is drawn from ``content``."""
+    try:
+        return judged_bytes(root, pid, content=content)
+    except OSError:
+        raise ApiV2Error(422, "unreadable", UNREADABLE) from None
 
 
 def _only_judged(recorded, now):
+    from .photo_tiles import NONE_MATCHES
+    if recorded == NONE_MATCHES:
+        raise Unproven()
     if recorded is not None and recorded != now:   # None: from before the digest was recorded, shown as before
         raise ApiV2Error(409, "photo_changed", NOT_JUDGED)
-
-
-def read_as(path, content):
-    """The bytes of a stored photo, only while they are the ones that ``content`` names."""
-    try:
-        data = path.read_bytes()
-    except OSError:
-        raise ApiV2Error(422, "unreadable", UNREADABLE) from None
-    if hashlib.sha256(data).hexdigest() != content:
-        raise ApiV2Error(409, "photo_changed", CHANGED)
-    return data
 
 
 def headers(content, wanted):

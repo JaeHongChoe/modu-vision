@@ -9,9 +9,11 @@ model input: tiles are display copies in the thumbnail cache.
 
 import io
 import json
+import sqlite3
 import threading
 import time
 from collections import OrderedDict
+from contextlib import closing
 from typing import Annotated
 
 from fastapi import APIRouter, Path, Query, Request
@@ -21,7 +23,7 @@ from pydantic import BaseModel
 
 from backend.assistant.catalogue import policy
 from backend.assistant.route_policy import EXCLUSIONS
-from . import image_cache, inspection, inspection_region, routes, shown, stored_values
+from . import decision_records, image_cache, inspection, inspection_region, read_form, record_wait, routes, shown, stored_values
 from .access import ROUTES
 from .errors import ApiV2Error, not_found
 from .inspection_evidence import DIGEST, RECORDS
@@ -120,18 +122,25 @@ def _settled(root):
 
 
 def remember_predictions(root, db, rows, items):
+    """``items``: what the caller was told of ``rows``. Only results that the file has in its present state are remembered.
+    ``db`` cannot say that: its transaction can have begun before the last write, and the file can have been exchanged
+    under it. They are read through a connection that was opened after the look at the file."""
     key = _settled(root)
     if key is None:
         return
-    # Read again between two looks at the file: ``rows`` can be older than the first.
     pids = [row["id"] for row in rows if row["result"]]
-    digests = _recorded_digests(db, pids)
-    results = dict(db.execute("""select id,case when length(result)<=? then result end from photos
-                                 where id in (select value from json_each(?))""", (_MAX_RESULT, json.dumps(pids))).fetchall())
+    try:
+        with inspection.connection(root, timeout=1) as own:
+            digests = _recorded_digests(own, root, pids)
+            results = dict(own.execute("""select id,case when length(result)<=? then result end from photos
+                                          where id in (select value from json_each(?))""",
+                                       (_MAX_RESULT, json.dumps(pids))).fetchall())
+    except sqlite3.OperationalError:   # it is being written: the next page remembers them
+        return
     if _identity(root) != key:
         return
     with _guard:
-        _remember(_digests, key, digests)
+        _remember(_digests, _with_records(root, key), digests)
         _remember(_predictions, key, {
             item["id"]: LEGACY if item.get("reason") == "legacy_model_inputs" else results.get(item["id"])
             for item in items if item["id"] in results and (
@@ -149,46 +158,89 @@ def _remember(memory, key, found):
         memory.popitem(last=False)
 
 
-# The digest each photo was judged from (``_recorded_digests``), as the file told it in the state it is remembered with.
+# The digest each photo was judged from (``_recorded_digests``), as the files told it in the state it is remembered with.
 _digests: OrderedDict[tuple, str | None] = OrderedDict()
 
+# No file is known to be the photo.
 NONE_MATCHES = ""
+# Every release since the first one with digests has also written these into the settings of an inspection.
+_SINCE = ("receivedAt", "designationRevision")
 
 
-def _recorded_digests(db, pids):
-    """The SHA-256 of the bytes each photo was judged from. None: the inspection recorded none, as releases before this
-    did for uploads and folders, or the photo was never judged. ``NONE_MATCHES``: it should have, and does not say it (or
-    says two, or what stands there is no digest), so no file is known to be the photo. An error or a reason that cannot be
-    read explains no missing digest.
+def _records_file(root):
+    return root.parent.parent / decision_records.FILE
 
-    The fact that tells the two apart is ``RECORDS``, or the column of a watch, which every release with a watch filled."""
+
+def _with_records(root, key):
+    """The state that a digest is remembered with: the inspection, and which file the decision records are. Every decision
+    writes into that one and none changes the digest of a photo, but another file can stand there (a restore)."""
+    try:
+        info = _records_file(root).stat()
+        return *key, info.st_dev, info.st_ino
+    except OSError:
+        return *key, None, None
+
+
+def _in_records(db, root, pids):
+    """{photo: the digest that its decision record names}, or None when the records cannot be read."""
+    wanted = json.dumps([f"{root.name}-{pid}" for pid in pids])
+    ask = """select id,case when json_valid(body) then json_extract(body,'$.photoHash') end from {}decisions
+             where id in (select value from json_each(?))"""
+    try:
+        if any(row[1] == "mes" for row in db.execute("pragma database_list")):
+            rows = db.execute(ask.format("mes."), (wanted,)).fetchall()
+        elif not (path := _records_file(root)).is_file():
+            return {}
+        else:
+            wait = record_wait.seconds(path.parent, 30)
+            with closing(read_form.open_file(path, timeout=wait) if read_form.active() else sqlite3.connect(
+                    path.resolve().as_uri() + "?mode=ro", uri=True, timeout=wait)) as own:
+                rows = own.execute(ask.format(""), (wanted,)).fetchall()
+    except sqlite3.Error as exc:
+        if record_wait.busy(exc):
+            raise
+        return None
+    return {int(key.rpartition("-")[2]): value for key, value in rows if value is not None}
+
+
+def _recorded_digests(db, root, pids):
+    """The SHA-256 of the bytes each photo was judged from. Three places can name it: the result, the digest a watch secured
+    the photo with, and the decision record. All that there are must agree. ``NONE_MATCHES``: they do not, or what stands there
+    is no digest, or the inspection should have one of its own and has none: then no file is known to be the photo. An error
+    that ended the judging is no evidence either: the digest is recorded before the model is asked.
+
+    None: the photo was not judged yet, or it was judged before any release recorded a digest and nothing names one: it is
+    shown as before. That the mark (``RECORDS``) is missing does not say so, it can have been lost. The settings of such an
+    inspection lack what every release since has written into them (``_SINCE``)."""
     chosen = json.dumps(list(pids))
     has = {row[0] for row in db.execute("select name from sqlite_master where type='table'")}
-    watched = "snapshots" in has and "digest" in {row[1] for row in db.execute("pragma table_info(snapshots)")}
+    watched = "digest" in {row[1] for row in db.execute("pragma table_info(snapshots)")}
     secured = dict(db.execute("select pid,digest from snapshots where pid in (select value from json_each(?))",
                               (chosen,)).fetchall()) if watched else {}
-    must = watched or "run" in has and any(
-        row[0] not in (None, "false") for row in db.execute(f"select json_type(spec,'$.{RECORDS}') from run where json_valid(spec)"))
+    try:
+        spec = json.loads(db.execute("select spec from run").fetchone()[0]) if "run" in has else {}
+    except (ValueError, TypeError):
+        spec = None
+    readable = isinstance(spec, dict)
+    must = watched or not readable or spec.get(RECORDS) not in (None, False)
+    older = readable and not must and not any(name in spec for name in _SINCE)
+    records = _in_records(db, root, pids)
     found = dict.fromkeys(pids)
     for pid, valid, said, raw in db.execute(
-            f"""select id,json_valid(result),
-                case when json_valid(result) then json_extract(result,'$.{DIGEST}','$.processingError','$.reason') end,
-                case when not json_valid(result) then result end
-                from photos where result is not null and id in (select value from json_each(?))""", (chosen,)).fetchall():
-        if valid:
-            digest, error, reason = json.loads(said)
-        else:   # Python writes numbers that SQLite does not read (NaN)
+            f"""select id,json_valid(result),case when json_valid(result) then json_extract(result,'$.{DIGEST}') end,
+                case when json_valid(result) then null else cast(result as blob) end
+                from photos where result is not null and id in (select value from json_each(?))""", (chosen,)):
+        if not valid:   # written before the product refused numbers that JSON does not have: Python reads it
             try:
-                result = json.loads(raw)
-                digest, error, reason = (result.get(name) for name in (DIGEST, "processingError", "reason"))
+                said = json.loads(raw).get(DIGEST)
             except (ValueError, TypeError, AttributeError):
-                digest = error = reason = None
-        said = [value for value in (digest, secured.get(pid)) if value is not None]
-        told = {stored_values.sha256(value) for value in said}   # None: a value that is no digest
-        item = dict(processingError=stored_values.text(error), reason=stored_values.text(reason))
-        if len(told) == 1 and None not in told:
+                said = None
+        own = [value for value in (said, secured.get(pid)) if value is not None]
+        elsewhere = (records or {}).get(pid)
+        told = {stored_values.sha256(value) for value in (*own, *([] if elsewhere is None else [elsewhere]))}   # None: no digest
+        if len(told) == 1 and None not in told and (own or not must):
             found[pid], = told
-        elif told or must and not inspection.failed(item) or watched and inspection.without_photo(item):
+        elif told or not older or records is None:
             found[pid] = NONE_MATCHES
     for pid, digest in secured.items():   # not judged yet
         if found[pid] is None and digest is not None:
@@ -200,17 +252,17 @@ def recorded_digest(root, pid, db=None):
     """``_recorded_digests`` of one photo. ``db``: the open inspection of a caller that acts on the answer. Without it a
     listed photo is told from memory while the file is unchanged, because a read can wait behind a writer."""
     if db is not None:
-        return _recorded_digests(db, [pid])[pid]
-    key = _identity(root)
+        return _recorded_digests(db, root, [pid])[pid]
+    key = _with_records(root, _identity(root))
     with _guard:
         if (*key, pid) in _digests:
             return _digests[(*key, pid)]
     key = _settled(root)
-    with inspection.connection(root) as db:
-        found = _recorded_digests(db, [pid])
+    with inspection.connection(root) as db:   # opened after the look at the file: it reads that state or a later one
+        found = _recorded_digests(db, root, [pid])
     if key is not None and _identity(root) == key:
         with _guard:
-            _remember(_digests, key, found)
+            _remember(_digests, _with_records(root, key), found)
     return found[pid]
 
 
@@ -243,6 +295,8 @@ def display_item(root, pid):
 # A region never changes under its digest, so each run is read once for each region (see ``_predictions``).
 _regions: OrderedDict[tuple, PhotoRegion] = OrderedDict()
 _REGIONS = 256
+_sizes: OrderedDict[str, tuple] = OrderedDict()   # by content, so no file has to be asked twice
+_SIZES = 512
 
 
 def _region(root, item):
@@ -283,6 +337,20 @@ def _size(data):
         raise ApiV2Error(422, "unreadable", "이미지를 열 수 없습니다.") from None
 
 
+def _shown_size(root, item, content):
+    """The size of the photo whose SHA-256 is ``content``: of the bytes that were compared, not of the path."""
+    with _guard:
+        if content in _sizes:
+            _sizes.move_to_end(content)
+            return _sizes[content]
+    found = _size(io.BytesIO(image_cache.shown_bytes(root, item["id"], content)))
+    with _guard:
+        _sizes[content] = found
+        while len(_sizes) > _SIZES:
+            _sizes.popitem(last=False)
+    return found
+
+
 def _render(root, item, overlay, content):
     """The whole photo at original resolution, raster overlays painted, outlines left out. Only from the file whose
     SHA-256 is ``content``."""
@@ -296,7 +364,7 @@ def _render(root, item, overlay, content):
         with _guard:
             if key in _rendered:
                 return _rendered[key]
-        original = image_cache.read_as(root / str(item["id"]), content)
+        original = image_cache.shown_bytes(root, item["id"], content)
         if overlay:
             data = inspection.render_image(root, item, max(_size(io.BytesIO(original))), True, outlines=False, data=original)
             with Image.open(io.BytesIO(data)) as painted:
@@ -325,9 +393,8 @@ def _jpeg(image, quality=90):
 @router.get("/inspections/{jid}/photos/{pid}/view", openapi_extra=policy("read"))
 def inspection_photo_view(project_id: str, jid: str, pid: int, request: Request) -> PhotoView:
     root, item = _row(request, jid, pid)
-    path = root / str(item["id"])
     content = image_cache.judged(root, item, None)
-    width, height = _size(path)
+    width, height = _shown_size(root, item, content)
     return PhotoView(photoContent=content, width=width, height=height, tileSize=TILE, maxLevel=levels(width, height),
                      baseLongSide=min(BASE, max(width, height)), region=_region(root, item))
 
@@ -372,10 +439,9 @@ def inspection_photo_tile(
     content: Content = None,
 ):
     root, item = _row(request, jid, pid)
-    path = root / str(item["id"])
     now = image_cache.judged(root, item, content)
     overlay = overlay and inspection.paints(request, root, item)
-    width, height = _size(path)
+    width, height = _shown_size(root, item, now)
     span = TILE * 2 ** level
     if level > levels(width, height) or col * span >= width or row * span >= height:
         raise not_found("사진 조각")

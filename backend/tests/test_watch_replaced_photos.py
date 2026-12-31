@@ -40,6 +40,7 @@ def inbox(tmp_path, monkeypatch):
     db.commit()
     now = [1000.]
     monkeypatch.setattr(watch.time, "time", lambda: now[0])
+    monkeypatch.setattr(watch, "monotonic", lambda: now[0])   # both clocks stand still between two looks
     steps = [0]
 
     def publish(mode, level, name="part.png", in_place=False):
