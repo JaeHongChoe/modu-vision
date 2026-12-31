@@ -30,6 +30,12 @@ class Rehearsal(day_run.Plant):
         self.replaced = Counter()
         self.over = threading.Event()
 
+    def train(self, task, round_no=0):
+        # The two folders belong to the first two projects. The detector of ``day_run`` learns for one epoch without a
+        # pretrained file, and a detector that finds nothing is no model any more (``finished_model``).
+        if task != "detection":
+            super().train(task, round_no)
+
     def feed(self, i, n):
         # 20 photos are 60 s. Half of each block of 40 leaves its name to a photo of the next half.
         again = n % 40 > 20 and n % 2 == 1

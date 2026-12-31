@@ -6173,6 +6173,17 @@ export type Tune = {
   epochs?: number;
 };
 
+export type UncopiedPhoto = {
+  id: number;
+  name: string;
+  message?: string | null;
+};
+
+export type UncopiedPhotos = {
+  count: number;
+  recent: Array<UncopiedPhoto>;
+};
+
 export type UncountedProject = {
   projectId: string;
   name: string;
@@ -6727,6 +6738,7 @@ export type WatchProgress = {
   lost: number;
   lostUnknown?: number | null;
   keptCopies?: number | null;
+  uncopied?: UncopiedPhotos | null;
   behindLimitSeconds: number;
   behind: boolean;
   lateSince?: string | null;

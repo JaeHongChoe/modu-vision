@@ -386,7 +386,8 @@ class History:
         self.metas = metas
         self.damaged = {revision for revision, meta in metas.items() if meta is None}   # ``unreadable``
         # Its stored result, or the settings it was judged with, cannot be read (``stored_values.photo``, ``recipe``).
-        self.unread_result = row.get("reason") == stored_values.UNREADABLE or bool(stored_values.marks(spec))
+        self.unread_result = (row.get("reason") == stored_values.UNREADABLE or bool(stored_values.marks(spec))
+                              or "decision" in row and stored_values.unread(row, spec))   # it has a result (``row_of``)
         mode, broken = spec.get("mode"), failed(row)
         base = metas.get(0)
         self.base = base if base else (

@@ -97,7 +97,11 @@ function Uncopied({ missing, to }: { missing: UncopiedPhotos; to?: string }) {
         <ul className="keylist">
           {missing.recent.map((photo) => (
             <li key={photo.id} dir="auto">
-              <Link className="link" to={to ?? here} state={{ review: true, photoId: String(photo.id) }}>
+              <Link
+                className="link"
+                to={to ?? here}
+                state={{ review: true, photoId: String(photo.id) }}
+              >
                 {photo.name}
               </Link>
               {photo.message && <> {photo.message}</>}

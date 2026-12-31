@@ -49,9 +49,12 @@ def test_a_copy_tells_each_photo_its_own_reason_and_nothing_that_is_not_true(wat
     with inspection.connection(root) as db:
         db.execute("update photos set result=json_remove(result,'$.photoDigest') where id=3")
         db.commit()
+    # Whoever meets a result that cannot be read asks for a comparison, and that one writes: a copy made meanwhile is refused.
+    api.get(run + "/photos").raise_for_status()
+    until(lambda: api.get(run).raise_for_status().json()["needsReviewCount"] == 1)
     answer = api.post(run + "/copy", json={"folder": "sorted"}).raise_for_status().json()
     assert {row["name"]: row["message"] for row in answer["notCopied"]} == {
-        "gone.png": inspection.COPY_MISSING, "changed.png": inspection.COPY_CHANGED, "unknown.png": stored_values.MESSAGE}   # Z68: a result of this version has its digest
+        "gone.png": inspection.COPY_MISSING, "changed.png": inspection.COPY_CHANGED, "unknown.png": inspection.COPY_UNPROVEN}
     assert sum(answer["copied"].values()) == 1
 
 

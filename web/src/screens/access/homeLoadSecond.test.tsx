@@ -117,9 +117,12 @@ it('keeps both boundary inputs observable', async () => {
   expect(html).toContain('오늘');
 });
 
-it.fails('HL14 refreshes or withdraws a nine-second-old Today answer before it turns eleven', async () => {
-  expect(await afterTenSeconds()).toBe(false);
-});
+it.fails(
+  'HL14 refreshes or withdraws a nine-second-old Today answer before it turns eleven',
+  async () => {
+    expect(await afterTenSeconds()).toBe(false);
+  },
+);
 
 it.fails('HL15 dates the inspection total while Today is still loading', () => {
   const { html, time } = pendingToday();

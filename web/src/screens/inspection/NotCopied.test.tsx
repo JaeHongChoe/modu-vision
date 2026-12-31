@@ -24,7 +24,7 @@ it('전부 거절된 복사도 사진마다 이름과 까닭을 모두 보여 �
 });
 
 it('이름이나 까닭이 없는 줄은 건너뛴다', () => {
-  expect(errorReferences('photo_changed', { notCopied: [null, { name: 'a.png' }, first] })).toEqual([
-    copyResult.notCopiedOne(first.name, first.message),
-  ]);
+  expect(errorReferences('photo_changed', { notCopied: [null, { name: 'a.png' }, first] })).toEqual(
+    [copyResult.notCopiedOne(first.name, first.message)],
+  );
 });

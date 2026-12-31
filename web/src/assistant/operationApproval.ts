@@ -116,7 +116,8 @@ function retiredRun(item: ApprovalItem, run: Record<string, unknown>) {
   switch (item.tool) {
     case 'copy_inspection': {
       const dest = destination(item.target, item.target.folder);
-      if (!dest || needsReviewCount > undecidable || !['completed', 'aborted'].includes(state)) return null;
+      if (!dest || needsReviewCount > undecidable || !['completed', 'aborted'].includes(state))
+        return null;
       return [
         dest,
         ...lines,

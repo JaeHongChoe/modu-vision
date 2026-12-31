@@ -402,9 +402,13 @@ def unproven(result, spec):
     return not failed(result)
 
 
+def no_verdict(result, spec):
+    return spec.get("mode") != "sorting" and result.get("verdict") is None
+
+
 def unread(result, spec):
     """Is this stored result (``photo``) one that the pages of its inspection call unreadable (``apply_photo``)?"""
-    return bool(marks(result) or unproven(result, spec) or spec.get("mode") != "sorting" and result.get("verdict") is None)
+    return bool(marks(result) or unproven(result, spec) or no_verdict(result, spec))
 
 
 def photo(raw):

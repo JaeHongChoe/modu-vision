@@ -189,7 +189,7 @@ def uncopied(db, root):
     spec = stored_values.run_spec(db) if db.execute("select 1 from sqlite_master where name='run'").fetchone() else {}
 
     def why(pid, result):
-        if stored_values.unread(result, spec):
+        if stored_values.marks(result) or stored_values.no_verdict(result, spec):
             return stored_values.MESSAGE
         return refused[pid] and inspection._why_not_copied(refused[pid])
     return dict(count=count, recent=[dict(id=pid, name=name, message=why(pid, stored_values.photo_text(raw))) for pid, name, raw in rows])

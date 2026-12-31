@@ -862,8 +862,9 @@ def undecidable(db, root, state=None):
 
 
 def _unreadable(db, pid):
-    item = stored_values.apply_photo(values(db.execute("select * from photos where id=?", (pid,)).fetchone()), stored_values.run_spec(db))
-    return item.get("reason") == stored_values.UNREADABLE
+    """Is there something in this result that cannot be read? A photo without a digest is told as what it is (``COPY_UNPROVEN``)."""
+    item = values(db.execute("select * from photos where id=?", (pid,)).fetchone())
+    return item.get("reason") == stored_values.UNREADABLE or stored_values.no_verdict(item, stored_values.run_spec(db))
 
 
 def _not_copied(rows):
@@ -4441,7 +4442,7 @@ def change_decision(request, project_id, jid, pid, decision, revision, expected_
             raise ApiV2Error(409, "revision_required", "모델 사용이 중지되었습니다. 사진을 다시 확인하십시오.")
         # A repeat whose original changed is taken back first; a decision on what it showed is stale.
         carried.require_not_queued(db, jid, pid)
-        unreadable_result = row.get("reason") == stored_values.UNREADABLE
+        unreadable_result = row.get("reason") == stored_values.UNREADABLE or stored_values.unread(row, spec)
         if unreadable_result and decision != "NG":
             raise ApiV2Error(409, stored_values.UNREADABLE, stored_values.MESSAGE)
         row = checked_result(row, details or {})
