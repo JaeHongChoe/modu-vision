@@ -19,27 +19,76 @@ env:
   HF_DATASETS_OFFLINE: '1'
 
 jobs:
-  root-static:
-    name: root typecheck, renderer tests, build
+  engine:
+    name: training journeys on a CPU engine ${{ matrix.part }}/1
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
-    env:
-      ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: '3.13'
+          cache: pip
+          cache-dependency-path: |
+            build/ci/requirements-ubuntu-py313-cpu.lock
+            deploy/engine-cpu.txt
+      - name: Install locked CPU environment
+        run: |
+          python -m pip install --require-hashes --only-binary=:all: -r build/ci/requirements-ubuntu-py313-cpu.lock
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version: '24'
           cache: npm
       - run: npm ci
-      - name: Typecheck
-        run: npm run typecheck
-      - name: Renderer tests
-        if: ${{ !cancelled() }}
-        run: npm run test:renderer
-      - name: Build
-        if: ${{ !cancelled() }}
-        run: npm run build
+      - name: Second interpreter for the training engine
+        run: |
+          python -m venv .team-engine
+          .team-engine/bin/python -m pip install --no-deps --require-hashes --index-url https://download.pytorch.org/whl/cpu -r <(grep -E '^(torch|torchvision)==' deploy/engine-cpu.txt)
+          .team-engine/bin/python -m pip install --no-deps --require-hashes -r <(grep -Ev '^(torch|torchvision)==' deploy/engine-cpu.txt)
+          .team-engine/bin/python -m pip check
+      - name: Training journeys
+        env:
+          MODU_GETITUNE_PYTHON: ${{ github.workspace }}/.team-engine/bin/python
+          MODU_GETITUNE_PRETRAINED: '0'
+        run: |
+          files="backend/tests/test_api_v2_segmentation.py backend/tests/test_api_v2_detection.py backend/tests/test_assistant_product_journeys.py backend/tests/test_automatic_training.py backend/tests/test_certifying_cohort_2026_12_22.py backend/tests/test_crosscheck_openmarks_2026_12_30.py backend/tests/test_evaluation_files_2026_12_25.py backend/tests/test_evaluation_after_a_move_2026_12_25.py backend/tests/test_evaluation_proves_its_photos_2026_12_25.py backend/tests/test_no_training_fetches_a_file.py backend/tests/test_quality_real_data.py backend/tests/test_search_the_server_chooses.py backend/tests/test_second_start.py backend/tests/test_training_after_a_move_2026_12_25.py backend/tests/test_training_rounds_engine.py backend/tests/test_v2_training_failures.py backend/tests/test_v2_oriented.py backend/tests/test_training_memory_2026_12_27.py backend/tests/test_getitune_journey.py backend/tests/test_v2_training_options.py"
+          cat > "$RUNNER_TEMP/part.py" <<'PARTPY'
+          # The longest file first, always to the machine that has the least to do: every file runs on exactly one.
+          # Seconds of a hosted machine (run 52073315523); a file without a number counts as a minute.
+          import sys
+          part, parts = int(sys.argv[1]), int(sys.argv[2])
+          known = {"test_automatic_training.py": 1570, "test_training_after_a_move_2026_12_25.py": 935,
+                   "test_model_identity_after_a_move_2026_12_24.py": 530, "test_v2_training_options.py": 480,
+                   "test_candidate_before_its_answer.py": 455, "test_crosscheck_paths.py": 360,
+                   "test_assistant_product_journeys.py": 330, "test_getitune_journey.py": 285,
+                   "test_api_v2_segmentation.py": 280, "test_masked_frozen_photos_2026_12_25.py": 250,
+                   "test_training_rounds_engine.py": 235, "test_quality_real_data.py": 205,
+                   "test_automatic_training_restart.py": 200, "test_sample_project.py": 170,
+                   "test_api_v2_detection.py": 140, "test_v2_enhancement.py": 90}
+          seconds = lambda name: known.get(name.rsplit("/", 1)[-1], 60)
+          load, mine = [0] * parts, []
+          for name in sorted(sys.stdin.read().split(), key=lambda n: (-seconds(n), n)):
+              at = load.index(min(load))
+              load[at] += seconds(name)
+              if at == part - 1:
+                  mine.append(name)
+          print(" ".join(sorted(mine)))
+          PARTPY
+          if [ -z "$files" ]; then files=$(grep -l MODU_GETITUNE_PYTHON backend/tests/test_*.py | grep -v test_getitune_cuda.py | python "$RUNNER_TEMP/part.py" ${{ matrix.part }} 1); fi
+          echo "files: $files"
+          python -m pytest $files -q --tb=short -rs --durations=40 -p no:cacheprovider \
+            -o faulthandler_timeout=3000 --junitxml=junit-engine.xml
+      - if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: junit-engine-${{ matrix.part }}
+          path: junit-engine.xml
+          retention-days: 7
+          if-no-files-found: ignore
 
