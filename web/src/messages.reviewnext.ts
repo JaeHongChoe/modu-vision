@@ -4,6 +4,7 @@ import { num } from './domain/num';
 export const reviewNext = {
   /** 이견 정리를 기록한 뒤. n은 지금 맡아 정리할 수 있는 이견이 있는 사진의 수다. */
   disputesLeft: (n: number) => `의견이 갈린 사진이 ${num(n)}장 남아 있습니다.`,
+  disputesFailed: '의견이 갈린 사진이 몇 장 남았는지 확인하지 못했습니다.',
   noDispute: '맡아서 정리할 의견이 갈린 사진이 더 없습니다.',
   nextDispute: '의견이 갈린 다음 사진',
   /** 이 사진에 다른 의견을 기록한 사람에게만 */

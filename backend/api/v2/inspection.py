@@ -590,6 +590,24 @@ def _repeated_frame(looks, db, root, recipe, *args):
     looks.pace.done()
 
 
+COPY_FAILURES = {
+    errno.EROFS: "출력 폴더가 읽기 전용입니다. 쓰기 제한을 적용한 서비스가 시작된 뒤 폴더를 만들거나 연결했다면 서비스를 다시 시작해야 쓸 수 있습니다.",
+    errno.EACCES: "출력 폴더에 쓸 권한이 없습니다. 서비스 계정의 폴더 접근 권한과 쓰기 권한을 확인하십시오.",
+    errno.ENOTDIR: "출력 폴더 경로에 폴더가 아닌 파일이 있습니다. 등록한 경로와 해당 파일의 위치를 확인하십시오.",
+    errno.ESTALE: "공유 폴더와의 연결이 끊겼습니다. 공유 서버와 출력 폴더의 연결 상태를 확인하십시오.",
+    errno.ENOENT: "출력 폴더를 찾을 수 없습니다. 등록한 경로와 폴더의 연결 상태를 확인하십시오.",
+}
+COPY_UNAVAILABLE = "출력 폴더를 열거나 쓸 수 없습니다. 폴더 경로와 공유 연결, 서비스 계정의 쓰기 권한을 확인하십시오."
+
+
+def copy_failure(name, cause):
+    if cause == errno.EPERM:
+        cause = errno.EACCES
+    elif cause in (errno.ENOTCONN, errno.ENETDOWN, errno.EHOSTUNREACH):
+        cause = errno.ESTALE
+    return f"출력 폴더 ‘{name}’에 검사 사본을 쓰지 못했습니다. {COPY_FAILURES.get(cause, COPY_UNAVAILABLE)}"
+
+
 def write_watch_copies(request, project, root, db, recipe):
     """Copy what is judged into the output folder of the watch. A full volume is waited for (False). A folder that cannot
     be opened or written stops the watch, as any other fault of it. Both are written down until the copies are there."""
@@ -623,7 +641,8 @@ def write_watch_copies(request, project, root, db, recipe):
                 return None
     except (ApiV2Error, OSError) as exc:
         refused = isinstance(exc, ApiV2Error)
-        full = exc.code == "disk_nearly_full" if refused else exc.errno in (errno.ENOSPC, errno.EDQUOT)
+        cause = getattr(exc.__cause__ if refused else exc, "errno", None)
+        full = (refused and exc.code == "disk_nearly_full") or cause in (errno.ENOSPC, errno.EDQUOT)
         if full or path is None or not refused or exc.code in ("copy_folder_no_answer", "folder_changed"):
             with writes.store(root.name, db):
                 _copies_wait(request, db, name, path, "full" if full else "unavailable")
@@ -631,8 +650,12 @@ def write_watch_copies(request, project, root, db, recipe):
             logging.warning("%s", exc.message if refused else exc)
             return False
         if refused:
-            raise
-        raise ApiV2Error(503, "output_unavailable", f"출력 폴더 ‘{name}’에 사본을 쓸 수 없습니다. 폴더의 연결과 권한을 확인하십시오.") from exc
+            if exc.code not in ("folder_missing", "not_a_folder", "folder_permission", "folder_unavailable"):
+                raise
+            cause = cause or {"folder_permission": errno.EACCES, "not_a_folder": errno.ENOTDIR,
+                              "folder_missing": errno.ENOENT}.get(exc.code)
+            raise ApiV2Error(exc.status, exc.code, copy_failure(name, cause)) from exc
+        raise ApiV2Error(503, "output_unavailable", copy_failure(name, cause)) from exc
     if db.execute("select 1 from sqlite_master where name='copy_wait'").fetchone() and db.execute(
             "select 1 from copy_wait").fetchone():
         with writes.store(root.name, db):
@@ -711,6 +734,7 @@ def watch_copy_label(root, db, pid, limit, *, recipe, project, asker=None, gate=
     item = values(db.execute("select * from photos where id=?", (pid,)).fetchone())
     facts = carry.read(db, pid) or {}
     item = stored_values.apply_photo(checked_result(item, facts), recipe)
+    carried.unreadable_results(db, [item])
     now = copy_verdict.moment(db, project, root.name, recipe, ledger=db, photo_ids=[pid], gate=gate, snapshot=snapshot)
     label, reason = copy_verdict.copy_verdict(live_copy_label(item, facts, recipe, limit), item, facts, now)
     if asker is not None:
@@ -726,6 +750,7 @@ def copy_watch_results(root, db, output_fd, *, opened, records=None, recipe=None
     ``opened``: the registered folder of ``output_fd``. It raises ``FolderNotConfirmed`` when its mark is gone meanwhile."""
     from .lifecycle import check_space
 
+    live_copies.line_outputs_allowed(required=True)
     recipe = recipe or {}
     limit = os.fpathconf(output_fd, "PC_NAME_MAX")
     live_copies.run_columns(db)
@@ -1026,8 +1051,8 @@ def record_stopped(project, root, recipe, writes, *, without_copy=False):
                 try:
                     data = watch.secured_bytes(root, row["id"], row["digest"])
                     details = carry.evidence(data, spec, result, None)
-                except watch.CopyChanged:
-                    result.update(reason=watch.CHANGED, processingError=watch.CHANGED)
+                except (watch.CopyChanged, watch.Unconfirmed) as exc:
+                    result.update(reason=exc.code, processingError=exc.code, **({"keptFile": exc.kept} if exc.kept else {}))
                 except (ValueError, OSError, Image.DecompressionBombError) as exc:
                     logging.warning("A photo waiting at the stop could not be opened: %s", type(exc).__name__)
                     result.update(reason="unreadable", processingError="unreadable")
@@ -1038,7 +1063,7 @@ def record_stopped(project, root, recipe, writes, *, without_copy=False):
                         carry.write(db, row["id"], details)
                     db.execute("update photos set result=? where id=?", (json.dumps(result), row["id"]))
                     if result.get("processingError") == watch.CHANGED:
-                        watch.give_up(db, row["id"], row["name"], row["receivedAt"])
+                        watch.give_up(db, row["id"], row["name"], row["receivedAt"], time.time())
                     carried.first_record(project, db, root, spec, row["id"], data)
                     db.commit()
             except Exception as exc:
@@ -1066,7 +1091,7 @@ def record_stopped(project, root, recipe, writes, *, without_copy=False):
                                f"{missing} without a decision record"
                                + (f"; photos whose record raised: {left[:20]}" if left else "")) from cause
         with writes.store(root.name):
-            watch.clean_spool(root, db, intake)
+            watch.clean_spool(root, db, intake, ended=True)
 
 
 def hold_pass(result, project, recipe, state, field_config, files):
@@ -1417,7 +1442,7 @@ def work(request, project, root):
                 data, candidate = None, False
                 model_root = Path(project["models_dir"]) / recipe["modelId"]
                 try:
-                    data = watch.secured_bytes(root, row["id"], row["digest"])
+                    data = watch.secured_bytes(root, row["id"], row["digest"], watched=bool(recipe.get("watch")))
                     if stamp is None or carry.runtime_stamp(model_root) != stamp:
                         # The model files changed since the last photo. Read them again:
                         # the same model goes on, another one judges nothing (model_binding).
@@ -1473,6 +1498,7 @@ def work(request, project, root):
                         verdict="REVIEW",
                         reason=getattr(exc, "code", "processing_failed"),
                         processingError=getattr(exc, "code", "processing_failed"),
+                        **({"keptFile": exc.kept} if getattr(exc, "kept", None) else {}),
                     )
                 judged_by, unproven = identity, False
                 if stamp is None or carry.runtime_stamp(model_root) != stamp:
@@ -1650,7 +1676,9 @@ def work(request, project, root):
                         (json.dumps(result), row["id"]),
                     )
                     if result.get("processingError") == watch.CHANGED:
-                        watch.give_up(db, row["id"], row["name"], received_at)
+                        watch.give_up(db, row["id"], row["name"], received_at, watch.clock(root).now())
+                    if recipe.get("watch"):
+                        watch_progress.finished(db, received_at - watch.clock(root).owed["run"], watch.clock(root).now())
                     drift_watch.note(db, root.parent.parent, f"{root.name}-{row['id']}", stream=stream,
                                      aside=drift_held and not drift_watch.held(current_state, recipe["modelId"]))
                     carried.first_record(project, db, root, recipe, row["id"], data)
@@ -2689,9 +2717,11 @@ def status(root, *, project=None, model_entries=None, model_names=None, check_st
     with (decision_records.beside_inspection(directory) if has_ledger else nullcontext() as ledger_db,
           connection(root) as db):
         quick = None
+        warnings = {}
         if detail and project and ledger_db is not None:
             from . import review_pace
             quick = review_pace.quick(ledger_db, check_state or {}, run=root.name)
+            live_copies.withdrawal_warnings(ledger_db, root.name, summary=warnings)
         db.execute("begin")
         recipe = stored_values.run_spec(db)
         recipe["policyRevision"] = policy_revision(root.name, recipe, db)
@@ -2831,6 +2861,7 @@ def status(root, *, project=None, model_entries=None, model_names=None, check_st
             if not tell_waiting:
                 quick -= {f"{root.name}-{pid}" for pid in waiting}
             recipe["quickDecisionCount"] = len(quick)
+            recipe.update(warnings)
         if waiting and tell_waiting:
             # The part of reviewCount that nobody has to decide first. A person who decides photos is not told: the
             # number would say how many of them had been passed.
@@ -3021,8 +3052,6 @@ def inspection_status(project_id: str, jid: str, request: Request):
     project = routes._project(request)
     root = context(request, jid)
     summary, state = _status_at_one_moment(request, project, root)
-    with decision_records.reading(root.parent.parent) as book:
-        live_copies.withdrawal_warnings(book, jid, summary=summary)
     actor = getattr(request.state, "team_actor", None)
     if summary.get("watch") and (actor is None or actor["administrator"]):
         if times := request.app.state.inspection_writes.watches.get(root):
@@ -3070,6 +3099,7 @@ def attach_undo_records(db, request, jid, items):
     user = actor(request)
     state = getattr(request.state, "inspection_check_state", None) or {}
     own, unread = [], photo_history.unreadable(db, [item["id"] for item in items])
+    carried.unreadable_results(db, items)
     if unread and stored_values.run_spec(db).get("mode") != "sorting":
         for item in items:
             if item["id"] in unread:
@@ -3478,7 +3508,7 @@ def inspection_results(
         visible = rows[:limit]
         reviews = getattr(request.state, "inspection_review_results", None)
         items = [photo_view(db, root, project_id, values(row), spec, reviews=reviews) for row in visible]
-        photo_tiles.remember_predictions(root, visible, items)
+        photo_tiles.remember_predictions(root, db, visible, items)
         attach_settlements(db, project, request, jid, items)
         attach_region_answers(db, request, items)
         attach_second_checks(db, request, jid, items)
@@ -3844,9 +3874,9 @@ def inspection_image(
                 raise ApiV2Error(422, "region_preview_unavailable", "검사 당시 가린 곳을 확인할 수 없습니다.")
     if item.get("reason") == "too_large":
         raise ApiV2Error(422, "unreadable", "이미지를 열 수 없습니다.")
-    from .image_cache import cached, pinned, read_as
+    from .image_cache import cached, judged, read_as
     path = root / str(item["id"])
-    now = pinned(path, content)
+    now = judged(root, item, content)
     # ``paint=false`` leaves the outlines alone: for a page that was not told the size of the photo and cannot draw them.
     variant = inspection_region.digest_of(region) if region else "lines" if overlay and not paint else int(overlay)
     key = f"inspection-v3/{project_id}/{jid}/{pid}-{now}-{size}-{variant}.jpg"
@@ -5007,6 +5037,7 @@ def _copy_label_now(db, row, spec, label_limit, now):
     facts = dict(inputIssue=row["issue"], modelInputIssue=row["model_issue"], sourceRun=row["source_run"],
                  pixels=row["pixels"])
     item = stored_values.apply_photo(checked_result(values(row), facts), now.recipe)
+    carried.unreadable_results(db, [item])
     return item, *copy_verdict.copy_verdict(_copy_label(item, spec["mode"], label_limit), item, facts, now)
 
 
@@ -5052,6 +5083,7 @@ def sorted_copy(root, folder, parent_fd, *, project_name, unprocessed, opened, r
     ``registration``: the one ``parent_fd`` was opened for. ``opened``: that registered folder, whose mark is read once more
     before anything is visible (``live_copies.may_appear``)."""
     from . import drift_gate
+    live_copies.line_outputs_allowed(required=True)
     inspection_counts.ensure(root)
     region_held = 0   # copies that the inspection region alone keeps out of the pass folder
     restored_held = 0   # ... and those that wait for a person after a restore

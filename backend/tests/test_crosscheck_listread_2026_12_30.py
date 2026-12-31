@@ -400,8 +400,8 @@ def test_open_photo_boundary(project):
     assert original in content
     file.write_bytes(content.replace(original, b"{" + b" " * (len(original) - 1)))
     rows = read(project)["items"]
-    assert [item["photoId"] for item in rows] == ["1", "3"]
-    assert rows[1]["reason"] == "stored_unreadable"
+    assert [item["photoId"] for item in rows] == ["2", "1", "3"] and rows[0]["reason"] == "stored_unreadable"
+    assert rows[2]["reason"] == "stored_unreadable"
 
 
 class Observation(AssertionError):
@@ -508,7 +508,7 @@ def test_unfinished_single_and_today(project, monkeypatch):
     monkeypatch.setattr(queue.carried, "require_ready", lambda _: None)
     monkeypatch.setattr(queue, "visible_projects", lambda _: ())
     answer = queue._today(project, SimpleNamespace(state=SimpleNamespace()))
-    assert answer["unavailable"] == {"p": "unavailable"}
+    assert answer["unavailable"] == {"p": "records_preparing"}
     assert not answer["items"] and not answer["counts"] and not answer.get("modelStops")
 
 

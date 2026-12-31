@@ -1,5 +1,10 @@
 import { countWaiting } from '../../domain/waitingCount';
-import { PreparingRecords, preparingRecords, waitForRecords } from './recordPreparation';
+import {
+  PREPARATION_WAIT,
+  PreparingRecords,
+  preparingRecords,
+  waitForRecords,
+} from './recordPreparation';
 import { usePersonName } from '../TeamSession';
 import { useState } from 'react';
 import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -20,7 +25,6 @@ import { Segmented } from '../../components/Segmented';
 import { Pill } from '../../components/Tag';
 import { useToast } from '../../components/Toast';
 import { common, inspection } from '../../messages';
-import { num } from '../../domain/num';
 import { formatShortId, formatTimeOfDay } from '../../domain/format';
 import { claim as C, queue as M, modelHold as S } from '../../messages.access';
 import { operation as O } from '../../messages.operation';
@@ -206,6 +210,8 @@ export interface QueueRows {
   /** 지금 읽을 수 없어 목록에서 뺀 검사와 사진 */
   leftOut: { project: ProjectSummary; inspections: number; photos: number }[];
   modelStops?: { project: ProjectSummary; stop: ModelStop }[];
+  preparingProjects?: ProjectSummary[];
+  fileWarnings?: ProjectSummary[];
   preparing?: boolean;
   pending: boolean;
 }
@@ -227,7 +233,10 @@ export function useQueueRows(projects: ProjectSummary[]): QueueRows {
     queryFn: () => api!.today(ids),
     enabled: ids.length > 0,
     staleTime: 0,
-    refetchInterval: 30000,
+    refetchInterval: ({ state }) =>
+      ids.some((id) => state.data?.unavailable[id] === 'records_preparing')
+        ? PREPARATION_WAIT
+        : 30_000,
     networkMode: 'always',
   });
   // 다른 화면에서 마친 확인을 다시 누르지 않도록 새 조회가 끝나야 목록을 엽니다.
@@ -237,6 +246,8 @@ export function useQueueRows(projects: ProjectSummary[]): QueueRows {
   const rows: QueueRows['rows'] = [];
   const missing: QueueRows['missing'] = [];
   const modelStops: NonNullable<QueueRows['modelStops']> = [];
+  const preparingProjects: ProjectSummary[] = [];
+  const fileWarnings: ProjectSummary[] = [];
   const named = new Map(targets.map((p) => [p.id, p]));
   if (data) {
     for (const stop of data.modelStops ?? []) {
@@ -250,13 +261,17 @@ export function useQueueRows(projects: ProjectSummary[]): QueueRows {
       const items = data?.groups[project.id];
       const error = data?.unavailable[project.id];
       // 권한 변경·조회 실패로 빠진 프로젝트를 남은 일 0건으로 표시하지 않습니다.
-      if (!Array.isArray(items) || error) {
+      if (error === 'records_preparing') {
+        preparingProjects.push(project);
+      } else if (!Array.isArray(items) || error) {
         missing.push({
           project,
           noPhoto: error === 'review_origin_missing',
           checking: error === 'upgrade_check_running',
         });
       } else {
+        if (data?.modelWarnings?.[project.id] === 'model_files_unconfirmed')
+          fileWarnings.push(project);
         for (const item of items) rows.push({ project, item });
       }
     }
@@ -265,7 +280,9 @@ export function useQueueRows(projects: ProjectSummary[]): QueueRows {
     preparing,
     modelStops,
     total: ids.length,
-    loaded: pending ? 0 : ids.length - missing.length,
+    preparingProjects,
+    fileWarnings,
+    loaded: pending || preparing ? 0 : ids.length - missing.length - preparingProjects.length,
     retry: () => void query.refetch(),
     rows,
     failed: missing.length > 0,
@@ -440,6 +457,19 @@ interface TodayQueueProps {
 export function TodayQueue(props: TodayQueueProps) {
   return (
     <>
+      {props.queue.preparingProjects?.map((project) => (
+        <p key={project.id} className="small muted" role="status">
+          <bdi>{project.name}</bdi> · {formatShortId(project.id)} · {M.preparing}
+        </p>
+      ))}
+      {props.queue.fileWarnings?.map((project) => (
+        <p key={project.id} className="small" role="status">
+          <strong>
+            <bdi>{project.name}</bdi>
+          </strong>{' '}
+          · {S.fileWarning}
+        </p>
+      ))}
       {props.queue.modelStops?.map(({ project, stop }) => (
         <ModelHoldLine key={project.id + '/' + stop.reason} name={project.name} stop={stop} />
       ))}
@@ -466,6 +496,7 @@ function PhotoQueues({
     if (!failed && !pending) return orphan([]);
     const excluded = new Set([
       ...queue.missing.map(({ project }) => project.id),
+      ...(queue.preparingProjects ?? []).map((project) => project.id),
       ...(uncounted ?? []).map((p) => p.projectId),
     ]);
     const known = inspectionTotals.filter(({ project }) => !excluded.has(project.id));
@@ -483,7 +514,7 @@ function PhotoQueues({
       <section className="home-block" aria-labelledby="home-review" aria-busy={pending}>
         <div className="home-head">
           <h2 id="home-review">{M.titleReview}</h2>
-          <QueueNotice queue={queue} hasSummary />
+          <QueueNotice queue={queue} />
           {known.length > 0 && (
             <p className="small muted">
               {M.totalsOnly} {H.review.count(total)}
@@ -553,7 +584,7 @@ function PhotoQueues({
   );
 }
 
-function QueueNotice({ queue, hasSummary = false }: { queue: QueueRows; hasSummary?: boolean }) {
+function QueueNotice({ queue }: { queue: QueueRows }) {
   if (queue.preparing) return null;
   if (!queue.failed && !queue.pending) return null;
   const failedNames = queue.missing.map(({ project, noPhoto, checking }) => (
@@ -566,9 +597,7 @@ function QueueNotice({ queue, hasSummary = false }: { queue: QueueRows; hasSumma
   return (
     <div className="row small" role={queue.failed ? 'alert' : 'status'}>
       {queue.failed ? (
-        <span className="form-error">
-          {queue.missing.length === queue.total && !hasSummary ? M.allFailed : M.failed}
-        </span>
+        <span className="form-error">{queue.loaded === 0 ? M.allFailed : M.failed}</span>
       ) : (
         <span className="muted">{M.loading}</span>
       )}
@@ -692,11 +721,11 @@ function QueueBlock({
             options={[
               {
                 value: '' as const,
-                label: `${queue.pending || queue.failed ? M.partial : M.all} ${num(rowCount(rows))}`,
+                label: `${queue.pending || queue.failed || queue.preparingProjects?.length ? M.partial : M.all} ${unit(rowCount(rows))}`,
               },
               ...kinds.map((k) => ({
                 value: k,
-                label: `${M.kinds[k]} ${num(rowCount(rows.filter((r) => r.item.kind === k)))}`,
+                label: `${M.kinds[k]} ${unit(rowCount(rows.filter((r) => r.item.kind === k)))}`,
               })),
             ]}
           />

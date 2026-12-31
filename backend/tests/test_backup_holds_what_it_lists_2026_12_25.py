@@ -17,6 +17,7 @@ from backend import team_restore
 from backend.api.routes_project import _load_project_unfenced
 from backend.api.v2 import store
 from backend.main import create_app
+from backend.tests.prepared_installation import prepare
 from backend.tests.test_api_v2 import create
 from backend.tests.test_operating_model import stand_in_weights
 
@@ -137,8 +138,9 @@ def command(monkeypatch, *args):
 def test_a_file_that_never_rests_fails_the_backup_by_name(place, monkeypatch, capsys, how):
     act = dict(zip(("changes each time", "is gone"), (
         lambda path, count: path.write_bytes(b"epoch %d" % count), lambda path, count: path.unlink())))[how]
-    seen = while_copying(monkeypatch, "latest.pt", act)
     root = root_of(place)
+    prepare(root)
+    seen = while_copying(monkeypatch, "latest.pt", act)
     archive = root.parent / "backup.tar.gz"
     monkeypatch.setenv("VISION_AI_STUDIO_USER_DATA_DIR", str(root / "state"))   # the command sets it
     before = os.umask(0o077)

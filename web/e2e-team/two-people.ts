@@ -118,13 +118,19 @@ export async function jobDone(page: Page, id: string, job: string, timeout: numb
   expect(result).toBe('done');
 }
 
-/** 학습을 시작하고 끝난 모델의 번호를 돌려준다. */
+/** 학습을 시작하고, 그 학습의 모델이 프로젝트의 최근 모델이 되면 그 번호를 돌려준다. */
 export async function train(page: Page, id: string, body: object) {
   const training = await send(page, `/projects/${id}/training`, 'POST', {
     ...body,
     confirmations: ['pretrained_required'],
   });
   expect(training.status, JSON.stringify(training.value)).toBeLessThan(300);
-  await jobDone(page, id, training.value.id, 600_000);
-  return (await send(page, `/projects/${id}`)).value.latestModelId as string;
+  const model: string = training.value.id;
+  await jobDone(page, id, model, 600_000);
+  await expect
+    .poll(async () => (await send(page, `/projects/${id}`)).value?.latestModelId, {
+      timeout: 60_000,
+    })
+    .toBe(model);
+  return model;
 }

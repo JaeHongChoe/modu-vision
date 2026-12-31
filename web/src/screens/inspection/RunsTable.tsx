@@ -9,8 +9,7 @@ import { limited as L } from '../../messages.access';
 import { lifecycle } from '../../messages.lifecycle';
 import { runStart as RS } from '../../messages.review';
 import { RunStatus } from './RunStatus';
-import { ReadFailure } from '../StorageReadNotice';
-import { receptionFailed } from '../../messages.inputState';
+import { ReceptionFailure } from './ReceptionFailure';
 import { useReception } from './useReception';
 
 const count = (n: number | undefined) => (n ?? 0).toLocaleString('ko-KR');
@@ -31,14 +30,7 @@ export function RunsTable({
   const reception = useReception(projectId, runs);
   return (
     <div className="table-scroll">
-      {reception.error && (
-        <ReadFailure
-          error={reception.error}
-          message={receptionFailed}
-          onRetry={reception.retry}
-          projectId={projectId}
-        />
-      )}
+      <ReceptionFailure projectId={projectId} reception={reception} />
       <table className="data-table inspector-runs" aria-label={M.runsTitle}>
         <thead>
           <tr>

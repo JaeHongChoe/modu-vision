@@ -531,7 +531,7 @@ it('목록이 미확인이면 이전 검사의 합계를 대신 내보내지 않
   try {
     const html = view(cache, <TodayQueue queue={queue} inspectionTotals={[entry]} />);
     expect(html).toContain('aria-labelledby="home-review"');
-    expect(html).toContain('일부 프로젝트의 할 일을 불러오지 못했습니다.');
+    expect(html).toContain('재검과 이름표 확인 목록을 불러오지 못했습니다.');
     expect(html).toContain('다시 시도');
     expect(html).not.toContain('5장');
     expect(html).not.toContain('0장');

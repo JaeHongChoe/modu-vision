@@ -32,6 +32,7 @@ import { carry, line as L } from '../../messages.line';
 import { inspection as I, verdictWord } from '../../messages';
 import { reviewFlow as RF } from '../../messages.review';
 import { ProjectPicker, useProjectPick } from './ProjectPicker';
+import { ProjectWarnings } from '../ProjectWarnings';
 import { PhotoLightbox } from '../../components/PhotoLightbox';
 import { photoOfDecision } from '../../domain/fieldNotice';
 import { LinePhotoView } from './LinePhotoView';
@@ -74,6 +75,7 @@ export function DecisionsPanel() {
   );
   return (
     <div className="stack">
+      {projectId && <ProjectWarnings key={projectId} projectId={projectId} page="" />}
       {query.isPending && <LoadingBlock text={L.keys.loading} />}
       {query.isError && (
         <RetryNotice message={L.keys.failed} onRetry={() => void query.refetch()} />

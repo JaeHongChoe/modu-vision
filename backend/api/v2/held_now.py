@@ -31,7 +31,7 @@ import numpy as np
 
 from backend import release_gate
 from .errors import ApiV2Error
-from . import carried, decision_reasons, decision_records, drift_watch, inspection, opinions, pass_stops, record_recovery, record_wait, review_claims, store, stored_values, verdicts, waiting_order, waiting_records
+from . import carried, decision_reasons, decision_records, drift_watch, inspection, model_binding, opinions, pass_stops, record_recovery, record_wait, review_claims, store, stored_values, verdicts, waiting_order, waiting_records
 
 # Named in the queries: SQLite takes the index of the kinds instead and reads every pass of the model.
 BASIS = "indexed by trend_waiting_model"
@@ -385,10 +385,12 @@ def _bases(db, *, records=False):
     while row := db.execute(f"""select basis from mes.trend_waiting {BASIS} where kind={waiting_records.PASSED} and basis>?
                                 order by basis limit 1""", (last,)).fetchone():
         last, = row
-        example = db.execute(f"""select {"d.body" if records else waiting_records.ARRIVAL} from mes.trend_waiting w {BASIS} cross join mes.decisions d on d.id=w.id
-                                 where w.basis=? and {MODEL} limit 1""", (last,)).fetchone()
-        if example:
-            yield last, example[0]
+        # A body that was damaged since the index read it is no example. Where there is no other, it says nothing, and that holds them.
+        for example in (f"""{"d.body" if records else waiting_records.ARRIVAL} from mes.trend_waiting w {BASIS} cross join mes.decisions d on d.id=w.id
+                            where w.basis=? and json_valid(d.body) and {MODEL}""", f"x'' from mes.trend_waiting w {BASIS} where w.basis=? and {MODEL}"):
+            if found := db.execute(f"select {example} limit 1", (last,)).fetchone():
+                yield last, found[0]
+                break
 
 
 def bases(db, model):
@@ -461,7 +463,7 @@ MODEL_PAGE = {
 }
 
 
-def model_stops(held, db, state, present, count_rows=None):
+def model_stops(held, db, state, present, warnings=None, count_rows=None):
     """Partition model holds for the work list, in the snapshot of its photo rows. ``count_rows``: how many of the indexed rows of
     these bases there are to count (``waiting_order``), so that a great many are not asked one by one.
 
@@ -482,10 +484,16 @@ def model_stops(held, db, state, present, count_rows=None):
             return None   # an earlier record: no model-wide change inferred from absent settings
         if not isinstance(basis, dict) or not settings.issubset(basis):
             return pass_stops.UNREADABLE
-        if held.release:
-            return None
         identifier = record.get("decisionId")
         if not isinstance(identifier, str) or not identifier.rpartition("-")[2].isdecimal():
+            return None
+        if held.release:
+            # A warning about the files never moves photos out of the shipped queue.
+            # Like the other checks this uses one record per basis, with one fingerprint per project.
+            if warnings is not None and held.project["id"] not in warnings and identifier.rpartition("-")[0] not in held.deleted:
+                given = stops._given(record, kept=False)
+                if stops._asked(pass_stops._model_files, stops, given) == model_binding.UNCONFIRMED:
+                    warnings[held.project["id"]] = model_binding.UNCONFIRMED
             return None
         given = stops._given(record, kept=False)
         for condition in checks:

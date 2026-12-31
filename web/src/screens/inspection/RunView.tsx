@@ -12,9 +12,9 @@ import { permission } from '../../messages.access';
 import { usePersonName } from '../TeamSession';
 import { DeletedRun, RunLifecycle } from './RunLifecycle';
 import { WatchPanel } from './WatchPanel';
-import { ReadFailure } from '../StorageReadNotice';
+import { ReceptionFailure } from './ReceptionFailure';
 import { useReception } from './useReception';
-import { liveLead, receptionFailed } from '../../messages.inputState';
+import { liveLead } from '../../messages.inputState';
 import { CopyFolderHold } from './CopyFolderHold';
 import { useReviewEntry, useReviewReturn } from './useReviewEntry';
 import { entryReady, useStartWait } from './useStartWait';
@@ -128,6 +128,7 @@ import { operation as O } from '../../messages.operation';
 import { useFolderChoice } from './useFolderChoice';
 import { UnsavedNotice } from './UnsavedNotice';
 import { ReviewMode } from './ReviewMode';
+import { WithdrawalMark, WithdrawalOfRun } from './WithdrawalWarnings';
 import { DisplacedRejectNotice, WaitingNotice } from '../operation/RecordNotices';
 import { useReviewRows, type useRunRows } from './useRunRows';
 import { outputFolderLabel } from './folderNames';
@@ -389,6 +390,7 @@ function Run({
           />
         )}
       </div>
+      <WithdrawalOfRun projectId={project.id} run={run.id} />
 
       {!run.watch && (active || run.processed < run.total || finishedHere) && (
         <Card pad className={watchedHere ? 'stack run-progress-kept' : 'stack'}>
@@ -491,14 +493,7 @@ function Run({
               <WatchPanel projectId={project.id} run={run} />
             ) : (
               <>
-                {input.error && (
-                  <ReadFailure
-                    error={input.error}
-                    message={receptionFailed}
-                    onRetry={input.retry}
-                    projectId={project.id}
-                  />
-                )}
+                <ReceptionFailure projectId={project.id} reception={input} />
                 <p className="small muted">{permission.manage}</p>
               </>
             ))}
@@ -1092,6 +1087,7 @@ function Results({
                   <Row
                     key={r.id}
                     projectId={projectId}
+                    runId={run.id}
                     row={r}
                     periodLabel={period(r).label}
                     claim={run.reviewClaims?.[r.id]}
@@ -1139,6 +1135,7 @@ function Results({
 
 function Row({
   projectId,
+  runId,
   claim,
   sorting,
   trial,
@@ -1150,6 +1147,7 @@ function Row({
   onOpen,
 }: {
   projectId: string;
+  runId: string;
   row: InspectionRow;
   periodLabel: string | null;
   claim?: 'mine' | 'other';
@@ -1205,6 +1203,7 @@ function Row({
           <SuspicionCell score={score} />
         ))}
       <td className="small">
+        <WithdrawalMark projectId={projectId} run={runId} photo={row.id} />{' '}
         <span>
           {row.needsReview ? (
             <CarryMarker row={row} sorting={sorting} />

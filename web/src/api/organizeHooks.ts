@@ -10,7 +10,7 @@ import {
 } from '@tanstack/react-query';
 import { BIN_FIRST_PAGE } from '../domain/selection';
 import { useApi } from './context';
-import { keys, usePhotoWrite } from './hooks';
+import { inTime, keys, readAlready, usePhotoWrite } from './hooks';
 import type {
   DataSnapshotBody,
   OrganizeApi,
@@ -186,7 +186,7 @@ export function usePhotoSummary(
 /** 태그·촬영 정보·저장한 시점을 바꾸면 정리 질의를 모두 다시 읽는다 (사진·이름표 질의는 바뀌지 않는다). */
 function useRefresh(projectId: string) {
   const qc = useQueryClient();
-  return () => qc.invalidateQueries({ queryKey: organizeKeys.all(projectId) });
+  return () => inTime(qc.invalidateQueries({ queryKey: organizeKeys.all(projectId) }));
 }
 
 type PhotoTask = 'info' | 'assign' | 'undoAssign' | 'exclude' | 'restore' | 'purge';
@@ -321,22 +321,24 @@ export function useUndoAssignment(projectId: string) {
 function useRefreshPhotos(projectId: string) {
   const qc = useQueryClient();
   return () =>
-    Promise.all([
-      qc.invalidateQueries({ queryKey: keys.dataset(projectId) }),
-      qc.invalidateQueries({ queryKey: keys.project(projectId) }),
-      qc.invalidateQueries({ queryKey: organizeKeys.all(projectId) }),
-      qc.invalidateQueries({ queryKey: keys.photoMatches(projectId) }),
-    ]);
+    inTime(
+      Promise.all([
+        qc.invalidateQueries({ queryKey: keys.dataset(projectId) }),
+        qc.invalidateQueries({ queryKey: keys.project(projectId) }),
+        qc.invalidateQueries({ queryKey: organizeKeys.all(projectId) }),
+        qc.invalidateQueries({ queryKey: keys.photoMatches(projectId) }),
+      ]),
+    );
 }
 
 export function useExcludePhotos(projectId: string) {
-  const write = usePhotoWrite(projectId);
+  const write = usePhotoWrite(projectId, 'exclude');
   const organize = useApi().organize;
   const refresh = useRefreshPhotos(projectId);
   const onError = useSelectionError(projectId);
   return useSaveMutation({
     onError: (err) => {
-      if (err instanceof ApiError && err.code === 'photo_list_refreshed') return;
+      if (readAlready(err)) return;
       onError(err);
       return refresh();
     },
@@ -347,16 +349,19 @@ export function useExcludePhotos(projectId: string) {
   });
 }
 
+/** 제외한 사진을 되돌린다. 결과는 사진 목록에 보이고, 제외한 사진 창이 열려 있으면 그 목록에도 보인다. */
 export function useRestorePhotos(projectId: string) {
-  const write = usePhotoWrite(projectId);
+  const write = usePhotoWrite(projectId, 'restore', [
+    keys.dataset(projectId),
+    organizeKeys.excluded(projectId),
+  ]);
   const organize = useApi().organize;
   const refresh = useRefreshPhotos(projectId);
   return useSaveMutation({
     mutationKey: photoWorkKey(projectId, 'restore'),
     mutationFn: ({ ids, revisions }: { ids: string[]; revisions: Record<string, number> }) =>
       write(() => need(organize).restore(projectId, ids, revisions)),
-    onError: (err) =>
-      err instanceof ApiError && err.code === 'photo_list_refreshed' ? undefined : refresh(),
+    onError: (err) => (readAlready(err) ? undefined : refresh()),
     onSuccess: () => refresh(),
   });
 }
@@ -373,15 +378,14 @@ export function useExcludedPhotos(projectId: string, enabled: boolean) {
 }
 
 export function usePurgeExcluded(projectId: string) {
-  const write = usePhotoWrite(projectId);
+  const write = usePhotoWrite(projectId, 'purge', [organizeKeys.excluded(projectId)]);
   const organize = useApi().organize;
   const refresh = useRefresh(projectId);
   return useSaveMutation({
     mutationKey: photoWorkKey(projectId, 'purge'),
     mutationFn: ({ ids, revisions }: { ids: string[]; revisions: Record<string, number> }) =>
       write(() => need(organize).purgeExcluded(projectId, ids, revisions)),
-    onError: (err) =>
-      err instanceof ApiError && err.code === 'photo_list_refreshed' ? undefined : refresh(),
+    onError: (err) => (readAlready(err) ? undefined : refresh()),
     onSuccess: refresh,
   });
 }

@@ -25,7 +25,6 @@ import { ModelHoldLine, target } from '../access/TodayQueue';
 import { modelHold } from '../../messages.access';
 import { useSecondQueue } from '../inspection/useSecondQueue';
 import { useReception } from '../inspection/useReception';
-import { receptionFailed } from '../../messages.inputState';
 import { recordsQuery } from '../../domain/trends';
 import { SharedReadCode } from '../sharedReadCode';
 import { Fragment, useCallback, useContext, useId, useRef, useSyncExternalStore } from 'react';
@@ -44,6 +43,7 @@ import {
   type QueryFilters,
   type UseQueryResult,
 } from '@tanstack/react-query';
+import { statusQuery } from '../../api/statusReads';
 import { useOperationDay } from '../../api/operationDay';
 import { inputAlerts, inputZone, lineKeyNames, type InputClock } from './inputAlerts';
 import { lineChangeUnconfirmed } from '../../api/line';
@@ -174,8 +174,7 @@ function Overview({ project, outage }: { project: Project; outage: React.ReactNo
   const api = useApi();
   const cache = useQueryClient();
   const status = useQuery({
-    queryKey: ['operations-status', project.id],
-    queryFn: () => api.operationsStatus(project.id),
+    ...statusQuery(api, project.id),
     refetchInterval: 15_000,
   });
   // 두 요청 사이에 다른 담당자가 지정할 수 있다. 이전 모델의 합격 상태를 현재 상태로 표시하지 않는다.
@@ -880,6 +879,15 @@ function Todo({
       <h2 id="op-todo" className="h3">
         {M.todo.title}
       </h2>
+      {!secondPreparing &&
+        second.read &&
+        second.query.isFetchedAfterMount &&
+        second.query.isSuccess &&
+        second.query.data.modelWarnings?.[project.id] === 'model_files_unconfirmed' && (
+          <p className="small" role="status">
+            {modelHold.fileWarning}
+          </p>
+        )}
       {stops.map((stop) => (
         <ModelHoldLine key={stop.reason} stop={stop} />
       ))}
@@ -902,7 +910,7 @@ function Todo({
           {M.loading}
         </p>
       ) : stops.length ? (
-        available > 0 && (
+        available > 0 ? (
           <div className="op-todo-row">
             <div>
               <p className="op-big">{M.todo.review(available)}</p>
@@ -918,6 +926,8 @@ function Todo({
               </Link>
             )}
           </div>
+        ) : second.lists.length ? null : (
+          <p className="small muted">{modelHold.unavailable}</p>
         )
       ) : total > 0 && first ? (
         <div className="op-todo-row">
@@ -1517,6 +1527,7 @@ function Inputs({
   const navigate = useNavigate();
   const manage = project.access?.actions.includes('manage') ?? true;
   const watches = (runs.data ?? []).filter(watching);
+  // 읽지 못했다는 안내와 다시 읽는 단추는 위의 운영 알림에 있다. 여기서는 검사마다 모른다고만 한다.
   const reception = useReception(project.id, watches);
   const last = (runId: string) => {
     if (today.isError) return M.inputs.unknown;
@@ -1608,14 +1619,6 @@ function Inputs({
             );
           })}
         </ul>
-      )}
-      {reception.error && (
-        <ReadFailure
-          error={reception.error}
-          message={receptionFailed}
-          onRetry={reception.retry}
-          projectId={project.id}
-        />
       )}
       {runs.isSuccess && watches.length > 0 && <p className="small muted">{M.inputs.watchNote}</p>}
       {lineShown && (

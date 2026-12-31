@@ -4,7 +4,8 @@
 
 The product refuses a receiver on its own machine. This start lets one address pass, as
 web/e2e-http/receiver_backend.py does for the other browser tests, and changes nothing else. DIR/url holds the
-address, DIR/received.jsonl every notice that arrived, one line each.
+address, DIR/received.jsonl every notice that arrived, one line each. While a file DIR/refuse exists the receiver
+answers 503: it has the notice and does not confirm it.
 """
 import importlib
 import os
@@ -21,7 +22,7 @@ class Receiver(BaseHTTPRequestHandler):
         body = self.rfile.read(int(self.headers["Content-Length"]))
         with self.server.lock, (self.server.out / "received.jsonl").open("ab") as kept:
             kept.write(body.replace(b"\n", b" ") + b"\n")
-        self.send_response(204)
+        self.send_response(503 if (self.server.out / "refuse").exists() else 204)
         self.end_headers()
 
     def log_message(self, *args):

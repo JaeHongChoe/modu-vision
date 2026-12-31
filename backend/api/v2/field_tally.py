@@ -144,7 +144,10 @@ def confirmed_parts(db, key, since, received=0):
     return count, first
 
 
-def build(db, key, since, rows, *, stream=False):
+PROGRESS_EVERY = 1024
+
+
+def build(db, key, since, rows, *, stream=False, progress=None):
     """Keep the parts of ``rows``, all the records of the rule in their order."""
     drop(db, key)
     rule = db.execute("insert into mes.field_tallies(key,since,sums) values(?,?,'{}')", (key, since)).lastrowid
@@ -162,8 +165,13 @@ def build(db, key, since, rows, *, stream=False):
     else:
         _load(db, rule, rows)
     sums = dict.fromkeys(ADDED, 0) | {"receipts": True}
-    for unit in _measured(db, "rule=?", (rule,)):
+    if progress:
+        total = db.execute("select count(distinct unit) from mes.field_tally_rows where rule=? and counted=1",
+                           (rule,)).fetchone()[0]
+    for done, unit in enumerate(_measured(db, "rule=?", (rule,)), 1):
         _add(sums, _store(db, rule, unit), 1)
+        if progress and (done == total or done % PROGRESS_EVERY == 0):
+            progress(done, total)
     db.execute("update mes.field_tallies set sums=?,since=? where rule=?", (json.dumps(sums), since, rule))
     return _totals(db, rule, sums, since)
 

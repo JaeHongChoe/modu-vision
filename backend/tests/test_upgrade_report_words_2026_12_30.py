@@ -13,11 +13,19 @@ def test_the_release_comes_first_without_changing_which_photos_wait(reviewers, m
     exits.without_model_files(case)
 
     def waiting():
-        # The queue groups a model-wide file stop under modelStops. The search still lists every waiting photo.
+        # A file warning in the shipped release never replaces a person's decision.
         rows = case.api.get(case.base + "/decision-search", params=dict(verdict="재검")).raise_for_status().json()["items"]
         queue = case.api.get(case.base + "/review").raise_for_status().json()
-        return ({row["decisionId"] for row in rows},
-                {item["id"] for item in queue["items"] if item["kind"] == "inspection"}, queue["modelStops"])
+        searched = {row["decisionId"] for row in rows}
+        listed = {item["id"].removeprefix("inspection/") for item in queue["items"] if item["kind"] == "inspection"}
+        if release_gate.automatic_pass():
+            assert "modelWarnings" not in queue
+            assert queue["modelStops"] == [dict(projectId=case.project["id"], reason=model_binding.UNCONFIRMED, count=1, page="model")]
+            assert case.id not in listed and listed == searched - {case.id}
+        else:
+            assert "modelStops" not in queue and listed == searched
+            assert queue["modelWarnings"] == {case.project["id"]: model_binding.UNCONFIRMED}
+        return searched, listed
 
     def old_words(code, assignment=None):
         return dict(code=code, message=pass_stops.SINCE.get(code) or pass_stops.reason_message(code, assignment)) if code else None
@@ -27,6 +35,7 @@ def test_the_release_comes_first_without_changing_which_photos_wait(reviewers, m
         was = waiting()
     assert waiting() == was
     assert set(ids) <= was[0]
+    earlier(waiting)
 
     photo, = case.api.get(case.run + "/photos").raise_for_status().json()["items"]
     words = release_gate.AUTOMATIC_PASS_MESSAGE + " 운영 모델의 파일이 이 사진을 판정한 파일과 같은지는 확인되지 않았습니다."

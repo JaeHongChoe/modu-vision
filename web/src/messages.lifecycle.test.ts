@@ -8,6 +8,7 @@ import {
   diskSize,
   projectRemovalWork,
   removalWarning,
+  removalStatement,
   storageText,
 } from './messages.lifecycle';
 
@@ -15,9 +16,23 @@ describe('프로젝트 삭제와 정정 통보', () => {
   it('삭제 전과 후에 각각 건수를 밝히고 직접 알리도록 안내한다', () => {
     const before = projectRemovalWork({ undeliveredCorrections: 2 });
     const after = correctionWarning(3, true);
+    const message = '판정 번호 test-1 외 2건을 수신처에 직접 알려 주십시오.';
+    expect(
+      projectRemovalWork({ correctionMessage: message, undeliveredCorrections: 3 }).trim(),
+    ).toBe(message);
     expect(before).toContain('2건을 보낼 수 없습니다');
     expect(after).toContain('3건을 보내지 못했습니다');
     for (const message of [before, after]) expect(message).toContain('수신처에 직접 알려');
+  });
+
+  it('응답이 없을 때는 승인 전 수량과 판정 번호를 그대로 보인다', () => {
+    const row = { secondChecks: null, undecided: 2, correctionMessage: '판정 번호 abc.' };
+    const before = removalStatement(row, 'lost');
+    expect(before).toContain('승인 전에 확인한 내용');
+    expect(before).toContain('두 번째 확인 대기 건수는 확인하지 못했습니다.');
+    expect(before).toContain('판정하지 않은 재검 2장');
+    expect(before).toContain(row.correctionMessage);
+    expect(removalStatement({ ...row, secondChecks: 0 })).toContain('두 번째 확인 대기 0장');
   });
 
   it('알 수 없는 건수와 0건을 구별한다', () => {

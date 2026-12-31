@@ -46,7 +46,7 @@ from . import training_history, training_curves, model_timing
 from . import inspection_region, evaluation_orientation, inspection_writes, sample_recipe, scratch_recipe
 from backend.engine import model_files
 from . import model_description, model_version, read_form
-from . import approval_revision, listed_files, release_answers
+from . import approval_revision, listed_files, record_wait, release_answers, shared_cards
 from .original_input import INPUT_GUIDANCE, require_original, require_original_bytes
 from . import legacy_inputs, model_binding
 from .model_kind import active_model, job_model_kind, project_model_kind, require_model_kind
@@ -182,7 +182,7 @@ def _engine(call, *args, code: Optional[str] = None, **kwargs):
 
 # ---------------------------------------------------------------- project helpers
 
-def _project(request: Request, *, read_only=False) -> dict:
+def _project(request: Request, *, read_only=False, removing=False) -> dict:
     """The path's project, already resolved and bound to this request by ProjectContextMiddleware; projects of the
     old desktop app (without v2 state) are not addressable here."""
     project = getattr(request.state, "scoped_project", None)
@@ -192,7 +192,14 @@ def _project(request: Request, *, read_only=False) -> dict:
     from . import carried
     # While the project's inspections are being read again after an upgrade or a restore, nothing of it is
     # answered from records that are still being compared: 503 with the progress (start-check reads it).
-    carried.require_ready(project, line=bool(getattr(request.state, "line_key_id", None)))
+    try:
+        carried.require_ready(project, line=bool(getattr(request.state, "line_key_id", None)))
+    except ApiV2Error as exc:
+        from . import unstarted
+        if (exc.code not in (carried.CHECK_FAILED, "record_file_unreadable")
+                or not (removing or unstarted.removal_read(request))):
+            raise
+        return project  # no import, move or transfer can start on this exception
     if read_only:
         return project
     import_files.recover(project)
@@ -225,7 +232,7 @@ def unlinked_inspections(request, project):
     return getattr(state, "unlinked_inspections", {}).get(project["project_dir"], ())
 
 
-def _project_view(project: dict, state: dict, actor=None, *, request=None, detector_evaluation=None) -> dict:
+def _project_view(project: dict, state: dict, actor=None, *, request=None, detector_evaluation=None, brief=False) -> dict:
     from .access import effective_access
     from .sample_project import sample_owner
     photos = state["photos"]
@@ -245,7 +252,7 @@ def _project_view(project: dict, state: dict, actor=None, *, request=None, detec
     resume = "results" if latest_model else "train" if latest else "photos" if photos else "photos"
     cover = min((item for item in photos.items() if not item[1].get("inputIssue")),
                 key=lambda item: item[1]["added_at"], default=None)
-    roles = _roles(project, state, detector_evaluation=detector_evaluation)
+    roles = _brief_roles(project, state) if brief else _roles(project, state, detector_evaluation=detector_evaluation)
     if missing := unlinked_inspections(request, project):
         roles["unlinkedInspections"] = len(missing)
     if project["task"] == "classification" and store.normal_names(state) == []:
@@ -303,6 +310,14 @@ def has_evaluation(state):
     """Does a finished training keep results that a first good label would give a meaning?"""
     return any(job["kind"] == "training" and job.get("last_state") == "done" and not job.get("deletedAt")
                for job in state.get("jobs", {}).values())
+
+
+def _brief_roles(project, state):
+    """The settings alone. A model whose permission nobody computed is one of which it is not known."""
+    roles = {"normalLabel": store.normal_label(state)}
+    if active_model(project, state) or _latest_model(state):
+        roles["automaticPassState"] = "unknown"
+    return roles
 
 
 def _roles(project: dict, state: dict, *, detector_evaluation=None) -> dict:
@@ -408,17 +423,44 @@ def _thumbnail_url(project: dict, photo_id: str) -> str:
 
 # ---------------------------------------------------------------- projects
 
-def _list_card(request, project, actor):
-    """No model needs a photo-level policy check before the first training."""
+LIST_COMPUTE_SECONDS, LIST_WAIT_SECONDS = 1.5, 1.8   # as in ``home_summary``
+PARTITIONS_WAIT = .25
+
+
+def _arrange(project, db):
+    """Finish the splits that an import left open, for the next reader too. The list does not wait for whoever works in the
+    project: none of what it says depends on a split."""
+    lock = store.project_lock(project)
+    if photo_pages.metadata(db)[0].get("partitionsPending") and lock.acquire(
+            timeout=record_wait.seconds(store.v2_dir(project), PARTITIONS_WAIT)):
+        try:
+            photo_pages.finish_partitions(db, project, photo_pages.metadata(db)[0])
+            db.commit()
+        finally:
+            lock.release()
+
+
+def _list_card(request, project, actor, *, brief=False):
+    """No model needs a photo-level policy check before the first training. ``brief``: the page has no time left. The project
+    is in the list with its name, its kind and who may do what; what its model may pass is said to be unknown. So is a project
+    whose records are being compared after an upgrade: nothing passes in it until then, and its own pages say how far it is."""
+    from . import carried
     from .access import role
 
-    with store.project_lock(project), photo_pages.connection(project) as db:
+    if carried.checking(project):
+        brief = True
+        shared_cards.not_kept()
+    with photo_pages.connection(project) as db:
+        if not brief:
+            _arrange(project, db)
+        db.execute("begin")
         settings, counts = photo_pages.metadata(db)
         if not role(settings, actor):
             return None
-        photo_pages.finish_partitions(db, project, settings)
+        if settings.get("partitionsPending"):   # somebody worked in the project: the next list tries again
+            shared_cards.not_kept()
         jobs = photo_pages.records(db, "jobs")
-        full = any(job["kind"] == "training" for job in jobs.values()) or settings.get("photoLabels") is None
+        full = not brief and (any(job["kind"] == "training" for job in jobs.values()) or settings.get("photoLabels") is None)
         if full:
             state = dict(settings, photos=photo_pages.records(db, "photos"), jobs=jobs)
         else:
@@ -426,7 +468,11 @@ def _list_card(request, project, actor):
             cover = db.execute("""SELECT id FROM photos WHERE coalesce(json_extract(body,'$.inputIssue'), '') = ''
                                   ORDER BY added,rowid LIMIT 1""").fetchone()
             state = dict(store.without_photos(settings, counts), jobs=jobs)
-    view = _project_view(project, state, actor, request=request)
+    if any(job.get("last_state") in ("queued", "running", "stopping") for job in jobs.values()):
+        shared_cards.not_kept()
+    view = _project_view(project, state, actor, request=request, brief=brief)
+    if listed_files.waits():
+        shared_cards.not_kept()
     if full:
         return view
     return dict(view, photoCount=counts["total"], coverUrl=_thumbnail_url(project, cover[0]) if cover else None)
@@ -434,12 +480,22 @@ def _list_card(request, project, actor):
 
 @router.get("/projects", responses=output.json_response(output.ProjectListResponse), openapi_extra=policy('read'))
 def list_projects(request: Request, limit: Limit = 100, offset: Offset = 0):
+    return shared_cards.one_answer(request, ("projects", limit, offset), LIST_WAIT_SECONDS,
+                                   lambda: _listed_projects(request, limit, offset))
+
+
+def _listed_projects(request, limit, offset):
     from . import unstarted
     rows, seen = [], []
     actor = getattr(request.state, "team_actor", None)
+    page = shared_cards.Page(request, "projects", LIST_COMPUTE_SECONDS, LIST_WAIT_SECONDS)
     for project in islice(visible_projects(request), offset, None):
         try:
-            if view := _list_card(request, project, actor):
+            try:
+                view, _ = page.ask(project, lambda project=project: _list_card(request, project, actor))
+            except shared_cards.NotInTime:
+                view = _list_card(request, project, actor, brief=True)
+            if view:
                 rows.append(view)
                 seen.append(project)
         except (*unstarted.UNREADABLE, OSError) as exc:
@@ -579,14 +635,15 @@ def _create_project(request: Request, name: str, task: str, *, staging_root: Pat
 
 class StartCheck(BaseModel):
     """Whether the project's inspections are being read again after an upgrade or a restore, and how far
-    (counted in inspections). While it runs every other request of the project answers 503
+    (inspections, or the unit named by recount). While it runs every other request of the project answers 503
     ``upgrade_check_running``."""
     running: bool
     done: int | None = None
     total: int | None = None
+    recount: str | None = None
 
 
-@router.get("/projects/{project_id}/start-check", openapi_extra=policy('direct'))
+@router.get("/projects/{project_id}/start-check", response_model_exclude_unset=True, openapi_extra=policy('direct'))
 def project_start_check(project_id: str, request: Request) -> StartCheck:
     # Not through ``_project``: this is the one request of the project that answers during the check.
     project = getattr(request.state, "scoped_project", None)
@@ -594,7 +651,7 @@ def project_start_check(project_id: str, request: Request) -> StartCheck:
         raise ApiV2Error(404, "not_found", "프로젝트를 찾을 수 없습니다.")
     from . import carried
     state = carried.checking(project)
-    return dict(running=bool(state), **(state or {}))
+    return dict(running=bool(state), **(state or dict(done=None, total=None)))
 
 
 @router.get("/projects/{project_id}", responses=output.json_response(output.ProjectResponse), openapi_extra=policy('read'))
@@ -999,7 +1056,8 @@ def _patch_project(request: Request, project: dict, body: "ProjectPatchBody", re
 @router.delete("/projects/{project_id}", responses=output.json_response(output.ProjectDeleted), openapi_extra=policy('destructive'))
 def delete_project(project_id: str, request: Request, expectedName: str | None = None,
                    expectedPhotos: int | None = None, expectedModels: int | None = None,
-                   expectedHolds: str | None = None, expectedExcluded: int | None = None):
+                   expectedHolds: str | None = None, expectedExcluded: int | None = None,
+                   expectedUndeliveredCorrections: str | None = None, expectedCorrectionIds: str | None = None):
     """Deletes the project permanently: its whole folder (project.json, photos, unlabeled photos, trained models,
     evaluations, saved split, v2 state). Refused while a training job or an import runs (409), and while the old
     desktop renderer has this project open as its current project (409 project_open). Nothing is recoverable from
@@ -1007,7 +1065,7 @@ def delete_project(project_id: str, request: Request, expectedName: str | None =
     import shutil
     from backend.api.v2.inspection import protect_deletion
     from backend.api import routes_project as projects
-    project = _project(request)
+    project = _project(request, removing=True)
     root = Path(request.app.state.project_dir).resolve()
     folder = Path(project["project_dir"]).resolve()
     if folder.parent != root or folder.is_symlink():
@@ -1028,17 +1086,22 @@ def delete_project(project_id: str, request: Request, expectedName: str | None =
         # Read without storing anything: the project is refused or deleted, never changed first.
         state = store.preview_state(project)
         _check_approval_revision(request, state)
-        from .project_removal import inventory, summary
-        shown = summary(project, state)
-        try:
-            holds = json.loads(expectedHolds) if expectedHolds is not None else shown["holds"]
-        except ValueError:
-            raise ApiV2Error(422, "invalid_request", "합격 보류 건수를 다시 확인하십시오.") from None
+        from .project_removal import accepts_statements, check_summary, inventory, reviewed_removal, summary
+        from .decision_records import corrections_on_removal, settle_removal
+        corrections = corrections_on_removal(project, state)
+        shown = summary(project, state, corrections)
+        # Older pages only confirmed the other counts. They cannot approve losing
+        # corrections. A card carries its own snapshot, checked by settle_removal.
+        missing = expectedUndeliveredCorrections is None and reviewed_removal.get() is None
+        legacy = any(value is not None for value in (expectedName, expectedPhotos, expectedModels, expectedExcluded, expectedHolds))
+        unknown = corrections.count is None and (corrections.receiver is not False or corrections.lost_ledger)
+        if (missing and (legacy and corrections.count != 0 or unknown)
+                or not check_summary(shown, expectedHolds, expectedUndeliveredCorrections, expectedCorrectionIds)):
+            raise ApiV2Error(409, "project_removal_changed", "삭제할 자료가 바뀌었습니다. 수량을 다시 확인하십시오.", details=shown)
         if (expectedName is not None and expectedName != shown["name"]
                 or expectedPhotos is not None and expectedPhotos != shown["photos"]
                 or expectedExcluded is not None and expectedExcluded != shown["excluded"]
-                or expectedModels is not None and expectedModels != shown["models"]
-                or holds != shown["holds"]):
+                or expectedModels is not None and expectedModels != shown["models"]):
             raise ApiV2Error(409, "project_removal_changed", "삭제할 자료가 바뀌었으니 이름과 수량을 다시 확인하십시오.",
                              details=shown)
         project["name"] = shown["name"]
@@ -1049,20 +1112,29 @@ def delete_project(project_id: str, request: Request, expectedName: str | None =
         # First an atomic rename to a hidden name, so a half-removed folder is never listed or opened as a project.
         tombstone = root / f".deleted-{project['id']}-{uuid.uuid4().hex[:8]}"
         from .inspection import actor
-        from .project_removal import guard_removal, open_work, write_record
-        holds = shown["holds"]
-        from .decision_records import settle_removal
-        settle_removal(project, removed)
-        work = open_work(project)
-        if work:
-            removed.update(secondChecks=work[0], undecided=work[1])
-        if number:   # Before the folder goes: a deletion that nobody can tell of later is not begun.
-            try:
-                request.app.state.context_registry.request_deleted(number, project["id"])
-            except (OSError, sqlite3.Error) as exc:
-                raise ApiV2Error(503, "storage_unavailable",
-                                 "삭제 기록을 저장하지 못해 프로젝트를 지우지 않았습니다. 저장 공간을 확인한 뒤 다시 시도하십시오.") from exc
-        with guard_removal(project):
+        from .project_removal import guard_removal, write_record
+        settle_removal(project, removed, corrections)
+        with guard_removal(project) as review:
+            current = review.corrections if review else corrections_on_removal(project, state)
+            final = summary(project, state, current, review=review)
+            if not accepts_statements(shown, final):
+                raise ApiV2Error(409, "project_removal_changed", "삭제할 자료가 바뀌었습니다. 수량을 다시 확인하십시오.", details=final)
+            work = final["secondChecks"], final["undecided"]
+            holds = final["holds"]
+            if holds:
+                holds = {key: value for key, value in holds.items() if key not in ("secondChecks", "undecided")}
+            parts = list(current.unreadable)
+            if None in work:
+                parts.append("두 번째 확인 대기 및 판정하지 않은 재검")
+            removed.update(secondChecks=work[0], undecided=work[1], **current.fields())
+            if parts:
+                removed["unreadableParts"] = parts
+            if number:   # Before the folder goes: a deletion that nobody can tell of later is not begun.
+                try:
+                    request.app.state.context_registry.request_deleted(number, project["id"])
+                except (OSError, sqlite3.Error) as exc:
+                    raise ApiV2Error(503, "storage_unavailable",
+                                     "삭제 기록을 저장하지 못해 프로젝트를 지우지 않았습니다. 저장 공간을 확인한 뒤 다시 시도하십시오.") from exc
             os.replace(folder, tombstone)
         write_record(root, project, actor(request), removed, work, holds, request=number)
         shutil.rmtree(tombstone, ignore_errors=True)
@@ -4397,8 +4469,8 @@ def _anomaly_predict(project, model_id, data, name, policy_state=None, runtime=N
             keep_answer(output)
             # Not a defect measurement, and never a pass: a person looks at the capture.
             output.update(verdict="REVIEW", reason=anomaly.CAPTURE_FAULT, heldModelGood=False, captureFault=fault)
-    except inspection_writes.InspectionStopped:
-        raise
+    except (inspection_writes.InspectionStopped, NotKnownYet):
+        raise   # an evaluation that a job is making is no failure of this photo
     except Exception:
         logging.getLogger(__name__).exception("PatchCore prediction failed")
         output["processingError"] = "processing_failed"

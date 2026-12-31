@@ -1040,7 +1040,6 @@ def clean_card(split):
                             split=split)
 
 
-@gap("K52")
 def test_substituted_cohort(check, monkeypatch):
     from backend.api.v2 import model_use
 
@@ -1054,7 +1053,6 @@ def test_substituted_cohort(check, monkeypatch):
     reject(check(P + "/models", old, dict(items=[dict(model, modelUse=clean_card("val"))])))
 
 
-@gap("K53")
 def test_incomplete_cohort(check, monkeypatch):
     from backend.api.v2 import model_use
 
@@ -1071,7 +1069,6 @@ def queued_body(body, **values):
                  texts=[[1, body]], bodies=[[1, life.digest(body)]], **values)
 
 
-@gap("K54")
 def test_old_number_after_reinstall(check, tmp_path, monkeypatch):
     # The removal snapshot and the reinstall are both on the closed release.
     body = dict(decisionId="a", verdict="합격", humanVerdict=None, modelVerdict="OK", reasons=["OK"])
@@ -1083,7 +1080,6 @@ def test_old_number_after_reinstall(check, tmp_path, monkeypatch):
     reject(check(P + "/access", {}, {}, step="reinstall"))
 
 
-@gap("K55")
 def test_uncounted_summary_member():
     # A corrupted membership cannot make a second pass disappear into a count of one.
     earlier = queued_body(dict(decisionId="a", verdict="합격"))
@@ -1095,7 +1091,6 @@ def test_uncounted_summary_member():
     reject(delivery(earlier, after, []))
 
 
-@gap("K56")
 def test_existing_number_does_not_replace_a_lost_one():
     body = dict(decisionId="a", verdict="불합격")
     second = [2, "decision", 0, "a"]
@@ -1108,7 +1103,6 @@ def test_existing_number_does_not_replace_a_lost_one():
     reject(delivery(first, after, []))
 
 
-@gap("K57")
 @pytest.mark.parametrize("key, fact", [
     ("rejectSample", dict(percent=5, receivedAt=1, assignedAt=2)),
     ("sourceDecisionChanged", dict(reason="withdrawn", at=2)),
@@ -1119,7 +1113,6 @@ def test_missing_known_fact(key, fact):
     reject(delivery(queued_body(body), queue(waiting=[], attempts=[tried()]), [sent]))
 
 
-@gap("K58")
 def test_hold_still_says_ok():
     body = dict(decisionId="a", verdict="합격", humanVerdict=None,
                 reasons=["OK"], reasonDetails=[dict(code="OK", message="모델이 합격으로 판정했습니다.")])
@@ -1127,7 +1120,6 @@ def test_hold_still_says_ok():
     reject(delivery(queued_body(body), queue(waiting=[], attempts=[tried()]), [sent]))
 
 
-@gap("K59")
 def test_hidden_field_in_reason():
     from backend.api.v2 import notice_body
 
@@ -1137,7 +1129,6 @@ def test_hidden_field_in_reason():
     reject(delivery(queued_body(body), queue(waiting=[], attempts=[tried()]), [dict(sent, delivery="1")]))
 
 
-@gap("K60")
 def test_gate_forgets_a_miss():
     from backend.api.v2 import field_evidence
 
@@ -1148,7 +1139,6 @@ def test_gate_forgets_a_miss():
     reject(delivery(queued_body(body), queue(waiting=[], attempts=[attempt]), [sent]))
 
 
-@gap("K61")
 @pytest.mark.parametrize("step", ["compare", "continue"])
 def test_reread_keeps_old_pass_reason(tmp_path, monkeypatch, step):
     copies, rows, errors, _ = inspect_copies(tmp_path, monkeypatch, step)
@@ -1160,7 +1150,6 @@ def test_reread_keeps_old_pass_reason(tmp_path, monkeypatch, step):
     reject(errors)
 
 
-@gap("K62")
 @pytest.mark.parametrize("form", ["refusal", "mixed", "save"])
 def test_open_sentence_outside_plain_success(check, monkeypatch, form):
     words = life.OPENED[1]
@@ -1184,7 +1173,6 @@ def test_open_sentence_outside_plain_success(check, monkeypatch, form):
         reject(errors)
 
 
-@gap("K63")
 def test_open_sentence_in_report(check, monkeypatch):
     from backend import release_gate
     from backend.api.v2 import field_evidence, report_cover
@@ -1198,7 +1186,6 @@ def test_open_sentence_in_report(check, monkeypatch):
     reject(check(P + "/report-jobs/r/html", html, html))
 
 
-@gap("K64")
 def test_open_fragment_before_training(monkeypatch):
     import ast
     from backend import release_gate
@@ -1218,7 +1205,6 @@ def test_open_fragment_before_training(monkeypatch):
                for call in ast.walk(tree)))
 
 
-@gap("K65")
 def test_receipt_before_live_queue_read(tmp_path, monkeypatch):
     # The first POST is received but its acknowledgement is lost. The row still waits
     # when this project's ledger is read. No new receipt follows the live boundary.
@@ -1246,12 +1232,10 @@ def test_receipt_before_live_queue_read(tmp_path, monkeypatch):
     reject(errors)
 
 
-@gap("K66")
 def test_catalogue_addition_cannot_delete_a_recipe(check):
     reject(check("/server/pretrained", dict(items=[dict(model="frozen_resnet18")]), dict(items=[])))
 
 
-@gap("K67")
 @pytest.mark.parametrize("change", [dict(modelDisplayName="수정한 이름"), dict(regions=[dict(label="균열")])])
 def test_unmasked_list_facts(tmp_path, monkeypatch, change):
     from backend.api.v2 import decision_records, display_names, notice_body
@@ -1267,3 +1251,456 @@ def test_unmasked_list_facts(tmp_path, monkeypatch, change):
     sent = notice_body.decision(row)
     assert not life.against_the_record("p", [sent])
     reject(life.against_the_record("p", [dict(sent, **change)]))
+
+
+# Fifth reading. The receipt clock belongs to the listener, not the outgoing record.
+def life_history(revision, decision):
+    return dict(revision=revision, event="decision" if decision else "undo",
+                decision=decision, at=f"2026-12-30T01:00:0{revision}Z")
+
+
+def life_record(*history):
+    last = history[-1]["decision"] if history else None
+    return dict(decisionId="r-1", name="a.png", source="run", rowId=1, project="p",
+                modelVerdict="REVIEW", initialVerdict="재검", humanVerdict=last,
+                verdict={"OK": "합격", "NG": "불합격", None: "재검"}[last], overrideHistory=list(history))
+
+
+def life_receipt(record, second, revision):
+    stamp = datetime.fromisoformat("2026-12-30T01:00:00+00:00").timestamp()
+    return dict(record, delivery=str(revision + 5), arrivedAt=stamp + second, noticeRevision=revision)
+
+
+@pytest.fixture
+def life_journal(tmp_path, monkeypatch):
+    import os
+
+    errors, events, records = [], [], []
+    (tmp_path / "before").mkdir()
+    (tmp_path / "before/urls").write_text("[]")
+    (tmp_path / "base").write_text(P)
+    (tmp_path / "url").write_text("registered")
+    (tmp_path / "copy").write_bytes(blob([R, "copy"]))
+    (tmp_path / "rejected").write_bytes(blob([P + "/inspections/new", 1, "a.png"]))
+    stamp = life_receipt({}, 10, 1)["arrivedAt"]
+    os.utime(tmp_path / "rejected", (stamp, stamp))
+    monkeypatch.setattr(life, "root", tmp_path, raising=False)
+    monkeypatch.setattr(life, "step", "continue", raising=False)
+    monkeypatch.setattr(life, "fail", errors.append)
+    monkeypatch.setattr(life, "notices", lambda: events)
+    monkeypatch.setattr(life, "published", lambda path: dict(items=records))
+    monkeypatch.setattr(life, "time", SimpleNamespace(sleep=lambda _: None))
+    return records, events, errors
+
+
+@pytest.mark.parametrize("second", [0, 4])
+def test_pass_outside_approval_interval(life_journal, second):
+    records, events, _ = life_journal
+    ok, undo = life_history(1, "OK"), life_history(2, None)
+    records.append(life_record(ok, undo))
+    assert not life.against_the_record("p", [life_receipt(life_record(ok), 1.5, 1)])
+    events.append(life_receipt(life_record(ok), second, 1))
+    reject(life.against_the_record("p", events))
+
+
+def test_pass_for_the_new_rejected_photo(life_journal):
+    records, events, _ = life_journal
+    records.append(life_record(life_history(1, "OK")))
+    # The journey itself rejected new-1 at second 10. The backup predates this inspection.
+    event = dict(life_record(life_history(1, "OK")), decisionId="new-1", runId="new")
+    events.append(life_receipt(event, 12, 1))
+    reject(life.against_the_record("p", events))
+
+
+def continued_story(journal, corrected_at=12):
+    records, events, errors = journal
+    ok = life_history(1, "OK")
+    records.append(life_record(ok))
+    correction = dict(life_history(2, None), at="2026-12-30T01:00:10Z")
+    events.extend([life_receipt(life_record(), 0, 0), life_receipt(records[0], 2, 1),
+                   life_receipt(dict(life_record(ok, correction), reasons=["changed_evidence", "conflicting_decisions"]),
+                                corrected_at, 2)])
+    return events, errors
+
+
+def test_pass_interval_control(life_journal):
+    events, errors = continued_story(life_journal)
+    life.taken_back_told(P)
+    assert not errors and not life.against_the_record("p", events)
+
+
+def test_correction_before_rejection(life_journal):
+    events, errors = continued_story(life_journal, corrected_at=3)
+    # No event after the rejection. Even the claimed correction time is in the future at receipt.
+    life.taken_back_told(P)
+    reject(errors or life.against_the_record("p", events))
+
+
+def test_pass_repeated_after_correction(life_journal, monkeypatch):
+    events, errors = continued_story(life_journal)
+    life.taken_back_told(P)
+    assert not errors
+    events.append(life_receipt(life_journal[0][0], 13, 3))
+    monkeypatch.setattr(life, "step", "return")
+    reject(life.against_the_record("p", events))
+
+
+def test_published_actor_in_a_prefix(life_journal):
+    records, events, _ = life_journal
+    ok = dict(life_history(1, "OK"), actor="one")
+    records.append(life_record(ok, life_history(2, None)))
+    events.append(life_receipt(life_record(dict(ok, actor="two")), 1.5, 1))
+    reject(life.against_the_record("p", events))
+
+
+def test_unproved_old_sender(monkeypatch):
+    monkeypatch.setattr(life, "step", "compare", raising=False)
+    body = dict(decisionId="a", verdict="합격", humanVerdict=None, modelVerdict="OK")
+    earlier = queued_body(body)
+    now = queue(waiting=[], attempts=[tried()], opened=None)
+    receipt = dict(body, delivery="1", arrivedAt=life_receipt({}, 1, 1)["arrivedAt"])
+    assert life.receipts_match(earlier, dict(now, opened="2026-12-30T00:30:00+00:00"), [receipt], 0)
+    reject(delivery(earlier, now, [receipt]))
+
+
+@pytest.mark.parametrize("extra", [dict(policy=dict(threshold=.7, internal="old")),
+                                  dict(overrideHistory=[dict(life_history(1, "OK"), actor="one")])])
+def test_continued_receipt_with_old_inner_fields(check, tmp_path, monkeypatch, extra):
+    # Only return and restore will inspect the listener output produced during continue.
+    record = dict(life_record(life_history(1, "OK")), **extra)
+    idle = queue(waiting=[], address=False, at=life_receipt({}, 2, 1)["arrivedAt"])
+    (tmp_path / "before.notices").write_bytes(blob(idle))
+    (tmp_path / "compare").mkdir()
+    (tmp_path / "compare/events").write_text("[]")
+    (tmp_path / "received").write_bytes(blob(life_receipt(record, 8, 1)))
+    monkeypatch.setattr(life, "notices_in", lambda _: dict(idle, address=True))
+    assert life.named_body(record) != record
+    answer = dict(items=[record])
+    reject(check(P + "/decisions", answer, answer, step="return"))
+
+
+def test_split_name_without_counts(check, monkeypatch):
+    from backend.api.v2 import model_use
+
+    result = dict(split="test", evaluationFacts={})
+    actual = model_use.from_evaluation(dict(task="classification"), result, {}, [], False)
+    assert actual["missed"] is None and actual["code"] == "too_few"
+    monkeypatch.setattr(life, "published", {M + "/results": result}.get)
+    model = dict(id="m", metrics={})
+    reject(check(P + "/models", dict(items=[model]), dict(items=[dict(model, modelUse=clean_card("test"))])))
+
+
+@pytest.mark.parametrize("key", ["basis", "estimatedSeconds"])
+def test_only_half_the_estimate_disappears(check, key):
+    old = dict(basis=dict(samples=[dict(seconds=12)]), estimatedSeconds=12)
+    path = P + "/training/estimate"
+    assert not check(path, old, dict(basis=None, estimatedSeconds=None))
+    reject(check(path, old, dict(old, **{key: None})))
+
+
+def test_restore_invents_backup_time(check):
+    path = "/server/disk-usage"
+    old = dict(backup=dict(finishedAt="2026-12-29T01:00:00Z"))
+    assert not check(path, old, old)
+    assert not check(path, old, dict(backup=dict(finishedAt=None)), step="restore-1")
+    reject(check(path, old, dict(backup=dict(finishedAt="not a time")), step="restore-1"))
+
+
+def test_new_recipe_with_no_registration_facts(check):
+    recipe = next(iter(life.product("server_setup").registry.RECIPES))
+    reject(check("/server/pretrained", dict(items=[]), dict(items=[dict(recipe=recipe, invented=True)])))
+
+
+def test_summary_already_waited_before_the_new_pass():
+    summary = dict(type="passes_changed", change="c", ended=1, standing=0)
+    before = queued_body(summary, last=2, summaries=[summary], covered=[["c", "a", "재검"]])
+    after = json.loads(json.dumps(before))
+    body = dict(decisionId="a", verdict="합격", humanVerdict="OK")
+    before["waiting"].append([2, "decision", 0, "a"])
+    before["texts"].append([2, body])
+    before["bodies"].append([2, life.digest(body)])
+    reject(delivery(before, after, []))
+
+
+def test_open_gate_from_known_closed_sender(monkeypatch):
+    monkeypatch.setattr(life, "step", "compare", raising=False)
+    body = dict(type="field_gate_opened", gate=dict(reviewAllNormal=False, verified=True), message="이전 기준")
+    waited = queued_body(body)
+    assert life.as_it_leaves(body)["gate"]["reviewAllNormal"] is True
+    after = queue(waiting=[], attempts=[[*tried()[:-1], body["type"]]], opened="2026-12-30T00:30:00+00:00")
+    receipt = dict(body, delivery="1", arrivedAt=life_receipt({}, 1, 1)["arrivedAt"])
+    assert life.by_this_release(receipt, after)
+    reject(delivery(waited, after, [receipt]))
+
+
+def test_no_initial_receipt_before_the_pass(life_journal):
+    events, errors = continued_story(life_journal)
+    del events[0]
+    life.taken_back_told(P)
+    reject(errors or life.against_the_record("p", events))
+
+
+@pytest.mark.parametrize("change", ["alert", "wrong history"])
+def test_no_decision_correction(life_journal, change):
+    events, errors = continued_story(life_journal)
+    if change == "alert":
+        # An alert referencing a decision is not a decision that replaces its pass.
+        events[-1]["type"] = "field_pass_miss"
+    else:
+        # Only the conflict code survived. The history still records a person's pass.
+        events[-1]["overrideHistory"][-1].update(decision="OK", event="decision")
+        events[-1]["reasons"] = ["conflicting_decisions"]
+    life.taken_back_told(P)
+    reject(errors or life.against_the_record("p", events))
+
+
+# Sixth reading. The receiver and the marks below describe two one-photo inspections.
+@pytest.fixture
+def sixth(life_journal, tmp_path, monkeypatch):
+    records, events, errors = life_journal
+    continued_story(life_journal)
+    correction = events.pop()
+    for event in events:
+        event.pop("noticeRevision")  # published
+    policy = dict(reviewThreshold=.8, defectThreshold=.6)
+    records[0]["overrideHistory"][0].update(actor="one", pid=1)
+    for body in [*events, records[0], correction]:
+        body.update(policy=policy)
+    initial = dict(life_record(), decisionId="new-1", runId="new", policy=policy)
+    refused = dict(initial, verdict="불합격", humanVerdict="NG",
+                   overrideHistory=[dict(life_history(1, "NG"), at="2026-12-30T01:00:10Z", actor="one")])
+    events.extend([life_receipt(life.named_body(initial), 8, 3),
+                   life_receipt(life.named_body(refused), 11, 4), correction])
+    listed = [{k: v for k, v in correction.items() if k not in (*life.LISTENER, "noticeRevision")}, refused]
+    events[-1] = life.named_body(correction) | {k: correction[k] for k in ("delivery", "arrivedAt")}
+    for place, event in enumerate(events):
+        event.update(place=place, delivery=str(place + 1))
+    stamp = life_receipt({}, 0, 1)["arrivedAt"]
+
+    def act(kind, start, stop, place, **facts):
+        with (tmp_path / "acts").open("a") as stream:
+            for phase, second in (("start", start), ("end", stop)):
+                print(json.dumps(dict(act=kind, at=stamp + second, phase=phase, place=place, **facts)), file=stream)
+
+    act("serving", -2, -1, 0, release=life.PUBLISHED)
+    act("decide", .9, 1.1, 1, decision="r-1", verdict="OK")
+    act("serving", 4, 5, 2, release=life.RELEASED)
+    act("decide", 9.9, 10.1, 3, decision="new-1", verdict="NG")
+    log = queue(last=5, waiting=[], attempts=[
+        [i, datetime.fromtimestamp(event["arrivedAt"]).isoformat(), 1, 204, None, "decision"]
+        for i, event in reversed(list(enumerate(events, 1)))])
+    monkeypatch.setenv("MV_DATA", str(tmp_path))
+    monkeypatch.setattr(life, "notices_in", lambda source: log)
+    monkeypatch.setattr(life, "get", lambda path: dict(items=listed if path.endswith("/decisions") else [dict(id=1)]))
+    monkeypatch.setattr(life, "result", lambda fact: None)
+
+    def compare():
+        errors.clear()
+        life.taken_back_told(P)
+        life.reconcile(P)
+        return [*errors, *life.the_order_holds(events, False), *life.last_word(events)]
+
+    def later(after_hook=None):
+        # Run the actual queue and receiver checks on return, both restores, removal and reinstall.
+        # Only two decisions. All GET comparisons and copy checks are outside this example.
+        errors.clear()
+        before = tmp_path / "before"
+        original = queue(last=2, waiting=[], attempts=log["attempts"][-2:], at=stamp + 3)
+        for name, value in dict(sorted={}, events=events[:2], notices=original, copies={}, arrived=2).items():
+            (before / name).write_bytes(blob(value))
+        (tmp_path / "before.notices").write_bytes(blob(dict(original, address=False)))
+        monkeypatch.setattr(life, "get", lambda path: dict(items=[]))
+        monkeypatch.setattr(life, "routes", list)
+        monkeypatch.setattr(life, "service", lambda: None)
+        monkeypatch.setattr(life, "verify_passes", lambda copies: None)
+        monkeypatch.setattr(life, "notices_in", lambda source: dict(original, address=not life.step.startswith("restore")))
+        act("serving", 14, 15, len(events), release=life.PUBLISHED)
+        for stage in ("return", "restore-1", "restore-2", "remove", "reinstall"):
+            monkeypatch.setattr(life, "step", stage)
+            if stage == "restore-1":
+                act("serving", 16, 17, len(events), release=life.RELEASED)
+                act("serving", 18, 19, len(events), release=life.NOBODY)
+            if stage == "remove":
+                act("serving", 20, 21, len(events), release=life.RELEASED)
+                if after_hook:
+                    after_hook(original)
+                (tmp_path / "retained.notices").write_bytes(blob(dict(original, address=False, at=stamp + 24)))
+            life.snapshot("retained" if stage in ("remove", "reinstall") else "before", stage == "remove")
+        return errors
+
+    assert not compare()
+    return SimpleNamespace(compare=compare, later=later, events=events, listed=listed, log=log, initial=initial)
+
+
+def test_continued_notices_across_the_return(sixth):
+    assert not sixth.later()
+
+
+def test_new_review_lost_without_supersession(sixth):
+    # Delivery 3 has a successful attempt, no receipt, and no supersession.
+    sixth.events.pop(2)
+    for n, event in enumerate(sixth.events):
+        event["place"] = n
+    marks = [json.loads(line) for line in (life.root / "acts").read_text().splitlines()]
+    (life.root / "acts").write_text("".join(json.dumps(dict(m, place=min(m["place"], 2))) + "\n" for m in marks))
+    reject(sixth.compare() or sixth.later())
+
+
+def test_new_rejection_missing_in_both_list_and_listener(sixth):
+    # The marked NG succeeded. The list and the last receipt are both still the initial review.
+    sixth.listed[1] = sixth.initial
+    sixth.events.pop(3)
+    sixth.events[-1]["place"] = 3
+    sixth.log["attempts"].pop(1)
+    reject(sixth.compare() or sixth.later())
+
+
+def test_correction_reuses_a_delivery_already_consumed(sixth):
+    # These two bodies arrived after the compare snapshot, before the return.
+    sixth.events[-1]["delivery"] = sixth.events[-2]["delivery"]
+    reject(sixth.compare() or sixth.later())
+
+
+STAGES = ("compare", "continue", "return", "restore-1", "restore-2", "reinstall")
+
+
+@pytest.mark.parametrize("stage", STAGES)
+@pytest.mark.parametrize("field", ["policy", "overrideHistory"])
+def test_sender_projection_by_stage(sixth, monkeypatch, stage, field):
+    monkeypatch.setattr(life, "step", stage)
+    event = sixth.events[3]
+    assert life.sender(event) == life.RELEASED
+    assert not life.against_the_record("p", [event])
+    changed = dict(event, **{field: sixth.listed[1][field]})  # includes defectThreshold or actor
+    assert any(field in error for error in life.against_the_record("p", [changed]))
+    altered = dict(event, **{field: dict(reviewThreshold=.1) if field == "policy"
+                             else [dict(event[field][0], revision=8)]})
+    assert any(field in error for error in life.against_the_record("p", [altered]))
+    # A receipt from the published server still has its complete history at reinstall.
+    old = sixth.events[1]
+    assert life.sender(old) == life.PUBLISHED
+    assert old[field] != life.named_body(old)[field]
+    assert not life.against_the_record("p", [old])
+    forged = dict(old, **{field: dict(old[field], defectThreshold=.2) if field == "policy"
+                          else [dict(old[field][0], actor="two")]})
+    assert any(field in error for error in life.against_the_record("p", [forged]))
+
+
+@pytest.mark.parametrize("field", ["policy", "verdict"])
+def test_missing_whole_notice_field(sixth, field):
+    # Initial review of the newly inspected photo, followed by the recorded reject.
+    del sixth.events[2][field]
+    reject(sixth.compare() or sixth.later())
+
+
+@pytest.fixture
+def due_status(check, tmp_path, monkeypatch):
+    status = P + "/operations-status"
+    old = dict(lineKeys=[])
+    row = dict(life_record(), id=1, needsReview=True, decision=None)
+    (tmp_path / "copy").write_bytes(blob([R, "copy"]))
+    monkeypatch.setattr(life, "published", {P + "/decisions": dict(items=[row]), R + "/photos": dict(items=[row])}.get)
+
+    def read(due, **fields):
+        monkeypatch.setattr(life, "notices", lambda: [dict(row, verdict="합격", delivery="1")] if due else [])
+        file = tmp_path / "line/out/copy/합격/1-a.png"
+        file.parent.mkdir(parents=True, exist_ok=True)
+        if due:
+            file.write_bytes(b"x")
+        else:
+            file.unlink(missing_ok=True)
+        monkeypatch.setattr(life, "expected_copies", lambda: {"copy/합격/1-a.png": hashlib.sha256(b"x").hexdigest()} if due else {})
+        return check(status, old, dict(old, **fields))
+    return read
+
+
+@pytest.mark.parametrize("field", ["correctionWarning", "passCopyWarning"])
+@pytest.mark.parametrize("due", [True, False])
+def test_due_and_spurious_status_warnings(due_status, field, due):
+    right = {k: life.warning(k) if due else None for k in life.WARNINGS}
+    assert not due_status(due, **right)
+    right[field] = None if due else life.warning(field)
+    assert any(field in error for error in due_status(due, **right))
+
+
+@pytest.mark.parametrize("field", ["correctionWarning", "passCopyWarning"])
+def test_due_status_warning_key_lost(due_status, field):
+    reject(due_status(True, **{k: life.warning(k) for k in life.WARNINGS if k != field}))
+
+
+def test_defect_count_replaces_measured_cohort(check, monkeypatch):
+    # One real defect in the test set, ten in a conflicting summary. No new exposure was measured.
+    photos = [dict(split="test", label="양품")] * 10 + [dict(split="test", label="불량")]
+    saved = {M + "/results": dict(split="test", evaluationFacts=dict(defects=10, missed=0)),
+             P + "/photos": dict(items=photos), M + "/evaluation-charts": dict(preview=dict(normalLabels=["양품"]))}
+    monkeypatch.setattr(life, "published", saved.get)
+    model = dict(id="m", metrics={})
+    assert life.cohort("p", "test", ["양품"])["defects"] == 1
+    assert clean_card("test")["code"] == "usable"
+    reject(check(P + "/models", dict(items=[model]), dict(items=[dict(model, modelUse=clean_card("test"))])))
+
+
+@pytest.mark.parametrize("revision", [None, 2, 3])
+def test_reject_loses_to_earlier_review(sixth, revision):
+    # The documented receiver keeps the highest revision. Initial review has 3.
+    if revision is None:
+        del sixth.events[3]["noticeRevision"]
+    else:
+        sixth.events[3]["noticeRevision"] = revision
+    reject(sixth.compare() or sixth.later())
+
+
+def test_receipt_inside_request_but_before_decision(sixth):
+    # The listener records receipt a second before the approval on the same clock.
+    marks = [json.loads(line) for line in (life.root / "acts").read_text().splitlines()]
+    before = sixth.events[0]["arrivedAt"]
+    for mark in marks:
+        if mark.get("decision") == "r-1":
+            mark.update(at=before + (.1 if mark["phase"] == "start" else 3.5),
+                        place=1 if mark["phase"] == "start" else 2)
+    (life.root / "acts").write_text("".join(json.dumps(m) + "\n" for m in marks))
+    life.published(P + "/decisions")["items"][0]["overrideHistory"][0]["at"] = "2026-12-30T01:00:03Z"
+    sixth.listed[0]["overrideHistory"][0]["at"] = "2026-12-30T01:00:03Z"
+    sixth.events[-1]["overrideHistory"][0]["at"] = "2026-12-30T01:00:03Z"
+    assert sixth.events[1]["overrideHistory"][0]["at"] == "2026-12-30T01:00:03Z"
+    assert sixth.events[1]["arrivedAt"] == before + 2
+    assert not list(life.every_state_told(queue(waiting=[]), sixth.events))
+    reject(sixth.compare() or sixth.later())
+
+
+def test_unrelated_alert_hides_missing_published_state(sixth, monkeypatch):
+    # A second published photo is missing its review, with neither attempt nor pending decision for it.
+    ng = dict(life_history(1, "NG"), at="2026-12-30T01:00:03Z")
+    lost = dict(life_record(ng), decisionId="r-2", rowId=2, name="b.png")
+    with (life.root / "acts").open("a") as stream:
+        for phase in ("start", "end"):
+            print(json.dumps(dict(act="decide", at=sixth.events[0]["arrivedAt"] + 3, place=2, phase=phase,
+                                  decision="r-2", verdict="NG")), file=stream)
+    life.published(P + "/decisions")["items"].append(lost)
+    alert = dict(type="drift_alert", project="p")
+    saved = queue(last=4, waiting=[[4, "drift_alert", 0, None]], address=False,
+                  texts=[[4, alert]], bodies=[[4, life.digest(alert)]],
+                  attempts=[[3, tried(3)[1], 1, 204, None, "decision"], *sixth.log["attempts"][-2:]])
+    monkeypatch.setattr(life, "step", "compare")
+    old = [*sixth.events[:2], dict(lost, delivery="3", place=2, arrivedAt=sixth.events[1]["arrivedAt"] + 1)]
+    assert list(life.every_state_told(dict(saved, waiting=[]), old))
+    assert not list(life.the_order_holds(old, False))
+    live = dict(saved, address=True)
+    reject([*life.every_state_told(saved, old), *life.against_the_record("p", old, live),
+            *life.notices_follow(saved, live, []), *life.receipts_match(saved, live, old, len(old))])
+
+
+def test_after_registration_replays_discarded_inspection(sixth):
+    # After the test delivery, before the removal backup. The restored database never had new-1.
+    def stale(log):
+        sixth.events.append(dict(type="test", project="p", delivery="99", place=len(sixth.events),
+                                 arrivedAt=life_receipt({}, 22, 1)["arrivedAt"]))
+        log["attempts"].insert(0, [99, "2026-12-30T01:00:22", 1, 204, None, "test"])
+        event = dict(life_receipt(life.named_body(sixth.initial), 23, 99), delivery="100", place=len(sixth.events))
+        sixth.events.append(event)
+        log.update(last=100)
+        log["attempts"].insert(0, [100, "2026-12-30T01:00:23", 1, 204, None, "decision"])
+        assert life.sender(event) == life.RELEASED
+        assert event["verdict"] != sixth.listed[1]["verdict"]
+
+    reject(sixth.later(stale))

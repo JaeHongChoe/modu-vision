@@ -62,6 +62,18 @@ jobs:
           mkdir -p .team-backend/bin
           ln -sf "$(python -c 'import sys; print(sys.executable)')" .team-backend/bin/python
           mkdir -p "$RUNNER_TEMP/t" && echo "TMPDIR=$RUNNER_TEMP/t" >> "$GITHUB_ENV"
+      - name: The oldest Python of the hosted machines reads the acceptance scripts
+        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: '3.10'
+          architecture: x64
+          update-environment: false
+      # Without this commit the tests of the published results skip, and nothing else says so: the step has to fail.
+      - name: Fetch the published version, whose results the tests compare
+        run: |
+          version=$(cat scripts/acceptance/published_version)
+          git fetch --no-tags --depth=1 origin "$version"
+          git cat-file -e "$version^{commit}"
       - name: Backend tests
         run: python -m scripts.ci.suite backend --part ${{ matrix.shard }}/8 --processes 3 --outcomes "$RUNNER_TEMP/outcomes"
       - name: Keep the outcomes
@@ -164,7 +176,7 @@ jobs:
       - name: Line integration tests
         env:
           PYTHONPATH: integrations/python:integrations/gateway:integrations/collector:integrations/tests
-        run: python -m pytest -q -rs --junitxml="$RUNNER_TEMP/outcomes/0.xml" integrations/tests
+        run: python -m pytest -q -rs -p scripts.ci.record --record "$RUNNER_TEMP/outcomes/0.xml" integrations/tests
       - name: Keep the outcomes
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
@@ -218,7 +230,7 @@ jobs:
           $kind = $key.GetValueKind('Path')
           try {
             $key.SetValue('Path', '%SystemRoot%\System32;%SystemRoot%', 'ExpandString')
-            python -m pytest -q -rs --basetemp="$env:ProgramData\modu-line\state\checks" --junitxml="$env:RUNNER_TEMP\outcomes\0.xml" integrations/tests
+            python -m pytest -q -rs --basetemp="$env:ProgramData\modu-line\state\checks" -p scripts.ci.record --record "$env:RUNNER_TEMP\outcomes\0.xml" integrations/tests
           } finally {
             $key.SetValue('Path', $original, $kind)
             $key.Close()
@@ -242,7 +254,7 @@ jobs:
           set "MODU_CPP_EXAMPLE=%CD%\inspect.exe"
           set "PYTHONPATH=integrations\python;integrations\gateway"
           rem The gateway reads photos only from a protected folder, as in the step above.
-          python -m pytest -q --basetemp="%ProgramData%\modu-line\state\cpp" --junitxml="%RUNNER_TEMP%\outcomes\1.xml" integrations/tests/test_client.py
+          python -m pytest -q --basetemp="%ProgramData%\modu-line\state\cpp" -p scripts.ci.record --record "%RUNNER_TEMP%\outcomes\1.xml" integrations/tests/test_client.py
       - name: Keep the outcomes
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
@@ -433,7 +445,8 @@ jobs:
           if-no-files-found: error
           overwrite: true
 
-  # A test that every lane skipped is red here (scripts/ci/outcomes.py). Read the answer at the end of its log.
+  # A test whose body no lane entered is red here (scripts/ci/outcomes.py). Read the answer at the end of its log.
+  # It joins one attempt: after a failure run all jobs again, not the failed ones alone.
   outcomes:
     name: every test ran in some lane
     needs: [backend, engine, anomaly, smartlabel, integrations, line-pc-windows]

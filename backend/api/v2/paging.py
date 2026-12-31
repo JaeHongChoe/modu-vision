@@ -1,4 +1,6 @@
 """Bounded collections under the installation's project root."""
+import copy
+import os
 import sqlite3
 from contextlib import ExitStack
 from itertools import islice
@@ -7,8 +9,33 @@ from typing import Annotated
 
 from fastapi import HTTPException, Query
 
-from . import store
+from . import at_rest, record_wait, shared_cards, store
 from .errors import ApiV2Error
+
+_manifests = {}   # project folder -> (state of its files, the project as they describe it)
+KEEP = 8000
+
+
+def _load(directory, listed):
+    """``_load_project_unfenced`` for a list, read again only when one of the two files that say it was written or linked."""
+    from backend.api.routes_project import _load_project_unfenced, reading
+
+    if not listed or not reading():   # outside of a GET the project gets its current form while it is loaded
+        return _load_project_unfenced(directory)
+    at, names = at_rest.now(), ("project.json", "labelsets.json")
+    marks = tuple((at_rest.mark(f"{directory}/{name}"), os.path.islink(f"{directory}/{name}")) for name in names)
+    kept = _manifests.get(str(directory))
+    if kept and kept[0] == marks:
+        return copy.deepcopy(kept[1])
+    project = _load_project_unfenced(directory, listed=True)
+    # A source that is an intake version is refused by what stands in a record of that version.
+    source = project.get("source_dataset_dir")
+    if at_rest.settled(marks, at) and not (source and Path(source).expanduser().resolve().name == "source"):
+        if len(_manifests) >= KEEP:   # projects that are gone are never asked for again
+            _manifests.clear()
+        _manifests[str(directory)] = marks, copy.deepcopy(project)
+    return project
+
 
 Limit = Annotated[int, Query(ge=1, le=500)]
 Offset = Annotated[int, Query(ge=0)]
@@ -58,6 +85,8 @@ def visible_projects(request):
                     rows = db.execute("select rowid,path from project_locations where rowid<? order by rowid desc limit 64",
                                       (before,)).fetchall()
             for before, path in rows:
+                if first_page and record_wait.gone():
+                    raise shared_cards.Gone   # nobody waits for the rest of the projects
                 directory = root / path
                 if directory.parent != root or directory.is_symlink() or not store.is_v2_project(directory):
                     continue
@@ -65,7 +94,7 @@ def visible_projects(request):
                     project, shown = None, False
                     try:
                         try:
-                            project = _load_project_unfenced(directory, listed=first_page)
+                            project = _load(directory, first_page)
                         except IncompleteProject as exc:
                             project = exc.project  # still listed; opening it says what is missing
                         if first_page and directory.name != "..":

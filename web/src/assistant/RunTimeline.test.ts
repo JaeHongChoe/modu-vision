@@ -180,6 +180,20 @@ it('프로젝트 삭제 범위나 영구 삭제 여부가 불명확하면 승인
       ],
       'approval',
     );
+  const warning = '수신처에 전달되지 않는 판정 정정 통보가 1건 있습니다. 판정 번호 inspection-1.';
+  const lost = view({ ...counts, correctionMessage: warning });
+  expect(lost).toContain(warning);
+  expect(lost).toContain('data-keeps-panel');
+  const unknown = view({
+    ...counts,
+    secondChecks: null,
+    undecided: null,
+    correctionMessage: '건수를 확인할 수 없습니다.',
+  });
+  expect(unknown).toContain('건수를 확인할 수 없습니다.');
+  expect(unknown).toContain('data-keeps-panel');
+  expect(view({ ...counts, correctionMessage: '' })).not.toContain('data-keeps-panel');
+  expect(unknown).not.toContain('이 요청은 승인할 수 없습니다');
   const shown = view(counts);
   for (const line of [
     '프로젝트를 만든 시각 · 2026-11-16 14:20:07',
@@ -256,6 +270,9 @@ it('삭제한 서버 폴더가 남았거나 정리 결과를 모르면 과거 �
       'done',
     );
   expect(view({ complete: true })).toContain('프로젝트를 삭제했습니다.');
+  const correctionMessage = '판정 번호 inspection-1 외 2건을 직접 알려 주십시오.';
+  for (const complete of [true, false])
+    expect(view({ complete, correctionMessage })).toContain(correctionMessage);
   for (const html of [view({ complete: false }), view({ complete: 'true' }), view({})]) {
     expect(html).toContain('tl-status attention');
     expect(html).toContain('정리 확인');

@@ -47,7 +47,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Literal
 
-from . import drift_gate, drift_measures as dm, record_wait
+from . import at_rest, drift_gate, drift_measures as dm, record_wait
 from .stored_values import MAX_TEXT
 from .drift_reference import FEATURES, ledger_call, ledger_score
 
@@ -80,6 +80,8 @@ ANY_INPUT = "any input"      # not an input: the question about the project as a
 UNWATCHED = (NO_REFERENCE, FAILED, COLLECTING, WRITING)
 _ENDED = threading.Event()   # the loop that places holds ended although the service still runs: known at once
 WORKERS = 64                 # projects that can be slow at the same time before another one waits for them
+AT_ONCE = 4                  # looks that compute at the same time, beside the pages of the same service (``_turn``)
+TURN_WAIT = 1.               # a look waits no longer than this for its turn: slow projects never keep another one waiting
 LOCK_WAIT = .5               # a busy project is left after this long and looked at again on the next round
 # The reason a held model's pass criterion shows (designation.pass_criterion), on screens and on each held photo.
 CRITERION_REASON = "변화 감지로 자동 합격을 보류했습니다. 관리 담당자가 원인을 확인해야 합니다. 합격 후보는 사람이 확인합니다."
@@ -479,7 +481,11 @@ def history(state):
 
 
 def _record(state, **event):
-    state[HISTORY] = [*history(state), dict(at=now_iso(), **event)][-HISTORY_LIMIT:]
+    from . import approval_revision
+    rows = history(state)
+    if len(rows) == HISTORY_LIMIT:
+        approval_revision.keep_displaced(rows, event)
+    state[HISTORY] = [*rows, dict(at=now_iso(), **event)][-HISTORY_LIMIT:]
 
 
 def since(state, model_id):
@@ -996,6 +1002,7 @@ def headline(results, state=None):
 # ---------------------------------------------------------------- background actuator
 
 _SEEN = {}
+_REST = {}   # project folder -> (state of its files, number of the look): nothing was found to do for this state (``_still``)
 _SEEN_LOCK = threading.Lock()
 THROTTLE = 2.  # seconds between two looks at one project from the background loop
 
@@ -1182,18 +1189,56 @@ def _known(directory, model):
     return facts, here
 
 
+def _still(directory, marks, begun):
+    """Is the project as the last look left it, so that this look stands for now as well? Asked of the state of its files
+    alone (``at_rest``): no file is opened and nothing is written for a project in which nothing happens. Whatever changes
+    the settings, the ledger or the store of the watch makes the next look a whole one again."""
+    key = str(directory)
+    with _SEEN_LOCK:
+        last, rest = _SEEN.get(key), _REST.get(key)
+        if not last or not rest or rest[0] != marks or not 0 <= begun - last[1] <= drift_gate.STALL:
+            return False
+        _SEEN[key] = last[0], begun
+        renew = begun - rest[2] > drift_gate.STALL / 3
+        if renew:
+            _REST[key] = *rest[:2], begun
+    if renew:
+        drift_gate.refresh(directory, begun, rest[1])
+    return True
+
+
+def speaks(directory):
+    """Does the last look at a project in which nothing happens speak for now? Asked without a file: ``_still`` renews it."""
+    with _SEEN_LOCK:
+        last, rest = _SEEN.get(str(directory)), _REST.get(str(directory))
+    return bool(last and rest and time.monotonic() - last[1] <= drift_gate.STALL and not _ENDED.is_set())
+
+
+def _due(directory):
+    """For the loop: does this project need a worker now?"""
+    begun = time.monotonic()
+    with _SEEN_LOCK:
+        last = _SEEN.get(str(directory))
+    if last and begun - last[1] < THROTTLE:
+        return False
+    return not _still(directory, at_rest.records(directory), begun)
+
+
 def tick(directory, *, force=False, stop=None):
     """Evaluate the operating model's window when new photos arrived; record changes, place holds, alert.
     ``stop``: the service's stop signal; nothing is written once it is set."""
     from . import decision_records, line_stops
     from .drift import model_state
-    manifest = json.loads((directory.parent / "project.json").read_text(encoding="utf-8"))
-    project = dict(id=manifest["id"], task=manifest["task"], project_dir=str(directory.parent))
     key, begun = str(directory), time.monotonic()
     with _SEEN_LOCK:
         last = _SEEN.get(key)
         if not force and last and begun - last[1] < THROTTLE:
             return None
+    asked, marks = at_rest.now(), at_rest.records(directory)   # before anything is read: a write meanwhile makes the next look a whole one
+    if not force and _still(directory, marks, begun):
+        return None
+    manifest = json.loads((directory.parent / "project.json").read_text(encoding="utf-8"))
+    project = dict(id=manifest["id"], task=manifest["task"], project_dir=str(directory.parent))
     state, look = {}, None
     try:
         state = model_state(project)
@@ -1214,10 +1259,16 @@ def tick(directory, *, force=False, stop=None):
         signature = _signature(directory, state)
         if (not force and last and last[0] == signature and not state.get(PENDING) and facts and not facts["lost"]
                 and model not in facts["found"] and drift_gate.looking(facts)):
-            if begun - facts["look"]["at"] > drift_gate.STALL / 3:
-                drift_gate.refresh(directory, begun)
+            number_of_look, renewed = facts["look"]["number"], facts["look"]["at"]
+            if begun - renewed > drift_gate.STALL / 3:
+                drift_gate.refresh(directory, begun, number_of_look)
+                renewed = begun
             with _SEEN_LOCK:
                 _SEEN[key] = (signature, begun)
+                if at_rest.settled(marks, asked):
+                    _REST[key] = marks, number_of_look, renewed
+                else:
+                    _REST.pop(key, None)
             return None
         look = drift_gate.number(directory)
         model, reference, results = evaluate_inputs(project, state)
@@ -1315,6 +1366,21 @@ def _told(directory, project, model):
     threading.Thread(target=send, name="DriftNotice", daemon=True).start()
 
 
+_turns = threading.BoundedSemaphore(AT_ONCE)
+
+
+@contextmanager
+def _turn():
+    """Many projects can become due at the same moment: a start, a restore, a change of the clock. Their looks then take
+    turns, so that the pages of the service are answered meanwhile. Who waited for ``TURN_WAIT`` goes on without one."""
+    had = _turns.acquire(timeout=TURN_WAIT)
+    try:
+        yield
+    finally:
+        if had:
+            _turns.release()
+
+
 START_WAIT = 30.   # a start waits this long for the first looks; a project without one stays closed and goes on
 
 
@@ -1326,13 +1392,16 @@ def dispatch(app):
     project. Returns an event that is set when every project had its first look, successful or not."""
     from . import decision_records
     _silent.clear()
+    with _SEEN_LOCK:
+        _REST.clear()
     stop, failing, busy, guard = app.state.inspection_shutdown, set(), set(), threading.Lock()
     looked, waiting, first = threading.Event(), set(), None   # the projects of the first round without a look yet
     _ENDED.clear()
 
     def look(directory):
         try:
-            tick(directory, stop=stop)
+            with _turn():
+                tick(directory, stop=stop)
             failing.discard(directory)
         except Busy:
             pass   # looked at again on the next round
@@ -1352,21 +1421,22 @@ def dispatch(app):
         nonlocal first
         while True:
             try:
-                ledgers = [file for file in Path(app.state.project_dir).glob("*/v2/" + decision_records.FILE)
-                           if not (file.is_symlink() or file.parent.is_symlink() or file.parent.parent.is_symlink())]
+                ledgers = at_rest.ledgers(app.state.project_dir)
             except OSError:
                 logger.exception("Drift watch cannot list the projects")
                 ledgers = []
-            for file in ledgers:
+            for directory in ledgers:
                 if stop.is_set():
                     return
+                if not _due(directory) or at_rest.linked(directory):
+                    continue
                 with guard:
-                    if file.parent in busy:
+                    if directory in busy:
                         continue
-                    busy.add(file.parent)
+                    busy.add(directory)
                     if first is None:
-                        waiting.add(file.parent)
-                pool.submit(look, file.parent)
+                        waiting.add(directory)
+                pool.submit(look, directory)
             with guard:
                 first = True
                 if not waiting:

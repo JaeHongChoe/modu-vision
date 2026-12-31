@@ -233,19 +233,42 @@ def test_it_is_told_after_a_stop_between_the_move_and_the_comparison(sorted_pass
     assert not list(path.parent.iterdir()) and file.read_bytes() == shade(12)
 
 
-def test_after_a_stop_between_its_new_name_and_the_record_the_copy_is_reported_as_missing(sorted_pass, monkeypatch):  # noqa: F811
-    """The file has the name that says where it came from. The copy is gone, which a person sees; nobody takes this file for it."""
+def test_after_a_stop_between_its_new_name_and_the_record_the_copy_is_reported_as_replaced(sorted_pass, monkeypatch):  # noqa: F811
+    """The plan identifies the replacement by the file that left. A restart reports where it lies."""
     api, project, run, _, _, _, path = sorted_pass
     inode = saved_again(path)
     stopped_at(monkeypatch, "_record", lambda: say(api, run, project, "NG"))
     file = lies(path.parents[1], inode)
     assert file.parent.name == REJECT and "합격에서_옮김" in file.name
+
+    def reported():
+        found = lies(path.parents[1], inode)
+        item, = copies.issues(project)["items"]
+        assert (item["state"], item["place"], item["file"]) == ("replaced", found.parent.name, f"{REJECT}/{found.name}")
+
     again(project, start=True)
-    assert [one["state"] for one in copies.issues(project)["items"]] == ["missing"]
+    reported()
     say(api, run, project, "OK")
     again(project, start=True)
-    assert [one["state"] for one in copies.issues(project)["items"]] == ["missing"]
+    reported()
     assert not list(path.parent.iterdir()) and lies(path.parents[1], inode) == file
+
+
+@pytest.mark.parametrize("missing", ["plan", "identity"])
+def test_a_similar_name_without_proof_of_the_move_gives_no_location(sorted_pass, monkeypatch, missing):  # noqa: F811
+    api, project, run, _, _, _, path = sorted_pass
+    inode = saved_again(path)
+    stopped_at(monkeypatch, "_record", lambda: say(api, run, project, "NG"))
+    file = lies(path.parents[1], inode)
+    if missing == "plan":
+        with decision_records.connection(store.v2_dir(project)) as db:
+            db.execute("update mes.live_copy_returns set leaves=null,leftAt=null,leftFile=null")
+    else:
+        saved_again(file)   # same name and bytes, a different file
+    again(project, start=True)
+    item, = copies.issues(project)["items"]
+    assert (item["state"], item.get("place")) == ("missing", None)
+    assert file.exists() and not list(path.parent.iterdir())
 
 
 def test_the_name_of_a_watch_copy_is_never_that_of_another_photo(line):  # noqa: F811

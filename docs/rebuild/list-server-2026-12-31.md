@@ -12,6 +12,10 @@
 | Y16 | JSON으로는 읽히지만 기록이 아닌 값(`[]`, `3`, `null`, `{}`)을 아무 조회도 담당하지 않았다. | 읽지 못한 기록으로 색인하고, 사진을 확인하지 못했다는 사유와 함께 한 번 표시한다. 합격으로 나가지 않는다. 색인 판을 9에서 10으로 올려 기존 원장도 다시 채운다. | `test_no_empty_answer_for_unreadable_pass`, `test_a_record_that_is_none_leaves_its_photo_waiting_once` 20조건 |
 | Y10, LR12 | 쪽의 위치는 앞에 있는 모든 사진에 달려 있어 원장을 처음부터 걸었다. 그동안 읽기 잠금이 판정의 저장을 막았다. 파일이 없거나 색인 밖 변경이 있으면 같은 길을 다시 걸었다. | 아래 절 | `test_list_server_2026_12_31.py` |
 
+커밋: Y12는 `2c0aea0261`, Y14·Y15·Y16과 두 시간 한도의 본체는 `a2fabe8867`, 첫 실행에서 나온 수리는 `77639696b1`, 색인 밖 기록의 비용은 `397acb76a1`, 배경 읽기는 `673ab6b164`, 보고서 권한의 수리는 `de059bf2a8`이다.
+
+`{}`는 목록에서 읽지 못한 기록으로 사진을 한 번 표시한다. 보고서 권한에서는 R660의 기존 시험대로 ‘어느 모델의 기록도 아닌 것’으로 남는다. 첫 구현이 이것을 거절해 `test_a_row_that_holds_no_record_may_be_a_photo_of_the_model[{}-indexed]`가 실패했고 `de059bf2a8`에서 고쳤다.
+
 두 검토자의 파일에서 위 다섯 조건의 예상 실패 표시만 지웠다. 다른 표시와 조건은 그대로다.
 
 ## 두 시간 한도
@@ -19,7 +23,7 @@
 `waiting_order.py`가 많을 수 있는 행(일반 재검과 모델의 합격)의 순서를 메모리에 둔다. 판정하지 않으며 답보다 오래된 상태로 쓰이지 않는다. 원장의 `trend_waiting_changes`에 바뀐 행이 순서대로 남고, 답을 읽는 구간 안에서 그 행만 다시 읽어 그 순간의 원장과 맞춘다. 이름이 남지 않을 만큼 많이 바뀌었거나 다른 원장으로 교체됐으면 처음부터 다시 읽는다.
 
 - 순서는 5,000행씩 별도 구간으로 읽는다. 답 하나가 원장을 잡는 구간은 하나다. 1초를 넘으면 놓고 다시 시작하며, 세 번째에도 넘으면 기존 `records_preparing`으로 거절한다. 이 확인은 단계 사이에서 하므로 한 조회가 도는 도중에는 끊지 못한다.
-- 폴더 목록, 검사 파일, 사진은 원장을 잡지 않을 때 연다.
+- 검사 파일과 사진은 원장을 잡지 않을 때 연다. 폴더 목록도 큰 원장에서는 먼저 읽는다. 그사이 새 검사가 들어왔으면 그 폴더만, 2,000행 이하인 원장의 묶음 요약은 이전처럼 폴더 목록을 원장을 잡은 채 읽는다.
 - 순서를 다 읽지 못한 요청은 거절하고 다음 요청이 이어서 읽는다. 서버를 시작하면 색인을 채우는 배경 작업이 미리 읽는다.
 - 2,000행 이하인 원장과 출시판의 앞쪽 쪽은 원장을 직접 읽는 이전 방식이다. 자동 합격을 여는 판에서는 큰 원장의 모든 쪽이 순서를 쓴다.
 - 첫 측정에서 80만 건에 색인 밖 변경 1,990건이 있으면 한 쪽이 2.6–4.7초였다. 색인 밖 기록을 읽을 때마다 열린 재검 전체를 목록으로 만든 것이 원인이었다. 그 사진 하나만 묻도록 고친 뒤 0.4초 이하다.
@@ -62,4 +66,127 @@
 - 고치지 않고 알린다. 운영 추이와 결정 검색은 한 읽기 구간에서 원장 크기만큼 읽는다(`holds.table`). `assistant/settings_preview.py`는 목록 전체를 제한 시간 없이 읽는다. 사진 번호가 없는 읽지 못한 라인 기록은 로그에만 남는다.
 - 사유가 함께 적힌 재검이 매우 많아 4초 안에 미리 읽지 못하면 목록은 준비 중으로 거절된다. 그 크기는 재지 않았다.
 
-@@RUNS@@
+## 실행 기록
+
+마지막 제품 커밋은 `de059bf2a8`이다. 그 뒤에는 이 보고서만 바뀌었다.
+
+- mvg pytest, `ecbd8d334a`, 바꾼 모듈을 이름으로 언급하는 파일과 고정 파일 156개: 7,829 통과, 7 실패, 94 예상 실패, 34 건너뜀. 두 검토자의 파일이 들어 있다.
+  - 변경 전 서버 코드(`6b8703b24d`의 `backend/api`, `backend/assistant`)에서도 개발 서버에서 똑같이 실패한 6건:
+    - `backend/tests/test_unreadable_files_2026_12_24.py::test_an_inspection_file_that_does_not_open_is_waited_for_one_round[no_right]`, `[a_folder]`, `[closed_place]`
+    - `backend/tests/test_unreadable_files_2026_12_24.py::test_one_project_keeps_no_page_from_everybody[inspection-at a start]`
+    - `backend/tests/test_unreadable_files_2026_12_24.py::test_a_file_that_opens_in_the_next_round_moves_nothing`. 이 한 건은 오간다. 단독으로는 변경 전과 후 모두 네 번 중 네 번 실패했다. 같은 파일의 다른 조건과 함께 돌린 변경 전 실행 한 번과 앞선 mvg 실행에서는 통과했다.
+    - `backend/tests/test_crosscheck_allowed_folders_2026_12_20.py::TestInstall::test_service_with_space`
+  - `backend/tests/test_decision_summary.py::test_summary_includes_last_line_and_watch_beyond_ten_pages`는 1만 건을 4초 안에 색인하지 못해 준비 중으로 거절됐다. 앞선 mvg 실행과 개발 서버의 파일 전체 두 번(각 26 통과)에서는 통과했다. 같은 시험의 시간은 변경 뒤 5.41–6.28초(부하 31), 변경 전 5.11–5.74초(부하 27)였다. 부하 차이와 구분할 수 없으나 색인이 조금 느려졌을 가능성은 남는다. 이 파일만 한 프로세스로 돌린 mvg 실행(`ecbd8d334a`)에서는 26 통과였다.
+- mvg pytest, `673ab6b164`, 같은 156개: 7,830 통과, 6 실패, 94 예상 실패, 34 건너뜀. 위의 다섯 건(`moves_nothing` 제외)과 `{}` 한 건이다.
+- mvg assistant, `ecbd8d334a`: 52 통과, 0 실패, 0 건너뜀.
+- mvr, `test_review_security_third*` 13개 파일, `de059bf2a8`, 부하 29–31: 34 통과, 0 실패, 2 예상 실패.
+- mvr, `test_list_server_2026_12_31.py`, `de059bf2a8`과 같은 코드, 부하 34: 34 통과.
+- 측정 파일은 `backend/tests/bench_list_server_2026_12_31.py`이다. 측정도 mvr의 차례 안에서 돌렸고 따로 떼어 낸 작업은 없다.
+
+실행하지 않은 것: 200만 건, 80만 건의 배경 읽기, 실제 서버 프로세스와 화면, 도우미 모델의 최종 문장, 학습, 전체 서버 시험, 웹 시험. 응답 모델을 바꾸지 않아 형식 생성기는 돌리지 않았다. `-p no:mv_free_apps`로는 다시 돌리지 않았다.
+
+개발 서버에서 내가 시작한 프로세스를 조회해 남은 것이 없음을 확인했다. 종료할 것이 없어 `mvr --drop`으로 작업 폴더와 임시 폴더를 지웠다.
+
+# 둘째 회차 · 홈 부하 작업과 병합 · 2026-12-31
+
+`1366435233`을 병합했다(`63777be04f`). 마지막 제품 커밋은 `1465c18f56`이다. **이 절은 위의 `test_open_photo_boundary`와 `leftOut`에 관한 설명을 대신한다.**
+
+## 양쪽이 바꾼 함수
+
+양쪽 부모와 모두 다른 파일은 여섯 개다: `held_now.py`, `review_queue.py`, `operation_trends.py`, `assistant/runtime.py`, 시험 파일 두 개. 앞의 둘만 충돌했다.
+
+|함수|이쪽에서 남긴 것|상대쪽에서 남긴 것|함께 맞는 이유|
+|---|---|---|---|
+|`held_now.model_stops`|행이 많을 때 `count_rows`로 센다. 읽지 못한 행 자체(`held.itself`)는 뺀다.|출하 상태에서 프로젝트마다 `model_files_unconfirmed` 안내 하나를 `warnings`에 넣고 사진은 옮기지 않는다.|안내는 근거마다 기록 한 건만 보고 정한다. 세는 단계는 그 뒤이고 안내를 읽지 않는다.|
+|`review_queue.entries`(`moment`, `inspections`)|한 읽기 구간, 최대 세 번 다시 시작, `waiting_order`의 순서.|`model_warnings`.|다시 시작할 때 `model_stops`와 `model_warnings`를 함께 비워 버린 구간의 안내가 남지 않는다. 화면을 닫은 요청은 다시 시작하기 전에 끝난다(`shared_cards.Gone`).|
+|`review_queue._read_queue`|`bulk`, `pass_many`, `window`.|`warnings`와 `notices()`.|쪽 계산은 행만, 안내는 답의 별도 필드만 다룬다.|
+|`review_queue` 가져오기 줄|`waiting_order` 등|`model_binding`, `shared_cards`|이름이 겹치지 않는다.|
+|`Runtime`의 요청 처리|`compact`의 미집계 표시와 프로젝트 제한|프로젝트 삭제의 확인과 결과|서로 다른 도구 이름의 분기다. 병합된 함수를 읽어 확인했다.|
+
+`_today`와 `begin_complete`는 상대쪽만, `_fill_step`은 이쪽만 바꿨다. 충돌 없이 합쳐진 것을 읽어 확인했다.
+
+**병합에서 내가 만든 잘못 둘을 시험이 찾았다.** 둘 다 `9f7a99db66`에서 고쳤다.
+
+- `_read_queue`가 `entries`에 `model_warnings`를 넘기는 인자가 빠져 모델 파일 안내가 나오지 않았다. 검토자의 `test_crosscheck_listwaits_2026_12_30.py`가 찾았다.
+- 모델 파일은 처음 물을 때 전체를 읽는다. 원장을 잡은 채 읽지 않도록 `inspections`가 먼저 읽게 했는데, 지정된 모델이 없거나 모델 폴더가 없는 프로젝트에서 목록이 오류로 끝났다. 지금은 둘 다 있을 때만 먼저 읽는다.
+
+모델 파일을 먼저 읽는 것은 LR16의 원인을 줄인다. 구간 안에서는 파일이 바뀌었는지만 다시 본다. LR16의 시험은 구간 안에서 `fingerprint`를 부르는 것 자체를 보므로 여전히 예상 실패이다. 표시는 그대로 두었다.
+
+## 읽을 수 없는 기록의 규칙
+
+JSON이 아닌 본문도 기록이 아닌 JSON과 같이 `stored_unreadable`로 한 번 나온다(`review_queue._unread_photos`). 행은 기록 번호가 말하는 검사와 사진, 그리고 색인에 남은 이름과 시험 여부로 만든다. 통과로 나가지 않는다.
+
+색인이 아직 알아채지 못한 손상, 곧 데이터베이스를 거치지 않고 파일의 바이트가 바뀐 경우는 색인에 남은 판정을 따른다. 합격과 재검은 한 번 나온다. 불합격은 불합격으로 남는다.
+
+**새 시험이 병합 전부터 있던 잘못 하나를 찾았다.** 색인이 알아채지 못한 손상이 모델의 합격에 있으면 `held_now._bases`가 그 본문을 예로 읽다가 실패해 목록 전체가 오류로 끝났다. 같은 줄이 `1366435233`에도 있다. 이 규칙에 속하는 일이라 먼저 묻지 않고 `1465c18f56`에서 고쳤다. 읽을 수 있는 다른 기록을 예로 쓰고, 하나도 없으면 그 합격들을 보류로 둔다. 하나도 없는 경우를 따로 보는 시험은 없다.
+
+새 시험은 `test_a_body_that_is_no_json_leaves_its_photo_waiting_once`이다(18개 조건: 색인 상태 셋, 원장 크기 둘, 판정 셋).
+
+검토자의 `test_open_photo_boundary`에서 바꾼 줄은 둘이다. 판단은 검토자가 한다.
+
+```python
+# 이전
+assert [item["photoId"] for item in rows] == ["1", "3"]
+assert rows[1]["reason"] == "stored_unreadable"
+# 이후
+assert [item["photoId"] for item in rows] == ["2", "1", "3"] and rows[0]["reason"] == "stored_unreadable"
+assert rows[2]["reason"] == "stored_unreadable"
+```
+
+첫 줄이 규칙이다. 둘째 줄은 사진 3에 대한 같은 확인이며, 점수가 없는 사진 2가 맨 앞에 서서 번호만 1에서 2로 옮겨졌다.
+
+**`leftOut`이 아직 세는 것**은 검사 파일을 읽을 수 없는 검사의 사진뿐이다. 마지막 비교에서 읽지 못한 검사의 사진도 포함한다. 화면의 지금 문장(‘읽을 수 없는 검사 n건의 사진 n장은 이 목록에 없습니다.’)은 이제 그대로 맞다.
+
+**목록에도 `leftOut`에도 없는 것**은 읽지 못한 라인 기록과 번호가 검사의 사진을 가리키지 않는 기록이다. 하루 요약의 `unreadableLines`와 로그에 남는다. 목록에서 알리려면 다음 문장이 필요하다. 화면은 바꾸지 않았다.
+
+> 읽을 수 없는 라인 판정 기록 n건은 이 목록에 없습니다. 담당자에게 문의하십시오.
+
+## 묻는 사람과 기록을 비교하는 곳
+
+이 병합 상태에서 답을 남겨 다른 사람에게 주는 곳은 홈과 프로젝트 목록의 `shared_cards.Page`뿐이다. `/review`의 답은 남지 않고, `one_answer`는 같은 사람의 요청끼리만 나눈다. 그래서 아래 줄 가운데 지금 다른 사람에게 닿는 것은 없다. **`/review`의 답도 남기게 되면 ‘표시 없음’인 줄에는 `shared_cards.personal()`이 필요하다.** 줄 번호는 `1465c18f56` 기준이다.
+
+|곳|비교|표시|
+|---|---|---|
+|`waiting_order.py` 전체|없음. 남기는 순서는 기록 번호, 시각이나 점수, 근거뿐이다. 요청이나 상태를 받지 않는다. 맡은 항목은 요청마다 `review_queue.rows_of`에서 뺀다.|필요 없음|
+|`held_now.py:63, 126–137, 750`|합격을 준 사람의 이름을 담지만 묻는 사람과 비교하지 않는다. 읽는 쪽인 `home_summary.py:246`이 표시한다.|읽는 쪽에 있음|
+|`waiting_records.py:364, 457`|`lines`는 첫 사람을 돌려주기만 한다. `_agreed`는 저장된 첫 사람과 저장된 답을 비교한다.|필요 없음|
+|`review_queue.py:926` (`own_rejects`)|내가 준 합격인가|**있음(`:924`, 이번에 추가).** 홈과 같은 조건이다.|
+|`review_queue.py:336` (`_line_heads`)|내 라인 합격은 뺀다|표시 없음. 홈 부하 담당의 목록에 있어 건드리지 않았다.|
+|`review_queue.py:735` (`second`), `:730`과 `:1175` (`somebody_else`)|첫 사람이 나인가, 나 말고 할 사람이 있는가|표시 없음. 같은 담당의 목록에 있다.|
+|`review_queue.py:1143, 1152`|보류한 답이나 합격에 내 말이 이미 있는가|표시 없음. `inspections` 안이다. **같은 담당이 빠뜨리지 않았는지 볼 곳이다.**|
+|`review_queue.py:1267`|라벨 수정 요청이 내 것인가|표시 없음. `pending` 안이며 그 담당의 목록에 없다. **추가가 필요하다.**|
+|`review_queue.py:1327, 1477, 1482, 1502`|내가 맡은 항목인가|표시 없음. `_overview`와 `_read_queue`. **`_overview`는 그 담당의 목록에 없다.**|
+|`review_queue.py:1449` (`blind_reader`)|첫 의견을 가릴 사람인가|표시 없음. `_read_queue`.|
+
+`review_queue.py:1364`의 `_silent`는 사람 사이에 나누는 값이다. 관리자에게 아무것도 없고, 원장, 맡은 항목, 두 사람 확인, 수정 요청이 모두 없을 때만 남으므로 누구에게나 같다. 나는 바꾸지 않았다.
+
+## 측정 규칙
+
+측정 파일은 이제 첫 기록을 쓰기 전에 가장 큰 원장의 크기를 기록 한 건의 길이로 추정한다(길이의 4.5배, 잰 값은 3.4–4.2배). 2 GB를 넘으면 아무것도 채우지 않고 멈춘다. 80만 건은 이 확인에 걸린다. 그 크기가 필요하면 먼저 묻는다. 채우는 동안에도 검사마다 2 GB를 넘으면 멈춘다. 이번에는 측정하지 않았고, 새 확인도 실행해 보지 않았다.
+
+## 실행 기록 · 둘째 회차
+
+모두 개발 서버의 mvr이다. 한 번에 네 프로세스까지, 파일마다 따로 돌렸다. Mac에서는 문법 확인만 했다.
+
+- **`1465c18f56`, 71개 파일: 4,205 통과, 5 실패, 66 예상 실패, 0 건너뜀.** 부하 10–31. `held_now`나 `review_queue`를 언급하는 모든 파일, 이 작업의 시험, 두 검토자의 파일, 홈 부하 시험, 고정 파일이 들어 있다. 두 시간 한도 때문에 실행을 두 번에 나누었고 코드는 같다. 주요 파일:
+  - `test_list_server_2026_12_31.py`: 52 통과
+  - `test_crosscheck_listread_2026_12_30.py`: 33 통과
+  - `test_crosscheck_listwaits_2026_12_30.py`: 87 통과, 9 예상 실패
+  - `test_home_under_load_2026_12_30.py`: 29 통과. `test_listed_between_questions_2026_12_30.py`: 8 통과. `test_crosscheck_homeload_2026_12_31.py`: 3 통과, 8 예상 실패
+  - `test_review_security_third*` 13개를 포함한 고정 파일: 실패 없음
+- 실패 5건은 모두 `backend/tests/test_unreadable_files_2026_12_24.py`에 있다.
+  - `::test_an_inspection_file_that_does_not_open_is_waited_for_one_round[no_right]`, `[a_folder]`, `[closed_place]`
+  - `::test_one_project_keeps_no_page_from_everybody[inspection-at a start]`
+  - `::test_one_project_keeps_no_page_from_everybody[inspection-while it runs]`
+- 앞의 넷은 `1366435233`의 서버 코드(`backend/api`, `backend/assistant`)에서도 똑같이 실패한다. 이 파일 전체를 세 번씩 나란히 돌렸다(부하 9–37).
+  - 병합 전: 세 번 모두 5 실패, 48 통과. 다섯째는 `::test_a_file_that_opens_in_the_next_round_moves_nothing`이다.
+  - 병합 후: 같은 5건이 세 번 모두 실패했고, 한 번은 `::test_a_locked_inspection_file_is_no_damaged_project`도 실패했다(6 실패, 47 통과).
+- 이 두 경우만 다시 15번씩 돌렸다(부하 31–37).
+  - `test_a_locked_inspection_file_is_no_damaged_project`: 병합 전 2번, 병합 후 4번 실패. 전부터 오가는 시험이다. 이 수로는 더 잦아졌는지 말할 수 없다.
+  - `[inspection-while it runs]`: 양쪽 모두 실패하지 않았다.
+- **열린 것:** `[inspection-while it runs]`는 병합 후 71개 파일 실행에서 한 번 실패했고 병합 전 코드에서는 실패를 보지 못했다. 진행 중 검사의 상태 요청이 `processed`가 없는 답을 한 번 돌려주었다. 그 요청은 목록 코드를 부르지 않지만, 배경에서 순서를 읽는 일이 영향을 주는지는 확인하지 못했다.
+- `-p no:mv_free_apps`로 앞의 넷을 다시 돌려도 같은 넷이 실패했다.
+
+실행하지 않은 것: 측정(새 크기 확인 포함), 실제 서버 프로세스와 화면, 도우미 모델의 최종 문장, 웹 시험, 전체 서버 시험, mvg, 위 목록에 없는 시험 파일. `assistant/runtime.py`는 두 도우미 파일(`test_assistant_collection_pages.py` 6 통과, `test_assistant_product_journeys.py` 22 통과)과 읽기로만 확인했다. 응답 모델은 상대쪽이 바꾼 그대로이며 형식 생성기는 돌리지 않았다.
+
+내가 시작한 프로세스가 개발 서버에 남아 있지 않음을 확인하고 `mvr --drop`으로 작업 폴더를 지웠다.

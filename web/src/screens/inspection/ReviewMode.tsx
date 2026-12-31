@@ -134,6 +134,7 @@ import { returnedCause, returnedWithoutCause } from '../../domain/returnedPass';
 import { reviewNext as RN } from '../../messages.reviewnext';
 import { AfterSettlement, CopyAway, NextRun, ReviewEnd, answerCounts } from './ReviewNext';
 import { DefinitionToggle, useDefinition } from './Definition';
+import { WithdrawalMark, WithdrawalOfRun } from './WithdrawalWarnings';
 
 /** 되돌리기 단추의 일: 본인의 확정을 되돌리거나, 다른 사람의 확정에 다른 의견을 기록한다. */
 const undoAct = (row: InspectionRow) => (row.undoRecords === 'disagreement' ? 'dispute' : 'undo');
@@ -995,6 +996,7 @@ export function ReviewMode({
   if (!row)
     return (
       <Card pad className="stack">
+        <WithdrawalOfRun projectId={project.id} run={run.id} />
         <p>{M.reviewStartNone}</p>
         <div>
           <Button onClick={onClose}>{closeLabel}</Button>
@@ -1163,6 +1165,7 @@ export function ReviewMode({
           </Button>
         </div>
       </div>
+      <WithdrawalOfRun projectId={project.id} run={run.id} />
       <div className="review-notes">
         {more?.syncError && (
           <p className="small form-error" role="alert">
@@ -1330,6 +1333,7 @@ export function ReviewMode({
           <div className="review-info">
             <div className="row review-verdict">
               <VerdictBadge tone={tone}>{word}</VerdictBadge>
+              <WithdrawalMark projectId={project.id} run={run.id} photo={row.id} />
               {row.needsReview && <Pill tone="warn">{M.decisionRecheck}</Pill>}
               {patch && <Pill tone="warn">{M.experimentalTag}</Pill>}
               {!blind && !independent && project.task !== 'anomaly' && ranked && rank && (

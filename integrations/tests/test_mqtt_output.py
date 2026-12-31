@@ -278,6 +278,9 @@ def test_doctor_warns_about_rows_left_for_an_earlier_recipient(tmp_path, monkeyp
                           encoding="utf-8")
         found, detail = doctor.mqtt_check(ctx)
         assert found == expected, detail
+    status.write_text('{"updatedAt": ', encoding="utf-8")   # what it says about lost notifications is not known then
+    found, detail = doctor.mqtt_check(ctx)
+    assert found == "warn" and "확인 필요: 게이트웨이의 상태 파일을 읽지 못했습니다(" in detail
 
 
 def test_windows_mqtt_paths_checked_before_opening_the_queue(tmp_path, monkeypatch):

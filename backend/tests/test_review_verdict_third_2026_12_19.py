@@ -256,17 +256,21 @@ def test_rv3_5_a_watch_copy_of_a_photo_rejected_during_the_backup_leaves_the_pas
         until(lambda: not inspection._workers, 30)
 
         scrubbed, made, settle = team_restore._scrubbed_copy, [], live_copies.settle
+        withdraw, tried = live_copies._withdraw_first, []
+
+        def blocked(project, row, stop):
+            # The folder refuses the pre-commit move. The live service stops
+            # before its retry, leaving the restore to find this exact copy.
+            tried.append(len(pass_files()))
+            return live_copies.FAILED, None, None
 
         @contextmanager
         def reject_after_the_ledger_is_copied(path, statements, folder, prefix):
             with scrubbed(path, statements, folder, prefix) as copied:
                 yield copied
             if path.name == decision_records.FILE and not made:
-                # A person rejects the photo while the backup runs. The service stops before the queued move
-                # out of the pass folder is carried out (the intent is on record only in the live ledger).
-                # Nothing of this service moves it from here on: not the decision's own follow-up, and not
-                # the retry loop, which tries every few seconds and would otherwise move it whenever the
-                # rest of the backup takes longer than that (as it can on a loaded machine).
+                # The live ledger alone knows that the move failed during backup.
+                monkeypatch.setattr(live_copies, "_withdraw_first", blocked)
                 monkeypatch.setattr(live_copies, "settle", lambda *args, **kwargs: 0)
                 made.append(decide(api, run, api.get(run).json(), 1, "NG", 0, override=True).status_code)
 
@@ -274,7 +278,9 @@ def test_rv3_5_a_watch_copy_of_a_photo_rejected_during_the_backup_leaves_the_pas
         team_restore.backup(root, archive)
         must(made == [200], made)
     until(lambda: not inspection._workers, 30)
+    monkeypatch.setattr(live_copies, "_withdraw_first", withdraw)
     monkeypatch.setattr(live_copies, "settle", settle)   # the service has stopped; the restored one moves it
+    assert tried == [1]
     must(pass_files() == ["part.png"] or len(pass_files()) == 1, pass_files())
 
     restored = tmp_path / "restored"
