@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { openNewUser } from './users';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -40,8 +41,13 @@ test('로그인과 사용자 추가', async ({ page }) => {
   }, project);
   expect(created).toBeLessThan(300);
   await page.reload();
-  await page.locator('.team-add summary').filter({ hasText: '프로젝트별 역할 선택' }).click();
+  await openNewUser(page);
   const role = page.getByLabel(`‘${project}’ 역할`);
+  // 사용자를 추가하면 양식이 비워지면서 역할 목록도 접힌다
+  const choose = async (value: string) => {
+    if (!(await role.isVisible())) await page.locator('.team-role-picker > summary').click();
+    await role.selectOption(value);
+  };
   for (const name of ['line-operator-a', 'line-operator-b']) {
     await page.getByLabel('로그인 아이디').fill(name);
     await page.locator('#new-display-name').fill(name.endsWith('-a') ? '김검사' : '이검사');
@@ -49,14 +55,17 @@ test('로그인과 사용자 추가', async ({ page }) => {
     await page
       .getByLabel('비밀번호', { exact: true })
       .fill('fixture-password-ridge-' + name.slice(-1));
-    await role.selectOption(name.endsWith('-a') ? 'inspector' : 'labeller');
+    await choose(name.endsWith('-a') ? 'inspector' : 'labeller');
     await page.getByRole('button', { name: '사용자 추가' }).click();
     await expect(page.getByRole('row').filter({ hasText: name })).toBeVisible();
   }
+  // 시험 비밀번호라도 그림에 남기지 않는다
+  await page.getByRole('button', { name: '화면에서 지우기' }).click();
+  await expect(page.getByText('fixture-password-ridge')).toHaveCount(0);
   // 세 번째 사람은 아이디와 역할까지만 적어 둔 채로 찍는다 (비밀번호 칸은 비워 둔다)
   await page.getByLabel('로그인 아이디').fill('line-operator-c');
   await page.locator('#new-display-name').fill('박검사');
-  await role.selectOption('inspector');
+  await choose('inspector');
   await page.waitForTimeout(3600);
   // 본문만 찍으면 고정된 머리글이 화면 제목을 가린다. 맨 위에서 화면 전체를 찍는다.
   await page.evaluate(() => window.scrollTo(0, 0));
