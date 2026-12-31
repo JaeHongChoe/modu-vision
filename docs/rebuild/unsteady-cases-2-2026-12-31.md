@@ -272,7 +272,7 @@ The two held photos themselves were true. The restored server knew only 재검 f
 - *A first notice waits.* It is asked again after 5 s, like that of a project that is being changed. Nothing is told as a pass that was not read.
 - *A pass that was told, and its copy, stay.*
 - *Until three looks in a row have met a writer and the first of them is 10 s old* (`unstarted.BUSY_LOOKS`, `BUSY_SECONDS`), counted for each photo over all paths together. Looks less than 1 s apart count once. A look at the same photo that finds the file free ends the count, a retry does not. So two writers an hour apart end no pass. After the limit the pass is taken back as before.
-- *Such a photo is looked at again in every round*, by the copies and by the correction of notices. Without this the next look would have come with the turn of all copies (60 s, longer in a large project).
+- *Such a photo is looked at again in every round*, by the copies and by the correction of notices. Without this the next look would have come with the turn of all copies (60 s, longer in a large project). If the ledger is locked when these photos are asked for, that is written to the log and the round of the project goes on.
 - *A person's reject acts at once*, as before.
 
 | During the busy time | Before | Now, up to the limit | After the limit |
@@ -295,8 +295,8 @@ So a pass stands at most about 15 s after the first look that could not confirm 
 
 | | Before | After |
 |---|---|---|
-| R797 | 4 red of 40, load about 25 | 62 of 62 green, 18 of them on the final version, load 23 to 33 |
-| R800 | 8 red of 60, load about 25 | 66 of 66 green, 22 of them on the final version, load 23 to 33 |
+| R797 | 4 red of 40, load about 25 | 84 of 84 green, 22 of them on the final version, load 23 to 33 |
+| R800 | 8 red of 60, load about 25 | 91 of 91 green, 25 of them on the final version, load 23 to 33 |
 
 **New cases** in `test_unreadable_files_2026_12_24.py`: two looks that met a writer an hour apart move no copy and tell nobody anything, and the third does; the first notice waits; a file that is busy at every look, with pauses between, ends at the limit; a photo that met a writer is looked at in every round; a lost file and one that is no database are taken for lost at once.
 
