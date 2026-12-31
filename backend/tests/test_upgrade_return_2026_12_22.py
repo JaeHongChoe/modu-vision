@@ -674,3 +674,19 @@ if "serve" in sys.argv and not pathlib.Path({str(once)!r}).exists():
     assert "자동으로 되돌리지 않았습니다" in done.stderr and "파일이 없음" in done.stderr, done.stderr[-2500:]
     assert done.stderr.splitlines()[-1] == f"새 버전이 실행 중입니다: {release}"
     assert site.head() == release and site.health() == 200
+
+
+def test_a_second_project_folder_stops_before_the_service_stops_and_offers_no_approval(site):
+    import shutil
+
+    folder = site.ledger.parents[1]
+    copy = folder.with_name(folder.name + "-copy")
+    shutil.copytree(folder, copy)
+    done = site.upgrade(lenient(site))
+    said = done.stdout + done.stderr
+    assert done.returncode == 5, said
+    assert all(word in said for word in (f"‘{folder.name}’", f"‘{copy.name}’", "사본", "projects 폴더 밖으로")), said
+    assert "--approve-comparison" not in said and "관리자가 승인한 뒤" not in said
+    assert site.report()["result"] == "blocked"
+    assert site.head() == site.previous and site.health() == 200 and site.calls() == ["start"]
+    assert not site.kept_aside()

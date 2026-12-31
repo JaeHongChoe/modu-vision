@@ -159,6 +159,7 @@ export const drafts = {
     `초안이 있는 사진 ${total.toLocaleString('ko-KR')}장 중 ${shown.toLocaleString('ko-KR')}장을 보입니다. 처리하면 다음 사진이 이어서 보입니다.`,
   close: '닫기',
   unsaved: '저장하지 않은 획이 있습니다. 저장한 뒤 초안을 채택하십시오.',
+  unknownSave: '획이 저장되었는지 확인하지 못했습니다. ‘다시 저장’을 누른 뒤 초안을 채택하십시오.',
   keys: {
     accept: ['A', '고른 초안을 채택합니다 (고르지 않았으면 첫 초안).'],
     acceptAll: ['Shift+A', '이 사진의 초안을 모두 채택합니다.'],

@@ -1,9 +1,10 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Button } from '../../components/Button';
-import { ModelStanding } from '../../components/ModelStanding';
+import { StandingPill } from '../../components/ModelStanding';
 import { WarningBox } from '../../components/Warning';
 import { formatDateTime } from '../../domain/format';
+import { operatingStopped, STOPPED } from '../../domain/modelStanding';
 import { operation as M } from '../../messages.operation';
 import { DesignateDialog } from './DesignateDialog';
 import { operatePath } from './paths';
@@ -17,9 +18,7 @@ type Operating = {
   access?: { canDesignate?: boolean | undefined } | undefined;
 };
 
-/** 지정한 뒤에 파일이 바뀐 운영 모델은 다시 지정할 때까지 아무 사진도 판정하지 않는다. */
-export const operatingStopped = (project: Operating): boolean =>
-  Boolean(project.activeModelId && project.modelFilesChangedAt);
+export { operatingStopped };
 
 /** 바뀐 때와 결과, 다시 지정하는 단추. 지정할 수 없는 사람에게는 요청할 사람을 알린다. */
 export function useFilesChangedNotice({
@@ -74,7 +73,7 @@ export function FilesChangedNotice(props: Parameters<typeof useFilesChangedNotic
 export function FilesChangedLine({ project }: { project: Operating & { name: string } }) {
   return (
     <p className="held-note" role="status" data-testid="files-changed-line">
-      <ModelStanding operating stopped />
+      <StandingPill {...STOPPED} />
       <strong className="note-line">{project.name}</strong>
       {F.short}
       <Link to={operatePath(project.id)}>{F.link}</Link>

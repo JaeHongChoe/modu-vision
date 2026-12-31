@@ -345,8 +345,8 @@ export function projectRemovalWork(seen?: Partial<RemovalSummary>) {
   return active + (warning ? warning + ' ' : '');
 }
 
-export function removalWarning(holds?: RejectHolds | null) {
-  if (!holds)
+export function removalWarning(holds?: RejectHolds | RemovalSummary['holds']) {
+  if (!holds || holds.pictures === null)
     return ' 불합격 기록에 따른 합격 보류 건수를 확인할 수 없습니다. 삭제하면 보류가 풀릴 수 있으므로 해당 부품을 따로 보관하십시오.';
   const { unidentified, fileNames, pictures } = holds;
   const reasons = [

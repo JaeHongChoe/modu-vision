@@ -235,7 +235,7 @@ test('프로젝트의 경고는 서버의 개수와 운영 현황으로 가는 �
       answer({
         passCopyWarning: COPY,
         correctionWarning: NOTICE,
-        passCopyIssues: { missing: 0, waiting: 3, inPassFolder: 3, total: 3, items: [] },
+        passCopyIssues: { missing: 0, waiting: 3, inPassFolder: 3, total: 3, items: [], next: 3 },
       }),
   });
   await expect(warning(page)).toHaveCount(1);
@@ -730,8 +730,8 @@ test('같은 검사에서 합격이 취소된 사진에만 표시하고, 게시�
     folderChanged: false,
   };
   const items = [
-    { ...copy, photoId: 1, target: '불합격' },
-    { ...copy, photoId: 2, target: null },
+    { ...copy, photoId: 1, target: '불합격', inPassFolder: true },
+    { ...copy, photoId: 2, target: null, inPassFolder: false },
   ];
   let release = () => {};
   const wait = new Promise<void>((resolve) => {
@@ -927,4 +927,222 @@ test('실시간 검사의 화면이 같은 조회의 실패를 말하면 문장�
   await expect(said).toHaveCount(0);
   await expect(retry).toHaveCount(0);
   await expect(warning(page)).toContainText(COPY);
+});
+
+const RUN = 'b'.repeat(32);
+const left = (photoId: number) => ({
+  name: `part-${photoId}.png`,
+  folder: 'out',
+  at: '2026-12-20T12:00:00Z',
+  run: RUN,
+  photoId,
+  place: '합격',
+  target: '불합격',
+  state: 'waiting',
+  folderChanged: false,
+  inPassFolder: true,
+});
+const counted = (count: number, ...photos: number[]) => ({
+  passCopyWarning: COPY,
+  passCopyIssues: {
+    missing: 0,
+    waiting: photos.length,
+    inPassFolder: count,
+    items: photos.map(left),
+    next: null,
+  },
+});
+
+test('답이 61초 걸리는 동안 목록이 같은 두 경고를 거듭 확인해도 제목의 수는 답 두 번 안에 나오고 내려가지 않는다', async ({
+  page,
+}) => {
+  test.setTimeout(180_000);
+  const SLOW = 61_000;
+  const waits: { asked: number; send: () => Promise<void> }[] = [];
+  let now = 0;
+  let live = false;
+  let version = 0;
+  let lists = 0;
+  let most = 0;
+  await page.clock.install();
+  await open(page, {
+    warned: [1, 2],
+    asked: () => void lists++,
+    // 검사의 요약을 읽을 때마다 기록 번호가 올라 사진 목록도 다시 읽는다.
+    run: {
+      get decisionVersion() {
+        return ++version;
+      },
+    },
+    status: async (_, answer) => {
+      // 첫 답은 한 장만 남았던 때의 것이다.
+      if (!live) return answer(counted(1, 1));
+      await new Promise<void>((done) => {
+        waits.push({
+          asked: now,
+          send: async () => {
+            await answer(counted(2, 1, 2));
+            done();
+          },
+        });
+        most = Math.max(most, waits.length);
+      });
+    },
+  });
+  live = true;
+  const title = warning(page).locator('b');
+  // 목록을 먼저 읽고 물은 첫 답이면 한 개가 맞다. 목록이 두 장을 다시 말한 때부터 잰다.
+  await expect(async () => {
+    await page.clock.runFor(1_000);
+    now += 1_000;
+    await expect(title).toHaveText(withdrawal.project(null), { timeout: 200 });
+  }).toPass({ timeout: 30_000 });
+  const start = now;
+  const before = lists;
+  let since: number | null = null;
+  while (now < 300_000) {
+    now += 1_000;
+    for (const one of waits.filter((w) => now - w.asked >= SLOW)) {
+      waits.splice(waits.indexOf(one), 1);
+      await one.send();
+      await expect(title).toHaveText(withdrawal.project(2));
+    }
+    await page.clock.runFor(1_000);
+    const text = await title.innerText();
+    expect(text).not.toBe(withdrawal.project(1));
+    if (text === withdrawal.project(2)) since ??= now;
+    if (since !== null) expect(text, `${now / 1000}초`).toBe(withdrawal.project(2));
+  }
+  expect(since! - start).toBeLessThanOrEqual(2 * SLOW + 2_000);
+  expect(lists - before).toBeGreaterThan(20);
+  expect(most).toBeLessThanOrEqual(2);
+  console.log(
+    'title number',
+    JSON.stringify({ took: since! - start, lists: lists - before, most }),
+  );
+});
+
+test('수와 목록이 맞지 않는 답이 이어지면 표시를 모두 남기고 한 번만 바로 다시 물으며, 맞는 답이 바로잡는다', async ({
+  page,
+}) => {
+  let body: object = { ...counted(2, 1, 2), correctionWarning: NOTICE };
+  let reads = 0;
+  await page.clock.install();
+  const project = await open(page, {
+    warned: [1, 2],
+    status: async (_, answer) => {
+      reads++;
+      await answer(body);
+    },
+  });
+  const title = warning(page).locator('b');
+  const mark = (n: number) =>
+    page.locator(`[data-inspection-row="${n}"]`).getByText(withdrawal.mark);
+  await expect(title).toHaveText(withdrawal.project(2));
+  await expect(mark(2)).toHaveCount(1);
+  // 이 뒤로는 운영 현황의 답만 표시를 바꾼다.
+  await page.route(`**/projects/${project}/inspections/**`, () => new Promise(() => {}));
+  const before = reads;
+  body = counted(1, 1, 2);
+  await page.clock.runFor(30_000);
+  // 시계의 답이 맞지 않아 바로 한 번 더 묻고, 그 답도 맞지 않는다.
+  await expect.poll(() => reads).toBe(before + 2);
+  await expect(page.getByText(withdrawal.unsettled)).toBeVisible();
+  await expect(title).toHaveText(withdrawal.project(null));
+  await expect(page.getByText(withdrawal.readFailed)).toHaveCount(0);
+  await page.clock.runFor(20_000);
+  await page.waitForTimeout(500);
+  expect(reads).toBe(before + 2);
+  // 그다음은 시계만 묻는다.
+  await page.clock.runFor(10_000);
+  await expect.poll(() => reads).toBe(before + 3);
+  await page.waitForTimeout(500);
+  expect(reads).toBe(before + 3);
+  await expect(mark(1)).toHaveCount(1);
+  await expect(mark(2)).toHaveCount(1);
+  await expect(warning(page)).toContainText(COPY);
+  body = counted(1, 1);
+  await page.clock.runFor(30_000);
+  await expect(title).toHaveText(withdrawal.project(1));
+  await expect(page.getByText(withdrawal.unsettled)).toHaveCount(0);
+  await expect(mark(1)).toHaveCount(1);
+  await expect(mark(2)).toHaveCount(0);
+  expect(reads).toBe(before + 4);
+});
+
+test('운영 현황의 사본 알림과 틀의 제목은 같은 때에 수를 말하고, 다음 쪽을 읽거나 읽지 못해도 지난 수를 말하지 않는다', async ({
+  page,
+}) => {
+  const answers = {
+    // 두 행이 합격 폴더에 있다면서 하나라고 한다.
+    wrong: counted(1, 1, 2),
+    right: counted(2, 1, 2),
+    mixed: {
+      passCopyWarning: COPY,
+      passCopyIssues: {
+        ...counted(1, 1).passCopyIssues,
+        released: 1,
+        items: [left(1), { ...left(2), state: 'released', inPassFolder: false }],
+        next: 2,
+      },
+    },
+    // 이전 서버의 행은 그 수에 드는 사본인지 말하지 않는다. 수와 목록이 맞는지 견줄 수 없다.
+    old: {
+      passCopyWarning: COPY,
+      passCopyIssues: {
+        ...counted(1, 1).passCopyIssues,
+        items: [{ ...left(1), inPassFolder: undefined }],
+      },
+    },
+  };
+  let now: keyof typeof answers | 'failed' = 'wrong';
+  const project = await open(page, {
+    status: (route, answer) =>
+      now === 'failed' ? route.fulfill({ status: 500, json: {} }) : answer(answers[now]),
+  });
+  await page.route(`**/api/v2/projects/${project}/operations-status/pass-copies?*`, (route) =>
+    route.fulfill({ json: { ...counted(9, 3).passCopyIssues, next: null } }),
+  );
+  await page.goto(`/p/${project}/operate`);
+  const title = warning(page).locator('b');
+  const notice = page.getByRole('group', { name: /사본/ });
+  const collapsed = page.locator('.op-notice-toggle[aria-expanded=false]').filter({
+    hasText: /사본/,
+  });
+  await expect(title).toHaveText(withdrawal.project(null));
+  if (await collapsed.count()) await collapsed.click();
+  await expect(notice.getByText(withdrawal.counting, { exact: true })).toBeVisible();
+  await expect(notice).not.toContainText('아직 합격 폴더에 있습니다');
+  await expect(page.getByText(withdrawal.unsettled)).toBeVisible();
+  await shot(page, 'notice-counting');
+  const again = async (next: typeof now) => {
+    now = next;
+    for (const state of ['hidden', 'visible'])
+      await page.evaluate((value) => {
+        Object.defineProperty(document, 'visibilityState', { configurable: true, value });
+        document.dispatchEvent(new Event('visibilitychange', { bubbles: true }));
+      }, state);
+  };
+  await again('right');
+  await expect(title).toHaveText(withdrawal.project(2));
+  await expect(notice).toContainText('사본 2개가 아직 합격 폴더에 있습니다.');
+  // 넘길 수 없는 폴더의 사본이 함께 있으면 제목에는 수가 없고 알림이 종류마다 말한다.
+  await again('mixed');
+  await expect(title).toHaveText(withdrawal.project(0));
+  await expect(notice).toContainText('사본 1개가 아직 합격 폴더에 있습니다.');
+  await expect(notice).toContainText('사진 1장의 사본을 서버가 옮길 수 없습니다.');
+  await shot(page, 'notice-mixed');
+  await again('old');
+  await expect(title).toHaveText(withdrawal.project(null));
+  await expect(notice.getByText(withdrawal.counting, { exact: true })).toBeVisible();
+  await expect(notice).not.toContainText('아직 합격 폴더에 있습니다');
+  await again('mixed');
+  await expect(notice).toContainText('사본 1개가 아직 합격 폴더에 있습니다.');
+  // 다음 쪽의 답도 수를 싣지만 알림은 틀과 같은 답의 수를 말한다.
+  await notice.getByRole('button', { name: '다음 목록 보기' }).click();
+  await expect(notice).toContainText('part-3.png');
+  await expect(notice).toContainText('사본 1개가 아직 합격 폴더에 있습니다.');
+  await again('failed');
+  await expect(notice).toHaveCount(0);
+  await expect(title).toHaveText(withdrawal.project(0));
 });

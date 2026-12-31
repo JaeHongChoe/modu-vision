@@ -52,6 +52,7 @@ import { Button } from '../components/Button';
 import { FormError } from '../components/FormError';
 import { Card } from '../components/Card';
 import { MenuButton } from '../components/MenuButton';
+import { CorrectionList } from '../components/CorrectionList';
 import { ConfirmDialog, Drawer } from '../components/Dialogs';
 import { useToast } from '../components/Toast';
 import { PageHeading } from '../components/PageHeading';
@@ -1069,6 +1070,7 @@ function ResumeBlock({
           M.deleteBody +
           removalWarning(preview.data?.holds)
         }
+        details={<CorrectionList removal={preview.data} />}
         keepLabel={common.cancel}
         confirmLabel={M.deleteConfirm}
         onConfirm={() => {

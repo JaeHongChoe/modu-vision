@@ -1063,3 +1063,339 @@ backend/tests/test_crosscheck_life_2026_12_30.py::test_withdrawal_uses_smaller_u
 ```
 
 I read existing hosted RESULT lines only. I did not run installations, upgrades, any hosted jobs or life routes, the whole backend suite, web tests, screens, lint or format checks. The new cases use synthetic data. I did not inspect the hosted raw queues, request bodies or headers. All commands and test children exited. No detached processes were started. The checkout and scratch process inventory showed only the inventory shell itself, which exited. `mvr --drop` removed both directories.
+
+## Eighth reading
+
+**Do not sign at `2ab0b5103d`.** The six cases that held the previous signature now draw objections. Five new cases complete without one. A restored rejection can leave the receiver at review. The last complete page read can record either an unannounced rejection or a pass with no approval. A usable card can contradict the calls in its own validation table or the error count of its own test. These are differences in the evidence read by the comparison. The cases do not establish that the hosted product produced any of them.
+
+### Findings that hold the signature
+
+Each test below uses synthetic recorded answers. Each has an unchanged control. The strict marks accept only `Silent`, raised after the comparison has finished with an empty list of objections. The tests collect calls to `fail` and leave `result` printing. Line numbers refer to `customer_api.py` on the reviewed branch.
+
+- **K107 (1)** `test_eighth_restored_word[reject]`. A published review has no human history. After restoration the list gives that same ID an initial and current rejection with model verdict NG, consistently on both reads. Only the old review reached the receiver. At 639–65 `moved_since` checks whether the ID is new or the history length changed. Neither happened. The older entry wins, `every_state_told` finds state zero from before the restore, and only the two new photos get the page check. Both state and transport finish cleanly.
+- **K108 (1)** `test_eighth_final_pages[reject]`. At continuation, the second new photo is review in the list, the run, the photo and the receiver. On the final complete read the photo and list both say reject and the run counts two rejects. The listener still has review. The second list at 495–505 is neither saved nor compared with the first list or the receiver. No later check in the replay of return through reinstall objects.
+- **K109 (2)** `test_eighth_final_pages[pass]`. On the same final read the second photo and its row say pass. The run counts one reject and one pass. The model and initial verdict say review, there is no human decision, no history, no approval mark and no automatic pass on this release. Agreement among these three fresh answers does not justify the pass. No late receipt is needed for either case.
+- **K110 (3)** `test_eighth_two_pages_one_evaluation[val-1]`. The same validation set has ten good photos. The table, one recorded error at confidence 1, overcalls and the model list say one good photo was called defective. At a rejection threshold of 0.6 it cannot have passed. The chart, policy and usable card give ten good passes. In `usable` at 2917–36 a validation recount skips `spread`. Only good, defects and total are compared across these sources.
+- **K111 (3)** `test_eighth_two_pages_one_evaluation[test-1]`. The test table has twenty diagonal calls, zero off diagonal and no mistakes. The model list adds `metrics.test.wrong=1` beside the usable card. That field counts unequal truth and prediction (`training_options.py:1763`). At 3388 `among("total")` accepts one. Neither `usable` nor `cards_agree` compares it with the table. Both K110 and K111 include the list and results URLs in the same snapshot, so the six-cell comparison runs.
+
+Relevant stdout from the development server, with the identical K108 and K109 lines given once, follows. No `FAILED` line was produced.
+
+```text
+K107
+RESULT inspect-last: notices since the update: 3 decisions listed, 3 of them told, the last word of each is the one of the list, and no page warns of a correction or a copy any more
+RESULT inspect-last: inspected after the reinstall=2 receipts=5 delivery numbers=4 without an answer=1
+RESULT inspect-last: verdicts of 2 photos in 1 inspections were held against the list of decisions and the counts
+K108 and K109
+RESULT continue: notices since the update: 3 decisions listed, 3 of them told, the last word of each is the one of the list, and no page warns of a correction or a copy any more
+RESULT continue: verdicts of 3 photos in 2 inspections were held against the list of decisions and the counts
+RESULT reinstall: listener=6 types={'decision': 6}
+K110
+RESULT compare: GET 2 {200: 2} differing bodies=2 status changes=0
+RESULT compare: /api/v2/projects/*/models added .items[].metrics.val.wrong+,.items[].modelUse+
+K111
+RESULT compare: GET 2 {200: 2} differing bodies=2 status changes=0
+RESULT compare: /api/v2/projects/*/models added .items[].metrics.test.wrong+,.items[].modelUse+
+RESULT compare: /api/v2/projects/*/models/*/results added .validationPolicy.testCounts+
+```
+
+### Not holding the signature
+
+- K112 (list) `test_eighth_answer_during_last_journal_read` prints `RESULT after interruption revision=live` and `RESULT recovery command in journal after 0s` without reporting that the server answered.
+- K113 (list) `test_eighth_current_threshold[None]` removes the only statement of the current threshold. The forecast is optional to the comparison. With the field present, 0.6 passes and 0.7 draws an objection.
+- K114 (list) Contrary to §16.2, a restored sorting result can use the same exception. The product permits it too. `test_eighth_sorting_repeat` proves the same class passes and a changed one fails.
+- K98 (list) The early NG can precede the request within the saved-clock tolerance. The receiver ends at NG.
+- K99 (list) The unused lower delivery number carries the later revision. The receiver takes the withdrawal.
+- K100 (list) `receipts_match` does object on these data, but continuation does not call it on this queue. The unexplained success identifies no missing rejection or withdrawal.
+- K102 (list) The warning helpers still read raw arrivals. The claim that `stream` always objects first is too strong. Permitted retries are dropped and warning checks can precede `stream`. The final winner is checked separately.
+- K106 (list) K84 and K85 still draw objections. A second objection about missing delivery numbers can mask loss of the intended check.
+
+### What the earlier cases now prove
+
+The messages below are the hosted failure forms for the test inputs, inferred from the code. They did not appear in the green control. A plus sign belongs to an added field and the trailing shape hides the values.
+
+| Case | Reports it now and second source | Failure line |
+|---|---|---|
+| K93 | Yes. Effective photo verdict from the inspection against the separate decision ledger. `last_word` checks the listener against that ledger. | `FAILED continue: notices: photo 2 is NG on the page of its inspection and REVIEW in the list of decisions` |
+| K94 | Yes. The checker counts each displayed effective verdict itself and compares it with the server's run buckets, processed, total and pending counts. | `FAILED continue: notices: the counts of the inspection are not those of its photos; …` and the equivalent `reviewCount` line |
+| K95 | Yes. The model-list total 21 is compared with the same split's table and evaluation facts, both 20. Project labels also count where available. | `FAILED compare: /api/v2/projects/*/models adds .items[].modelUse+ {…}` |
+| K96 | Yes. The published table and mistake confidence constrain the test card independently of the card. The result policy fixes the remaining cells when both URLs are present. | Same `FAILED compare` modelUse line as K95 |
+| K97 | Yes. The validation chart is recounted and compared with the published table, project labels and evaluation facts. Ten defects disagree with eleven. | Same `FAILED compare` modelUse line as K95 |
+| K101 | Yes. The separate listener contains the late review. The settled queue records its attempt and the list still says reject. | `FAILED inspect-last: notices: the last word on photo 2 is not what its record says; verdict 불합격 -> 재검, revision 1 -> 0` |
+
+These are independent observations of a discrepancy at a page, count, card or delivery. Full independence of cause is more limited. K93 reads a ledger (`decision_records.py:1435`) derived from the inspection, and K94's two server counts use the same buckets (`inspection.py:2869–76,2928–31`). Neither proves that the underlying verdict was authorized. K95–97 share a training evaluation and the product's counting and card functions. The chart, table and recorded calls give separate evidence against a wrong summary, while the current card and policy can share a counting error. K101 has a separate witness to delivery in the listening process. The attempt and the ledger alone cannot establish what it heard.
+
+**K94 in isolation.** Disabling one of two objections leaves the other active on the old example. That is a limitation of that test as a mutation check. With the actual rules active `test_eighth_one_count_alone` changes only `counts` or only `reviewCount` and gets exactly the corresponding objection. The author's guard at 2436–65 also separates them and requires missing fields on the whole read. I found no silent pass caused by just one wrong count in a complete response. K109 has perfectly matching counts and a missing basis for the verdict.
+
+### Which read each check uses
+
+- **Inside reconciliation.** `settled` (451–61) takes a queue, the listener and a queue again, up to 30 tries. The first queue must exist and have no waiting row. Only `waiting`, `failed`, `last` and `attempts` must agree. The address, other projects and the full queue bodies are outside that stability test. `reconcile` (506–28) drains once, reads the list, newest run and photos and evaluates `no_warning_left` on the status, runs and photos **before** the second sample. It then saves the list and runs `against_the_record`, `stream`, `last_word`, `every_state_told`, `decisions_kept` and the photo comparison. The notice rules use the second sample. There is no new read for the printed count, which counts distinct IDs in arrivals, including any earlier record of an ID.
+- **Final batch.** At 537–60 an earlier pair sets the lower bound and the listener offset. There is a drain before each human action. At 560–76 both transport checks, the lost-answer check and the printed totals consume the pair returned by `reconcile`. K101 is closed within that interval. At 4374 `every_photo("last")` then reads the server again, outside the sample. Continuation does the same at 392 for both runs. Those reads do not update the saved list.
+- **Earlier observations.** `mark` (153), `serving` (224) and `hook` (270–76) record positions, ledger opening and registration at their own times. `verify_passes` (4253–55) brackets the photo read with `corrected` and, conditionally, a queue read. `taken_back_told` (418–31) polls its own filtered arrivals, checks the history and withdrawal time before reconciliation. `correction_warned` (3130) and `corrected` (3148) use last raw arrivals. These checks do not all run on the final sample.
+- **Snapshots and backups.** Saves mark the listener cutoff, read the queue, check backup continuity where applicable, then read receipts and check their order (3980–89). Comparisons read receipts then the current queue once (3987–4038). They use the resulting pair for transport, stream, ledger, the main project's last word and displayed queue figures. Published states are checked at compare. `receipts_match` runs at compare and reinstall, plus the final batch. `kept_until_the_snapshot` and `keep_notices` (4138–53) have separate listener reads for the intervening periods. There is no global final pair across these operations.
+
+### K103 to K105
+
+**K103 is in.** Lines 586–612 require a decision waiting in the backup with text for the same project and number, an intervening start mark for `NOBODY`, and `decision_records._waited_pass(RESTORED, …)` on the saved text and projected later body. The product checks a releasing verdict, equivalence of the old and new verdict, and every populated `SAME_PASS` field (2967–88). The two projected receipts may differ only in `modelDisplayName`, `overrideHistory` and `reasonDetails`. No pair that fails that product predicate with `RESTORED` supplied gets this exception. The checker infers restoration from the interval and supplies that sentinel itself. It has no independent evidence of the actual sent marker in `queue_of` (1512–28). Sorting is covered by `restored_passes.releases` (89–91), as K114 illustrates.
+
+**K104 is in.** At 563–76 the unanswered delivery must occur exactly twice with equal full digests of the projected bodies, both for the second photo's NG. The result includes the delivery, both verdicts, revisions and 16 hex digits of each digest, and counts distinct numbers separately. It counts unanswered numbers, not individual missing replies. The guard also exercises a silent OK.
+
+**K105 is in.** At 620–22 a new-release decision with a missing or non-integer revision draws an objection and is skipped before it can become a winner. The model guard checks an empty winner for a first unnumbered notice and retains the previous winner where there is one.
+
+### Result pages and interruption checks
+
+The result-page merge (`d57a4bb296`, 35 insertions and three deletions) widens what can be omitted. Lines 2798–2800 require `ordinaryThreshold` to be absent from the results policy where a pass line is missing. Lines 2824–32 factor out the same policy calculation. At 3297–3316 and 3406–10 a supplied `settingsForecast` must have the four named keys, a quoted lowercase 64-hex revision, threshold 0.6, recounted validation figures and the policy's test counts. `unnamed` (3472–89) enforces presence for the warnings only. K113 shows that both locations of the threshold can now be absent. The routing forecast can now add a settings revision of that shape and any listed evaluation ID, without demonstrating newest or the actual settings version. With no published list the ID can be null or a 32-character value matching `digits(32)`. The six-cell and receipt checks themselves did not change.
+
+The script in `37b66aa933` (code `b1412975b8`) bounds its polling, with two qualifications. Lines 337–40 take the journal cutoff immediately before restart. The elapsed timer in `recovery` (67–92) starts **after** the restart command returns. Once the command is found the loop still observes at least four seconds. Otherwise it breaks at 30 elapsed seconds, measured after each probe. A probe may finish beyond that point. Curl has a two-second limit and neither the service command nor journal read has a script timeout. Registration (162–73) allows 15 iterations, breaking on status 218 or a health answer, then reads the status again. These are not hard wall-clock deadlines.
+
+With no matching unit line, the script prints state, an all-journal diagnostic count and the filtered unit tail, then `FAILED <step>: missing recovery command in journal` and sets the failure file. An unrelated journal match cannot rescue it. The old single look would fail a command first printed at five seconds, which now passes intentionally. The earlier 3-second registration look could also miss a later 218. K112 is a different case. An answer first available during the last journal read appears in the final `health` output but never sets `answered`. The old code made another checked health call after printing. A server that stayed up at that point would have failed. The old backup-interruption diagnostic is gone, with `ready` still checking the published version.
+
+The guards in `test_acceptance_guards_2026_12_30.py:418–490` use a simulated clock. They verify second 5, missing at 30 with filtered diagnostics, early command with and without a response by second 3, and registration at 6, 2 or 15 seconds. They do not simulate a transition inside the last journal read or blocking service commands. Section 17.3 is outside this reading.
+
+### Hosted control 52910769936
+
+I read the five supplied RESULT files, 1,248 lines. The control revision is `2d59894d1` (C line 50), the published version `888996cf5f`. The control uses the last green product plus the eighth comparison. It cannot settle the product warning in §16.5, the later result-page changes, the new waits or §17.3. There is no reported failure or skip in these files. The issue count, refusals and deliberate nonzero exits below still matter.
+
+I compared every line with `52876155052` by job, including repeats. For generated names, times and space measurements I compared the kind of value. The seventh reading's field inventories and explanations still apply. The following is an index of what §16 does not enumerate and of the added evidence it describes. Ranges are inclusive, counted from one.
+
+| A 22.04 | A 24.04 | Output in the control |
+|---|---|---|
+| 1–20 | 1–20 | Published install, status 218 retry, sign-in, backup, role, key and test receipt. Seed 16/16/4, numbers, training, inspection of six, pass, reject, undo, old sheet route absent, reports and sorting. At 12 the board shows the 12 photos in four kinds in a different order from the count keys, as intended by `numbered` and `reordered`. |
+| 21–35 | 21–35 | 1,503 GETs, 1,431 OK, 52 missing, 20 invalid. Refusal groups include 46 explanation routes. Twelve arrivals including ten decisions, test and drift. Four decisions marked, six copies, one pass, twelve backup attempts, nothing waiting or failed. |
+| 36–52, 229–237 | 36–52, 230–238 | Both updates exit zero. GPU status 200, readiness 404 then 200, projects with issues 0→1 without a named cause. Certificate scope, possible 503 while checking, explicit return, UTC, stopped timer and missing write restriction measurement. |
+| 53–161 | 53–162 | Two sets of six maps, two packages differing in instructions and reference program, provenance for six exports, evaluation files unknown or noted with 2→2 misses, unknown forecast and sampled rejects. Admin, backups and pretrained gain 3/2/2 rows. 1,503 GETs, 1,477 OK, 6 missing, 20 invalid, 46 status changes. Six refusal, 11 release, 43 addition and 25 expected groups. Address present, no wait or failure, 13 receipts including a certificate alert. |
+| 162–176 | 163–177 | Pass copy moved aside, new training, NG, sheet, original run now five reviews and one NG. The correction warning precedes delivery. Review, pass, then numbered withdrawal. Twelve decisions listed and told. **New 173/174** report twelve photos in two inspections checked against decisions and counts. Report and backup succeed. |
+| 177–205 | 178–206 | Exit 3 for loss preview, then accepted return exits zero. Lost NG, six decisions, model, sheet, report, changed jobs, designation and excluded records. Published revision running. |
+| 206–228 | 207–229 | Packages match, admin and backup rows +3/+3. Published statuses, twelve differing bodies for session, acceleration, storage and backup fields. Listener 21 with 18 decisions. One pass again, no pass copy. |
+| 238–344, 345–451 | 239–346, 347–454 | Each restore matches six. Export, package, forecast and pretrained diagnostics recur. Compare GET totals and release and addition groups recur, with 27 expected groups including webhook settings and installation directory. Address absent, one waiting, no failure. Both listeners show 22, now two certificate alerts. |
+| 452–455 | 455–458 | Re-registration sees one test and **one** certificate alert on 22.04, one test and **two** alerts on 24.04. Both removal backups now have **three** attempts and empty queues. Previously both hook logs had two arrivals and the 22.04 backup had two attempts. |
+| 456–489 | 459–492 | Removal snapshot 1,643 GETs, 1,565 OK, five 409, eighteen 403, forty-six 422 and nine 404 including the discarded report and downloads. Listener 25, four certificate alerts, seven runs and five decisions. One alert on 22.04 lies outside the registration summary. Service units, environments, rollback code and built assets removed. Data, configuration and checkout retained. |
+| 490–531 | 493–534 | Reinstalled, two matching packages, same statuses as removal. The 28 differing bodies cover session, clocks, space, drift, operation day, acceleration, sheet preview, copy status, retention and readiness. Empty queue, address present, listener 25. |
+| 532–536 | 535–539 | Eight listed and told. **New 533/536** describe the lost reply and retry. **Changed 534/537** now distinguish four numbers from five receipts for two inspected and one unanswered. **New 535/538** check two photos in one inspection. Cleanup inactive. |
+
+The unanswered delivery on 22.04 was `1830342881331`, both NG at revision `1798902112883` with digest prefix `95a020f2aea54f9f`. On 24.04 it was `1830342964307`, both NG at `1798902154420` with `ae8703d8a36c497a`. Both traces fit the two initial notices, pass, reject and its retry. The output gives the two digest prefixes, not raw bodies. The earlier logs did not establish this pairing.
+
+Three recurring details deserve separate identification. Only 24.04 A at 64, 248, 356 shows one train→validation and one reverse proposal for an untrained anomaly project. It has 503 differing bodies instead of 502 on each comparison. The exception at 3922–31 explains acceptance but the log does not give the cause. At 340/447 and 342/450 respectively the disconnected restores show 0→1 waiting. An unattempted alert fits the rule and the later certificate traffic. Its waiting ID and type are absent. Write restriction is unknown at 67/68 on the inherited service. After registration it is applied on 22.04 at 250, 357, 494 and unrestricted on 24.04 at 252, 360, 497. The recorded program mount is writable only in the latter case after registration. Data stays writable on both.
+
+**B, 22.04.** Lines 1–7 repeat startup and the eight-photo case. Lines 8–10 block publication with exit 1, 34 licence flags and no customer archive. Lines 11–21 qualify an unpacked copy with loopback only, install and update offline with null revision, sign in and retain eight verdicts. Lines 22–27 restore the published revision, verify the model and verdicts and clean up. Green does not authorize publication.
+
+**C, both systems.** Line 1 reports prerequisites exit 1 without the reason. Lines 2–17 repeat startup, 218 retry, numbered labels and the five-project, six-row baseline. Lines 18–27 refuse local changes and low space before stopping. Lines 28–36 fill the volume and show error 28, backup failure and restart. Lines 37–44, 45–53 and 54–62 deliberately interrupt backup, installation and migration with exit −9. Tails include unrecorded copies, a test-client import, build advice and certificate scope. Lines 42, 51 and 60 show offline then published recovery and matching records. Lines 63–73 show an occupied port, incomplete automatic return, a return command, the old revision and matching decisions, model and CSV before cleanup. These files predate the new journal timing line. B and C have no receiver.
+
+### Verification and scope
+
+I fast-forwarded to `2ab0b5103d` and committed only the review tests at `1a0dd954f6` before the full run. The report is a separate change. No product or acceptance file changed. All four pytest invocations used `mvr` on the development server. There were zero skips.
+
+| Run | Passed | Failed | Strict expected failures |
+|---|---:|---:|---:|
+| First twelve probes and controls with stdout | 6 | 0 | 6 |
+| Expanded probes without mv_free_apps | 8 | 1 | 7 |
+| Corrected probes without mv_free_apps, stdout enabled | 9 | 0 | 7 |
+| Four complete files at the test commit | 1,105 | 0 | 10 |
+
+The sole failed development node was `backend/tests/test_crosscheck_life_2026_12_30.py::test_eighth_sorting_repeat`. My first sample lacked `sorting=True`. The notice projection therefore translated the category to review. I supplied the sorting mode and model classification, then repeated with the plugin still disabled. The final complete run with the normal plugin confirms the same result.
+
+The four files were `test_crosscheck_life_2026_12_30.py`, `test_acceptance_guards_2026_12_30.py`, `test_preview_comparison_2026_12_30.py` (imports the review fixture) and `test_journey_notices_2026_12_30.py`. The ten strict marks are K98–100 and K107–113. I did not repeat the author's rule-disable experiments, run the whole backend suite, hosted jobs, any actual life route, install, removal, real receiver, web, screen, lint or format checks. I read the supplied hosted RESULT files, without access to raw hosted receipts or queues. All pytest and simulated shell processes exited. No detached jobs were started. The final checkout and scratch process inventory showed only the inventory shell itself, which exited. `mvr --drop` removed both directories.
+
+## Reading of R808
+
+**Do not sign R808 at `59b23070a4`.** The new four-sign path preserves decisions made before the switch. The command given for an older unfinished attempt can still remove a new human rejection from live data without listing it, while the receiver continues to hold the rejection (K115). A separate interruption during a return written by the repaired code admits a service start and then moves the newer record out of live data without asking again (K116). Even direct use of the new shell can apply consent for one rejection to a second, unlisted rejection on an old record (K117). All three findings are major. In all three the rejection is recoverable from the folder set aside. The loss is from the operating ledger.
+
+### K115 (major) — the printed command uses the older comparison
+
+I installed `f51ce9ef74` in a scratch clone. Its Python service predates the guard against starting in `switching`. Its `deploy/run` shell already refuses that phase. The fixture controller launches `backend.team_server` directly, so this first trace is specific to that entry point. I used the `2ab0b5103d` upgrade script and target, both before `672c48fb63`. The Git wrapper intercepted the first `checkout --detach`, signalled only its parent PID and saved the number. The test required that PID to equal the upgrade process it had launched and verified exit −9, the old HEAD, `switching`, absence of `installing` and the saved Python module's identity. No product or checked-out source was edited.
+
+This is a real team service, synthetic anomaly model, six synthetic inspection rows and the real backup, comparison and return programs. The interpreter, process controller and package-tool probes use the installation test conventions. The notice transport's final HTTP hop was replaced for the test by a connection to the test's own local listener on the development server. The service prepared the body and delivery header. The recipient passed them to `customer_api.receiver`. There was no external delivery. I restarted the earlier service, used its decision API to reject a photo at review and verified the human NG and the receipt before the second upgrade.
+
+Here is the administrator output from the first runs. Scratch paths, generated backup names, checksums, timestamps, synthetic image name and confirmation digest are abbreviated. The captured streams are stdout followed by stderr. The first command also emitted a repeated-module warning for the retention check and a test-client deprecation warning. The second repeated the retention warning.
+
+```text
+first upgrade, exit −9
+새 버전을 설치할 구성: 학습 장치 cpu · 선택 구성 없음
+검사 사본 · 이 버전부터 서버가 직접 기록한 사본만 보관 기한에 따라 지웁니다. 기록이 없는 이전 사본은 자동으로 지우지 않으므로 직접 지우십시오.
+  등록한 출력 폴더가 없습니다.
+대조할 사진 · 합성 이상 · 최근 판정한 사진 6장(당시 판정이 불합격·재검인 사진 6장)
+Stopping team service to upgrade f51ce9ef74… to 2ab0b5103d….
+백업 완료 · <archive> · 크기 69 KiB · 프로젝트 1개 · 사진 0장 · 모델 1개 · 판정 6건 · 소요 8초
+SHA-256 · <digest> · 이 값을 백업 파일과 다른 곳에 적어 두고 복원할 때 deploy/restore의 두 번째 값으로 지정하십시오.
+Verified pre-upgrade backup: SCRATCH/data/backups/<archive>
+이전 버전의 답 기록 · 합성 이상 · 사진 6장
+이전 코드와 데이터의 사본을 두었습니다. 여기서부터 실패하면 자동으로 되돌립니다.
+업그레이드 뒤 달라지는 점: 이번 버전은 자동 합격을 열지 않습니다. 합격 후보는 사람이 확인합니다. 자동 합격을 사용하던 프로젝트에서는 사람이 확인할 사진이 늘어납니다.
+
+after restart 재검 -> 불합격
+second upgrade with 59b23070a4, exit 1
+새 버전을 설치할 구성: 학습 장치 cpu · 선택 구성 없음
+검사 사본 · 이 버전부터 서버가 직접 기록한 사본만 보관 기한에 따라 지웁니다. 기록이 없는 이전 사본은 자동으로 지우지 않으므로 직접 지우십시오.
+  등록한 출력 폴더가 없습니다.
+업그레이드 뒤 달라지는 점: 이번 버전은 자동 합격을 열지 않습니다. 합격 후보는 사람이 확인합니다. 자동 합격을 사용하던 프로젝트에서는 사람이 확인할 사진이 늘어납니다.
+끝나지 않은 업그레이드가 있습니다. 먼저 이전 버전으로 되돌리십시오.
+  MV_DATA=SCRATCH/data SCRATCH/checkout/.team-previous/tools/upgrade --return SCRATCH/checkout SCRATCH/control
+
+printed command, exit 0
+이전 커밋 f51ce9ef74f8 · 판정 기록 6건 확인
+새 버전에서 기록한 데이터는 SCRATCH/data.after-upgrade-<time>에 남겨 두었습니다. 대조를 마친 뒤 지우십시오.
+이전 버전으로 되돌리고 서비스를 시작했습니다: f51ce9ef74…
+
+direct 59b23070a4 --return, exit 3
+되돌리면 사람이 불합격으로 판정한 기록 1건이 사라집니다. 이전 데이터에는 같은 부품이 합격으로 남아 있을 수 있으므로 라인 입력을 열기 전에 다시 불합격으로 판정하십시오.
+- 합성 이상 · <photo> · <time> · 당시 판정 불합격
+되돌리면 다음 기록이 이전 버전의 데이터에 없습니다.
+- 기존 판정에 사람이 남긴 확인 1건
+- 놓침으로 확인한 불량 1건
+  놓침과 보류의 기록이 빠지면 자동 합격의 근거가 실제보다 좋게 계산됩니다. 되돌린 뒤 같은 놓침을 다시 기록하고, 보류했던 모델은 자동 합격을 다시 멈추십시오.
+  감사 기록과 도우미 대화의 변경은 세지 않았습니다. 이 변경도 이전 버전에는 없습니다.
+전체 목록: SCRATCH/data/backups/upgrades/records/<time>.json
+목록을 확인하고 되돌리기로 정했으면 다음 명령을 실행하십시오. 그 사이 기록이 늘면 다시 묻습니다.
+  MV_DATA=SCRATCH/data SCRATCH/today --return --accept-loss <digest> SCRATCH/checkout SCRATCH/control
+```
+
+The printed command ran verbatim with `MV_DATA` removed from the invoking environment. It showed no list. The live page lost the human decision, the ledger reverted to 재검 and the model receiver held 불합격. The total stayed at six. I used an independent installation for the first control and repeated the direct preview on the very same record before executing the printed command. Immediately after preview the return record was unchanged, the human rejection remained live and the receiver held 불합격. I did not consent to the loss in this case.
+
+Both shells copy and run the **kept** `2ab0b5103d` Python (`deploy/upgrade:440–452`, old shell 402–411). The old shell only previews `opened`. Its Python calls `losses(..., started=False)` in `switching` and sets `asked=[]`. The new shell explicitly previews `switching` at 473–80. The old Python's separate `losses` action defaults to `started=True`. This explains why the control lists the rejection. It does not demonstrate a fresh post-stop digest check by that older Python. Its `put_back` still exempts `switching`.
+
+`switched` and `judging` are shell variables. The persisted phases are `switching` and `starting` respectively, apart from the short interval before the latter is written. For either unfinished record `room` points to the kept command when reached. In `switching`, earlier code may have restarted and recorded work as above. In `starting`, the new process may already have answered requests before confirmation. The old shell has no upfront preview there, but the old Python compares and returns 3 for new decision rows. The shell prints the list and tries the new service again. An `opened` record permits a later upgrade and receives a manual preview. The second upgrade refuses unfinished records before its stop and does not launch the older return automatically. Its administrator-facing command is the problem.
+
+`672c48fb63` first records `installing=False` in `keep` and `True` immediately before installation. The old and new `mark` functions merge fields into the existing dictionary. Later writes update that dictionary and preserve the key. `--from-backup` refuses an existing verified copy and writes a separate `opened`, `install=True` record without `installing` (`return_from_backup.py:199–202,233–38`). This is a new record, never evidence of an unswitched installation.
+
+**Control with the installed launcher.** The final test uses installed `d7cd1b7ff6`, immediately before `f0c04e2278` added the shell guard. I ran that revision's unmodified `deploy/run` at every start. The test controller replaces the service manager. The interpreter shim routes just the serving process through the local transport fixture. The first upgrade remained `2ab0b5103d`. The second tool was from the test commit `459c0ec535`, identical to `59b23070a4` in the product and deployment files. The shell shim verified the exact upgrade PID **before** signalling it. On the same record, the current preview returned 3 and the printed recovery command then returned 0. The three observations matched the first installation. This reproduces the fault even with the installed startup script in the path.
+
+Here are the differing lines from that trace, in the same notation. The certificate warning appeared twice on the first upgrade and once on the second. The preview reported that it could not check the missed defect on this older release, in place of the missed-defect count and advice above. The human rejection was still listed.
+
+```text
+Stopping team service to upgrade d7cd1b7ff6… to 2ab0b5103d….
+백업 완료 · <archive> · 크기 44 KiB · 프로젝트 1개 · 사진 0장 · 모델 1개 · 판정 6건 · 소요 6초
+업그레이드 시 자체 서명 인증서 교체 예정 | 이전 판이 만든 인증서는 다른 사이트의 인증서에도 서명할 수 있습니다. 새 인증서로 바뀌면 이 서버에 접속하는 PC와 라인 PC마다 새 인증서를 신뢰하도록 설치하고 이전 인증서를 제거해야 합니다. 라인 PC는 새 인증서를 받을 때까지 서버에 연결하지 못해 부품을 재검으로 보냅니다.
+다음 항목은 비교하지 못했습니다. 바뀐 내용이 있는지 화면에서 확인하십시오.
+- 비교하지 못함: 놓침으로 확인한 불량 · 합성 이상 (사람의 의견을 읽지 못함)
+이전 커밋 d7cd1b7ff620 · 판정 기록 6건 확인
+이전 버전으로 되돌리고 서비스를 시작했습니다: d7cd1b7ff6…
+list False live 재검 human None receiver 불합격 aside ['불합격']
+```
+
+### K116 (major) — a return can resume past a decision it never compared
+
+I interrupted the first `put_back` with an exception at entry to `_mark`, after an ordinary `opened` return with no differences had published `returning`. Two different Git commits, the account store, ledger, record, seals, startup check, folder exchange and subsequent Git checkout are real. The decision is a synthetic ledger insertion, as in the author's verdict tests. The test suppresses machine-wide sync and uses the admission function directly. It does not simulate a power cut or start another HTTP service.
+
+1. The installed revision is still the newer one. `verify` accepts `returning`, the marker is absent and `require_prepared(starting=True, remember=True)` allows the service to start.
+2. I added a rejection. A separate `losses` call identified its ID as a new verdict. That call is an observation by the test. The retry does not make it.
+3. `ready` returns immediately. `put_back` at 2235–65 skips the entire `first` block. There is no list, loss acceptance, exit 3 or new note. The old commit returns and the rejection exists only in the aside ledger. The test prints `returning, no marker, start allowed`, `new rejection in live ledger and visible to a fresh comparison` and `resumed without consent, rejection only in aside`.
+
+**Size of the gap.** On the development server via `mvr`, one foreground measurement outside the pytest queue, 12 repetitions with synthetic six-verdict metadata, 11 tool digests and a separate scratch installation. One-minute load went from 33.16 to 32.99. I timestamped completion of each real `os.replace` with `perf_counter_ns` while calling `write_record` then `_mark`. From publication of `return.json` to publication of the marker the range was **71.70–101.67 ms**, median **74.85 ms**. From the final seal rename to the marker it was **35.34–62.13 ms**, median **36.43 ms**. The first interval matters because the preceding seal already accepts the new record. These measure visibility, including intervening writes and flushes. They give no probability of an interruption. Once interrupted the service can run indefinitely before a retry.
+
+### K117 (major) — the new preview can authorize an unlisted rejection
+
+This is a second route through an older `switching` record. On a separate `d7cd1b7ff6` installation I used the current shell directly. Its preview returned 3 and said “그 사이 기록이 늘면 다시 묻습니다.” I saved the command and read the JSON list. I then rejected a different photo through the earlier service, verified the new NG and receipt, and checked that only the first decision ID appeared among the listed decision changes. I ran the exact approval command for that first list. There was no second preview, question or refusal.
+
+```text
+after restart 재검 -> 불합격
+second rejection outside the consent list
+changed 0 이전 커밋 d7cd1b7ff620 · 판정 기록 6건 확인
+새 버전에서 기록한 데이터는 SCRATCH/data.after-upgrade-<time>에 남겨 두었습니다. 대조를 마친 뒤 지우십시오.
+이전 버전으로 되돌리고 서비스를 시작했습니다: d7cd1b7ff6…
+list False live 재검 human None receiver 불합격 aside ['불합격']
+```
+
+The observations on the last line concern the **second** photo. A person agreed to lose only the first rejection. Even if `room` names the new shell, that shell skips the preview with `--accept-loss` and the kept Python ignores the digest in `switching`. The same omission applies to a decision arriving after an empty preview and before the stop. I exercised the nonempty preview. This does not require a second interruption.
+
+### Which way the tool goes
+
+`never_switched` (454–66) requires `switching`, literal `installing=False`, earlier HEAD and empty `git status --porcelain --untracked-files=normal`. An absent key or Git error fails the test. All four signs can coexist with newer **data**, including rejection of a photo already in the copy. They imply that the managed upgrade has not yet run the installer. They cannot attest to arbitrary external changes to ignored runtimes. I found no managed sequence ending only the record while leaving the later installation in place.
+
+- The backup, any service timezone prompt and the capture precede `keep`. Between a completed `keep` and `checkout` there are only a message and the shell phase assignment. The service environment update, data migration, address inspection and new comparison follow `installing=True`. There is no intervening backup or migration.
+- Manual checkout of the old commit after installation cannot remove `True`. Even a stop just after writing `True` and before invoking the installer takes the full path. New HEAD alone, a tracked change or an untracked file also suffices. A clean manual checkout of the earlier commit before `True` is safe because no installer ran.
+- A second upgrade with an unfinished record refuses in `room` if it reaches it. A later `keep` itself will not clear a verified unfinished record. An older record with no flag goes to the full path, with the generation caveat in K115. A first attempt that already reached `opened` can be superseded.
+- `end_unswitched` (476–508) reads a net count for the message. Changing an existing verdict need not change the count. It removes the record first, then the entire `.before-upgrade` and `.team-previous` trees, including tools, runtime copies and seal. It creates no aside or new return notes. Existing `.upgrade-returns`, backups, reports and Git exclusions survive. A live earlier process stays up. A stopped one is started and checked by `previous_runs`. After interruption of cleanup, an unrecorded remnant is discarded before a new copy is made. The three verdict cases repeat an upgrade and check the newer entries. A leftover Git lock still needs the stated manual cleanup.
+
+### Who can exchange the data
+
+The production entry is `upgrade_return.py put-back` (2516) through `deploy/upgrade` (240–86). The shell stops the service, then the Python code takes the data lock. I found two calls to that function in the shell.
+
+| Caller | What happens before a first exchange with repaired tools |
+|---|---|
+| Manual `--return`, line 483 | For `opened` and `switching`, preview while running unless consent was supplied. Any listed difference yields a list, digest command and exit 3. `--from-backup` prepares an independent copy and exits 3 with a separate command. A subsequent actual return rechecks under lock. For `starting` there is no upfront preview. Non-informational changes still block under lock and the shell shows the list and tries the newer service again. |
+| `finish` after `switched` or `judging`, line 350 | Unattended. The unswitched shortcut exchanges nothing. In `switching` a recorded difference blocks. In `starting` non-informational differences block, including changed permissions. In the latter case the shell marks the upgrade opened and tries to restart the new service. |
+| Resume of either | No fresh list in `returning`. Safe only when no new work can have entered the data to be replaced. See K116. |
+
+The `losses` rows are compared as a whole to the supplied digest if `_asked` is nonempty. For unattended `switching`, only recorded or `KINDS` rows without `told` hold the return. Differences solely in settings can result from migration. A damaged kept ledger also exempts its apparent new verdict and miss rows in that branch. `_more_verdicts` can establish a count increase, not a change at equal count. The damaged ledger is named and the aside retained. This exception is specific to unattended recovery while the upgrade is still in progress. A later first exchange by manual command does not receive it.
+
+For the failed installer with a new verdict the Python tool returns 3. The outer shell preserves the original exit 7. The installed checkout is still the target, possibly incomplete, and **neither service is running**. `records_first` says “되돌리지 않았습니다. 새 버전은 시작하지 않았으나 되돌리기용 사본을 만든 뒤에 남은 기록이 있습니다. 담당자가 아래 목록을 보고 정하십시오.” It gives counts, the full list location and a command with `--return --accept-loss` and the digest. It ends “지금 실행 중인 버전이 없으므로 라인은 모든 부품을 재검으로 보내십시오.” The command suffices after review if the records have not changed. The author's test executes it and checks the earlier version. Stale consent in repaired `switching` gives a fresh list and the same service warning. I found no silent service outage in this stop.
+
+### Interruption points
+
+Here “can start” assumes the process has gone away, the data lock is free, the release is otherwise runnable, and someone or the service manager tries to start it. `switching` alone blocks a start in the new `deploy/prepared.py:199–216`. The earlier Python service in the reproduction does not know that guard. Its launcher must also permit starting. The versions examined respect the restore marker. `write_record` at 123–35 first publishes a seal valid for either record, atomically replaces the record and only then narrows the seal. Until the replacement the preceding row applies. A partially copied folder with no verified record is not a return instruction.
+
+| Last publication and next action | Start permitted and version | Can record? | What a retry does |
+|---|---|---|---|
+| Precheck, stop, backup and capture, before a new return record | Earlier version, once the lock is free | Yes | No new copy to exchange. A later upgrade takes a new backup and copy. An older opened copy, if still present, retains its own checks. |
+| `keep` has written links, tools or first seal only | Earlier version | Yes | No matching new record. A fresh keep removes incomplete folders. No exchange. |
+| `switching`, `installing=false`, before checkout | Earlier if it predates the guard, otherwise blocked | Yes on that earlier release | If clean, end without exchange. No list needed. With a pre-repair record the flag is absent and K115 or K117 applies instead. |
+| Checkout in progress, before new HEAD | Earlier or mixed files may run if their start code permits it | Possible | A dirty tree fails the four signs. Lock blocks the full return. After clearing it, a manual return checks losses and unattended rollback stops on new records. |
+| Checkout complete, before the `installing` write | New guarded release blocked. Manual checkout of old files can restore an older start path. | Only on a runnable earlier version | Different HEAD means full comparison. Clean earlier HEAD and false flag allow ending only the record. Installer has not run. |
+| `installing=true`, before install, through environment update, migration and comparison | New guarded release blocked. Earlier code manually checked out may start. | Possible on earlier code | True survives a manual checkout. Full comparison even if the installer did no work. |
+| Shell `judging` before writing `starting` | Still `switching`, same guard | As above | Same full comparison. |
+| `starting` before start, while confirming and before `opened` | New version | Yes | `put_back` compares before exchange. A new decision yields rc 3, list and new-version restart. Merely informational rows do not hold this phase. |
+| `opened` or independent backup preparation complete | Installed version | Yes | Manual preview and fresh post-stop comparison. A new upgrade can supersede the copy only after its own backup. |
+| Loss preview, approval, stop, comparison, repairs, notes or two-version seal before publishing `returning` | As for the preceding record | If that release can run | Retry recomputes losses and verifies consent in the repaired Python. Notes alone never authorize an exchange. The older module in K117 lacks this recheck. |
+| `returning` visible before marker rename, including the final seal and temporary marker | Installed release, even with the present guard | Yes | **K116**. No fresh comparison. A new rejection goes to the aside folder. |
+| `.team-restore-incomplete` visible, including pending copy moves and their updated record | Blocked | No | Only a matching sealed return can resume. No fresh verdict can be recorded. |
+| Finish cut checkout, restore earlier code and branch, exchange runtimes and web assets | Blocked across both versions by the marker | No | Repeat under the marker. No decision is admitted during the code change. |
+| Create aside directory, publish `asideMade`, exchange data by entry, restore notices, verify counts | Blocked until marker removal | No | Resume skips entries already moved. The marker spans the exchange and count check. |
+| Marker removed, before start or before `forget` | Earlier version | Yes | No fresh comparison, but the kept `projects` entry has already moved. `_exchange` skips its absent source. The backup requires this project store (`team_restore.inventory`). This retry cannot reapply the old project ledger. |
+| `forget` removes the record and then the folders | Earlier version | Yes | Old exchange cannot be replayed. The next copy is made from live data. |
+| Unswitched cleanup before deleting the record | Earlier version if its startup guard allows | Yes if running | May repeat cleanup. No live exchange. |
+| Unswitched cleanup after record removal, before folder removal or restart | Earlier version | Yes | No return instruction left. A later keep clears incomplete folders. Nothing overwrites the ledger. |
+
+The evidence for ordinary rows is the write order in `deploy/upgrade:573–641`, `backend/upgrade_return.py:421–508,2223–2359`, the admission checks and the per-entry exchange at 1977–88. A trap that is actually running holds the upgrade lock, and the Python exchange also holds the server's directory lock. When all holders exit, both locks are released. A saved `returning` phase and the marker have different meanings until both exist.
+
+### A checkout interrupted inside Git
+
+I ran one real scratch experiment via `mvr` on the development server, starting one-minute load 29.60. In a shared scratch clone I kept an earlier commit containing `a`. The later commit changes `a` and adds 10,000 small files under `added/`. I launched a single-worker `git checkout --detach`, observed the 501st added path and sent SIGKILL only to my checkout process, PID 3280008. I waited for exit −9.
+
+HEAD and the on-disk index were still old (empty cached diff). File `a` already had the new content, 525 new files were present, and `.git/index.lock` existed. The two porcelain entries were an unstaged change to `a` and `?? added/`. The author's fixture modifies `deploy/install` and adds an untracked `deploy/added`. Its two kinds of dirt and old HEAD/index match. It omits the lock, which the separate lock test supplies on an opened installation. A cut during checkout can expose other intermediate states too.
+
+`never_switched` was false. `ready` said “중단된 git의 잠금 파일이 있어 되돌리지 않았습니다. 아무것도 바꾸지 않았습니다. 다른 git 작업이 없는지 확인하고 이 파일을 지운 뒤 같은 명령을 다시 실행하십시오” and named the lock. Only after reaping my Git process did I remove my scratch lock. I repeated `ready` and ran `put_back`. The earlier HEAD was back, status empty, `added/` absent. `_through_the_cut_checkout` attempts the target first so Git owns those extra files when returning to the old tree. The final check covers HEAD and tracked changes. With an entirely clean old tree and only the lock, unswitched cleanup instead finishes and warns about removing the lock before upgrading.
+
+### The disappearing file
+
+Only `room` at 297 passes `running=True`, for the capacity estimate under live data directories. Its two runtime and web walks are strict. The separate top-level stat and device walk are outside the exception. `_scan` at 250–64 accepts any `FileNotFoundError` from directory traversal or a listed file's `lstat` in that one live walk. It has no suffix test. A journal, WAL, shared-memory file, scratch file or whole vanished subtree qualifies. A WAL may contain committed data, and even a ledger or a decision-bearing run file could disappear. The sole consequence here is missing bytes in a preflight estimate. This list supplies neither the backup nor the record comparison. The stopped backup, `keep` and `losses` read independently. A missing permanent file, unresolved journal, missing decision, unreadable ledger or permissions error cannot be excused in those reads by `_scan`. The preflight does not detect a record deleted before any snapshot.
+
+### K118 (list) — what the life proves
+
+The `before-switch` step occurs at a real point in route C. `customer_run.py:47` starts a new session. The one-command PATH shim in `customer_life.sh:311–345,358–408` intercepts `checkout --detach` before the real Git writes a file. It signals that group. The harness requires 247 (−9), the hook's marker, old HEAD, and a return record. It restarts the earlier service, checks readiness, and calls `meanwhile`. The next upgrade must fail with the explanation and command substring. The test then executes the known kept tool path, checks success and wording, unchanged service PID, removal of both saved folders, absence of a backup-directory aside, readiness, the two site settings and `api records`. It does not parse the whole printed command or enumerate all three possible aside locations.
+
+`customer_api.py:4307–29` compares the initial snapshot, selects the last undecided photo, checks that a decision POST answers NG and saves a new snapshot. The subsequent check binds sorted project names and IDs, the active model ID, every field of every listed photo of one run, and the SHA-256 of that run's CSV. **If NG appears on the page, losing it on return fails this comparison.** The saved snapshot is not itself required to contain NG. No independent decision ledger or receiver is consulted. In the strict case the POST answers NG but both reads still show review. It prints “a verdict recorded between the cut upgrade and its return” and “projects=1 rows=1 model, decisions and CSV match” with no objection.
+
+`9cf7cf5157` is the report. Its literal parent `0fb9ec0539` already has the code and the step. There is no reason to expect that parent to fail this step. The code parent `672c48fb63^` is `2ab0b5103d`. It lacks the step. Applying just the new check to that earlier behavior would fail at least the required explanation on the second upgrade and the return, and the PID check. K115 shows the older command exchanging the data. This is a source comparison, not a hosted replay.
+
+### Manual and changes to existing tests
+
+- **K119 (medium).** `docs/deploy.md:716,736` gives useful directions for the clean four-sign case and the stop with new records. It promises a stop for changed permissions or verdict settings before confirmation without distinguishing unattended `switching`, where a settings-only change is reported and allowed. The unconditional advice to run the printed command also needs qualification for older records and interrupted returns (K115–117).
+- **K120 (list).** A retry of the upgrade with checkout debris may stop at `deploy/upgrade:491` with “The installation checkout has local changes.” before `room` can give the recovery command. The explicit return still checks the lock.
+- **K121 (list).** `test_upgrade_settings_2026_12_22.py:216` excludes any file starting with either store name. This covers SQLite companions but also hides unrelated suffixes. `test_return_copies_2026_12_24.py:479` permits any number of opinion checks, including zero, so it cannot establish that opinions were actually checked. It still excludes other requests and asserts the copy stayed in place.
+
+The other copies change at 468 properly selects unattended rollback for the damaged-copy case. It no longer exercises the default manual mode there. The exact assertions about displaced passes remain. `test_upgrade_return_2026_12_22.py:442` retains the count and exact terminal suffix and path, now with the more accurate “되돌리기 전의 데이터”. I read that file's change only.
+
+### Verification and scope of this reading
+
+I fast-forwarded to `59b23070a4`, committed the initial cases as `bce44ef90e` and the installed launcher and second rejection as `459c0ec535`. Only the reader's test file and this report changed. No repair was made. All four pytest invocations ran through `mvr` on the development server. The loads below are the starting one-minute averages. No run started above 40. All had zero skips.
+
+| Run | Load | Passed | Failed | Strict expected failures |
+|---|---:|---:|---:|---:|
+| Initial printed-command and direct-control probes (183 deselected) | 32.02 | 0 | 1 | 1 |
+| Direct control with `-p no:mv_free_apps` | 35.27 | 1 | 0 | 0 |
+| Four complete files at `bce44ef90e` | 33.86 | 270 | 0 | 13 |
+| Complete reader file at `459c0ec535` with the standard launcher | 29.62 | 173 | 0 | 14 |
+
+The sole failed node was `backend/tests/test_crosscheck_life_2026_12_30.py::test_r808_earlier_copy[current]`. I had marked both commands as gaps. The current shell did preview the loss and so produced a strict XPASS. I made that a positive control, identified the list by “전체 목록” and the consent command, and corrected the diagnostic lookup for the sibling aside directory. The control passed with the plugin off and then on. In the final file it runs within both command cases. The `[changed]` case continues by recording the second rejection. The snapshot case originally had the provisional number K117. Its final number is K118.
+
+I ran `test_return_before_switch_2026_12_31.py`, `test_return_copies_2026_12_24.py` and `test_upgrade_settings_2026_12_22.py` once each, and `test_crosscheck_life_2026_12_30.py` twice in full plus the two probes above. The 21 cases of the first file all passed. The final 14 strict marks cover the previous K98–100 and K107–113 plus these four nodes under `backend/tests/test_crosscheck_life_2026_12_30.py`.
+
+| Node | Finding |
+|---|---|
+| `test_r808_earlier_copy[printed]` | K115 |
+| `test_r808_return_record_before_startup_marker` | K116 |
+| `test_r808_earlier_copy[changed]` | K117 |
+| `test_r808_meanwhile_rechecks_the_record` | K118 |
+
+I ran the separate interrupted checkout once and the 12-pair measurement once. All synthetic installations were confined to scratch folders. The test controllers stopped their own service PIDs, listeners closed and their threads joined. The killed upgrade and Git processes were reaped. Pytest, measurement and scratch commands exited. The final process inventory for the checkout and its temporary directory showed only the inventory shell, which exited. No detached work remains. `mvr --drop` removed both server directories.
+
+I did not run `test_upgrade_return_2026_12_22.py`, the broader related files assigned to the coordinator, the whole backend suite, hosted jobs, the full life routes, actual system service registration, an actual power cut, any page, web, lint or formatting checks, or the ninth comparison round.

@@ -1,3 +1,4 @@
+import { reviewText } from '../domain/reviewCount';
 import { describe, expect, it } from 'vitest';
 import { createFakeApi } from '../api/fake';
 import { ApiError } from '../api/types';
@@ -80,7 +81,7 @@ describe('가짜 도우미 (화면 시험용)', () => {
       if (final?.kind !== 'final') return;
       expect(final.text).toContain(project.name);
       expect(final.text).toContain(result.headline.before);
-      expect(final.text).toContain(`시험 사진 ${total}장 중 재검 ${evaluation.review}장`);
+      expect(final.text).toContain(`시험 사진 ${total}장 중 ${reviewText(evaluation)}`);
     },
   );
 

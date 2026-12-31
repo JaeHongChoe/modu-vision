@@ -2570,7 +2570,7 @@ def action_owed(project, run, pid):
 REMOVAL_COMPARE_LIMIT = 100
 
 
-def settle_before_removal(project, root, state):
+def settle_before_removal(project, root, state, *, settled=None):
     """Called with the project lock. A name survives a failed worker in _found, a restart in OWED.
     Settle the whole batch in one transaction. A busy inspection cannot delay its deletion: its
     ledger records and the archived count then say re-check without writing the inspection."""
@@ -2588,16 +2588,16 @@ def settle_before_removal(project, root, state):
         return set()
     if len(pids) <= REMOVAL_COMPARE_LIMIT:
         try:
-            _compare_photos(project, root, state, sorted(pids), .05, removing=True)
+            _compare_photos(project, root, state, sorted(pids), .05, removing=True, settled=settled)
         except (sqlite3.Error, OSError, ValueError, KeyError, TypeError, ApiV2Error):
             logging.getLogger(__name__).warning("Keeping unreadable actions as re-checks in the ledger", exc_info=True)
         else:
             _paid(root, since, pids)
             return set()
-    return settle_from_ledger(project, root, pids)
+    return settle_from_ledger(project, root, pids, settled=settled)
 
 
-def settle_from_ledger(project, root, pids=None):
+def settle_from_ledger(project, root, pids=None, *, settled=None):
     """With no readable inspection, withdraw every pass the ledger still knows for this run."""
     held = set()
     with decision_records.connection(store.v2_dir(project)) as db:
@@ -2615,6 +2615,8 @@ def settle_from_ledger(project, root, pids=None):
                 item.update(verdict="재검", humanVerdict=None, reasons=["changed_evidence", record_recovery.UNMATCHED])
                 _save(db, project, item)
                 _already_told(db, key)
+                if settled:
+                    settled(db, key)
                 held.add(key)
     return held
 
@@ -2627,7 +2629,7 @@ def _already_told(db, key):
                   and not exists(select 1 from mes.notice_pass_due where id=?)""", (key, key, key))
 
 
-def _compare_photos(project, root, state, pids, timeout, *, removing=False):
+def _compare_photos(project, root, state, pids, timeout, *, removing=False, settled=None):
     from . import inspection
 
     deleted = inspection.deleted_run_ids(state)
@@ -2650,6 +2652,8 @@ def _compare_photos(project, root, state, pids, timeout, *, removing=False):
                                             field_state=state if result.get("fieldAssignment") else None)
                 if removing:
                     _already_told(db, f"{root.name}-{pid}")
+                    if settled:
+                        settled(db, f"{root.name}-{pid}")
                 _returns(project, db, root, only=pid)
                 if _queue_unsupported(db, project, root.name, pid, (inspection.carry.read(db, pid) or {}).get("pixels"), None, deleted):
                     with _guard:

@@ -97,7 +97,7 @@ import { anomalyDataset, localReadiness } from './anomalyMapping';
 import { friendlyMessage, readinessReason, serverNotice } from '../errors';
 import { isUnknownOutcome } from '../unknownOutcome';
 import { newIdempotencyKey } from '../../domain/idempotency';
-import { REREAD_LIMIT_MS, within } from '../../domain/within';
+import { REREAD_LIMIT_MS, whileHeard, within } from '../../domain/within';
 import { duplicateSelection, labelKey } from '../../domain/dataset';
 import { anomalyFolderLabel, anomalyFolderRoles } from '../../domain/importRoles';
 import { fileAtBytes, originalNames, photosIn, pinPath, planUpload } from '../../domain/uploadPlan';
@@ -214,6 +214,8 @@ function decisionTransport(send: typeof fetch = (...args) => fetch(...args)): ty
 }
 
 const RETRIES = 2;
+/** 다시 보낸 묶음을 서버가 받고 있는지 묻는 간격 */
+const ASK_RECEIVING_MS = 2_000;
 
 const notReady = (what: string) => new ApiError('not-available', common.notAvailable(what));
 
@@ -581,19 +583,57 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
     }
   }
 
-  /** 서버가 받아들인 변경 뒤의 목록. 제때 읽지 못하면 변경은 되었고 목록만 모르는 것이라고 따로 말한다. */
+  /** 서버가 받아들인 변경 뒤의 목록. 읽지 못하면 변경은 되었고 목록만 모르는 것이라고 따로 말한다. */
   async function readAfterWrite(projectId: string): Promise<Dataset> {
-    const read = await within(REREAD_LIMIT_MS, () => loadDataset(projectId));
+    const read = await within(REREAD_LIMIT_MS, () => loadDataset(projectId)).catch(() => undefined);
     if (!read) throw new ApiError('photo_list_unread', B.listUnread);
     return read.dataset;
   }
 
   /* ---------- 가져오기 ---------- */
-  async function waitForImport(projectId: string, jobId: string): Promise<ServerJob> {
+  /** 답을 듣지 못한 묶음의 키. 그 뒤에 같은 키로 보내는 것은 정한 시간까지만 기다린다. */
+  const unheardBatches = new Set<string>();
+
+  async function waitForImport(
+    projectId: string,
+    jobId: string,
+    heard: () => void,
+    late: () => boolean,
+  ): Promise<ServerJob> {
     for (;;) {
       const job = await http.get<ServerJob>(`/projects/${projectId}/jobs/${jobId}`);
-      if (job.state === 'done' || job.state === 'failed' || job.state === 'stopped') return job;
+      heard();
+      if (late() || job.state === 'done' || job.state === 'failed' || job.state === 'stopped')
+        return job;
       await sleep(Math.min(pollMs, 200));
+    }
+  }
+
+  /**
+   * 다시 보낸 묶음을 서버가 받아 처리하는 동안은 답이 늦어도 답이 없는 것이 아니다. 그 작업을 물어 진행 중이면 알리고, 끝났으면
+   * 그 답을 쓴다. 그 밖에는 보낸 요청의 답을 기다린다.
+   */
+  async function received(
+    projectId: string,
+    jobId: string,
+    answer: Promise<ServerJob>,
+    heard: () => void,
+    late: () => boolean,
+  ): Promise<ServerJob> {
+    let answered = false;
+    const end = () => {
+      answered = true;
+    };
+    answer.then(end, end);
+    for (;;) {
+      await sleep(ASK_RECEIVING_MS);
+      if (answered || late()) return answer;
+      const job = await http
+        .get<ServerJob>(`/projects/${projectId}/jobs/${jobId}`)
+        .catch(() => null);
+      if (job?.state === 'done') return job;
+      if (job && ['queued', 'running', 'stopping'].includes(job.state) && job.stage !== 'waiting')
+        heard();
     }
   }
 
@@ -874,7 +914,13 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
     async importPhotos(projectId, input: ImportInput) {
       const files = input.files ?? [];
       if (files.length === 0) throw new ApiError('no-files', M.errors.noFiles);
-      const { counts: counts0 } = await fetchCounts(projectId);
+      const key = input.idempotencyKey ?? newIdempotencyKey();
+      const uncertainBefore = () => [...unheardBatches].some((id) => id.startsWith(`${key}.`));
+      const first = uncertainBefore()
+        ? await within(REREAD_LIMIT_MS, () => fetchCounts(projectId))
+        : await fetchCounts(projectId);
+      if (!first) throw new ApiError('unreachable', common.serverUnreachable);
+      const { counts: counts0 } = first;
       const segmentation = 'photosPerClass' in counts0;
       const detection = 'boxesPerClass' in counts0 || segmentation;
       const anomaly = 'calibrationGood' in counts0;
@@ -908,7 +954,6 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
         );
       const total = plan.photos;
       const bytesTotal = plan.bytes;
-      const key = input.idempotencyKey ?? newIdempotencyKey();
       const serverSkipped: { name: string; reason: string }[] = [];
       const failed: FailedFile[] = [];
       let done = 0;
@@ -920,10 +965,17 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
       const receivedPaths: string[] = [];
       let interrupted = false;
       let retryOriginal = false;
+      let uncounted = false;
+      /** 다시 보낸 묶음이 한도까지 조용했다. 이 가져오기에서는 더 기다리지 않는다. */
+      let silent = false;
       let failedInRow = 0;
       // 취소하면 서버에 지금 묶음의 중지를 알린다. 서버가 받던 묶음은 하나도 남기지 않는다.
       let current: string | null = null;
+      /** 보냈고 아직 결과를 듣지 못한 묶음의 키 */
+      let pendingBatch: string | null = null;
       const cancelCurrent = () => {
+        // 결과를 듣기 전에 취소했다. 끝을 다 묻지 못한 동안 다시 보내도 처음 보낸 것이 되지 않는다.
+        if (pendingBatch) unheardBatches.add(pendingBatch);
         if (current)
           void http.post(`/projects/${projectId}/jobs/${current}/cancel`).catch(() => undefined);
       };
@@ -939,7 +991,8 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
           total,
           bytesDone: bytesDone + extraBytes,
           bytesTotal,
-          failed: failed.filter((f) => !/\.json$/i.test(f.name)).length,
+          // 저장되었는지 모르는 묶음은 실패로 세지 않는다.
+          failed: retryOriginal ? 0 : failed.filter((f) => !/\.json$/i.test(f.name)).length,
           phase,
           ...(currentName ? { current: currentName } : {}),
         });
@@ -955,41 +1008,98 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
         if (input.labelId)
           form.append('label', anomaly ? input.labelId : labelNameOf(input.labelId));
         // 드롭 하나에 키 하나, 묶음마다 끝에 번호. 같은 드롭을 다시 보내면 이미 들어간 묶음은 서버가 다시 넣지 않는다.
-        const headers = { 'Idempotency-Key': `${key}.${b}`.slice(0, 128) };
+        const batchKey = `${key}.${b}`;
+        const unheardBefore = unheardBatches.has(batchKey);
+        const headers = { 'Idempotency-Key': batchKey.slice(0, 128) };
         let job: ServerJob | null = null;
         let uncertainBatch = false;
         const unanswered = new Set<string>();
+        /**
+         * 답을 잃은 묶음의 작업 번호를 나중에 다시 묻는다. 같은 묶음의 예약 번호가 여러 개여도 저장은 같은 키로 한 번뿐이다.
+         */
+        const askLater = (ids: string[]) =>
+          input.onReceipt?.(b, async () => {
+            let unknown = false;
+            for (const id of ids) {
+              const receipt = await http
+                .get<ServerJob>(`/projects/${projectId}/jobs/${id}`)
+                .catch(() => null);
+              if (receipt?.state === 'done') return receipt.receivedPaths ?? null;
+              if (receipt?.state !== 'failed' && receipt?.state !== 'stopped') unknown = true;
+            }
+            return unknown ? null : [];
+          });
+        /** 묶음 하나를 보내고 끝난 작업을 받는다. 기다림이 끝났거나 취소했으면 더 보내지 않고 null */
+        const sendBatch = async (
+          again: boolean,
+          heard: () => void,
+          late: () => boolean,
+        ): Promise<ServerJob | null> => {
+          // 먼저 작업 번호를 받아 두어야 보내는 도중에도 서버에 중지를 요청할 수 있다.
+          const reserved = (
+            await http.post<ServerJob>(`/projects/${projectId}/imports/reserve`, {
+              paths: batch.map((file) => file.path),
+            })
+          ).id;
+          if (late()) {
+            void http.post(`/projects/${projectId}/jobs/${reserved}/cancel`).catch(() => undefined);
+            return null;
+          }
+          heard();
+          current = reserved;
+          if (input.signal?.aborted) {
+            cancelCurrent();
+            return null;
+          }
+          // 한 번의 드롭은 첫 묶음에서만 양품 지정을 확인한다. 뒤의 묶음은 이미 시작한 가져오기의 일부다.
+          const role =
+            b === 0 && input.expectedNormalLabel !== undefined
+              ? '&expectedNormalLabel=' + encodeURIComponent(input.expectedNormalLabel)
+              : '';
+          pendingBatch = batchKey;
+          const answer = http.postFormWithProgress<ServerJob>(
+            `/projects/${projectId}/imports?jobId=${encodeURIComponent(reserved)}${role}`,
+            form,
+            (loaded, all) => {
+              if (late()) return;
+              heard();
+              const sentBytes = (loaded / all) * batchBytes;
+              const i = fileAtBytes(batch, sentBytes);
+              report(photosIn(batch.slice(0, i)), sentBytes, batch[i]?.name);
+            },
+            headers,
+            input.signal,
+          );
+          const sent = again
+            ? await Promise.race([answer, received(projectId, reserved, answer, heard, late)])
+            : await answer;
+          if (late()) return null;
+          heard();
+          // 이미 들어간 묶음이면 서버는 처음 작업의 번호로 답한다.
+          current = sent.id;
+          report(photosIn(batch), batchBytes, undefined, 'checking');
+          return waitForImport(projectId, sent.id, heard, late);
+        };
         for (let attempt = 0; ; attempt++) {
           try {
-            // 먼저 작업 번호를 받아 두어야 보내는 도중에도 서버에 중지를 요청할 수 있다.
             current = null;
-            current = (
-              await http.post<ServerJob>(`/projects/${projectId}/imports/reserve`, {
-                paths: batch.map((file) => file.path),
-              })
-            ).id;
-            if (input.signal?.aborted) {
-              cancelCurrent();
-              break;
+            const again = attempt > 0 || unheardBatches.has(batchKey);
+            if (!again)
+              job = await sendBatch(
+                false,
+                () => undefined,
+                () => false,
+              );
+            else {
+              const answer = await whileHeard(REREAD_LIMIT_MS, async (heard, late) => ({
+                job: await sendBatch(true, heard, late),
+              }));
+              if (!answer) {
+                silent = true;
+                throw new ApiError('unreachable', common.serverUnreachable);
+              }
+              job = answer.job;
             }
-            // 한 번의 드롭은 첫 묶음에서만 양품 지정을 확인한다. 뒤의 묶음은 이미 시작한 가져오기의 일부다.
-            const role =
-              b === 0 && input.expectedNormalLabel !== undefined
-                ? '&expectedNormalLabel=' + encodeURIComponent(input.expectedNormalLabel)
-                : '';
-            const sent = await http.postFormWithProgress<ServerJob>(
-              `/projects/${projectId}/imports?jobId=${encodeURIComponent(current)}${role}`,
-              form,
-              (loaded, all) => {
-                const sentBytes = (loaded / all) * batchBytes;
-                const i = fileAtBytes(batch, sentBytes);
-                report(photosIn(batch.slice(0, i)), sentBytes, batch[i]?.name);
-              },
-              headers,
-              input.signal,
-            );
-            report(photosIn(batch), batchBytes, undefined, 'checking');
-            job = await waitForImport(projectId, sent.id);
             break;
           } catch (e) {
             if (input.signal?.aborted) break;
@@ -999,12 +1109,16 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
             const connectionLost = isUnknownOutcome(err);
             if (connectionLost && current) {
               const asked = `/projects/${projectId}/jobs/${current}`;
-              const receipt =
-                (await within(REREAD_LIMIT_MS, () => http.get<ServerJob>(asked)).catch(
-                  () => null,
-                )) ?? null;
+              const read = silent
+                ? undefined
+                : await within(REREAD_LIMIT_MS, () => http.get<ServerJob>(asked)).catch(() => null);
+              if (read === undefined) silent = true;
+              const receipt = read ?? null;
               if (receipt?.state === 'done' || receipt?.code === 'upload_interrupted') {
-                if (receipt.code === 'upload_interrupted' && uncertainBatch) retryOriginal = true;
+                if (receipt.code === 'upload_interrupted' && uncertainBatch) {
+                  retryOriginal = true;
+                  unheardBatches.add(batchKey);
+                }
                 job = receipt;
                 break;
               }
@@ -1013,29 +1127,47 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
                 unanswered.add(current);
               }
             }
-            if ((connectionLost || err.code === 'import_running') && attempt < RETRIES) {
+            if ((connectionLost || err.code === 'import_running') && attempt < RETRIES && !silent) {
               await sleep(Math.min(pollMs, 500) * (attempt + 1));
               continue;
             }
-            if ((connectionLost && current === null) || uncertainBatch) {
+            // 앞선 가져오기에서 답을 잃은 묶음은 이번에 예약도 받지 못했어도 들어갔을 수 있다.
+            const uncertain = uncertainBatch || (connectionLost && unheardBatches.has(batchKey));
+            if ((connectionLost && current === null) || uncertain) {
               interrupted = true;
-              retryOriginal = uncertainBatch;
+              retryOriginal = uncertain;
+              if (uncertain) unheardBatches.add(batchKey);
             }
             lastError = err;
             break;
           }
         }
+        pendingBatch = null;
         // 계정 허용량에 닿으면 남은 묶음도 같은 이유로 거절되므로 바로 멈춘다 (언제 풀리는지는 오류 문장에 있다).
         const quota = lastError?.code === 'upload_quota' || lastError?.code === 'job_quota';
         if (input.signal?.aborted) {
-          // 서버가 이미 기록을 시작한 묶음은 중지되지 않고 끝난다. 그 결과만 센다.
-          if (current) {
-            const settled = await settleImport(projectId, current);
-            if (settled?.state === 'done') added += settled.import?.added ?? 0;
+          // 서버가 이미 기록을 시작한 묶음은 중지되지 않고 끝난다. 그 결과만 센다. 묻지 못했으면 0장이 아니라 모르는 것이다.
+          const ids = [...new Set([...(current ? [current] : []), ...unanswered])];
+          let unknown = unheardBefore;
+          for (const id of ids) {
+            const settled = await settleImport(projectId, id);
+            if (settled?.state === 'done') {
+              added += settled.import?.added ?? 0;
+              if (settled.receivedPaths) input.onReceipt?.(b, settled.receivedPaths);
+              unknown = false;
+              break;
+            }
+            if (!settled) unknown = true;
           }
+          if (unknown) {
+            unheardBatches.add(batchKey);
+            if (ids.length) askLater(ids);
+          } else unheardBatches.delete(batchKey);
+          uncounted = uncertainBefore();
           break;
         }
         if (job && job.state === 'done') {
+          unheardBatches.delete(batchKey);
           added += job.import?.added ?? 0;
           recordedDefects += job.import?.recordedDefects ?? 0;
           receivedPaths.push(...(job.receivedPaths ?? []));
@@ -1055,20 +1187,7 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
           lastError = null;
         } else {
           if (job?.code === 'upload_interrupted') interrupted = true;
-          if (unanswered.size) {
-            input.onReceipt?.(b, async () => {
-              // 같은 묶음의 예약 번호가 여러 개여도 저장은 같은 키로 한 번뿐이다.
-              let unknown = false;
-              for (const id of unanswered) {
-                const receipt = await http
-                  .get<ServerJob>(`/projects/${projectId}/jobs/${id}`)
-                  .catch(() => null);
-                if (receipt?.state === 'done') return receipt.receivedPaths ?? null;
-                if (receipt?.state !== 'failed' && receipt?.state !== 'stopped') unknown = true;
-              }
-              return unknown ? null : [];
-            });
-          }
+          if (unanswered.size) askLater([...unanswered]);
           const reason = job?.error ?? lastError?.message ?? M.errors.importNone;
           failed.push(
             ...batch.map((f) => ({
@@ -1100,10 +1219,10 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
       }
       input.signal?.removeEventListener('abort', cancelCurrent);
 
-      const { counts } = await fetchCounts(projectId).catch((error: unknown) => {
-        if (!interrupted) throw error;
-        return { counts: counts0 };
-      });
+      // 사진은 이미 들어갔거나 들어갔는지 모른다. 뒤의 수를 읽지 못한 것으로 가져오기를 실패했다고 하지 않는다.
+      const counted = silent
+        ? undefined
+        : await within(REREAD_LIMIT_MS, () => fetchCounts(projectId)).catch(() => undefined);
       const cancelled = input.signal?.aborted === true;
       const skippedAll = [...localSkipped, ...serverSkipped];
       if (!cancelled && added === 0 && failed.length === 0)
@@ -1119,13 +1238,14 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
         ]);
       return {
         added,
-        unlabeled: 'unlabeled' in counts ? counts.unlabeled : 0,
+        unlabeled: counted && 'unlabeled' in counted.counts ? counted.counts.unlabeled : 0,
         skipped: skippedAll.length,
         skippedLines: skippedLines(skippedAll),
         ...(plan.loneFolder ? { loneFolder: plan.loneFolder } : {}),
         ...(recordedDefects ? { recordedDefects } : {}),
         failed,
         cancelled,
+        ...(cancelled && uncounted ? { uncounted } : {}),
         ...(interrupted ? { interrupted, receivedPaths, retryOriginal } : {}),
       };
     },

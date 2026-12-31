@@ -240,7 +240,7 @@ def test_a_return_that_was_cut_short_goes_on_and_repeats_nothing(site, monkeypat
     assert len(first) == 1 and (made.data / undo.MARKER_FILE).exists(), "no server starts on this"
     made.asked.clear()
     undo.put_back(made.data, made.checkout)
-    again, = made.asked
+    *_, again = made.asked   # before it, the data is compared once more
     assert sorted(row["pid"] for row in again["rows"]) == sorted({1, 2, 3} - set(first))
     assert all(made.places(pid) == [live.REJECT] for pid in (1, 2, 3))
     assert all(made.recorded(pid) == [f"{live.REJECT}/{name(pid)}"] for pid in (1, 2, 3))
@@ -477,7 +477,7 @@ def test_an_unfinished_upgrade_with_a_whole_copy_moves_nothing(site, monkeypatch
     undo.mark(made.data, made.checkout, decisions={"sample": 1})
     _, notes = undo.put_back(made.data, made.checkout)
     assert made.places(1) == [live.PASS] and undo.KEEP_ASIDE not in notes
-    assert all("check" in asked for asked in made.asked), "the opinions are compared, and no copy is asked about"
+    assert made.asked and all("check" in asked for asked in made.asked), "the opinions are compared, and no copy is asked about"
 
 
 @pytest.mark.parametrize("what", ["the previous commit is missing", "the accounts cannot be read",

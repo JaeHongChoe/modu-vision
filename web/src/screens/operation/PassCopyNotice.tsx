@@ -4,10 +4,12 @@ import { Link } from 'react-router-dom';
 import { ApiError, useApi, useInspectionFolders, type Project } from '../../api';
 import type { PassCopyIssue, PassCopyIssues } from '../../api/generated';
 import { useOperationDay } from '../../api/operationDay';
+import { usePassFolderCopies } from '../../api/withdrawalHooks';
 import { Button } from '../../components/Button';
 import { useToast } from '../../components/Toast';
 import { formatShortId } from '../../domain/format';
 import { operationStamp } from '../../domain/operationTime';
+import { withdrawal } from '../../messages';
 import { field } from '../../messages.field';
 import { overview } from '../../messages.operation';
 import { outputFolderLabel } from '../inspection/folderNames';
@@ -114,6 +116,7 @@ export function PassCopyNotice({
 }) {
   const api = useApi();
   const toast = useToast();
+  const copies = usePassFolderCopies(api, project.id);
   const folders = useInspectionFolders(project.id);
   const calendar = useOperationDay(project.id);
   const clock = calendar.error ? null : calendar.data;
@@ -204,7 +207,10 @@ export function PassCopyNotice({
   return (
     <div className="warn" role="group" aria-label={title}>
       {!hideTitle && <b>{title}</b>}
-      {(issues.inPassFolder ?? 0) > 0 && <p>{M.inPassFolder(issues.inPassFolder ?? 0)}</p>}
+      {/* 답이 말한 수라도 그대로 적어도 되는지는 화면 위의 틀과 같은 곳에 묻는다. 수를 받지 못해도 말없이 지나가지 않는다. */}
+      {(issues.inPassFolder ?? 0) > 0 && (
+        <p>{copies ? M.inPassFolder(copies) : withdrawal.counting}</p>
+      )}
       {unread && <p>{M.unread(operationStamp(unread, clock?.timeZone ?? 'UTC'))}</p>}
       {released > 0 && <p>{M.released(released)}</p>}
       {unsure > 0 && <p>{M.unconfirmed(unsure)}</p>}

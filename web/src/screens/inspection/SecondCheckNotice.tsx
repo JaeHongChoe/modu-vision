@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery } from '../../api/cacheWrite';
 import { useApi, type InspectionRow, type InspectionRun } from '../../api';
 import { Button } from '../../components/Button';
 import { ErrorBlock, LoadingBlock } from '../../components/StateMessage';

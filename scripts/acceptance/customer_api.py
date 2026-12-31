@@ -73,10 +73,46 @@ def fail(fact):
     (root / "failed").touch()
 
 
+# The connection errors of the client (requests, urllib3, http.client): no answer came. What the server refuses is an answer.
+NO_ANSWER = ("ConnectionError", "ConnectTimeout", "ReadTimeout", "Timeout", "SSLError", "ProxyError", "ChunkedEncodingError", "ProtocolError",
+             "RemoteDisconnected", "ConnectError", "ReadError", "RemoteProtocolError", "TransportError")
+UNSPOKEN = re.compile(r"onnxruntime:Default|RuntimeWarning|://|[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+|password|token|secret|cookie|session|authorization|bearer|key=|^\w+=", re.I)
+
+
+def the_unit():
+    """Said once in a stage where the server has to answer and a call found nobody: is the unit active, how old is its main process,
+    and its last 20 lines. The log is public, so a line that can hold a sign-in value, an address or a path is left out or cut
+    (as ``said`` in customer_life.sh). Nothing is tried again, and the FAILED line of the call stays."""
+    if getattr(the_unit, "told", False):
+        return
+    the_unit.told = True
+    unit = os.environ.get("MV_TEAM_UNIT", "modu-team.service")
+
+    def asked(*command):
+        try:
+            return subprocess.run(command, capture_output=True, encoding="utf-8", errors="replace", timeout=20, check=True).stdout
+        except (OSError, subprocess.SubprocessError):
+            return ""
+
+    shown = dict(line.partition("=")[::2] for line in asked("systemctl", "--user", "show", unit, "-p", "ActiveState", "-p", "SubState", "-p", "MainPID", "-p", "NRestarts").splitlines())
+    pid = shown.get("MainPID", "")
+    age = asked("ps", "-o", "etimes=", "-p", pid).strip() if re.fullmatch("[1-9][0-9]*", pid) else ""
+    result(f"no answer: the unit is {shown.get('ActiveState') or 'unknown'} ({shown.get('SubState') or 'unknown'}), restarts={shown.get('NRestarts') or 'unknown'}, "
+           + (f"its main process is {age} s old" if age.isdigit() else "no main process is known"))
+    lines = asked("journalctl", "--user", "-u", unit, "-n", "20", "--no-pager", "-o", "cat").splitlines()
+    told = [line for line in lines if line.strip() and not UNSPOKEN.search(line)]
+    result(f"no answer: {len(lines)} journal lines, {len(told)} of them may be shown")
+    for line in told:
+        line = re.sub(r"\b[A-Z][A-Z_0-9]*=\S+", "[setting]", line)
+        result("no answer: journal: " + re.sub(r"(?:~|/)?(?:[^/\s]+/|/)+(?=[^/\s])", "[path]/", line)[:280])
+
+
 def attempt(name, action):
     try:
         return action()
     except Exception as exc:
+        if isinstance(exc, (ConnectionError, TimeoutError)) or type(exc).__name__ in NO_ANSWER:
+            the_unit()
         # Smoke exceptions can include the response, with site paths or secrets.
         frames = traceback.extract_tb(exc.__traceback__)
         code = re.search(r'"code"\s*:\s*"([a-z_]+)"', str(exc))
@@ -314,7 +350,8 @@ def report(base, target, kind):
     links = done["downloadUrls"]
     if links.get("csv"):
         assert get(path + "/csv")
-    (root / f"report-{kind}").write_text(json.dumps(["/api/v2" + path, *filter(None, links.values())]), encoding="utf-8")
+    # Each under its own name: a report made after the update leaves the published one asked for, here and before the removal.
+    (root / f"report-{kind}-{job['id']}").write_text(json.dumps(["/api/v2" + path, *filter(None, links.values())]), encoding="utf-8")
     result(f"{kind} report opened {','.join(sorted(links))}")
 
 
@@ -388,9 +425,10 @@ def work(again=False):
         attempt("sheet", lambda: sheet(base))
         attempt("existing pass copies", verify_passes)
         attempt("the pass taken back", lambda: taken_back_told(base))
+    attempt("inspection report", lambda: report(base, run, "inspection"))
+    if again:   # the end of the stage: nothing is asked of the server after this sample
         attempt("everything inspected since the update", lambda: reconcile(base))
         attempt("the verdict of every photo", lambda: every_photo("copy", "rejected"))
-    attempt("inspection report", lambda: report(base, run, "inspection"))
     if not again and os.environ["PART"] == "A":
         attempt("evaluation report", lambda: report(base, model, "evaluation"))
         second = root / "line/sorting"
@@ -492,15 +530,128 @@ def verdicts_agree(run, view, photos, listed, whole=False):
     return wrong
 
 
+# ---------- The last sample of a stage, and what a verdict in it rests on (docs/rebuild/customer-life-2026-12-30.md, section 18).
+
+def read_whole(base, runs):
+    """One complete read of what a verdict is told by: the list of the decisions, every inspection with its photos, the page of the
+    operation. The queue and the receipts are read after it (``settled``) and belong to the same sample."""
+    return dict(listed=get(base + "/decisions")["items"], runs={run: dict(view=get(run), photos=get(run + "/photos")["items"]) for run in runs},
+                status=get(base + "/operations-status"))
+
+
+def number_of_data():
+    data = len(taken_away())
+    return f"-{data}" if data else ""
+
+
+def told_at(stage, path):
+    """An answer that the server gave at an earlier stage of this life, as ``snapshot`` saved it. None: there is none."""
+    folder, manifest = root / dict(remove="retained").get(stage, stage), root / ("retained" if stage in ("remove", "reinstall") else "before") / "urls"
+    if not (folder.exists() and manifest.exists()):
+        return None
+    urls = json.loads(manifest.read_text(encoding="utf-8"))
+    file = folder / str(urls.index("/api/v2" + path)) if "/api/v2" + path in urls else None
+    if file is None or not file.exists() or file.with_suffix(".status").read_text(encoding="utf-8") != "200":
+        return None
+    return json.loads(file.read_text(encoding="utf-8"))
+
+
+STAGE_BEFORE = {"continue": "compare", "inspect-last": "reinstall"}   # what is asked in between is held against this sample
+VERDICT = ("verdict", "modelVerdict", "initialVerdict", "humanVerdict")   # the words of a record that say one
+RECORDED = {"OK": "합격", "NG": "불합격", None: "재검"}
+
+
+def stood_before(base):
+    """({decision: its record at the last sample of the stage before}, are these whole). The published record stands in for a stage
+    that saved none, with a pass that no person gave as the re-check that this release makes of it."""
+    stage = STAGE_BEFORE.get(step)
+    if stage and (root / stage).exists():
+        return {row["decisionId"]: row for row in (told_at(stage, base + "/decisions") or {}).get("items", ())}, True
+    rows = (published(base + "/decisions") or {}).get("items", []) if (root / "before/urls").exists() else []
+    return {row["decisionId"]: dict(row, verdict="재검") if row.get("verdict") in PASSES and not row.get("humanVerdict") else row for row in rows}, False
+
+
+def by_the_model(row, listed):
+    """What is wrong with the verdict of a photo that no person decided. This release passes nothing by itself. It rejects what the
+    model rejects at the line of the record's own policy. What the model rejects and a person has to see says why: it was drawn for the
+    sample, or a person decided on the same picture before."""
+    policy, score, called = row.get("policy") or {}, row.get("defectScore"), row.get("modelVerdict")
+    line, held = policy.get("defectThreshold"), policy.get("automaticRejectHeld") is not False
+    over = score >= line if all(type(one) in (int, float) for one in (score, line)) else None
+    sampled = product("decision_records").undecided_sample(row) or row.get("reasons") == ["reject_sample"] and isinstance(row.get("rejectSample"), dict)
+    if row["verdict"] == "불합격":
+        if called != "NG" or row.get("initialVerdict") != "불합격" or row.get("reasons") != ["NG"] or held or not over:
+            return "is rejected, and neither a person nor the model at the line of its record did it"
+    elif row["verdict"] != "재검":
+        return "is passed, and no person passed it"
+    elif not sampled:
+        if row.get("initialVerdict") != "재검" or row.get("humanVerdict") is not None:
+            return "waits, and its record has another word beside it"
+        seen = any(one.get("photoHash") == row.get("photoHash") and one is not row and one.get("overrideHistory") for one in listed)
+        if (called == "NG" or over) and not held and not ((row.get("reasons") or [None])[0] == "changed_evidence" and seen):
+            return "waits although the model rejects it, and no reason that its record has explains it"
+        if called == "OK" or called == "NG" and over is False:
+            return "waits, and its record names a call that the model did not make"
+    return None
+
+
+def rests(base, listed):
+    """A basis for every verdict of the last sample. Fresh answers that agree prove nothing when all of them changed together. So a
+    photo that the stage before knew says what it said then, unless its history grew, and then the grown history says it: a
+    decision of a person, or the withdrawal of one. A photo that is new says what a person or the model said (``by_the_model``)."""
+    (known, whole), wrong = stood_before(base), set()
+    if whole and not known:
+        wrong.add("the stage before saved no list of decisions, and nothing tells which verdict changed")
+    for row in listed:
+        before, history, photo_ = known.get(row["decisionId"]), row.get("overrideHistory") or [], f"photo {row.get('rowId')}"
+        old = (before or {}).get("overrideHistory") or []
+        if before is not None and len(old) == len(history):
+            other = {place.split(".")[1].partition("[")[0].rstrip("+-") for place in changes(before, row)} if whole else {
+                key for key in VERDICT if key in before and not same(before[key], row.get(key))}
+            if other:
+                wrong.add(f"{photo_} has another {','.join(sorted(other))} than at the stage before and the same history; verdict {before.get('verdict')} -> {row.get('verdict')}")
+            continue
+        if before is not None and not same(old, history[:len(old)]):
+            wrong.add(f"{photo_} has another history than at the stage before, not a longer one")
+        if history:
+            last = history[-1].get("decision")
+            if row["verdict"] != RECORDED.get(last) or row.get("humanVerdict") != last:
+                wrong.add(f"{photo_} is {row['verdict']} and the last entry of its history does not say so")
+            if before is not None and (other := {key for key in ("modelVerdict", "initialVerdict", "defectScore", "policy") if not same(before.get(key), row.get(key))}):
+                wrong.add(f"{photo_} was decided, and with it its {','.join(sorted(other))} changed")
+        elif said := by_the_model(row, listed):
+            wrong.add(f"{photo_} {said}")
+    if gone := known.keys() - {row["decisionId"] for row in listed}:
+        wrong.add(f"{len(gone)} decisions of the stage before are in the list no more")
+    return wrong
+
+
 def every_photo(*names):
-    """``verdicts_agree`` for whole inspections, each kept under its name: the server is asked once more, and no word may be absent."""
+    """The end of a stage. Everything is read whole once more and held field by field against the sample that ``reconcile`` judged and
+    saved: a verdict that only this read says has gone through no rule. ``verdicts_agree`` is asked for whole inspections, each kept
+    under its name, and no word may be absent."""
     base = (root / "base").read_text(encoding="utf-8")
-    listed, photos = get(base + "/decisions")["items"], 0
-    for name in names:
-        run = json.loads((root / name).read_text(encoding="utf-8"))[0]
-        rows = get(run + "/photos")["items"]
+    runs = [json.loads((root / name).read_text(encoding="utf-8"))[0] for name in names]
+    again, kept, photos = read_whole(base, runs), root / f"sample{number_of_data()}", 0
+    for run in runs:
+        rows = again["runs"][run]["photos"]
         photos += len(rows)
-        for one in sorted(verdicts_agree(run, get(run), rows, listed, whole=True)):
+        for one in sorted(verdicts_agree(run, again["runs"][run]["view"], rows, again["listed"], whole=True)):
+            fail(f"verdicts: {one}")
+    if (root / "url").exists():
+        if not kept.exists():
+            fail("the last sample of this stage was not saved")
+        else:
+            again["queue"], again["received"] = settled()
+            sample, again = json.loads(kept.read_text(encoding="utf-8")), json.loads(json.dumps(again))
+            again["runs"] = {**sample["runs"], **again["runs"]}   # one that is not asked for again stays as it was read
+            for one in (sample, again):   # when a queue was read is no word of it
+                for queue in (one["queue"], *(one["queue"].get("others") or {}).values()):
+                    queue.pop("at", None)
+            if moved := {place.rstrip("+-") for place in changes(sample, again)}:
+                fail(f"the last read differs from the sample that was judged {','.join(sorted(re.sub('/inspections/[^.]+', '/inspections/*', place) for place in moved))}")
+    else:
+        for one in sorted(rests(base, again["listed"])):
             fail(f"verdicts: {one}")
     result(f"verdicts of {photos} photos in {len(names)} inspections were held against the list of decisions and the counts")
 
@@ -515,12 +666,16 @@ def reconcile(base, run=None):
         return None
     settled()
     runs = [run] if run else [json.loads((root / name).read_text(encoding="utf-8"))[0] for name in ("copy", "rejected")]
-    listed, view, photos, left = get(base + "/decisions")["items"], get(runs[-1]), get(runs[-1] + "/photos")["items"], [*no_warning_left(base, runs)]
+    first = json.loads((root / "copy").read_text(encoding="utf-8"))[0]
+    sample = read_whole(base, [*dict.fromkeys((first, *runs))])
+    listed, (view, photos), left = sample["listed"], sample["runs"][runs[-1]].values(), [*no_warning_left(base, sample, runs)]
     (queue, events), data = settled(), len(taken_away())
-    (root / ("inspected" + (f"-{data}" if data else ""))).write_text(json.dumps(listed), encoding="utf-8")
+    (root / f"inspected{number_of_data()}").write_text(json.dumps(listed), encoding="utf-8")
+    (root / f"sample{number_of_data()}").write_text(json.dumps(dict(sample, queue=queue, received=events)), encoding="utf-8")
     names, received = {row["decisionId"] for row in listed}, notices_of(journeyed(), events)
     wrong = sorted(against_the_record(journeyed(), received, queue) | stream(received, queue) | last_word(received, queue) | verdicts_agree(runs[-1], view, photos, listed)
                    | {*every_state_told(queue, received, listed), *decisions_kept(data, listed)})
+    left += [f"verdicts: {one}" for one in sorted(rests(base, listed))]
     for one in (*(f"notices: {one}" for one in wrong), *left):
         fail(one)
     result(f"notices since the update: {len(names)} decisions listed, {len({e.get('decisionId') for e in received} & names)} of them told, "
@@ -1487,6 +1642,44 @@ def unlike_the_update(group, url, updated, restored):
         return found | {*beyond(group, json.loads(updated), json.loads(restored), allowed)}
     except (ValueError, UnicodeError):   # no answer of fields
         return found
+
+
+def as_restored(target, urls):
+    """The answers before the removal are saved, and the ones after the reinstall are held against them, so they need a comparison of
+    their own. Since the second restore the receiver was registered again (``registered``) and a backup was made. Nothing else happened,
+    and every address that was asked for then has the same answer."""
+    if not (root / "restore-2").exists():
+        return
+    for i, url in enumerate(json.loads((root / "before/urls").read_text(encoding="utf-8"))):
+        group, file = grouped(url), root / "restore-2" / str(i)
+        if not file.exists() or url not in urls:
+            yield f"{group} is asked for no more before the removal"
+            continue
+        here = target / str(urls.index(url))
+        old, new = (one.with_suffix(".status").read_text(encoding="utf-8") for one in (file, here))
+        if old != new:
+            yield f"{group} HTTP {new} is not the answer after the restore"
+            continue
+        old, new = file.read_bytes(), here.read_bytes()
+        allowed = {*TO_DATE.get(group, "").split(), *AGAIN.get(group, "").split()}
+        if group in (*NOTICES, SERVER + "/backups"):
+            old, new = registered(url, still(group, json.loads(old))), without_new_rows(group, json.loads(old), still(group, json.loads(new)))[0]
+            old, new = json.dumps(old).encode(), json.dumps(new).encode()
+        if group in DAILY:
+            old = json.dumps(over_midnight(group, json.loads(old), json.loads(new))).encode()
+        if other := {place for place in differences(url, old, new) if not excepted(place, allowed)}:
+            yield f"{group} differs from the answer after the restore {','.join(sorted(other))}"
+
+
+def registered(url, answer):
+    """The answer of the restored server, as it has to read once the receiver is registered again: the address and who gave it as in the
+    published answer, and nobody is asked for it any more."""
+    if url == f"/api/v2/projects/{journeyed()}/decision-webhook":
+        known = published(url.removeprefix("/api/v2")) or {}
+        return answer | {key: known.get(key) for key in ("configuredBy", "enabled", "url")} | dict(reentryRequired=False)
+    if url == f"/api/v2/projects/{journeyed()}/operations-status":
+        return answer | dict(receiverReentry=None)
+    return answer
 
 
 # Notices and the write restriction. Both are no words of a release that could be compared with an earlier answer:
@@ -2797,7 +2990,9 @@ def release_says(group, url, left, right):
     says = {("validationPolicy", *place): value for place, value in own.items()}
     if group == MODEL + "/results" and ("ordinaryThreshold",) in own:
         # What follows the threshold in force stands apart from what was measured. It is .6 on this journey: the same counts.
-        says["validationPolicy", "ordinaryThreshold"] = ABSENT   # the rule of ``settingsForecast`` asks for it there
+        # A card under a control for the threshold needs the present one at one place at least, so it is asked for here, also where
+        # the whole part is missing. What stands beside it: ``at_present``.
+        says["validationPolicy", "ordinaryThreshold"], says["settingsForecast", "ordinaryThreshold"] = ABSENT, own["ordinaryThreshold",]
     if left.get("operatingEvidence"):
         says |= pass_rule_says(left["operatingEvidence"], ("operatingEvidence",))
         if left["operatingEvidence"]["status"] == "open":
@@ -2925,7 +3120,11 @@ def usable(value, was, now, url):
     if any(len({one[key] for one in sums if type(one.get(key)) is int}) > 1 for key in ("good", "defects", "total")):
         return False
     result.update(evaluationFacts=facts, validationPolicy=policy)
-    if not recount:
+    if recount:   # the same evaluation has a table of its calls: the photos counted again have to lie inside what it leaves open
+        open_, due = spread(result, evaluation, policy, without), cells_of(recount)
+        if any(not least <= due[key] <= most for key, (least, most) in open_.items()):
+            return False
+    else:
         # Without the calls, or without the misses that the published evaluation had, no number of the card is taken. Where a card
         # has fewer misses or photos than that evaluation, the product itself gives no figures (model_use.from_evaluation).
         cells, open_ = told.get("cells"), spread(result, evaluation, policy, without)
@@ -2998,12 +3197,69 @@ def spread(result, evaluation, policy, without):
                 defectReview=(called[False, True] - missed[1], called[False, False] + called[False, True] - missed[0]))
 
 
+def cells_of(one):
+    """The six cells of a card, from the counts of an evaluation (verdict.validation_counts)."""
+    return dict(defectPassed=one["missed"], defectReview=one["reviewDefect"], defectRejected=one["defects"] - one["missed"] - one["reviewDefect"],
+                goodPassed=one["good"] - one["rejected"] - one["reviewGood"], goodReview=one["reviewGood"], goodRejected=one["rejected"])
+
+
+def called_wrong(split):
+    """``wrong`` in the list of the models: the photos of that split which were called by another name than their own. It is a figure of
+    the same evaluation as the cells, so it is counted again from every record of the calls that the published version kept: the table
+    of the results, the photos of the chart, and what the list itself counted as right. All of them have to give the one number."""
+    def rule(value, was, now, url):
+        project, model = model_of(now, url)
+        result, figures, evaluation, due = results_of(now, url), now[0], evaluated(project, model), set()
+        matrix = result.get("confusion") or {}
+        if result.get("split") == split and matrix.get("cells"):
+            due.add(sum(n for i, row in enumerate(matrix["cells"]) for k, n in enumerate(row) if i != k))
+        if split == "val" and evaluation:
+            # A chart without the own name of a photo says only that it is a defect: then the name tells no more than its side.
+            due.add(sum(p["truth"] != p["predicted"] if "truth" in p else p["defective"] is (p["predicted"] in evaluation.normal) for p in evaluation.photos))
+        if all(type(figures.get(key)) is int for key in ("correct", "total")) and not figures.get("failed"):
+            due.add(figures["total"] - figures["correct"])
+        if due:
+            return type(value) is int and due == {value}
+        return value is None or among("total")(value, was, now, url) and value >= (figures.get("misclassifiedDefects") or 0)
+    return rule
+
+
+def page_of(target, urls, url, form=json.loads):
+    """An answer of this very stage."""
+    i = urls.index(url) if url in urls else None
+    return form((target / str(i)).read_bytes()) if i is not None and (target / f"{i}.status").exists() and (target / f"{i}.status").read_text(encoding="utf-8") == "200" else None
+
+
+def one_moment(target, urls):
+    """What several answers of one stage name together they name alike. The settings that a forecast was made for are the ones that the
+    project answers with (its ETag), on the page of the results and on the forecast, and the forecast used the newest evaluation of the
+    history. A value of the right shape is no agreement."""
+    for url in urls:
+        if not re.fullmatch(r"/api/v2/projects/[^/]+/models", url) or not (models := page_of(target, urls, url)):
+            continue
+        project = url.removesuffix("/models")
+        file = target / f"{urls.index(project)}.settings" if project in urls else None
+        now = file.read_text(encoding="utf-8") if file and file.exists() else None
+        for item in models["items"]:
+            own = f"{url}/{item['id']}"
+            results, forecast = (page_of(target, urls, own + end) or {} for end in ("/results", "/routing-forecast"))
+            named_ = [one for one in ((results.get("settingsForecast") or {}).get("settingsRevision"), forecast.get("settingsRevision")) if one is not None]
+            if len({*named_, *([now] if named_ and now is not None else [])}) > 1:
+                yield f"{grouped(project)} the forecasts of a model and the project do not name the same settings"
+            history = page_of(target, urls, own + "/evaluations")
+            if history is not None and "evaluationId" in forecast and forecast["evaluationId"] != newest(history):
+                yield f"{grouped(own + '/routing-forecast')} does not name the newest evaluation of the history"
+
+
+def newest(history):
+    return max(history, key=lambda one: one.get("evaluatedAt") or "", default={}).get("id")
+
+
 def cards_agree(target, urls):
     """The card of a model, on each page that has one, against the counts on the page of its results. These are another answer of the
     same server, with every photo, so they settle what the published calls leave open (``spread``)."""
     def page(url):
-        i = urls.index(url) if url in urls else None
-        return json.loads((target / str(i)).read_bytes()) if i is not None and (target / f"{i}.status").read_text(encoding="utf-8") == "200" else None
+        return page_of(target, urls, url)
 
     for url in urls:
         if not re.fullmatch(r"/api/v2/projects/[^/]+/models", url) or not (models := page(url)):
@@ -3017,9 +3273,7 @@ def cards_agree(target, urls):
                 if not card or card.get("cells") is None:
                     continue
                 one = policy.get({"test": "testCounts", "val": "counts"}.get(card.get("split"))) or {}
-                due = one and dict(defectPassed=one["missed"], defectReview=one["reviewDefect"], defectRejected=one["defects"] - one["missed"] - one["reviewDefect"],
-                                   goodPassed=one["good"] - one["rejected"] - one["reviewGood"], goodReview=one["reviewGood"], goodRejected=one["rejected"])
-                if not same(card["cells"], due):
+                if not same(card["cells"], one and cells_of(one)):
                     yield f"{grouped(place)} the card of a model does not have the counts of its results"
 
 
@@ -3159,14 +3413,13 @@ def warned_until_told(row, settled, arrived):
     return {}
 
 
-def no_warning_left(base, runs):
-    """The receiver has every correction (the queue is empty): neither warning stands on any page that can show one."""
-    for path in (base + "/operations-status", *runs, *(run + "/photos" for run in runs)):
-        answer, page = get(path), grouped("/api/v2" + path)
-        for one in answer["items"] if path.endswith("/photos") else [answer]:
-            for key in WARNINGS:
-                if one.get(key) is not None:
-                    yield f"{key} still stands on {page} although the receiver has every correction"
+def no_warning_left(base, sample, runs):
+    """The receiver has every correction (the queue is empty): neither warning stands on any page of the sample that can show one."""
+    for path, answers in ((base + "/operations-status", [sample["status"]]), *((run, [sample["runs"][run]["view"]]) for run in runs),
+                          *((run + "/photos", sample["runs"][run]["photos"]) for run in runs)):
+        for key in WARNINGS:
+            for _ in range(sum(one.get(key) is not None for one in answers)):
+                yield f"{key} still stands on {grouped('/api/v2' + path)} although the receiver has every correction"
 
 
 def split_shares(value, *_):
@@ -3223,7 +3476,7 @@ def lacks_receiver(value, was, now, url):
 RECEIVER_REENTRY = "판정 통보 수신 주소가 복원되지 않았습니다. 주소와 서명 암호를 다시 등록해 주십시오."   # operations_status
 UNCONFIRMED = ("이전 버전에서 등록한 판정별 복사 폴더입니다. 공유 폴더가 연결되어 있는지 확인한 뒤 '복사 폴더 확인'을 누르십시오. "
                "확인하기 전에는 이 폴더에 사본을 새로 넣지 않습니다.")   # inspection_folders.MARK_ISSUES
-UNLISTED = holds(state=exactly("unlisted"), run=exactly(""), publication=exactly(""), photoId=zero, folderChanged=exactly(False),
+UNLISTED = holds(state=exactly("unlisted"), inPassFolder=exactly(False), run=exactly(""), publication=exactly(""), photoId=zero, folderChanged=exactly(False),
                  finding=count, **dict.fromkeys(("at", "file", "folder", "place"), text),
                  **dict.fromkeys(("cause", "name", "other", "path", "reason", "target"), none))
 COUNTS = holds(**dict.fromkeys(("total", "good", "defects", "missed", "rejected", "review", "reviewGood", "reviewDefect"), count))
@@ -3299,11 +3552,45 @@ def settings_named(value, *_):
 
 
 def an_evaluation(value, was, now, url):
-    """routing-forecast: the newest evaluation that it used is one of those that the published version listed."""
+    """routing-forecast: the newest evaluation of the history is the one that the published version listed last."""
     listed = published("/projects/{}/models/{}/evaluations".format(*model_of(now, url)))
     if listed is None:
         return value is None or digits(32)(value)
-    return value in [one["id"] for one in listed] if listed else value is None
+    return value == newest(listed)
+
+
+def work_parts(url, now):
+    """(re-checks, held passes) of the evaluation photos that a forecast counts, None where nothing here tells them.
+
+    The published version told the two apart only while it passed photos: ``passed`` are the passes that wait now, and its
+    ``review`` were the re-checks. Of a model that it held it gave one sum. The validation photos of its own chart are then
+    counted again without the hold. Of a test it did not keep how sure the model was of a right call, so there the parts are
+    those of the card in the same answer (``usable`` holds it to the published calls, ``cards_agree`` to the results)."""
+    project, model = model_of(now, url)
+    before = published(f"/projects/{project}/models/{model}/routing-forecast") or {}
+    was, evaluation, card = before.get("evaluation") or {}, now[0], now[-1].get("modelUse") or {}
+    if before.get("held") is False:
+        return was["review"], was["passed"]
+    counts, cells = own_counts(project, model), card.get("cells")
+    if evaluation.get("split") == "val" and counts and counts["total"] == evaluation["photos"]:
+        return counts["review"], was["review"] + was["passed"] - counts["review"]
+    if cells and card.get("split") == evaluation.get("split") and sum(cells.values()) == evaluation["photos"]:
+        return cells["goodReview"] + cells["defectReview"], cells["goodPassed"] + cells["defectPassed"]
+    return None
+
+
+def work_part(key):
+    """``modelReview`` or ``heldPasses`` of the forecast: together they are every photo that the published version passed or
+    sent to a person, and each is the part that ``work_parts`` finds. Both or neither, and neither only where nothing tells them."""
+    names = "modelReview", "heldPasses"
+
+    def rule(value, was, now, url):
+        told, parts = [now[0].get(name) for name in names], work_parts(url, now)
+        if told == [None, None]:
+            return parts is None
+        return (all(count(one) for one in told) and same(value, now[0][key]) and sum(told) == was["review"] + was["passed"]
+                and parts in (None, tuple(told)))
+    return rule
 
 
 def at_present(value, was, now, url):
@@ -3384,8 +3671,8 @@ ADDED = {
     RUN + "/photos/*/view": {".photoContent": original_of, ".region": none},
     PROJECT + "/models": within(".items[]", {
         ".inspectionRefusal": none, ".learningCheckFailed": exactly(False), ".recordedMissesLeftOut": either(none, zero), ".modelUse": usable,
-        ".metrics.val.misclassifiedDefects": called_good("val"), ".metrics.val.missed": counted_again("missed"), ".metrics.val.wrong": among("total"),
-        ".metrics.test.misclassifiedDefects": called_good("test"), ".metrics.test.wrong": among("total"),
+        ".metrics.val.misclassifiedDefects": called_good("val"), ".metrics.val.missed": counted_again("missed"), ".metrics.val.wrong": called_wrong("val"),
+        ".metrics.test.misclassifiedDefects": called_good("test"), ".metrics.test.wrong": called_wrong("test"),
         ".metrics.test.earlierMissed": like("missed")}),
     MODEL + "/acceleration": {".earlierApproval": quiet, ".inspection.since": either(none, moment),
                               ".sessionReuse": reuse_told},
@@ -3407,6 +3694,7 @@ ADDED = {
         ".settingsForecast": at_present},
     MODEL + "/routing-forecast": {
         ".settingsRevision": settings_named, ".evaluationId": an_evaluation,
+        ".evaluation.modelReview": work_part("modelReview"), ".evaluation.heldPasses": work_part("heldPasses"),
         ".evaluation.reviewUnknown": zero, ".evaluationOrientation": none, ".trainingOrientation": none, ".modelUse": usable, ".remedy": none,
         ".notShown": exactly(NOT_SHOWN), ".stored.certification": stored_certificate, ".stored.leftOut": none, ".stored.units": none,
         ".stored.misclassifiedDefects": stored_miscalls,
@@ -3765,6 +4053,8 @@ def snapshot(name, save):
         dest = target / str(i)
         dest.write_bytes(content)
         (target / f"{i}.status").write_text(str(status), encoding="utf-8")
+        if status == 200 and grouped(url) == PROJECT and (headers := getattr(response, "headers", None)) is not None and step not in (*OLD_SERVER, *BEFORE_THE_UPDATE):
+            (target / f"{i}.settings").write_text(headers.get("etag") or "", encoding="utf-8")   # the number of the settings in force (``one_moment``)
         broken = status == 200 and unread(url, content)
         if broken:
             unreadable.setdefault(f"{url if save else grouped(url)} {broken}", True)
@@ -3940,8 +4230,11 @@ def snapshot(name, save):
                                 fail(f"{url} {method} {side} missed {missed(before_model)} -> {missed(after_model)}")
             except (ValueError, UnicodeError):
                 fields.add("bytes")
-    for one in () if save else cards_agree(target, urls):
+    for one in () if step in BEFORE_THE_UPDATE else (*cards_agree(target, urls), *one_moment(target, urls)):
         fail(one)
+    if step == "remove":
+        for one in as_restored(target, urls):
+            fail(one)
     result(f"GET {len(urls)} {dict(stats)} differing bodies={differing} status changes={changed_status}")
     for (group, code, word), number in sorted(refused.items()):   # ``name`` is the snapshot: ``since_the_queue`` asks for it below
         result(f"{group} refused HTTP {code} {word} x{number}")
@@ -4325,8 +4618,19 @@ def decide_meanwhile():
     run, _ = json.loads((root / "copy").read_text(encoding="utf-8"))
     row = [row for row in get(run + "/photos")["items"] if not row["decision"]][-1]
     decide(run, row, "NG", get(run))
+    # The return has something to lose only when the two places that people read say it (K118).
+    page = next((one["decision"] for one in get(run + "/photos")["items"] if one["id"] == row["id"]), None)
+    sheet = next((line.get("현재 판정") for line in listed("results.csv", get(run + "/results.csv"))["items"] if line.get("번호") == str(row["id"])), None)
+    if (page, sheet) != ("NG", "불합격"):
+        fail(f"the reject of photo {row['id']} is not what is read before the return: page {page}, CSV {sheet}")
     records(True)
     result("a verdict recorded between the cut upgrade and its return")
+
+
+def last():
+    inspect_last()
+    attempt("the first inspection at the end", verify_passes)
+    attempt("the verdict of every photo", lambda: every_photo("copy", "last"))
 
 
 def small():
@@ -4382,5 +4686,5 @@ if __name__ == "__main__":
             "small": small, "check-small": check_small, "work": work, "again": lambda: work(True), "admin": admin, "login": lambda: result("administrator signed in"),
             "save": lambda: snapshot(args[0], True), "compare": lambda: snapshot(args[0], False),
             "notices": lambda: keep_notices(*args), "freeze": lambda: records(True), "records": lambda: records(False), "meanwhile": decide_meanwhile,
-            "last": lambda: (inspect_last(), every_photo("last")), "hook": lambda: hook((root / "base").read_text(encoding="utf-8")),
+            "last": last, "hook": lambda: hook((root / "base").read_text(encoding="utf-8")),
         }[action]())

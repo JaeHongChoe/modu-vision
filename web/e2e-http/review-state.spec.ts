@@ -10,6 +10,7 @@ import {
   openPhotos,
   seedDetection,
   shot,
+  SHORT_DETECTOR,
   trainFast,
   until,
   upload,
@@ -148,7 +149,7 @@ test('이전 판정을 근거가 같으면 이어받고, 사진이 바뀌면 재
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));
   const { id } = await seedDetection('e2e 이어받은 판정', 40, 28);
-  const modelId = await trainFast(id);
+  const modelId = await trainFast(id, SHORT_DETECTOR);
   rmSync(inputDir(), { recursive: true, force: true });
   mkdirSync(inputDir(), { recursive: true });
   const write = (name: string, seed: number, defect: boolean, offset = 0) =>
@@ -448,7 +449,7 @@ test('재검 100장이 넘는 검사에서 키보드로 빠르게 확정해도 �
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));
   const { id } = await seedDetection('e2e 재검 많은 확인', 40, 28);
-  const modelId = await trainFast(id);
+  const modelId = await trainFast(id, SHORT_DETECTOR);
   rmSync(inputDir(), { recursive: true, force: true });
   mkdirSync(inputDir(), { recursive: true });
   for (let i = 0; i < 220; i++)
@@ -654,7 +655,7 @@ test('원래 검사에서 판정이 바뀌거나 같은 사진의 판정이 서�
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));
   const { id } = await seedDetection('e2e 번복한 판정', 40, 28);
-  const modelId = await trainFast(id);
+  const modelId = await trainFast(id, SHORT_DETECTOR);
   rmSync(inputDir(), { recursive: true, force: true });
   mkdirSync(inputDir(), { recursive: true });
   for (let i = 0; i < 6; i++)

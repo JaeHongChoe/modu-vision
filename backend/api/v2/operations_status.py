@@ -184,6 +184,7 @@ class PassCopyIssue(BaseModel):
     path: str | None = Field(None, description="where the folder a person has to look into is on the server; "
                              "managers and administrators")
     folderChanged: bool = Field(False, description="waiting: the connected folder is not the one the copy was put in")
+    inPassFolder: bool = Field(False, description="This copy is included in the inPassFolder count.")
     # Of a copy that waits: the verdict folder it lies in now (absent: not known) and the one it belongs in. Of one that was
     # ``found``: the folder it was moved to (the pass folder: not yet; absent: it was gone). Of one that was
     # ``replaced``: the folder the file was moved to. Of one that lies ``elsewhere``:
@@ -243,7 +244,7 @@ class PassCopyIssues(BaseModel):
     unlisted: int = 0
     noted: int = 0
     folderChanged: int = Field(0, description="how many of the waiting ones have another folder in the place of theirs")
-    inPassFolder: int = Field(0, description="how many of the waiting ones belong to a photo that is no pass now and still lie "
+    inPassFolder: int = Field(0, description="how many of the waiting ones belong to a photo that is no pass now and may still lie "
                               "in the pass folder")
     moved: int = 0
     # Copies that were gone, or removed from a released folder by hand, as a manager or administrator recorded.

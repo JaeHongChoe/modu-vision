@@ -11,8 +11,8 @@ import {
   type PointerEvent,
   type ReactNode,
 } from 'react';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { storeWrite } from '../../api/cacheWrite';
+import { useQueryClient } from '@tanstack/react-query';
+import { storeWrite, useQuery } from '../../api/cacheWrite';
 import { ApiError, useApi, useReloadEditedPhoto, type Photo } from '../../api';
 import type { Prompt, SmartProposal } from '../../api/generated';
 import { Button } from '../../components/Button';
@@ -151,7 +151,7 @@ export function AssistEditor({
   const keep = (value: SmartProposal | null) => {
     suggestion.expectLocal(value ? (mask ? value.maskPng : value.tightBox.join(',')) : '');
     // 거두는 요청이 서버에 닿기 전에 다시 읽으면 거둔 제안이 돌아온다.
-    storeWrite(qc, proposalKey, value, { reread: false });
+    storeWrite(qc, proposalKey, value, { since: 'now', reread: false });
   };
   /** 쓸 수 없는 제안을 서버에서도 거둔다. 거두지 못하면 사진을 다시 열 때 다시 거둔다. */
   const withdraw = (id: string) => {

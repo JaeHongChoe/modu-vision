@@ -1,0 +1,257 @@
+"""The ninth round of the comparison of the customer journey (docs/rebuild/customer-life-2026-12-30.md, section 18): every stage ends
+with one sample that all rules judge, and every verdict in it rests on something. Each rule has the case that it is for and the
+healthy one beside it. All answers are synthetic."""
+from copy import deepcopy
+import json
+from pathlib import Path
+import subprocess
+from types import SimpleNamespace
+
+import pytest
+
+from scripts.acceptance import customer_api as life
+
+P, RUN, NEW = "/projects/p", "/projects/p/inspections/r", "/projects/p/inspections/new"
+POLICY = dict(reviewThreshold=1., defectThreshold=.6, automaticRejectHeld=False)
+SETTINGS = '"' + "a" * 64 + '"'
+
+
+def said(revision, decision, previous=None):
+    return dict(revision=revision, event="decision" if decision else "undo", decision=decision, previous=previous, actor="one", at="2026-12-31T01:00:00+00:00")
+
+
+def record(run="r", photo=1, *history, **values):
+    last = history[-1]["decision"] if history else None
+    return dict(decisionId=f"{run}-{photo}", runId=run, rowId=photo, photoHash=f"{run}{photo}", policy=POLICY, defectScore=.2, score=.8, modelVerdict="REVIEW",
+                initialVerdict="재검", humanVerdict=last, verdict=life.RECORDED[last], reasons=["operator_decision" if last else "low_confidence"],
+                overrideHistory=list(history)) | values
+
+
+def by_model(run="new", photo=1, **values):
+    return record(run, photo, **dict(modelVerdict="NG", initialVerdict="불합격", verdict="불합격", reasons=["NG"], defectScore=.9) | values)
+
+
+@pytest.fixture
+def stage(tmp_path, monkeypatch):
+    """A stage of a life after its predecessor saved the list ``known``."""
+    known = [record(), record("r", 2, said(1, "NG"))]
+    for name in ("before", "compare"):
+        (tmp_path / name).mkdir()
+        (tmp_path / name / "0").write_text(json.dumps(dict(items=known)), encoding="utf-8")
+        (tmp_path / name / "0.status").write_text("200", encoding="utf-8")
+    (tmp_path / "before/urls").write_text(json.dumps(["/api/v2" + P + "/decisions"]), encoding="utf-8")
+    (tmp_path / "base").write_text(P, encoding="utf-8")
+    monkeypatch.setattr(life, "root", tmp_path, raising=False)
+    monkeypatch.setattr(life, "step", "continue", raising=False)
+    return SimpleNamespace(root=tmp_path, known=known)
+
+
+def test_what_a_person_or_the_model_said_is_a_basis(stage):
+    grown = record("r", 1, said(1, "OK"))
+    rows = [grown, stage.known[1], by_model(), record("new", 2), record("new", 3, said(1, "NG"), modelVerdict="NG", defectScore=.9),
+            record("new", 4, said(1, "OK"), said(2, None, "OK")),
+            # The model rejects the picture of a photo that a person had decided: a person has to see it.
+            by_model(photo=5, verdict="재검", initialVerdict="재검", reasons=["changed_evidence"], photoHash="r2"),
+            by_model(photo=6, verdict="재검", initialVerdict="재검", reasons=["reject_sample"], modelVerdict="REVIEW", rejectSample=dict(percent=5))]
+    assert life.rests(P, rows) == set()
+
+
+@pytest.mark.parametrize("change", [
+    # A photo that the stage before knew, and its history is the same (K107).
+    dict(at=0, verdict="불합격", initialVerdict="불합격", modelVerdict="NG"), dict(at=0, verdict="합격"), dict(at=1, verdict="재검"), dict(at=0, defectScore=.3),
+    dict(at=1, overrideHistory=[dict(said(1, "NG"), actor="two")]),
+    # A new photo that nobody decided (K108, K109).
+    dict(at=2, verdict="합격"), dict(at=2, verdict="재검"), dict(at=3, verdict="합격"), dict(at=3, verdict="불합격"),
+    dict(at=2, defectScore=.5), dict(at=2, modelVerdict="REVIEW"), dict(at=2, reasons=["low_confidence"]), dict(at=2, initialVerdict="재검"),
+    dict(at=2, policy=dict(POLICY, automaticRejectHeld=True)), dict(at=2, policy={}), dict(at=2, defectScore=None),
+    dict(at=3, modelVerdict="NG"), dict(at=3, modelVerdict="OK"), dict(at=3, defectScore=.7), dict(at=3, humanVerdict="OK"), dict(at=3, initialVerdict="합격"),
+    # A verdict that is not the last word of its history.
+    dict(at=4, verdict="합격"), dict(at=4, humanVerdict="OK"), dict(at=4, verdict="재검", humanVerdict=None),
+    dict(at=5, photoHash="another"), dict(at=5, reasons=["low_confidence"])],
+    ids=lambda change: f"{change['at']}-" + "-".join(f"{key}={str(value)[:12]}" for key, value in change.items() if key != "at"))
+def test_a_verdict_without_its_basis_is_an_objection(stage, change):
+    rows = [*deepcopy(stage.known), by_model(), record("new", 2), record("new", 3, said(1, "NG")),
+            by_model(photo=4, verdict="재검", initialVerdict="재검", reasons=["changed_evidence"], photoHash="r2")]
+    assert life.rests(P, rows) == set()
+    rows[change["at"]].update({key: value for key, value in change.items() if key != "at"})
+    assert life.rests(P, rows)
+
+
+def test_a_decision_moves_the_verdict_and_nothing_else(stage):
+    grown = record("r", 1, said(1, "NG"))
+    rows = [grown, stage.known[1]]
+    assert life.rests(P, rows) == set()
+    for change in (dict(modelVerdict="NG"), dict(defectScore=.4), dict(policy=dict(POLICY, defectThreshold=.1))):
+        assert life.rests(P, [dict(grown, **change), stage.known[1]]), change
+    assert life.rests(P, [grown, record("r", 2, dict(said(1, "NG"), actor="two"), said(2, "OK"))])   # another past, and one entry more
+    assert life.rests(P, rows[:1]) and life.rests(P, rows[1:])   # a record that is gone
+
+
+def test_the_stage_before_has_to_have_a_list(stage):
+    rows = deepcopy(stage.known)
+    (stage.root / "compare/0.status").write_text("500", encoding="utf-8")
+    assert life.rests(P, rows)
+    (stage.root / "compare/0").unlink()
+    assert life.rests(P, rows)
+
+
+def test_without_a_saved_stage_the_published_record_is_the_one_before(stage, monkeypatch):
+    monkeypatch.setattr(life, "step", "inspect-last")   # nothing of a reinstall is there
+    assert life.rests(P, stage.known) == set()
+    assert life.rests(P, [dict(stage.known[0], verdict="불합격"), stage.known[1]])
+    passed = record(modelVerdict="OK", initialVerdict="합격", verdict="합격", reasons=[])   # what the published version passed without a person waits
+    (stage.root / "before/0").write_text(json.dumps(dict(items=[passed])), encoding="utf-8")
+    assert life.rests(P, [dict(passed, verdict="재검")]) == set() and life.rests(P, [passed]) and life.rests(P, [dict(passed, verdict="불합격")])
+
+
+# ---------- one sample at the end of a stage
+
+@pytest.fixture
+def end(stage, monkeypatch):
+    rows = [*deepcopy(stage.known), record("new", 1, said(1, "NG"))]
+    pages = {P + "/decisions": dict(items=rows), P + "/operations-status": dict(waiting=0),
+             RUN: dict(total=2, processed=2, counts=dict(REVIEW=1, NG=1), reviewCount=1), NEW: dict(total=1, processed=1, counts=dict(NG=1), reviewCount=0),
+             RUN + "/photos": dict(items=[dict(id=1, verdict="REVIEW", decision=None, needsReview=True), dict(id=2, verdict="REVIEW", decision="NG", needsReview=False)]),
+             NEW + "/photos": dict(items=[dict(id=1, verdict="REVIEW", decision="NG", needsReview=False)])}
+    queue, received, errors = dict(waiting=[], failed=[], last=4, attempts=[], address=True), [dict(place=0)], []
+    for name, value in dict(copy=[RUN, "x"], rejected=[NEW, 1, "a.png"], url="").items():
+        (stage.root / name).write_text(json.dumps(value), encoding="utf-8")
+    for name, value in dict(get=lambda path: deepcopy(pages[path]), settled=lambda: (deepcopy(queue), deepcopy(received)), fail=errors.append, result=lambda line: None,
+                            against_the_record=lambda *_: set(), stream=lambda *_: set(), last_word=lambda *_: set(), every_state_told=lambda *_: (),
+                            decisions_kept=lambda *_: (), notices_of=lambda project, events: events).items():
+        monkeypatch.setattr(life, name, value)
+    life.reconcile(P)
+    assert not errors
+    return SimpleNamespace(pages=pages, queue=queue, received=received, errors=errors, root=stage.root)
+
+
+def test_the_last_read_is_the_sample(end):
+    life.every_photo("copy", "rejected")
+    assert not end.errors
+
+
+@pytest.mark.parametrize("change", [
+    lambda end: end.pages[P + "/decisions"]["items"][2].update(score=.1), lambda end: end.pages[P + "/operations-status"].update(waiting=1),
+    lambda end: end.pages[RUN].update(note="x"), lambda end: end.pages[NEW + "/photos"]["items"][0].update(score=.1),
+    lambda end: end.queue.update(last=5), lambda end: end.received.append(dict(place=1)), lambda end: (end.root / "sample").unlink()],
+    ids=["list", "operation", "inspection", "photo", "queue", "receipt", "no sample"])
+def test_what_only_the_last_read_says_is_an_objection(end, change):
+    change(end)
+    life.every_photo("copy", "rejected")
+    assert end.errors
+
+
+def test_the_sample_is_judged_by_the_basis(end):
+    for one in end.pages[P + "/decisions"]["items"][:1]:   # every answer changed together
+        one.update(verdict="불합격", modelVerdict="NG", initialVerdict="불합격")
+    end.pages[RUN + "/photos"]["items"][0].update(verdict="NG", needsReview=False)
+    end.pages[RUN].update(counts=dict(NG=2), reviewCount=0)
+    life.reconcile(P)
+    life.every_photo("copy", "rejected")
+    assert len(end.errors) == 1 and "than at the stage before and the same history" in end.errors[0]
+
+
+# ---------- the figures of one evaluation, and the settings and the evaluation that a forecast names
+
+def wrong_calls(monkeypatch, value, split="val", cells=((2, 1), (0, 3)), photos=None, **figures):
+    M = P + "/models/m"
+    photos = photos or [*[dict(defective=True, truth="불량", predicted="불량", score=.9)] * 2, dict(defective=True, truth="불량", predicted="양품", score=.9),
+                        *[dict(defective=False, truth="양품", predicted="양품", score=.9)] * 3]
+    saved = {M + "/results": dict(split=split, confusion=dict(labels=["불량", "양품"], cells=[*map(list, cells)])),
+             M + "/evaluation-charts": dict(preview=dict(normalLabels=["양품"], currentDefectThreshold=.6, photos=photos))}
+    monkeypatch.setattr(life, "published", saved.get)
+    return life.called_wrong(split)(value, {}, (dict(total=6, **figures), dict(id="m", metrics={})), "/api/v2" + P + "/models")
+
+
+def test_wrong_calls_are_counted_from_every_record_of_the_calls(monkeypatch):
+    for split in ("val", "test"):
+        assert wrong_calls(monkeypatch, 1, split) and wrong_calls(monkeypatch, 1, split, correct=5)
+        for value in (0, 2, None, True, 1.):
+            assert not wrong_calls(monkeypatch, value, split), (split, value)
+        assert not wrong_calls(monkeypatch, 1, split, correct=6)   # two records of the same photos that differ
+    plain = [dict(defective=True, predicted="양품", score=.9), *[dict(defective=False, predicted="양품", score=.9)] * 5]
+    assert wrong_calls(monkeypatch, 1, photos=plain) and not wrong_calls(monkeypatch, 1, photos=plain[1:])
+
+
+def moment(tmp_path, change=lambda pages: None, settings=SETTINGS):
+    M = "/api/v2" + P + "/models/m"
+    pages = {"/api/v2" + P: {}, "/api/v2" + P + "/models": dict(items=[dict(id="m")]), M + "/results": dict(settingsForecast=dict(settingsRevision=SETTINGS)),
+             M + "/routing-forecast": dict(settingsRevision=SETTINGS, evaluationId="b"),
+             M + "/evaluations": [dict(id="a", evaluatedAt="2026-12-30"), dict(id="b", evaluatedAt="2026-12-31")]}
+    change(pages)
+    for i, body in enumerate(pages.values()):
+        (tmp_path / str(i)).write_text(json.dumps(body), encoding="utf-8")
+        (tmp_path / f"{i}.status").write_text("200", encoding="utf-8")
+    (tmp_path / "0.settings").write_text(settings, encoding="utf-8")
+    return [*life.one_moment(tmp_path, [*pages])]
+
+
+def test_a_forecast_names_the_settings_of_the_project_and_the_newest_evaluation(tmp_path):
+    M, other = "/api/v2" + P + "/models/m", '"' + "b" * 64 + '"'
+    assert moment(tmp_path) == []
+    assert moment(tmp_path, lambda pages: (pages[M + "/evaluations"].clear(), pages[M + "/routing-forecast"].update(evaluationId=None))) == []
+    for change in (lambda pages: pages[M + "/results"]["settingsForecast"].update(settingsRevision=other), lambda pages: pages[M + "/routing-forecast"].update(settingsRevision=other),
+                   lambda pages: pages[M + "/routing-forecast"].update(evaluationId="a"), lambda pages: pages[M + "/routing-forecast"].update(evaluationId=None),
+                   lambda pages: pages[M + "/evaluations"].pop()):
+        assert len(moment(tmp_path, change)) == 1
+    assert moment(tmp_path, settings=other) and moment(tmp_path, settings="")   # both forecasts agree, and the project says something else
+
+
+# ---------- a call that finds nobody
+
+def test_a_connection_that_fails_says_what_the_unit_does(monkeypatch, tmp_path, capsys):
+    import requests
+
+    def run(command, **options):
+        answers = dict(systemctl="ActiveState=activating\nSubState=auto-restart\nMainPID=4321\nNRestarts=3\n", ps="  17\n", journalctl="\n".join([
+            "Started the web server.", "Traceback in /home/somebody/modu-vision/deploy/run.py", "MV_ADMIN=hunter", "login with password hunter", "set-cookie: hunter",
+            "GET /api/session/me hunter", "listening on https://10.1.2.3:8443", "bound to 10.1.2.3", "X MV_KEY=hunter ready", "X MV_PORT=hunter ready"]))
+        assert command[0] != "journalctl" or command[command.index("-n") + 1] == "20"
+        return SimpleNamespace(stdout=answers[command[0]])
+
+    monkeypatch.setattr(life, "subprocess", SimpleNamespace(run=run, SubprocessError=subprocess.SubprocessError))
+    monkeypatch.setattr(life, "step", "continue", raising=False)
+    monkeypatch.setattr(life, "root", tmp_path, raising=False)
+    life.the_unit.told = False
+    asked = []
+
+    def refused():
+        asked.append(1)
+        raise requests.exceptions.ConnectionError("no")
+
+    assert life.attempt("work", refused) is None and len(asked) == 1   # nothing is tried again
+    said_ = capsys.readouterr().out.splitlines()
+    assert said_[0] == "RESULT continue: no answer: the unit is activating (auto-restart), restarts=3, its main process is 17 s old"
+    assert said_[1] == "RESULT continue: no answer: 10 journal lines, 3 of them may be shown" and said_[-1].startswith("FAILED continue: work ConnectionError")
+    assert [line.partition("journal: ")[2] for line in said_[2:-1]] == ["Started the web server.", "Traceback in [path]/run.py", "X [setting] ready"]
+    assert not any(word in " ".join(said_) for word in ("hunter", "somebody", "10.1.2.3")) and (tmp_path / "failed").exists()
+    life.attempt("work", refused)
+    assert [line[:6] for line in capsys.readouterr().out.splitlines()] == ["FAILED"]   # the unit is described once
+    life.the_unit.told = False
+    life.attempt("work", lambda: 1 / 0)   # an answer that is wrong is no missing answer
+    assert "no answer" not in capsys.readouterr().out
+    monkeypatch.setattr(life.subprocess, "run", lambda *_, **__: (_ for _ in ()).throw(OSError()))
+    life.attempt("work", refused)
+    assert "the unit is unknown" in capsys.readouterr().out
+    life.the_unit.told = False
+
+
+def test_a_server_that_answers_after_the_last_journal_was_read_has_answered(tmp_path):
+    script = Path(life.__file__).with_name("customer_life.sh").read_text(encoding="utf-8")
+    recovery = script[script.index("RECOVERY_WAIT="):script.index("\nlistener() {")]
+
+    def after(answers):
+        (tmp_path / "up").unlink(missing_ok=True)
+        return subprocess.run(["bash", "-c", "set -euo pipefail\n" + recovery + f"""
+LIFE=$PWD
+unset SECONDS; SECONDS=0
+sleep() {{ SECONDS=$((SECONDS+$1)); }}
+result() {{ echo "RESULT $*"; }}
+fail() {{ echo "FAILED $*"; }}
+health() {{ [[ -e up ]] && echo live; }}
+journalctl() {{ if ((SECONDS >= 4)) && [[ {answers} == yes ]]; then touch up; fi; echo 'tools/upgrade --return'; }}
+recovery @7
+"""], cwd=tmp_path, capture_output=True, text=True, check=True, timeout=10).stdout
+
+    assert "revision=live" in after("yes") and "FAILED answered before recovery" in after("yes")
+    assert "revision=offline" in after("no") and "FAILED" not in after("no")

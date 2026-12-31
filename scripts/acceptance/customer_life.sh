@@ -68,7 +68,7 @@ RECOVERY_WAIT=30   # seconds a start may need until it prints the way back. The 
 recovery() {
     # $1: the moment before the restart, as journalctl reads it. The four seconds are the least time the server is asked
     # whether it answers: a command that is printed early does not shorten that look.
-    local since=$1 begun=$SECONDS answered='' found=''
+    local since=$1 begun=$SECONDS answered='' found='' revision=''
     while :; do
         if health >/dev/null; then answered=yes; fi
         # Without the machine's name (cat). Read whole into a file: a pipe that ends early would look like a missing line.
@@ -78,7 +78,9 @@ recovery() {
         if ((SECONDS-begun >= RECOVERY_WAIT)); then break; fi
         sleep 1
     done
-    result "after interruption revision=$(health || echo offline)"
+    # Asked once more after the last journal was read, and what it says is judged: a server that began to answer meanwhile answered.
+    if revision=$(health); then answered=yes; fi
+    result "after interruption revision=${revision:-offline}"
     if [[ -n $answered ]]; then fail "answered before recovery"; fi
     if [[ -n $found ]]; then
         result "recovery command in journal after ${found}s"

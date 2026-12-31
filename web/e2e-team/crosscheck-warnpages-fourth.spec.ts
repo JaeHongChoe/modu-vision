@@ -119,6 +119,7 @@ const issue = {
   target: '재검',
   state: 'waiting',
   folderChanged: false,
+  inPassFolder: true,
 };
 const image = partImage(201, true);
 
@@ -144,7 +145,7 @@ test('W23 합격 취소와 함께 온 게시 미확인 사본을 다른 검사�
   await page.route(api(p) + '/operations-status', async (route) => {
     await first.wait;
     // 게시 도중 멈춘 계획은 대기 중이지만 합격 취소가 아니다.
-    const planned = { ...issue, run: id, target: null };
+    const planned = { ...issue, run: id, target: null, inPassFolder: false };
     await route.fulfill({
       json: {
         ...status,

@@ -40,6 +40,10 @@ esac
 checkout=$(realpath -e "$1")
 data=$(realpath -m "${MV_DATA:?Set MV_DATA to the existing team data folder.}")
 check=(--remember)
+if [[ $mode != approve ]]; then  # an approval runs from a pipe (docs/deploy.md)
+    self=$(realpath -e "$0")
+    export MV_RETURN_TOOL=$self  # for the commands that prepared.py and upgrade_return.py print
+fi
 if [[ $mode == return && -z $from && -f $data/.team-restore-incomplete ]]; then check+=(--resume-return); fi
 # This tool also runs as a single exported script against an older checkout, before the new release is unpacked.
 if [[ -x $checkout/deploy/require-data ]]; then
@@ -64,7 +68,6 @@ if [[ $(stat -c %u -- "$data") != "$EUID" ]]; then
     echo "데이터 폴더의 소유자와 다른 계정입니다. 서비스를 실행하는 계정으로 실행하십시오. 다른 계정이 만든 파일은 서비스가 읽지 못합니다." >&2
     exit 2
 fi
-if [[ $mode != approve ]]; then self=$(realpath -e "$0"); fi  # an approval runs from a pipe (docs/deploy.md)
 cd "$checkout"
 if [[ $(git rev-parse --show-toplevel) != "$checkout" ]]; then
     echo "Specify the root of the installation checkout and an executable service controller." >&2
@@ -197,19 +200,76 @@ run_next() {  # the new version again, after a return that exchanged nothing
     fi
 }
 nothing_exchanged() { [[ -f $kept/return.json ]] && grep -Eqs '"phase": "(starting|opened)"' "$kept/return.json"; }  # and the new version may start
+going_back() { grep -Eqs '"phase": "returning"' "$kept/return.json"; }  # a return was cut short: no version starts before its end
+asks_again() { going_back && grep -q '^def to_accept(' "$tools/upgrade_return.py"; }  # kept programs of before that do not
 cut_short() { grep -Eqs '"phase": "switching"' "$kept/return.json"; }  # the new version never started: neither may be whole
+# The record of an unfinished upgrade that an earlier release began does not have the word: its kept tool puts the copy back without
+# showing what was recorded since, so nothing here names it (upgrade_return.begun_earlier).
+begun_earlier() { [[ -f $kept/return.json ]] && ! grep -Eqs '"installing": |"openedAt": "' "$kept/return.json"; }
+next_tool() {  # in $with: the kept tool, since the one of the checkout may be of the previous release by now
+    with=$self
+    if begun_earlier; then
+        if [[ -x $way/running/upgrade ]]; then with=$way/running/upgrade; fi
+        echo "이 업그레이드는 앞선 버전의 도구로 시작했습니다. 보관된 그 도구는 남은 기록을 보여 주지 않고 되돌리므로 실행하지 말고 아래 명령을 쓰십시오."
+    elif [[ -x $way/tools/upgrade ]]; then
+        with=$way/tools/upgrade
+    fi
+}
+# The programs that belong to the tool that runs, for such a record: beside it, in the release that it stands in, or as an upgrade
+# left them that was refused over it (``keep_running``). The kept ones would move no copy of the window out of the pass folder either.
+programs_of_this_tool() {  # copies them into $tools
+    local from here needed
+    here=$(dirname -- "$self")
+    local places=("$here" "$here/../backend" "$way/running")
+    # A return goes on with the programs that began it, and never with the kept ones of the earlier form.
+    if going_back; then places=("$way/running" "$here" "$here/../backend"); fi
+    for from in "${places[@]}"; do
+        if grep -qs '^def begun_earlier(' "$from/upgrade_return.py"; then
+            for needed in "${tool_files[@]}"; do cp -- "$from/$needed" "$tools/"; done
+            return 0
+        fi
+    done
+    # A single exported script: its programs are those of a commit that has this very file.
+    local blob commit
+    blob=$(git hash-object -- "$self")
+    while IFS= read -r commit; do
+        if [[ $(git rev-parse -q --verify "$commit:deploy/upgrade") == "$blob" ]] &&
+                git show "$commit:backend/upgrade_return.py" 2>/dev/null | grep '^def begun_earlier(' >/dev/null; then
+            for needed in "${tool_files[@]}"; do git show "$commit:backend/$needed" > "$tools/$needed"; done
+            return 0
+        fi
+    done < <(git log --all HEAD --find-object="$blob" --format=%H -- deploy/upgrade)
+    return 1
+}
+keep_running() {  # this tool with its programs: the way back can exchange the checkout, and the tool in it
+    [[ $self != "$way/running/upgrade" ]] || return 0
+    grep -q '^def begun_earlier(' "$tools/upgrade_return.py" || return 0
+    local needed
+    mkdir -p -m 700 "$way/running"
+    for needed in "${tool_files[@]}"; do cp -- "$tools/$needed" "$way/running/"; done
+    install -m 700 -- "$self" "$way/running/upgrade"
+}
 records_first() {  # of a cut short upgrade: nobody but a person takes records out of the data, and no version is started
-    local with=$self
-    if [[ -x $way/tools/upgrade ]]; then with=$way/tools/upgrade; fi
+    local with
     echo "되돌리지 않았습니다. 새 버전은 시작하지 않았으나 되돌리기용 사본을 만든 뒤에 남은 기록이 있습니다. 담당자가 아래 목록을 보고 정하십시오."
     lost_records
+    next_tool
     echo "되돌리려면:"
     return_command "$with" "$digest"
     echo "$none_runs"
 }
-go_on_with() {  # a return that was cut short: the kept tool, since the one of the checkout may be of the previous release by now
-    local with=$self
-    if [[ -x $way/tools/upgrade ]]; then with=$way/tools/upgrade; fi
+new_records_first() {  # of a return that was cut short, the same
+    local with
+    echo "이어서 되돌리지 않았습니다. 되돌리기를 시작할 때 확인한 목록에 없는 기록이 있습니다. 담당자가 아래 목록을 보고 정하십시오."
+    lost_records
+    next_tool
+    echo "이어서 되돌리려면:"
+    return_command "$with" "$digest"
+    echo "$none_runs"
+}
+go_on_with() {  # a return that was cut short
+    local with
+    next_tool
     echo "원인을 해결한 뒤 다음 명령을 다시 실행하십시오. 이미 되돌린 부분은 그대로 두고 이어서 합니다."
     return_command "$with" ""
 }
@@ -317,7 +377,8 @@ use_settings() {
 }
 
 return_command() {
-    echo "  MV_DATA=$(printf %q "$data") $(printf %q "$1") --return${2:+ --accept-loss $2} $(printf %q "$checkout") $(printf %q "$controller")"
+    local by=; [[ -x $1 ]] || by="bash "
+    echo "  MV_DATA=$(printf %q "$data") $by$(printf %q "$1") --return${2:+ --accept-loss $2} $(printf %q "$checkout") $(printf %q "$controller")"
 }
 
 finish() {
@@ -377,6 +438,8 @@ finish() {
             if ((status == 3)) && cut_short; then
                 echo "확인한 목록과 지금의 기록이 다릅니다." >&2
                 records_first >&2
+            elif ((status == 3)) && going_back; then
+                new_records_first >&2
             elif ((status == 3)); then
                 echo "확인한 목록과 지금의 기록이 다릅니다. 되돌리지 않고 서비스를 다시 시작합니다." >&2
                 lost_records
@@ -448,6 +511,11 @@ if [[ $mode != upgrade ]]; then
         fi
     done
     cp -- "$way/tools/"*.py "$tools/"
+    if [[ $mode == return ]] && begun_earlier && ! programs_of_this_tool; then
+        echo "끝나지 않은 업그레이드를 앞선 버전의 도구로 시작했습니다. 보관된 그 프로그램은 사본을 만든 뒤에 남은 기록을 확인하지 않고 되돌리므로 쓰지 않습니다. 이 도구만 내보내 실행해서 함께 배포된 프로그램을 찾지 못했습니다. 아무것도 바꾸지 않았습니다." >&2
+        echo "업그레이드 명령을 같은 도구로 다시 실행하십시오. 필요한 프로그램을 준비하고 되돌리는 명령을 출력합니다." >&2
+        exit 1
+    fi
     tool upgrade_return.py verify "$data" "$checkout"
     if [[ -f $way/tools/settings ]]; then use_settings "$(<"$way/tools/settings")"; fi
     if [[ $mode == discard ]]; then
@@ -470,14 +538,16 @@ if [[ $mode != upgrade ]]; then
         exit
     fi
     tool upgrade_return.py ready "$data" "$checkout"  # what would end the return is said while the service still runs
-    if grep -Eq '"phase": "(opened|switching)"' "$kept/return.json" && ((${#accepted[@]} == 0)); then
+    if { grep -Eq '"phase": "(opened|switching)"' "$kept/return.json" || asks_again; } && ((${#accepted[@]} == 0)); then
         lost_records
         if [[ -n $digest ]]; then
             echo "목록을 확인하고 되돌리기로 정했으면 다음 명령을 실행하십시오. 그 사이 기록이 늘면 다시 묻습니다."
             return_command "$self" "$digest"
+            if going_back; then echo "$none_runs"; fi
             exit 3
         fi
     fi
+    if begun_earlier; then keep_running; fi
     phase=undoing
     set +e
     put_back "${accepted[@]}" || exit $?  # finish says which version runs
@@ -489,7 +559,13 @@ fi
 
 target=$3
 if [[ -n $(git status --porcelain) ]]; then
-    echo "The installation checkout has local changes." >&2
+    if grep -Eqs '"phase": "(switching|starting|returning)"' "$kept/return.json"; then  # what a cut upgrade or return left there
+        echo "끝나지 않은 업그레이드 또는 되돌리기가 있어 설치 폴더의 파일이 커밋한 내용과 다릅니다. 업그레이드를 시작하지 않았으며 아무것도 바꾸지 않았습니다. 다음 명령으로 먼저 이전 버전으로 되돌리십시오." >&2
+        next_tool >&2
+        return_command "$with" "" >&2
+    else
+        echo "설치 폴더에 직접 고친 파일이 있어 업그레이드를 시작하지 않았습니다. git status로 확인하고 옮기거나 되돌린 뒤 다시 실행하십시오." >&2
+    fi
     exit 1
 fi
 
@@ -547,6 +623,7 @@ of_release backend.api.v2.inspection_retention "$data" ||
     echo "검사 사본의 수를 세지 못했습니다. 이전 버전이 만든 사본은 자동으로 지우지 않습니다. 업그레이드한 뒤 관리 → 저장 공간에서 확인하십시오."
 
 # Find out before the service stops whether there is a way back and something to compare.
+if begun_earlier; then keep_running; fi  # the command that ``room`` names finds its programs there
 tool upgrade_return.py room "$data" "$checkout"
 blocked_help() {
     echo "전환하지 않았습니다. 원인을 해결하거나, 보고서를 확인한 관리자가 승인한 뒤 업그레이드를 다시 실행하십시오." >&2

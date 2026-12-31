@@ -10,6 +10,7 @@ from backend.api.v2 import classification_gate, routes, store, training_options
 from backend.api.v2.errors import ApiV2Error
 from backend.api.v2.training_settings import Advanced
 from backend.tests.test_split_record_2026_12_22 import new_project, project_state
+from backend.tests.training_end import require_done
 
 SHARES = [.5, .1, .4]
 FINE_TUNED = "분류 경량형"
@@ -202,7 +203,7 @@ def test_a_training_with_chosen_shares_and_nothing_else_gets_its_pass_line(tmp_p
         assert response.status_code == 202, response.text
         job = response.json()["id"]
         done = wait(api, pid, job)
-        assert done["state"] == "done", done
+        require_done(done)
         result = api.get(f"{base}/models/{job}/results").json()
         assert result["trainingOptions"]["model"] == "frozen_resnet18"
         meta, = tmp_path.glob(f"projects/*/models/{job}/model_meta.json")

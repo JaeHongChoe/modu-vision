@@ -7,6 +7,8 @@ const h = vi.hoisted(() => ({
   at: 0,
   importPhotos: vi.fn(),
   toast: vi.fn(),
+  api: {} as object,
+  leave: [] as (() => void)[],
 }));
 vi.mock('react', async (load) => {
   const react = await load<typeof React>();
@@ -29,7 +31,13 @@ vi.mock('react', async (load) => {
     useRef: (first: unknown) => h.slots[slot(() => ({ current: first }))],
     useCallback: (call: unknown) => call,
     useMemo: (make: () => unknown) => make(),
-    useEffect: () => undefined,
+    useEffect: (run: () => unknown) => {
+      const i = slot(() => null);
+      if (h.slots[i]) return;
+      const undo = run();
+      h.slots[i] = true;
+      if (typeof undo === 'function') h.leave.push(undo as () => void);
+    },
   };
 });
 vi.mock('@tanstack/react-query', async (load) => ({
@@ -39,11 +47,12 @@ vi.mock('@tanstack/react-query', async (load) => ({
 vi.mock('../../components/Toast', () => ({ usePageToast: () => h.toast }));
 vi.mock('../../api', async (load) => ({
   ...(await load<object>()),
-  useApi: () => ({ importPhotos: h.importPhotos }),
+  useApi: () => h.api,
 }));
 
 import { ApiError } from '../../api';
 import { REREAD_LIMIT_MS } from '../../domain/within';
+import { upload } from '../../messages';
 import { useUpload as hook } from './useUpload';
 
 const render = () => {
@@ -59,6 +68,8 @@ const sentLabels = () =>
 
 beforeEach(() => {
   h.slots.length = 0;
+  h.leave.length = 0;
+  h.api = { importPhotos: h.importPhotos };
   h.importPhotos.mockReset();
   h.toast.mockReset();
 });
@@ -197,6 +208,11 @@ it('취소한 올리기의 늦은 답은 그 뒤에 시작한 올리기를 덮�
   render().start(photos, 'ng');
   render().cancel();
   render().start(photos, 'ok');
+  // 취소한 묶음이 들어갔는지 모르는 동안에는 묻고, 새로 보내겠다고 하면 보낸다.
+  expect(sentLabels()).toEqual(['ng']);
+  await vi.advanceTimersByTimeAsync(REREAD_LIMIT_MS);
+  expect(render().choice).toMatchObject({ checking: false, uncertain: true });
+  render().replace();
   expect(sentLabels()).toEqual(['ng', 'ok']);
   first.answer!({ added: 1, cancelled: true });
   await vi.advanceTimersByTimeAsync(REREAD_LIMIT_MS);
@@ -204,4 +220,97 @@ it('취소한 올리기의 늦은 답은 그 뒤에 시작한 올리기를 덮�
   second.answer!({ added: 2 });
   await vi.advanceTimersByTimeAsync(0);
   expect(render().state).toMatchObject({ phase: 'finished', result: { added: 2 } });
+});
+
+const keysSent = () =>
+  h.importPhotos.mock.calls.map((call) => (call[1] as { idempotencyKey: string }).idempotencyKey);
+
+it.each([
+  ['취소한 뒤', () => render().cancel()],
+  [
+    '취소하고 안내를 닫은 뒤',
+    () => {
+      render().cancel();
+      render().dismiss();
+    },
+  ],
+  [
+    '올리는 중에 다른 화면으로 갔다 온 뒤',
+    () => {
+      for (const undo of h.leave.splice(0)) undo();
+      h.slots.length = 0;
+    },
+  ],
+])(
+  '%s 같은 사진을 다시 고르면 저장 여부를 모르는 동안 경고하고, 이어서 보내면 같은 번호를 쓴다',
+  async (_, end) => {
+    vi.useFakeTimers();
+    held();
+    render().start(photos, 'ng');
+    end();
+    h.importPhotos.mockResolvedValue({ added: 2 });
+    render().start(photos, 'ng');
+    expect(render().choice).toMatchObject({ checking: true });
+    await vi.advanceTimersByTimeAsync(REREAD_LIMIT_MS);
+    expect(render().choice).toMatchObject({
+      reason: upload.cancelledAgain,
+      checking: false,
+      uncertain: true,
+      remaining: 2,
+    });
+    expect(keysSent()).toHaveLength(1);
+    render().resume();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(new Set(keysSent()).size).toBe(1);
+    expect(keysSent()).toHaveLength(2);
+    expect(render().choice).toBeUndefined();
+  },
+);
+
+it.each([
+  ['하나도 들어가지 않은 것을 알면 묻지 않고 새 번호로 보낸다', 0],
+  ['들어간 사진이 있으면 그 수를 말하고 고르게 한다', 1],
+])('취소한 묶음의 결과를 비교하는 동안 듣고 %s', async (_, added) => {
+  vi.useFakeTimers();
+  const first = held();
+  render().start(photos, 'ng');
+  render().cancel();
+  h.importPhotos.mockResolvedValue({ added: 2 });
+  render().start(photos, 'ng');
+  first.answer!({ added, cancelled: true });
+  await vi.advanceTimersByTimeAsync(0);
+  if (added) {
+    expect(render().choice).toMatchObject({ checking: false, uncertain: false, remaining: 1 });
+    expect(keysSent()).toHaveLength(1);
+  } else expect(new Set(keysSent()).size).toBe(2);
+});
+
+it('취소한 뒤 접수 내역에서 확인된 사진은 0장이라고도, 모른다고도 하지 않는다', async () => {
+  vi.useFakeTimers();
+  h.importPhotos.mockImplementationOnce((_, input) => {
+    input.onReceipt(0, ['a.png']);
+    return new Promise(() => undefined);
+  });
+  render().start(photos, 'ng');
+  render().cancel();
+  await vi.advanceTimersByTimeAsync(REREAD_LIMIT_MS);
+  expect(render().state).toMatchObject({ count: 'unknown', result: { added: 1 } });
+});
+
+it('이어서 보내다 답이 없으면 실패했다고 하지 않고 앞의 안내로 돌아간다', async () => {
+  const before = {
+    added: 0,
+    failed: [{ file: photos[1] }],
+    interrupted: true,
+    retryOriginal: true,
+  };
+  h.importPhotos
+    .mockResolvedValueOnce(before)
+    .mockRejectedValueOnce(new ApiError('unreachable', '끊김'));
+  render().start(photos, 'ng');
+  await settled();
+  render().retryFailed();
+  await settled();
+  expect(render().state).toMatchObject({ phase: 'finished', result: before });
+  expect(new Set(keysSent()).size).toBe(1);
 });

@@ -1,5 +1,5 @@
 import { useOperationDay } from '../../api/operationDay';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery } from '../../api/cacheWrite';
 import { ApiError, useApi, type Decision } from '../../api';
 import { countableToday, todayCounts, type TodayCounts } from '../../domain/operationToday';
 

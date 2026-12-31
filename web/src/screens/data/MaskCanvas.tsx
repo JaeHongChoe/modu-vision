@@ -55,6 +55,8 @@ export interface MaskCanvasHandle {
   /** 한 단계 되돌리기·다시 실행 (저장하지 않은 획이 없으면 저장된 단계로 넘긴다) */
   undo: () => void;
   redo: () => void;
+  /** 늦은 답으로 이 획들 앞까지가 revision에 저장된 것을 알았다. 그 리비전을 읽으면 남은 획과 다시 실행할 획을 그대로 둔다. */
+  rebase: (revision: number, strokes: MaskStroke[]) => void;
   /** 복구한 획을 지금 마스크 위에 다시 놓는다. 마스크를 아직 읽지 못했으면 false. */
   restore: (strokes: MaskStroke[]) => boolean;
 }
@@ -277,14 +279,21 @@ export const MaskCanvas = forwardRef<MaskCanvasHandle, Props>(function MaskCanva
   const source = maskSource(info);
   const loadedPhoto = useRef<string | undefined>(undefined);
   const repaint = useRef<{ id: string; revision: number } | null>(null);
+  const carried = useRef<{ id: string; revision: number; strokes: MaskStroke[] } | null>(null);
   const notifyAreas = useRef(onNewAreas);
   notifyAreas.current = onNewAreas;
   useEffect(() => {
     let cancelled = false;
-    // 사진이나 서버 마스크가 바뀌면 저장 전 획을 버리고 서버 마스크를 새로 읽는다.
+    // 사진이나 서버 마스크가 바뀌면 저장 전 획을 버리고 서버 마스크를 새로 읽는다. 바뀐 것이 내 저장을 뒤늦게 안
+    // 리비전뿐이면 그 뒤의 획과 다시 실행할 획은 남는다.
+    const kept =
+      carried.current?.id === photo.id && carried.current.revision === info.revision
+        ? carried.current
+        : null;
+    if (!kept) carried.current = null;
     setLoad({ state: 'loading' });
-    setStrokes([]);
-    setRedo([]);
+    setStrokes(kept?.strokes ?? []);
+    if (!kept) setRedo([]);
     setDraft([]);
     setDropped(null);
     beforePress.current = null;
@@ -293,10 +302,12 @@ export const MaskCanvas = forwardRef<MaskCanvasHandle, Props>(function MaskCanva
     decodeMask(source, width, height)
       .then((raster) => {
         if (cancelled) return;
+        carried.current = null;
+        const drawn = replay(raster, serverClasses.current, kept?.strokes ?? []);
         if (
           loadedPhoto.current === photo.id &&
           work.current &&
-          !sameAreas(work.current, paletteRef.current, raster, serverClasses.current)
+          !sameAreas(work.current, paletteRef.current, drawn.raster, drawn.palette)
         ) {
           // 준비됨을 알리기 전에 입력부터 막고, 실제 픽셀을 그린 뒤 다시 잰다.
           repaint.current = { id: photo.id, revision: info.revision };
@@ -305,9 +316,9 @@ export const MaskCanvas = forwardRef<MaskCanvasHandle, Props>(function MaskCanva
         loadedPhoto.current = photo.id;
         base.current = raster;
         setOutline(claimed.current ? traceMask(raster) : null);
-        work.current = { ...raster, data: raster.data.slice() };
-        paletteRef.current = serverClasses.current;
-        setPalette(serverClasses.current);
+        work.current = drawn.raster;
+        paletteRef.current = drawn.palette;
+        setPalette(drawn.palette);
         setLoad({ state: 'ready', revision: info.revision });
         setTick((t) => t + 1);
       })
@@ -463,6 +474,9 @@ export const MaskCanvas = forwardRef<MaskCanvasHandle, Props>(function MaskCanva
       drawing: () => brush.current !== null || draft.length > 0,
       undo,
       redo: redoStroke,
+      rebase: (revision, rest) => {
+        carried.current = { id: photo.id, revision, strokes: rest };
+      },
       restore: (next: MaskStroke[]) => {
         if (!ready || !base.current || strokesNow.current.length || next.length > MAX_STROKES)
           return false;
@@ -473,7 +487,7 @@ export const MaskCanvas = forwardRef<MaskCanvasHandle, Props>(function MaskCanva
         return true;
       },
     }),
-    [undo, redoStroke, ready, rebuildFrom, setStrokes, draft.length],
+    [undo, redoStroke, ready, rebuildFrom, setStrokes, draft.length, photo.id],
   );
 
   const cls = tool === 'erase' ? null : activeClass || null;

@@ -1,20 +1,20 @@
 import { useLayoutEffect, useRef, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
-import { useApi, type Project } from '../../api';
+import { useApi, useModels, type Project } from '../../api';
 import type { ModelUse, RoutingForecast } from '../../api/generated';
 import { useRelease } from '../../api/release';
 import { useRoutingForecast } from '../../api/routingForecast';
 import { EvaluationMisses } from '../../components/EvaluationMisses';
 import { PassNote } from '../../components/ReleaseNote';
-import { StandingPill } from '../../components/ModelStanding';
+import { StandingPill, useStandingInput } from '../../components/ModelStanding';
 import { pretrainingFirst, type PretrainedState } from '../../domain/denseReading';
 import { neverOpens } from '../../domain/nextStep';
 import { decisionVerdict, type DecisionVerdict } from '../../domain/resultDecision';
 import { canTrain } from '../../domain/resumeStep';
 import { resultBasis } from '../../domain/resultBasis';
 import { adviceOf, forbidsAgain, judgedAgain, statementOf } from '../../domain/resultUse';
-import { TONE } from '../../domain/modelStanding';
-import { standingOf, type Standing } from '../../domain/standing';
+import { LIMITED_WORD, modelStanding, TONE } from '../../domain/modelStanding';
+import { standingOf, STANDINGS, type Standing } from '../../domain/standing';
 import { missCounts as C } from '../../messages';
 import {
   labelChanged,
@@ -96,6 +96,9 @@ export function DecisionStrip({
   const query = useRoutingForecast(project.id, own ? null : modelId);
   const forecast = query.isError ? null : query.data;
   const stopped = operatingStopped(project);
+  // 제목, 안내, 목록과 같은 입력에서 나온 상태. 카드는 운영 여부가 아니라 모델을 말하므로 그 말만 뺀다 (V44).
+  const listed = useModels(project.id).data?.items.find((item) => item.id === modelId);
+  const place = useStandingInput({ project, modelId, item: listed, operating: false });
   const reason = forecast ? forecast.holdReason : holdReason;
   const trains = canTrain(project);
   const labelNotice =
@@ -146,9 +149,9 @@ export function DecisionStrip({
   const unsure = checking && !barred;
   const known = !changed && !orientation && missed?.missed !== undefined && missed.defects !== 0;
 
-  let badge: string = said ? use!.name : D.badge[verdict];
+  let badge: string = said ? use!.name : unsure ? D.checkingBadge : D.badge[verdict];
   // 카드의 색도 목록과 같은 표에서 나온다. 걸리는 것이 있으면 저장한 평가가 좋아도 초록이 아니다 (V30).
-  const shown: Standing =
+  let shown: Standing =
     own || (unsure && !stopped)
       ? 'warned'
       : stopped
@@ -162,6 +165,16 @@ export function DecisionStrip({
               : verdict === 'held'
                 ? 'held'
                 : 'warned';
+  // 다른 자리의 상태가 카드가 아는 것보다 가볍지 않으면 낱말과 색은 그 상태의 것이다.
+  const elsewhere = modelStanding(place);
+  const rank = (standing: Standing) =>
+    standing === 'clear' ? STANDINGS.length : STANDINGS.indexOf(standing);
+  if (!own && !stopped && elsewhere.standing !== 'clear') {
+    if (rank(elsewhere.standing) <= rank(shown)) {
+      badge = elsewhere.word;
+      shown = elsewhere.standing;
+    }
+  }
   let headline = said?.headline ?? `${D.verdict[verdict]}.`;
   let lines: (string | null | undefined | false)[] = said
     ? replacing
@@ -183,7 +196,6 @@ export function DecisionStrip({
   } else if (stopped) {
     headline = operation.filesChanged.short;
   } else if (unsure) {
-    badge = D.checkingBadge;
     headline = query.isError ? region.status.failed : region.status.loading;
     lines = [
       query.isError && region.status.checkArea,
@@ -192,7 +204,7 @@ export function DecisionStrip({
     ];
   } else if (!said) {
     if (limited) {
-      badge = D.badge.caution;
+      badge = LIMITED_WORD;
       headline = `${D.trialOnly}.`;
       // 지정할 수 있는 사람에게는 오른쪽의 지정 안내가 까닭과 할 일을 말한다
       lines = [D.trialScope, !(actions && designates) && nextStart];

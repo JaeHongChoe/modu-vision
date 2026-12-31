@@ -1,6 +1,6 @@
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQueryClient } from '@tanstack/react-query';
 import { ApiError, keys, useApi } from '../../api';
-import { beginRequest, storeRead } from '../../api/cacheWrite';
+import { beginRequest, storeRead, useQuery } from '../../api/cacheWrite';
 
 /**
  * 다른 작업자가 재검을 확정해도 목록과 합격 근거를 새로 읽는다.

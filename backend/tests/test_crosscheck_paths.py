@@ -32,6 +32,7 @@ from backend.tests.test_crosscheck_verdict import (
     terminal, upload)
 from backend.tests.test_getitune_journey import daemon, trained, unlearned_is_kept  # noqa: F401  (fixtures)
 from backend.tests.test_team_server import login, team  # noqa: F401  (fixture)
+from backend.tests.training_end import require_done
 
 # The stops of a model's own pass and the pass path of the line are the subject; the product releases neither yet.
 pytestmark = pytest.mark.usefixtures("line_passes", "opened_release")
@@ -1046,7 +1047,7 @@ def test_real_model_passes_nothing_by_itself_and_repeats_only_a_standing_decisio
     started = api.post(base + "/training", json={"speed": "fast", "confirmations": confirmations})
     assert started.status_code == 202, started.text
     done = trained(api, pid, started.json()["id"])
-    assert done["state"] == "done", done
+    require_done(done)
     model = done["modelId"]
     # The stored evaluation of this small model cannot open the automatic pass. Designation is tried so that
     # the inspection is a production one where the product allows it; otherwise it is a trial inspection.

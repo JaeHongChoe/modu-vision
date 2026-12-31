@@ -1,4 +1,4 @@
-import { useQuery } from '@tanstack/react-query';
+import { useQuery } from '../../api/cacheWrite';
 import { Link } from 'react-router-dom';
 import { useApi, useCapabilities, type ProjectSummary } from '../../api';
 import { question as M } from '../../messages.secondlabel';

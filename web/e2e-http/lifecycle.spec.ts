@@ -7,6 +7,7 @@ import {
   detectionImage,
   seedDetection,
   shot,
+  SHORT_DETECTOR,
   trainFast,
   until,
 } from './site-helpers';
@@ -33,7 +34,7 @@ test('모델 삭제의 거절 이유, 검사 보관·삭제, 보고서와 저장
   const { id } = await seedDetection('e2e 보관과 보고서', 40, 28);
   // 첫 학습을 기다리며 열어 둔 패키지 화면은 완료 뒤에 다시 열지 않아도 갱신되어야 한다.
   const [older] = await Promise.all([
-    trainFast(id),
+    trainFast(id, SHORT_DETECTOR),
     (async () => {
       await until(
         '첫 학습 접수',
@@ -50,7 +51,7 @@ test('모델 삭제의 거절 이유, 검사 보관·삭제, 보고서와 저장
     timeout: 15000,
   });
   await expect(page.getByText('학습을 마친 모델이 없습니다', { exact: true })).toHaveCount(0);
-  const newer = await trainFast(id);
+  const newer = await trainFast(id, SHORT_DETECTOR);
   expect(newer).not.toBe(older);
 
   // 오래된 모델로 검사 한 건을 만든다 (사진 올리기)

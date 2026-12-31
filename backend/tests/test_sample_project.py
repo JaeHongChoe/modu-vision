@@ -7,6 +7,7 @@ import pytest
 
 from backend.tests.test_api_v2 import photos, wait
 from backend.tests.test_team_server import login, team
+from backend.tests.training_end import require_done
 
 
 CAPABILITIES = "/api/v2/capabilities"
@@ -143,7 +144,7 @@ def test_the_sample_ends_with_a_model_wherever_it_is_offered(team, monkeypatch, 
     seconds = f"{time.monotonic() - start:.2f}"
     print("sample training wall seconds:", seconds)
     record_property("sample training wall seconds", seconds)  # kept in the report file of a hosted run
-    assert done["state"] == "done", done
+    require_done(done)
     if budget == 1:
         assert done["modelId"] and done["device"] == "cpu", done
     else:

@@ -487,7 +487,7 @@ def test_the_first_page_of_a_model_report_says_that_its_figures_are_of_the_train
     model = train(api, pid)["modelId"]
 
     page, cells, behind = model_report(server, pid, model, tmp_path)
-    tiles = ("놓친 불량", "평가 재검률", "과검출", "평가 사진")
+    tiles = ("놓친 불량", "사람이 확인할 사진", "과검출", "평가 사진")
     values = {name: cells[cells.index(name) + 1] for name in tiles}
     for words in ("학습 당시 이름표", "학습 후", "다시 평가한 결과"):
         assert words not in page and not any(words in cell for cell in cells)
@@ -503,8 +503,8 @@ def test_the_first_page_of_a_model_report_says_that_its_figures_are_of_the_train
     for text in (f"저장된 평가: {reason} 다시 평가하십시오.", sentence, never):
         assert text in page and text in cells
     # No figure stands as one of now. The figures of then are in a table that says so, with the values they had.
-    assert {name: cells[cells.index(name) + 1] for name in ("놓친 불량", "재검률", "과검출")} == dict.fromkeys(
-        ("놓친 불량", "재검률", "과검출"), f"{again_needed} ({reason})")
+    assert {name: cells[cells.index(name) + 1] for name in ("놓친 불량", "사람이 확인할 사진", "과검출")} == dict.fromkeys(
+        ("놓친 불량", "사람이 확인할 사진", "과검출"), f"{again_needed} ({reason})")
     rows_of = lambda text: dict(re.findall(r"<tr><td>([^<]*)</td><td>([^<]*)</td></tr>", text))  # noqa: E731
     then = rows_of(corrected_behind.split("이전 평가 기록 · 현재 검사 성능 아님", 1)[1])
     assert f"{then['평가 사진']}장" == values["평가 사진"].split()[0] == f"{len(photos_of_test(api, pid))}장"
@@ -527,10 +527,16 @@ def test_the_first_page_of_a_model_report_says_that_its_figures_are_of_the_train
             page, cells, _ = model_report(server, pid, model, tmp_path)
         line, = [cell for cell in cells if "현재 기준으로 다시 평가했습니다. 이 평가는 자동 합격의 근거로 쓰지 않습니다." in cell]
         day = line.split("에 현재", 1)[0]
-        assert {name: cells[cells.index(name) + 1] for name in ("시험 사진", "불량 사진", "놓친 불량", "과검출", "재검")} == {
+        assert {name: cells[cells.index(name) + 1] for name in ("시험 사진", "불량 사진", "놓친 불량", "과검출")} == {
             "시험 사진": f"{len(tested)}장 ({day})",
             "불량 사진": f"{known('defects')} ({day})", "과검출": f"{known('falseRejects')} ({day})",
-            "놓친 불량": f"{known('missed')} ({day})", "재검": f"{known('review')} ({day})"}
+            "놓친 불량": f"{known('missed')} ({day})"}
+        # What goes to a person has one name on both sides, and its parts stand beside the date.
+        from backend.api.v2 import review_counts
+        work = review_counts.evaluation_work(scores, held=True)
+        name, number, parts = review_counts.work_figure(work)
+        assert number == scores["review"]
+        assert cells[cells.index(name) + 1] == f"{known('review')} ({f'{parts} · ' if parts else ''}{day})"
         assert line in page and sentence in cells
         for text in (reason, never, again_needed, "학습 당시 이름표"):
             assert text not in page and not any(text in cell for cell in cells)

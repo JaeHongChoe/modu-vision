@@ -4262,6 +4262,7 @@ export type PassCopyIssue = {
   file?: string | null;
   path?: string | null;
   folderChanged?: boolean;
+  inPassFolder?: boolean;
   place?: string | null;
   target?: string | null;
   cause?: "name_taken" | "other_file" | "not_comparable" | null;
@@ -5009,9 +5010,10 @@ export type ProjectDeleted = {
 };
 
 export type ProjectHolds = {
-  unidentified: number;
-  fileNames: number;
-  pictures: number;
+  unidentified: number | null;
+  fileNames: number | null;
+  pictures: number | null;
+  correctionSet?: string | null;
   secondChecks?: number | null;
   undecided?: number | null;
 };
@@ -5439,6 +5441,8 @@ export type RemovalSummary = {
   operating?: boolean | null;
   undeliveredCorrections?: number | null;
   correctionIds?: Array<string>;
+  allCorrectionIds?: Array<string>;
+  correctionSet?: string | null;
   correctionMessage?: string;
 };
 
@@ -5836,6 +5840,8 @@ export type RoutedCounts = {
   passed: number;
   rejected: number;
   review: number;
+  modelReview?: number | null;
+  heldPasses?: number | null;
   reviewDefects: number;
   reviewGood: number;
   reviewUnknown?: number;
@@ -6867,6 +6873,7 @@ export type UpgradeComparisons = {
   references: Array<UpgradeReference>;
   unreadableProjects?: Array<string>;
   reports: Array<UpgradeReport>;
+  projectConflict?: string | null;
   unreadable?: number;
   kept?: UpgradeKeptCopy | null;
 };
@@ -6968,6 +6975,7 @@ export type UpgradeReport = {
   withoutComparison?: boolean;
   notices?: Array<string>;
   approval?: UpgradeApproval | null;
+  approvalUnavailable?: boolean;
 };
 
 export type UpgradeUnreadRecords = {

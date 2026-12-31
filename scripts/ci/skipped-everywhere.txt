@@ -199,3 +199,8 @@ integrations/tests/test_rtsp.py::test_stream_delay_is_recorded_for_several_conne
 [set MODU_WHEELS on the development server]
 integrations/tests/test_install.py::test_manual_commands_run_as_written
 integrations/tests/test_install.py::test_offline_install_with_hashes_in_a_clean_venv_without_network
+
+# Needs three commits of the history, and a hosted runner has a snapshot without any: run by hand on a checkout that holds them.
+[The three historical releases are needed]
+backend/tests/test_crosscheck_life_2026_12_30.py::test_r808_earlier_copy[changed]
+backend/tests/test_crosscheck_life_2026_12_30.py::test_r808_earlier_copy[printed]

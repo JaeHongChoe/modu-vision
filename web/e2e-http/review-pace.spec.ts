@@ -1,7 +1,14 @@
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test } from '@playwright/test';
-import { api, detectionImage, seedDetection, trainFast, until } from './site-helpers';
+import {
+  api,
+  detectionImage,
+  seedDetection,
+  SHORT_DETECTOR,
+  trainFast,
+  until,
+} from './site-helpers';
 import { confirmKey } from '../e2e/confirm';
 
 const inputDir = () => process.env.MV_E2E_INSPECT_IN as string;
@@ -18,7 +25,7 @@ test('사람 속도(1초에 한 장)로 100장을 확정하면 확정 보호에 
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));
   const { id } = await seedDetection('e2e 사람 속도 확인', 40, 28);
-  const modelId = await trainFast(id);
+  const modelId = await trainFast(id, SHORT_DETECTOR);
   rmSync(inputDir(), { recursive: true, force: true });
   mkdirSync(inputDir(), { recursive: true });
   for (let i = 0; i < 220; i++)

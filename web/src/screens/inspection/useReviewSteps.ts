@@ -1,5 +1,5 @@
 import { useMemo, useRef, useState, type KeyboardEvent, type MouseEvent } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery } from '../../api/cacheWrite';
 import { useApi, type InspectionRow } from '../../api';
 import { decisionWord, saidDecision } from '../../domain/inspection';
 import {

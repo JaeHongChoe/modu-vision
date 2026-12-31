@@ -2,8 +2,11 @@
 no phase on record says that nothing was, and data that was never exchanged is not put back at all."""
 from contextlib import closing
 import json
+from pathlib import Path
 import re
+import shutil
 import sqlite3
+import tarfile
 
 import pytest
 
@@ -112,6 +115,7 @@ def site(tmp_path):
     try:
         made.start()
         yield made
+        assert not (made.checkout.parent / "touched").exists(), "a step went to the kept tool of an earlier release"
     finally:
         made.run("deploy/teamctl", "stop", check=False)
 
@@ -264,3 +268,282 @@ def test_the_lock_of_a_killed_git_is_named_before_anything_is_changed(site):
     done = site.run(*command, check=False)
     assert done.returncode == 1 and str(lock) in done.stderr and "아무것도 바꾸지 않았습니다" in done.stderr, (done.stdout, done.stderr)
     assert site.calls() == calls and site.head() == release
+
+
+# ---------- an upgrade that a release before R808 began (K115) ----------
+
+KEPT_TOOL = ".team-previous/tools/upgrade"
+SAID = "앞선 버전의 도구로 시작했습니다"
+WRITER = "2ab0b5103d"   # the last form without the word ``installing``: the upgrade of the reader's case
+
+
+def of_an_earlier_release(data, checkout):
+    """The record and the kept tools as the releases before the word ``installing`` left them: their list knows a verdict of the window,
+    their shell shows it only after the switch, and their programs put the copy back without a look at it."""
+    tools = checkout / ".team-previous/tools"
+    if tools.is_dir():
+        for name, now, then in (("upgrade_return.py", 'if phase == "switching" and unattended:\n        return [row',
+                                 'if phase == "switching":\n        return [row for row in () if row'),
+                                ("upgrade", '"phase": "(opened|switching)"', '"phase": "(opened)"')):
+            text = (tools / name).read_text(encoding="utf-8")
+            assert text.count(now) == 1, name
+            (tools / name).write_text(text.replace(now, then), encoding="utf-8")
+    facts = {key: value for key, value in undo.record(data).items() if key != "installing"}
+    undo.write_record(data, checkout, facts, tools=undo._tools(tools))
+
+
+def waiting_for_the_receiver(site):
+    with closing(sqlite3.connect(site.ledger)) as db:
+        return [row[:2] for table in ("hook", "outbox") for row in db.execute(f"select * from {table}")]   # not how often it was tried
+
+
+def earlier_tools(revision, folder):
+    """The tool of an upgrade and its programs, unchanged, as that revision has them."""
+    with tarfile.open(Path(__file__).parent / "fixtures/earlier_upgrade_tools.tar.xz") as kept:
+        kept.extractall(folder, [one for one in kept if one.name.startswith(revision)], filter="data")
+    return folder / revision
+
+
+def begun_by(site, revision, stand_in=True):
+    """The tools of that revision begin an upgrade and are ended by force at the switch. Their record, their kept tools, and then the
+    earlier version once more, that starts without a look at them. ``stand_in``: the kept tool and its programs leave ``touched`` when
+    a step reaches them, and end. Returns the release of the next attempt, which is one of today.
+
+    The tools are those of the repository at that revision, kept in fixtures/earlier_upgrade_tools.tar.xz (``git show REVISION:FILE`` for
+    deploy/upgrade and its programs), so that the record is one that they wrote and no history is needed."""
+    today = site.release("deploy/added", "#!/bin/sh\n")
+    tools = earlier_tools(revision, site.checkout.parent / "earlier")
+    for file in (tools / "backend").iterdir():
+        shutil.copyfile(file, site.checkout / "backend" / file.name)
+    release = site.release("deploy/install", INSTALLS)
+    stop_at_the_switch(site)
+    ended = site.run(tools / "deploy/upgrade", site.checkout, site.checkout / "deploy/teamctl", release, check=False)
+    facts = json.loads((site.data / ".before-upgrade/return.json").read_text(encoding="utf-8"))
+    assert ended.returncode == -9 and facts["phase"] == "switching" and "installing" not in facts, (ended.stdout, ended.stderr)
+    if stand_in:
+        kept, touched = site.checkout / ".team-previous/tools", site.checkout.parent / "touched"
+        for path in kept.iterdir():
+            if path.name == "upgrade":
+                rollback.script(path, f"#!/bin/sh\ntouch '{touched}'\nexit 9\n")
+            elif path.suffix == ".py" and path.name != "prepared.py":   # the guard of the start is asked, and does no step
+                path.write_text(f"open({str(touched)!r}, 'w')\nraise SystemExit(9)\n", encoding="utf-8")
+        undo.write_record(site.data, site.checkout, facts, tools=undo._tools(kept))
+    site.run("deploy/teamctl", "start")
+    assert site.health() == 200
+    return today
+
+
+def cut_and_judged(site):
+    return begun_by(site, WRITER), judged(site, live.REJECT)
+
+
+def rejected_by_a_person(site, index):
+    """Through the API of the running service."""
+    with site.browser() as client:
+        run = f"{site.project}/inspections/{site.seeded['run']}"
+        policy = client.get(run).raise_for_status().json()["policyRevision"]
+        row = client.get(f"{run}/photos").raise_for_status().json()["items"][index]
+        client.post(f"{run}/photos/{row['id']}/decision", json=dict(
+            decision="NG", override=True, revision=row["decisionRevision"], policyRevision=policy)).raise_for_status()
+    return f"{site.seeded['run']}-{row['id']}"
+
+
+def rejects(ledger):
+    with closing(sqlite3.connect(ledger)) as db:
+        return {key for key, body in db.execute("select id,body from decisions") if json.loads(body).get("humanVerdict") == "NG"}
+
+
+def test_the_kept_tool_of_an_earlier_release_would_lose_the_verdict_without_a_word(site):
+    """What the reader saw, so that the cases below stand on the same ground."""
+    begun_by(site, WRITER, stand_in=False)
+    assert rejected_by_a_person(site, 0) in rejects(site.ledger)
+    done = kept_tool(site)
+    assert "--accept-loss" not in done.stdout + done.stderr and not rejects(site.ledger), "nobody was asked"
+
+
+def test_an_upgrade_begun_by_an_earlier_release_names_the_tool_that_runs(site):
+    release = begun_by(site, WRITER)
+    first = rejected_by_a_person(site, 0)
+    calls, told = site.calls(), waiting_for_the_receiver(site)
+    refused = site.upgrade(release)
+    assert refused.returncode == 1 and SAID in refused.stderr and KEPT_TOOL not in refused.stderr, (refused.stdout, refused.stderr)
+    command = printed(refused.stderr)
+    assert f" {upgrades.REPO / 'deploy/upgrade'} --return " in command
+
+    listed = by_hand(site, command)
+    assert listed.returncode == 3 and "- 기존 판정에 사람이 남긴 확인 1건" in listed.stdout, (listed.stdout, listed.stderr)
+    assert "전체 목록: " in listed.stdout and KEPT_TOOL not in listed.stdout + listed.stderr
+    assert site.calls() == calls and rejects(site.ledger) == {first} and waiting_for_the_receiver(site) == told
+
+    # The service goes on while the person reads (K117). One reject more is another list, and the consent was not for it.
+    second = rejected_by_a_person(site, 1)
+    again = by_hand(site, printed(listed.stdout))
+    text = again.stdout + again.stderr
+    assert again.returncode == 3 and "확인한 목록과 지금의 기록이 다릅니다" in text and "- 기존 판정에 사람이 남긴 확인 2건" in text, (
+        again.stdout, again.stderr)
+    assert KEPT_TOOL not in text and rejects(site.ledger) == {first, second}
+
+    back = by_hand(site, printed(text))
+    assert back.returncode == 0, (back.stdout, back.stderr)
+    kept, = site.kept_aside()
+    ledger, = kept.glob("projects/*/v2/line-decisions.sqlite")
+    assert rejects(ledger) == {first, second} and not rejects(site.ledger)
+    site.returned()
+
+
+def test_the_consent_of_the_list_is_enough_when_nothing_was_recorded_since(site):
+    release = begun_by(site, WRITER)
+    first = rejected_by_a_person(site, 0)
+    listed = by_hand(site, printed(site.upgrade(release).stderr))
+    back = by_hand(site, printed(listed.stdout))
+    assert listed.returncode == 3 and back.returncode == 0, (back.stdout, back.stderr)
+    kept, = site.kept_aside()
+    ledger, = kept.glob("projects/*/v2/line-decisions.sqlite")
+    assert rejects(ledger) == {first}
+    site.returned()
+
+
+def test_a_record_of_the_first_tools_is_left_alone(site):
+    """They kept their tool in the data folder and sealed nothing, so no tool of today can say whose it is: none of them runs."""
+    release = begun_by(site, "d7cd1b7ff6", stand_in=False)
+    first, tool = rejected_by_a_person(site, 0), ".before-upgrade/tools/upgrade"
+    assert (site.data / tool).is_file()
+    for done in (site.upgrade(release),
+                 site.run(upgrades.REPO / "deploy/upgrade", "--return", site.checkout, site.checkout / "deploy/teamctl", check=False)):
+        assert done.returncode == 1 and tool not in done.stdout + done.stderr and KEPT_TOOL not in done.stdout + done.stderr, (
+            done.stdout, done.stderr)
+        assert rejects(site.ledger) == {first} and (site.data / tool).is_file() and site.health() == 200
+
+
+def test_a_script_that_was_exported_alone_is_named_as_it_was_started(site):
+    release, new = cut_and_judged(site)
+    alone = site.checkout.parent / "exported tool"
+    alone.write_text((upgrades.REPO / "deploy/upgrade").read_text(encoding="utf-8"), encoding="utf-8")
+    refused = site.run("bash", alone, site.checkout, site.checkout / "deploy/teamctl", release, check=False)
+    assert refused.returncode == 1 and KEPT_TOOL not in refused.stderr, (refused.stdout, refused.stderr)
+    listed = by_hand(site, printed(refused.stderr))
+    assert " bash " in printed(refused.stderr) and " bash " in printed(listed.stdout)
+    assert listed.returncode == 3 and "- 새 판정 1건" in listed.stdout and new in recorded(site.ledger), (listed.stdout, listed.stderr)
+
+
+def end_the_way_back(site):
+    """It goes as far as the code: there its program is ended by force, once, before the data is exchanged."""
+    stopped = site.checkout.parent / "once"
+    rollback.script(site.checkout.parent / "bin" / "git", f"""#!/usr/bin/env bash
+if [[ "$1 $2" == "checkout -q" && ! -e '{stopped}' ]]; then touch '{stopped}'; kill -KILL $PPID; exit 1; fi
+exec /usr/bin/git "$@"
+""")
+    return stopped
+
+
+def test_a_return_that_is_cut_short_goes_on_with_the_tool_that_ran(site):
+    """The way back can exchange the checkout and the tool in it, so its copy is named, and never the kept one."""
+    _, new = cut_and_judged(site)
+    listed = site.run(site.checkout / "deploy/upgrade", "--return", site.checkout, site.checkout / "deploy/teamctl", check=False)
+    assert listed.returncode == 3 and "- 새 판정 1건" in listed.stdout, (listed.stdout, listed.stderr)
+    stopped = end_the_way_back(site)
+    ended = by_hand(site, printed(listed.stdout))
+    assert stopped.exists() and ended.returncode and SAID in ended.stderr, (ended.stdout, ended.stderr)
+    command = printed(ended.stderr)
+    assert KEPT_TOOL not in ended.stdout + ended.stderr and " " + str(site.checkout / ".team-previous/running/upgrade") + " --return " in command
+    assert undo.record(site.data)["phase"] == "returning"
+    done = by_hand(site, command)
+    assert done.returncode == 0, (done.stdout, done.stderr)
+    kept, = site.kept_aside()
+    ledger, = kept.glob("projects/*/v2/line-decisions.sqlite")
+    assert new in recorded(ledger)
+    site.returned()
+
+
+def test_a_tool_alone_changes_nothing_without_its_programs(site):
+    """The kept programs would put the copy back without a question, and would leave a pass of the window in its folder."""
+    release, new = cut_and_judged(site)
+    alone = site.checkout.parent / "alone"
+    rollback.script(alone, (upgrades.REPO / "deploy/upgrade").read_text(encoding="utf-8") + "# of no commit that is here\n")
+    rollback.script(site.checkout / "deploy/upgrade", "#!/bin/sh\nexit 9\n")
+    calls = site.calls()
+    refused = site.run(alone, "--return", site.checkout, site.checkout / "deploy/teamctl", check=False)
+    assert refused.returncode == 1 and "아무것도 바꾸지 않았습니다" in refused.stderr and KEPT_TOOL not in refused.stderr, (refused.stdout, refused.stderr)
+    assert site.calls() == calls and new in recorded(site.ledger)
+    site.run("git", "checkout", "-q", "deploy/upgrade")
+    again = site.run(alone, site.checkout, site.checkout / "deploy/teamctl", release, check=False)
+    assert again.returncode == 1 and f" {alone} --return " in printed(again.stderr)
+    listed = by_hand(site, printed(again.stderr))
+    assert listed.returncode == 3 and "- 새 판정 1건" in listed.stdout, (listed.stdout, listed.stderr)
+
+
+@pytest.mark.parametrize("phase", ["switching", "starting", "returning"])
+@pytest.mark.parametrize("earlier", [True, False])
+def test_no_sentence_names_the_kept_tool_of_an_earlier_release(cut, monkeypatch, phase, earlier):
+    """Every place that prints the command for an unfinished upgrade: the refusal of the next one, and the start of the service."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("prepared", upgrades.REPO / "deploy/prepared.py")
+    prepared = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(prepared)
+    undo.mark(cut.data, cut.checkout, phase=phase, installing=True)
+    if earlier:
+        of_an_earlier_release(cut.data, cut.checkout)
+    for running in ("/tools of today/upgrade", None):
+        monkeypatch.delenv("MV_RETURN_TOOL", raising=False)
+        if running:
+            monkeypatch.setenv("MV_RETURN_TOOL", running)
+        with pytest.raises(undo.Refused) as refused:
+            undo.room(cut.data, cut.checkout)
+        said = [str(refused.value)]
+        monkeypatch.chdir(cut.checkout)
+        if phase != "starting":   # that service may start
+            marker = cut.data / undo.MARKER_FILE
+            if phase == "returning":
+                marker.write_bytes(b"set aside in progress\n")
+            with pytest.raises(ValueError) as stopped:
+                prepared._unfinished(cut.data, True, False, False)
+            marker.unlink(missing_ok=True)
+            said.append(str(stopped.value))
+            assert ("/deploy/upgrade --return" in said[1]) is (earlier and running is None)
+        for one in said:
+            assert (KEPT_TOOL in one) is not earlier and (SAID in one) is earlier, one
+            assert ("bash '/tools of today/upgrade' --return" in one) is bool(earlier and running), one
+
+
+def test_a_finished_upgrade_and_the_word_are_no_earlier_form():
+    assert undo.begun_earlier(dict(phase="switching", openedAt=None)) and undo.begun_earlier(dict(phase="returning"))
+    assert not undo.begun_earlier(dict(phase="switching", openedAt=None, installing=False)) and not undo.begun_earlier(dict(phase="returning", openedAt=LATER))
+
+
+def test_the_places_that_can_name_the_kept_tool_are_these():
+    """A new one has to ask ``begun_earlier`` as well, or say why not."""
+    shell = (upgrades.REPO / "deploy/upgrade").read_text(encoding="utf-8")
+    assert [line.strip() for line in shell.splitlines() if "$way/tools/upgrade" in line] == [
+        "elif [[ -x $way/tools/upgrade ]]; then", "with=$way/tools/upgrade",
+        'return_command "$way/tools/upgrade" "$digest" >&2']   # the end of an upgrade that this very tool began: the kept one is its copy
+    module = (upgrades.REPO / "backend/upgrade_return.py").read_text(encoding="utf-8")
+    assert module.count('TOOLS / "upgrade"') == 1 and module.count("_return_command(data, checkout, unfinished)") == 2 == module.count("_return_command(") - 1
+    assert (upgrades.REPO / "deploy/prepared.py").read_text(encoding="utf-8").count("tools/upgrade") == 1
+
+
+@pytest.mark.parametrize("writer", [None, WRITER], ids=["today", "an earlier release"])
+def test_the_next_upgrade_over_a_cut_checkout_names_the_way_back(site, writer):
+    """Its files stop the upgrade before the record is read (K120)."""
+    if writer:
+        release = begun_by(site, writer)
+    else:
+        release = site.release("deploy/install", INSTALLS)
+        stop_at_the_switch(site)
+        assert site.upgrade(release).returncode == -9
+    install = site.checkout / "deploy/install"
+    install.write_text(install.read_text(encoding="utf-8") + "# half\n", encoding="utf-8")
+    calls = site.calls()
+    refused = site.upgrade(release)
+    assert refused.returncode == 1 and "아무것도 바꾸지 않았습니다" in refused.stderr and site.calls() == calls, (refused.stdout, refused.stderr)
+    assert (SAID in refused.stderr) is bool(writer) is not (KEPT_TOOL in refused.stderr)
+    back = by_hand(site, printed(refused.stderr))
+    assert back.returncode == 0, (back.stdout, back.stderr)
+    site.returned()
+
+
+def test_a_file_somebody_changed_is_no_unfinished_upgrade(site):
+    release = site.release("deploy/install", INSTALLS)
+    install = site.checkout / "deploy/install"
+    install.write_text(install.read_text(encoding="utf-8") + "# mine\n", encoding="utf-8")
+    refused = site.upgrade(release)
+    assert refused.returncode == 1 and "직접 고친 파일" in refused.stderr and "--return" not in refused.stderr

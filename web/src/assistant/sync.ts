@@ -83,8 +83,12 @@ export function applyKeyReceipts(
     if (id) revoked.add(id);
   }
   if (revoked.size)
-    storeWrite<KeySummary[]>(client, ['inferenceKeys', project], (list) =>
-      list?.map((key) => (revoked.has(key.id) ? { ...key, revoked: true } : key)),
+    storeWrite<KeySummary[]>(
+      client,
+      ['inferenceKeys', project],
+      (list) => list?.map((key) => (revoked.has(key.id) ? { ...key, revoked: true } : key)),
+      // 회수는 되돌릴 수 없는 사실이어서 언제 물었는지와 관계없다.
+      { since: 'now' },
     );
 }
 

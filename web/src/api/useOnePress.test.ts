@@ -39,10 +39,20 @@ it('다시 보낸 요청이 답 없이 붙잡히면 정한 시간 뒤에 답을 
   const invoke = () => send('검사가', '/start', { name: '붙잡힘' }, submit);
   let code = '';
   void invoke().catch((error: ApiError) => (code = error.code));
-  await vi.advanceTimersByTimeAsync(10_000 + 3 * REREAD_LIMIT_MS - 1);
-  expect([sent.length, code]).toEqual([4, '']);
+  // 화면이 스스로 다시 보낸 것이 붙잡히면 그 한도에서 끝낸다. 더 보내며 기다리게 하지 않는다.
+  await vi.advanceTimersByTimeAsync(1000 + REREAD_LIMIT_MS - 1);
+  expect([sent.length, code]).toEqual([2, '']);
   await vi.advanceTimersByTimeAsync(1);
   expect(code).toBe('outcome_unknown');
+  // 사람이 다시 누른 것도 첫 요청이 아니다. 같은 한도에서 다시 확인하지 못했다고 말한다.
+  for (const n of [3, 4]) {
+    code = '';
+    void invoke().catch((error: ApiError) => (code = error.code));
+    await vi.advanceTimersByTimeAsync(REREAD_LIMIT_MS - 1);
+    expect([sent.length, code]).toEqual([n, '']);
+    await vi.advanceTimersByTimeAsync(1);
+    expect([sent.length, code]).toEqual([n, 'outcome_unknown']);
+  }
   expect(await invoke()).toBe(sent[0]);
   expect(new Set(sent).size).toBe(1);
 });

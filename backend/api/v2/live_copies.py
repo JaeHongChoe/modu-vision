@@ -1270,10 +1270,11 @@ def left_by_receipts(project, *, offset=0):
         return None
     return dict(missing=0, waiting=len(left), moved=0, acknowledged=0, settingsUnreadSince=None,
                 folderChanged=sum(copy["detail"] == PLACE_CHANGED for copy in left),
-                inPassFolder=sum(copy["detail"] != PLACE_CHANGED for copy in left), items=[
+                inPassFolder=len(left), items=[
                     dict(run=copy["run"], photoId=copy["pid"], publication=copy["snapshot"], name=copy["photo"], folder=copy["folder"],
                          state="waiting", at=copy["at"], file=_file(copy["name"], copy["snapshot"]), target=REVIEW,
-                         place=None if copy["detail"] == PLACE_CHANGED else PASS, folderChanged=copy["detail"] == PLACE_CHANGED)
+                         place=None if copy["detail"] == PLACE_CHANGED else PASS, folderChanged=copy["detail"] == PLACE_CHANGED,
+                         inPassFolder=True)
                     for copy in left[offset:offset + SHOWN]], next=offset + SHOWN if offset + SHOWN < len(left) else None)
 
 
@@ -5686,10 +5687,14 @@ _SHOWN_AS = f"""case when q.ackAt is not null and (q.state in ('{MISSING}','{UNC
                     when q.state='{PENDING}' and q.leftAt is not null and q.leaves like q.target||'/%' then 'recording'
                     when q.state in ('{FAILED}','{PENDING}') then 'waiting' else q.state end"""
 # ('recording': the file is out of the pass folder and where it belongs; what became of it is written down in its turn.)
+# A move into PASS can reach the disk before its receipt. Until a confirmed exit,
+# entering stays evidence of a possible pass file even when the next try loses the drive.
+_STILL_IN_PASS = f"""{_SHOWN_AS}='waiting' and q.target!='{PASS}' and q.leftAt is null and c.run is not null
+    and (q.detail='{NOT_FLUSHED}{PASS}' or ((c.label='{PASS}' or c.entering=1 or c.label is null)
+         and (q.detail is null or q.detail not like '{NOT_FLUSHED}%')))"""
 _IN_PASS = f"""from mes.live_copy_returns q join mes.copy_files c
     on c.run=q.run and c.pid=q.pid and c.snapshot=q.publication
-    where {_SHOWN_AS}='waiting' and c.label='{PASS}' and q.target!='{PASS}' and q.leftAt is null
-    and (q.detail is null or q.detail!='{PLACE_CHANGED}' and q.detail not like '{NOT_FLUSHED}%')"""
+    where {_STILL_IN_PASS}"""
 
 
 def withdrawal_warnings(db, run, *, summary=None, items=None):
@@ -5740,16 +5745,18 @@ def issues(project, *, paths=False, offset=0):
 
     A pass that was taken back and whose copy was gone, one in a folder whose registration was released, one nobody but a
     person can say anything about, and a pass whose copy may never have been published (``UNCLEAR``) stay here until
-    someone answerable for the project acknowledges them. They come before the ones the server tries again by itself, and
-    ``next`` is where the list goes on. So do the findings of a look into the folders (``mes.copy_findings``), each with its
-    number (``finding``): a file that was in the pass folder without a pass on record (``FOUND``; ``place``: where it was
-    moved, the pass folder: not yet, None: it was gone), the file of a pass that lies elsewhere, and a file that was taken out
-    of the pass folder under the name of a copy and is not its photo (``REPLACED``; ``other``: the name it had there). A copy that waits says
+    someone answerable for the project acknowledges them. These and the findings come first, then waiting copies counted
+    in ``inPassFolder``, then other copies bound for review or reject, then copies bound for pass or still without a target.
+    ``next`` is where the list goes on.
+    The findings of a look into the folders (``mes.copy_findings``) each have a number (``finding``): a file that was in
+    the pass folder without a pass on record (``FOUND``; ``place``: where it was moved, the pass folder: not yet, None:
+    it was gone), the file of a pass that lies elsewhere, and a file that was taken out of the pass folder under the
+    name of a copy and is not its photo (``REPLACED``; ``other``: the name it had there). A copy that waits says
     where it lies (``place``, None: not known) and where it belongs (``target``). So does one whose publication a stop left
     open and that could not be compared since. ``paths``: also say where the folder a person has to look into is on the
     server. ``settingsUnreadSince``: the files of every pass were moved to the review folder, because the settings are lost.
     ``notCompared``: ``open_questions``. ``cause``: why a file that waits may not go into the pass folder. ``inPassFolder``: how
-    many of those that wait are the files of ended passes that lie in the pass folder now."""
+    many of those that wait are files of ended passes that may still lie in the pass folder."""
     from . import pass_stops
 
     directory = store.v2_dir(project)
@@ -5760,7 +5767,8 @@ def issues(project, *, paths=False, offset=0):
                      select 1 from mes.live_copy_returns q where q.run=c.run and q.pid=c.pid and q.publication=c.snapshot
                      and q.state in ('{PENDING}','{FAILED}','{MISSING}','{UNCLEAR}'))"""
     marks = ",".join("?" * len(_FOR_A_PERSON))
-    with decision_records.connection(directory) as db:
+
+    def read(db):
         # A per-verdict copy's file is shown with the watch copies: it is a pass file that left or has to leave.
         counts = dict(db.execute(f"select {_SHOWN_AS},count(*) from mes.live_copy_returns q group by 1"))
         interrupted = db.execute(f"select count(*) {open_since}", (left,)).fetchone()[0]
@@ -5779,28 +5787,43 @@ def issues(project, *, paths=False, offset=0):
         inside = db.execute(f"select count(*) {_IN_PASS}").fetchone()[0]
         rows = db.execute(f"""select * from (
                               select q.run,q.pid,q.photo,q.folder,{_SHOWN_AS} shown,q.at,q.name,q.place,q.detail,q.publication,
-                                     q.snapshot,c.label,q.target,null finding,null other,case when q.leftAt is not null then q.leaves end from mes.live_copy_returns q
+                                     q.snapshot,c.label,q.target,null finding,null other,case when q.leftAt is not null then q.leaves end,
+                                     {_STILL_IN_PASS} as in_pass_folder from mes.live_copy_returns q
                               left join mes.copy_files c on c.run=q.run and c.pid=q.pid and c.snapshot=q.publication
-                              union all select c.run,c.pid,c.photo,c.folder,'waiting',c.at,c.name,null,null,c.snapshot,c.snapshot,c.label,null,null,null,null
+                              union all select c.run,c.pid,c.photo,c.folder,'waiting',c.at,c.name,null,null,c.snapshot,c.snapshot,c.label,null,null,null,null,0
                               {open_since}
                               union all select f.run,f.pid,f.photo,f.folder,f.kind,coalesce(f.movedAt,f.foundAt),f.name,null,f.reason,f.publication,
-                                     f.publication,f.went,case when f.kind='{ELSEWHERE}' then '{PASS}' end,f.id,f.other,null
+                                     f.publication,f.went,case when f.kind='{ELSEWHERE}' then '{PASS}' end,f.id,f.other,null,0
                               from mes.copy_findings f where {_OPEN_FINDINGS}) where shown='waiting' or shown in ({marks})
-                              order by shown='waiting', at desc, run, pid, publication, finding limit ? offset ?""",
+                              order by case when shown!='waiting' then 0 when in_pass_folder then 1
+                                            when target!='{PASS}' then 2 else 3 end,
+                                       at desc, run, pid, publication, finding limit ? offset ?""",
                           (left, *_FOR_A_PERSON, SHOWN, offset)).fetchall()
-    return dict({state: counts.get(state, 0) for state in (*_FOR_A_PERSON, "waiting", "acknowledged")},
-                folderChanged=changed, inPassFolder=inside, moved=counts.get(MOVED, 0), settingsUnreadSince=unread, notCompared=not_compared,
-                next=offset + len(rows) if rows and offset + len(rows) < total else None,
-                items=[dict(run=run, photoId=pid, publication=publication, name=photo, folder=folder, state=state, at=at,
-                            file=name if state in (UNLISTED, NOTED) and detail != TAKEN else _file(name, snapshot, label if finding else None),
-                            path=path if paths else None, folderChanged=state == "waiting" and detail == PLACE_CHANGED,
-                            **(dict(reason=_reason(detail)) if state in (NOTED, "waiting") else {}),
-                            **(dict(cause=detail) if state == "waiting" and detail in _CAUSES else {}),
-                            **(dict(place=_lies_now(label, detail, out), target=target)
-                               if state == "waiting" or finding else {}),
-                            **(dict(finding=finding, other=other) if finding else {}))
-                       for run, pid, photo, folder, state, at, name, path, detail, publication, snapshot, label, target,
-                       finding, other, out in rows])
+        return dict({state: counts.get(state, 0) for state in (*_FOR_A_PERSON, "waiting", "acknowledged")},
+                    folderChanged=changed, inPassFolder=inside, moved=counts.get(MOVED, 0), settingsUnreadSince=unread, notCompared=not_compared,
+                    next=offset + len(rows) if rows and offset + len(rows) < total else None,
+                    items=[dict(run=run, photoId=pid, publication=publication, name=photo, folder=folder, state=state, at=at,
+                                file=name if state in (UNLISTED, NOTED) and detail != TAKEN else _file(name, snapshot, label if finding else None),
+                                path=path if paths else None, inPassFolder=bool(counted),
+                                folderChanged=state == "waiting" and detail == PLACE_CHANGED,
+                                **(dict(reason=_reason(detail)) if state in (NOTED, "waiting") else {}),
+                                **(dict(cause=detail) if state == "waiting" and detail in _CAUSES else {}),
+                                **(dict(place=_lies_now(label, detail, out), target=target)
+                                   if state == "waiting" or finding else {}),
+                                **(dict(finding=finding, other=other) if finding else {}))
+                           for run, pid, photo, folder, state, at, name, path, detail, publication, snapshot, label, target,
+                           finding, other, out, counted in rows])
+
+    # The ledger uses a rollback journal. A read transaction across these queries
+    # would hold up a writer's commit. Only publish a page from one unchanged version.
+    with decision_records.connection(directory) as db:
+        for _ in range(3):
+            version = db.execute("pragma mes.data_version").fetchone()
+            page = read(db)
+            if db.execute("pragma mes.data_version").fetchone() == version:
+                return page
+    from .errors import record_in_use
+    raise record_in_use()
 
 
 def away(project, run, photos):

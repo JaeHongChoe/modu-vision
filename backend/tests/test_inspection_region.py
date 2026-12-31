@@ -19,6 +19,7 @@ from backend.tests.test_api_v2 import (create, imported, installed_optional_task
                                        server, wait, wait_for_model_timings)
 from backend.tests.test_getitune_journey import daemon  # noqa: F401
 from backend.tests.test_operating_model import defect_evidence  # noqa: F401
+from backend.tests.training_end import require_done
 
 FILL = list(geometry.FILL)
 LEFT_HALF = {"kind": "rect", "points": [[0, 0], [0.5, 1]]}
@@ -344,7 +345,7 @@ def test_masked_training_reevaluation_and_designation_hold(tmp_path, monkeypatch
         job = api.post(base + "/training", json={})
         assert job.status_code == 202, job.text
         model = wait(api, pid, job.json()["id"])
-        assert model["state"] == "done", model
+        require_done(model)
         model_id = model["modelId"]
         folder = next((tmp_path / "projects").glob("*-" + pid))
         project = dict(json.loads((folder / "project.json").read_text(encoding="utf-8")), task="classification")
@@ -488,7 +489,7 @@ def test_package_masks_and_applies_the_same_region(daemon, tmp_path):
     job = api.post(base + "/training", json={"speed": "fast"})
     assert job.status_code == 202, job.text
     done = wait(api, pid, job.json()["id"], timeout=300)
-    assert done["state"] == "done", done
+    require_done(done)
     model = f"{base}/models/{done['modelId']}"
     served = api.post(model + "/predict", files={"file": files[0][1]})
     assert served.status_code == 200, served.text

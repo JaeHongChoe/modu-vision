@@ -729,8 +729,9 @@ def test_the_copy_that_no_record_names_is_told_once(tmp_path, monkeypatch):
     (tmp_path / "base").write_text(P)
     (tmp_path / "copy").write_text(json.dumps(["run", "copies"]))
     monkeypatch.setattr(life, "root", tmp_path, raising=False)
-    item = dict(state="unlisted", run="", publication="", photoId=0, folderChanged=False, finding=1, at="2026-12-30T01:00:00Z",
-                file="copies/합격", folder="검사", place="합격", cause=None, name=None, other=None, path=None, reason=None, target=None)
+    item = dict(state="unlisted", run="", publication="", photoId=0, folderChanged=False, inPassFolder=False, finding=1,
+                at="2026-12-30T01:00:00Z", file="copies/합격", folder="검사", place="합격", cause=None, name=None,
+                other=None, path=None, reason=None, target=None)
     numbers = dict.fromkeys(("missing", "waiting", "released", "unconfirmed", "unclear", "found", "elsewhere", "foreign", "replaced", "noted",
                              "folderChanged", "inPassFolder", "moved", "acknowledged"), 0)
     told = dict(numbers, unlisted=1, settingsUnreadSince=None, notCompared=None, next=None, items=[item])
@@ -739,6 +740,7 @@ def test_the_copy_that_no_record_names_is_told_once(tmp_path, monkeypatch):
         return life.ADDED[life.PROJECT + "/operations-status"][".passCopyIssues"](value, {}, (), f"/api/v2{project}/operations-status")
     monkeypatch.setattr(life, "step", "compare", raising=False)
     assert right(told) and right(None, "/projects/q") and not right(None) and not right(told, "/projects/q")
+    assert not right(told | dict(items=[item | dict(inPassFolder=True)]))
     for wrong in (dict(unlisted=2), dict(missing=1), dict(items=[]), dict(items=[item, item]), dict(items=[item | dict(file="other/합격")])):
         assert not right(told | wrong), wrong
     monkeypatch.setattr(life, "step", "restore-1", raising=False)
@@ -2130,13 +2132,12 @@ def test_the_warning_of_a_copy_stands_while_the_file_lies_in_the_pass_folder(jou
 
 
 @pytest.mark.parametrize("key", ["correctionWarning", "passCopyWarning"])
-def test_no_warning_stays_when_the_receiver_has_every_correction(monkeypatch, key):
-    clean = {P + "/operations-status": dict(correctionWarning=None, passCopyWarning=None), R: {}, R + "/photos": dict(items=[{}, {}])}
-    monkeypatch.setattr(life, "get", lambda path: clean[path])
-    assert not [*life.no_warning_left(P, [R])]
-    for path, one in [(path, answer) for path, answer in clean.items() if "items" not in answer] + [("photos", clean[R + "/photos"]["items"][1])]:
+def test_no_warning_stays_when_the_receiver_has_every_correction(key):
+    clean = dict(status=dict(correctionWarning=None, passCopyWarning=None), runs={R: dict(view={}, photos=[{}, {}])})
+    assert not [*life.no_warning_left(P, clean, [R])]
+    for path, one in ((P + "/operations-status", clean["status"]), (R, clean["runs"][R]["view"]), ("photos", clean["runs"][R]["photos"][1])):
         one[key] = life.warning(key)
-        found = [*life.no_warning_left(P, [R])]
+        found = [*life.no_warning_left(P, clean, [R])]
         one.pop(key)
         assert len(found) == 1 and key in found[0], path
 
@@ -2452,11 +2453,12 @@ def test_every_photo_has_one_verdict_and_every_count_a_photo(tmp_path, monkeypat
 
     (tmp_path / "base").write_text(P)
     (tmp_path / "copy").write_text(json.dumps([P + "/inspections/n", "x"]))
-    errors, answers = [], {P + "/decisions": dict(items=LIST), P + "/inspections/n": {}, P + "/inspections/n/photos": dict(items=ROWS)}
+    errors, answers = [], {P + "/operations-status": {}, P + "/decisions": dict(items=LIST), P + "/inspections/n": {}, P + "/inspections/n/photos": dict(items=ROWS)}
     monkeypatch.setattr(life, "root", tmp_path, raising=False)
     monkeypatch.setattr(life, "get", answers.get)
     monkeypatch.setattr(life, "fail", errors.append)
     monkeypatch.setattr(life, "result", lambda line: None)
+    monkeypatch.setattr(life, "rests", lambda *_: set())   # the ground of each verdict: test_life_last_sample_2026_12_31.py
     life.every_photo("copy")
     assert errors
     errors.clear()

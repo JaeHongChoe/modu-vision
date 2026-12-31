@@ -1,5 +1,6 @@
 import { useCallback, useRef } from 'react';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQueryClient } from '@tanstack/react-query';
+import { useQuery } from './cacheWrite';
 import { useApi } from './context';
 import { photoToCheck, usePhotoAsk } from './photoAsk';
 

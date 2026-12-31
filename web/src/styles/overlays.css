@@ -329,3 +329,16 @@ div.lightbox {
   outline: 2px solid var(--bg);
   outline-offset: 1px;
 }
+
+.removal-corrections summary {
+  cursor: pointer;
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.removal-corrections ul {
+  max-height: 24dvh;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  font-size: var(--fs-sm);
+}

@@ -105,6 +105,8 @@ LEFT = {store: set(names.split()) for store, names in {
     # On first creation, notice_corrections lists ended passes the receiver may still hold, including
     # uncertain receipts after a restore or before notice_told existed. It is outside the settings comparison.
     # It grants no access and never decides a verdict.
+    # trend_waiting_changes starts with one marker on first open. Its sequence only invalidates
+    # the cached review order. It grants no access and creates no decision or work to undo.
     LEDGER: """alert_first_failure alert_round_start carry_index carry_lines carry_pending carry_returned carry_runs
         commissioning_decisions commissioning_window copy_files copy_findings damaged_decisions decision_revisions decisions deleted_read deleted_words
         delivery_attempts drift_facts drift_fill drift_dirty drift_note drift_order drift_queued drift_recalls drift_sent export_copy_returns export_copy_started failed_alerts
@@ -117,7 +119,7 @@ LEFT = {store: set(names.split()) for store, names in {
         notice_pass_due notice_place notice_receiver notice_start notice_told outbox photo_copies photo_decisions photo_disputes reject_alerts
         removal_revision restored_at restored_copies restored_folders restored_numbers restored_records restored_revision
         restored_runs review_pace sheet_changes sheet_choices trend_facts trend_line_reviews trend_lookup trend_lookup_fill
-        trend_ready trend_run_passes trend_run_reviews trend_totals trend_types trend_waiting unread_notices""",
+        trend_ready trend_run_passes trend_run_reviews trend_totals trend_types trend_waiting trend_waiting_changes unread_notices""",
 }.items()}
 LABELS = {ACCOUNTS: "계정", FOLDERS: "검사 폴더", KEYS: "라인 키", ASSISTANT: "도우미", RESOURCES: "학습 자원", JOBS: "작업",
           CATALOG: "사진 목록과 설정", LEDGER: "판정 기록"}
@@ -514,8 +516,9 @@ def _server_setting(root, name):
     return SERVER[name][1](json.loads(path.read_text(encoding="utf-8"))["value"])
 
 
-def compare(data, kept):
-    """One row per difference of ENTRIES between the data folder and the kept copy, and one per entry not compared."""
+def compare(data, kept, back=()):
+    """One row per difference of ENTRIES between the data folder and the kept copy, and one per entry not compared.
+    ``back``: the names in the data folder that a return which was cut short has exchanged already. They are not compared."""
     rows = []
 
     def add(label, found, project=None, code=None):
@@ -528,6 +531,8 @@ def compare(data, kept):
 
     def projects(root):
         folder = root / "projects"
+        if "projects" in back:
+            return {}
         return {path.name: path for path in sorted(folder.iterdir())
                 if not path.is_symlink() and path.is_dir() and not path.name.startswith(".")} if folder.is_dir() else {}
 
@@ -545,7 +550,7 @@ def compare(data, kept):
             except READING:
                 pass
     try:
-        states = _jobs(data), _jobs(kept)
+        states = ({}, {}) if "state" in back else (_jobs(data), _jobs(kept))
     except READING as exc:
         rows.append(unread(OTHERS["live"], f"읽을 수 없음({type(exc).__name__})", code="live"))
 
@@ -562,23 +567,25 @@ def compare(data, kept):
         return row.get("username") or row.get("name") or row.get("path") or (entry.label if key == (1,) else key[0])
 
     for entry in TABLES:
-        if not entry.store.startswith("v2/"):
+        if not entry.store.startswith("v2/") and entry.store.split("/")[0] not in back:
             add(entry.label, lambda entry=entry: list(_table_rows(entry, data / entry.store, kept / entry.store, name_of)),
                 code=entry.code)
     for name, (label, _) in SERVER.items():
         def server(name=name, label=label):
             now, before = _server_setting(data, name), _server_setting(kept, name)
             return [_row(f"server:{name}", label, now, before, identifier=name)] if now != before else []
-        add(label, server, code=f"server:{name}")
+        if "server-settings" not in back:
+            add(label, server, code=f"server:{name}")
     def unknown(now, before, project=None, place=""):
         """What a newer release put beside the entries of this file: tables in the stores that are compared, and stores."""
         for store in LEFT:
-            if store.startswith("v2/") == (project is not None):
+            if store.startswith("v2/") == (project is not None) and (project or store.split("/")[0] not in back):
                 add(LABELS[store], lambda store=store: [
                     unread(LABELS[store], f"이 도구가 모르는 표 {', '.join(map(plain, names))}", project=project)
                     for names in [_unknown_tables(store, now / store, before / store)] if names], project)
         add("저장소", lambda: [unread("저장소", "이 도구가 모르는 저장소", project=project, identifier=place + name)
-                            for name in _unknown_stores(now, before, project is not None)], project)
+                            for name in _unknown_stores(now, before, project is not None)
+                            if project or name.split("/")[0] not in back], project)
 
     unknown(data, kept)
     for name in sorted({*now_projects, *kept_projects}):

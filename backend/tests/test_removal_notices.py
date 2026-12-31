@@ -142,7 +142,11 @@ def test_bounded_decision_list_and_stale_approval(reviewers, monkeypatch, extra)
         assert key in seen["correctionMessage"]
     if extra + 1 > n:
         assert f"외 {extra + 1 - n}건" in seen["correctionMessage"]
-    assert fields(seen) == fields(confirm(case, seen).raise_for_status().json()["removed"]) == fields(recorded(case))
+    expected = fields(seen)
+    if extra + 1 > n:
+        expected["correctionIds"] = sorted(f"{case.root.name}-{i}" for i in range(1, extra + 2))
+        assert seen["allCorrectionIds"] == expected["correctionIds"]
+    assert expected == fields(confirm(case, seen).raise_for_status().json()["removed"]) == fields(recorded(case))
 
 
 @pytest.fixture
