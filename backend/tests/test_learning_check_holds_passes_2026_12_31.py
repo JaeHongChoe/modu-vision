@@ -18,7 +18,7 @@ from backend.tests.test_weak_model_no_pass_2026_12_25 import GOOD, product  # no
 from scripts.acceptance import customer_api as life
 
 CODE = "learning_check_failed"
-SENTENCE = "이 모델은 학습 성과를 자동으로 확인하지 못했습니다. 다시 학습하여 확인될 때까지 합격 후보는 사람이 확인합니다."
+SENTENCE = "이 모델은 학습 성과를 자동으로 확인하지 못했습니다. 합격 후보는 사람이 확인합니다. 다시 학습하십시오."
 
 
 def mark(doors):

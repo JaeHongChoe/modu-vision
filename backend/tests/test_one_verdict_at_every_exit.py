@@ -2509,6 +2509,7 @@ NOT_ASKED = {
     "refused": {**REPEATS, photo_own: NOTHING_NAMED, photo_person: NOTHING_NAMED},
     "line_basis": {**REPEATS, line_person: WHEN_THE_LINE_ASKS, photo_own: OF_THE_LINE, photo_person: OF_THE_LINE},
     "model_files": {**REPEATS, line_person: WHEN_THE_LINE_ASKS, photo_person: LOOKED},
+    "learning_check": {**REPEATS, line_person: LOOKED, photo_person: LOOKED},
     "line": {**REPEATS, line_person: LOOKED, photo_own: OF_THE_LINE, photo_person: OF_THE_LINE},
     "change_watch": {**REPEATS, line_person: WHEN_THE_LINE_ASKS, photo_person: LOOKED},
     "being_written": {**REPEATS, line_person: WHEN_THE_LINE_ASKS, photo_own: BEFORE_ITS_COPY, photo_person: LOOKED},

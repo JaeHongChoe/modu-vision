@@ -32,6 +32,6 @@ export const modelFiles = {
 };
 /** 학습을 마칠 때 성과를 확인하지 못한 모델의 합격 후보. 사진의 사유와 자동 합격의 조건이 같은 문장을 쓴다. */
 export const learningUnchecked =
-  '이 모델은 학습 성과를 자동으로 확인하지 못했습니다. 다시 학습하여 확인될 때까지 합격 후보는 사람이 확인합니다.';
+  '이 모델은 학습 성과를 자동으로 확인하지 못했습니다. 합격 후보는 사람이 확인합니다. 다시 학습하십시오.';
 
 export const modelFilesNotice = `${modelFiles.missingOrChanged} ${modelFiles.restore} ${modelFiles.effect}`;

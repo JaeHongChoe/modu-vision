@@ -200,7 +200,7 @@ judged, once per round. A pass that a person gave is not asked.
   `line_inference._record_line`), also in place of `pass_candidate_held` and of `unverified_empty_detection`, a
   detector's own word for a photo without boxes (`pass_invariant.LACKS_EVIDENCE`).
 - **A model folder that cannot be read** is no model without a mark: the error is raised, as for the model files.
-- **Sentence:** `이 모델은 학습 성과를 자동으로 확인하지 못했습니다. 다시 학습하여 확인될 때까지 합격 후보는 사람이 확인합니다.`
+- **Sentence:** `이 모델은 학습 성과를 자동으로 확인하지 못했습니다. 합격 후보는 사람이 확인합니다. 다시 학습하십시오.`
 
 Registries that needed the reason:
 
@@ -232,8 +232,7 @@ So your expectation holds: the named reason changes, no count and no folder does
 `test_one_verdict_at_every_exit.py`, which `test_release_lock_exits.py` reads with the lock closed.
 
 **Pages that say what a model may do.** `modelStanding.ts` `unchecked` and the models panel already warned. Their longer text
-ended with "check the results yourself, then use it"; it has a third sentence now: `다시 학습하여 확인될 때까지 합격 후보는 사람이
-확인합니다.` The manual says it in `auto-pass.md` and `line-connection.md`.
+ended with "check the results yourself, then use it"; it has a third sentence now: `합격 후보는 사람이 확인합니다.` The manual says it in `auto-pass.md` and `line-connection.md`.
 
 **When the mark cannot be saved** the error is no longer swallowed: the training ends `failed`. A full disk reads
 `서버 저장 공간이 부족했습니다.` with the way to the storage page (`training_history._DISK`); any other error reads `학습이 예상하지
