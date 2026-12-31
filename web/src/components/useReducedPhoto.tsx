@@ -20,26 +20,27 @@ export const QUESTION_READ_MS = 1000;
  * - reduced: 필요한 배율보다 작게 보인다 (배율을 모르는 사진도 여기에 든다)
  * - partial: 필요한 배율 이상으로 확대해 일부만 보인다
  * - waiting: 전체가 필요한 배율 이상으로 보이지만, 화면이 아직 다 표시하지 못해 본 것으로 세지 않았다
- * - lost: 전체가 필요한 배율 이상으로 보이지만, 원본을 받지 못했거나 미리 보기뿐이라 기다려도 세지 않는다
+ * - lost: 전체가 필요한 배율 이상으로 보이지만, 원본을 받지 못했거나 그보다 선명한 그림이 없어 기다려도 세지 않는다
  */
 export type UnseenView = 'reduced' | 'partial' | 'waiting' | 'lost';
-export function unseenView(
-  now: Pick<StageValues, 'scaleBrowserPixels' | 'enlarged' | 'originalNotSeen'>,
-  needed: number,
-): UnseenView {
+type Shown = Pick<StageValues, 'scaleBrowserPixels' | 'enlarged' | 'originalNotSeen'> & {
+  /** 이 배율에 필요한 그림이 더 올 것이 없다 (StageHandle) */
+  nothingSharper: boolean;
+};
+export function unseenView(now: Shown, needed: number): UnseenView {
   if ((now.scaleBrowserPixels ?? 0) < needed) return 'reduced';
   if (now.enlarged) return 'partial';
   return stillShowing(now) ? 'waiting' : 'lost';
 }
-/** 기다리면 본 것으로 세게 되는가. 원본을 받지 못했거나 미리 보기뿐이면 아니다. */
-const stillShowing = (now: Pick<StageValues, 'originalNotSeen'>) =>
-  now.originalNotSeen === null || now.originalNotSeen === 'loading';
+/** 기다리면 본 것으로 세게 되는가. 원본을 받지 못했거나 더 올 그림이 없으면 아니다. */
+const stillShowing = (now: Shown) =>
+  !now.nothingSharper && (now.originalNotSeen === null || now.originalNotSeen === 'loading');
 
 /**
  * 줄여 본 물음을 띄운 채 필요한 배율까지 확대했고, 그 배율의 사진을 아직 다 표시하지 못했는가. 이때는 물음을 지우지
  * 않고 말만 바꾼다. 물음이 사라지는 것은 본 것으로 세었다는 뜻이어서, 그 뒤의 한 번이 확인이 된다.
  */
-export const enlargedAndShowing = (now: Parameters<typeof unseenView>[0], needed: number) =>
+export const enlargedAndShowing = (now: Shown, needed: number) =>
   unseenView(now, needed) === 'partial' && stillShowing(now);
 
 /** 필요한 배율로 실제로 본 자리가 있어야 한다. 앞 사진에서 이어진 확대 배율은 세지 않는다. */
@@ -48,6 +49,10 @@ function useSeenAtScale(photoId: string | undefined, ready: boolean, scale: numb
   const [seenId, setSeenId] = useState<string>();
   const opened = useRef<number | null>(null);
   const read = useCallback(() => stage.current?.values(scale), [scale]);
+  const shownNow = () => {
+    const now = read();
+    return now && { ...now, nothingSharper: stage.current?.nothingSharper() ?? false };
+  };
   const note = useCallback(() => {
     const now = read();
     if (!ready || !photoId || !now) return false;
@@ -92,11 +97,11 @@ function useSeenAtScale(photoId: string | undefined, ready: boolean, scale: numb
       return scale == null ? null : viewer.zoomValue(Math.floor(scale * 100 + 1e-3) / 100);
     },
     unseenNow: (): UnseenView => {
-      const now = read();
+      const now = shownNow();
       return now ? unseenView(now, scale) : 'reduced';
     },
     enlargedAndShowing: () => {
-      const now = read();
+      const now = shownNow();
       return Boolean(now && enlargedAndShowing(now, scale));
     },
     // 빠르게 줄였다가 같은 배율로 돌아오면 확대 화면이 같은 값을 다시 알리지 않는다.

@@ -6,7 +6,8 @@ const at = (
   scaleBrowserPixels: number | null,
   enlarged = false,
   originalNotSeen: Parameters<typeof unseenView>[0]['originalNotSeen'] = null,
-) => ({ scaleBrowserPixels, enlarged, originalNotSeen });
+  nothingSharper = false,
+) => ({ scaleBrowserPixels, enlarged, originalNotSeen, nothingSharper });
 
 describe('본 것으로 세지 않은 사진에 하는 말', () => {
   it('필요한 배율보다 작을 때만 줄여 본 것이다', () => {
@@ -24,6 +25,8 @@ describe('본 것으로 세지 않은 사진에 하는 말', () => {
     expect(unseenView(at(1, false, 'not-loaded'), 1)).toBe('lost');
     expect(unseenView(at(1, false, 'preview-only'), 1)).toBe('lost');
     expect(unseenView(at(null, false, 'size-unknown'), 1)).toBe('reduced');
+    expect(unseenView(at(4.56, false, null, true), 1)).toBe('lost');
+    expect(enlargedAndShowing(at(4.56, true, null, true), 1)).toBe(false);
   });
   it('확대한 배율의 사진을 기다리는 동안과, 기다려도 오지 않는 것을 가른다', () => {
     expect(enlargedAndShowing(at(1, true), 1)).toBe(true);

@@ -71,6 +71,11 @@ export interface StageHandle {
    * 받지 못했던 부분이 다 오면 originalNotSeen이 풀리고, 또 받지 못하면 그대로다.
    */
   retryOriginal: () => boolean;
+  /**
+   * 이 배율에 필요한 해상도의 그림이 더 올 것이 없다: 그려진 그림이 모자라는데 받을 원본이 없거나, 받은 원본도 모자란다.
+   * 이 배율로는 기다려도 본 것으로 세지 않는다. 받지 못한 원본은 values()의 originalNotSeen이 말한다.
+   */
+  nothingSharper: () => boolean;
 }
 
 export interface ZoomStageProps {
@@ -927,6 +932,14 @@ export function ZoomStage({
         : detailState === 'ready' &&
           Boolean(view && size && !Z.needsDetail(view.scale, dpr, size, detail?.side ?? 0))));
 
+  const nothingSharper =
+    drawn &&
+    natural !== null &&
+    needsOriginal &&
+    !sharp &&
+    !tiles &&
+    !(needsDetail && detailSrc && (detailState === 'idle' || detailState === 'loading'));
+
   /* 받지 못한 원본을 다시 받는다 */
   const wanting = tilesLoading || detailState === 'loading';
   const retry = useRef<() => boolean>(() => false);
@@ -1012,6 +1025,8 @@ export function ZoomStage({
   }, [view, vp, drawn, sharp, zoomed, gridKey, dpr]); // eslint-disable-line react-hooks/exhaustive-deps
 
   /* 화면에 내주는 값. 본 시간은 마지막으로 센 때까지의 것이다 (많아야 0.1초 적다) */
+  const nothingSharperRef = useRef(nothingSharper);
+  nothingSharperRef.current = nothingSharper;
   const facts = useRef({ adjust, originalNotSeen });
   facts.current = { adjust, originalNotSeen };
   const values = useCallback((askedScale?: number) => {
@@ -1038,6 +1053,7 @@ export function ZoomStage({
       nextPart,
       fit: toFit,
       retryOriginal,
+      nothingSharper: () => nothingSharperRef.current,
     }),
     [values, goTo, backToLast, nextPart, toFit, retryOriginal],
   );
