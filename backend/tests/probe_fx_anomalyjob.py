@@ -42,7 +42,8 @@ def rates(folder, count, defects, times, advanced):
     ended = []
     with live_daemon(Path(folder)) as start:
         api, _ = start()
-        for number in range(times):
+        first = int(os.environ.get('FIRST', '0'))
+        for number in range(first, first + times):
             pid = create(api, f"probe {number}", "detection")
             base = f"/api/v2/projects/{pid}"
             api.post(base + "/labels", json=dict(name="긁힘")).raise_for_status()

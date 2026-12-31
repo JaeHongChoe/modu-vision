@@ -19,14 +19,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {part: d1, args: '160 112 6 null'}
-          - {part: d2, args: '160 112 6 null'}
-          - {part: q, args: '40 28 12 null'}
-          - {part: a, args: '40 28 12 {"model":"yolox_tiny","inputSize":320,"batchSize":4,"seed":472,"learningRate":0.001,"augmentation":"none","patience":50,"epochs":50}'}
-          - {part: b, args: '80 56 8 {"model":"yolox_tiny","inputSize":320,"batchSize":4,"seed":472,"learningRate":0.001,"augmentation":"none","patience":50,"epochs":50}'}
-          - {part: e, args: '32 20 12 {"model":"yolox_tiny","inputSize":320,"batchSize":4,"seed":472,"learningRate":0.001,"augmentation":"none","patience":50,"epochs":60,"splitRatios":[0.5,0.25,0.25]}'}
-          - {part: t1, args: 'twins'}
-          - {part: t2, args: 'twins'}
+          - {part: e1, args: '40 30 12 {"model":"yolox_tiny","inputSize":320,"batchSize":4,"seed":472,"learningRate":0.001,"augmentation":"none","patience":50,"epochs":80,"splitRatios":[0.6,0.2,0.2]}'}
+          - {part: e2, args: '40 30 12 {"model":"yolox_tiny","inputSize":320,"batchSize":4,"seed":472,"learningRate":0.001,"augmentation":"none","patience":50,"epochs":80,"splitRatios":[0.6,0.2,0.2]}'}
+          - {part: e3, args: '40 30 12 {"model":"yolox_tiny","inputSize":320,"batchSize":4,"seed":472,"learningRate":0.001,"augmentation":"none","patience":50,"epochs":80,"splitRatios":[0.6,0.2,0.2]}'}
     env:
       CUDA_VISIBLE_DEVICES: ''
       MODU_GETITUNE_PYTHON: ${{ github.workspace }}/.team-engine/bin/python
@@ -45,6 +40,7 @@ jobs:
       - name: Trainings, each in a project of its own
         env:
           ARGS: ${{ matrix.args }}
+          FIRST: ${{ matrix.part == 'e2' && '12' || matrix.part == 'e3' && '24' || '0' }}
         run: |
           export PYTHONPATH="$PWD"
           mkdir "$RUNNER_TEMP/a"
@@ -56,18 +52,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {part: missed, config: http, spec: missed-counts, only: '', times: 1}
-          - {part: life, config: http, spec: lifecycle, only: '모델 삭제의 거절', times: 1}
-          - {part: pace, config: http, spec: review-pace, only: '', times: 1}
-          - {part: state, config: http, spec: review-state, only: '', times: 1}
-          - {part: stage, config: http, spec: stage-pages, only: '', times: 1}
-          - {part: viewer, config: http, spec: viewer, only: '20 MP', times: 1}
-          - {part: enh, config: http, spec: enhancement, only: '일반 검출', times: 1}
-          - {part: pre1, config: http, spec: prelabel, only: '', times: 1}
-          - {part: pre2, config: http, spec: prelabel, only: '', times: 1}
-          - {part: compare, config: http, spec: compare-unseen, only: 'detection', times: 1}
-          - {part: oriented, config: http, spec: oriented, only: '회전 박스: 그리고', times: 1}
-          - {part: team, config: team, spec: label-correction, only: '고치기 요청', times: 2}
+          - {part: enh1, config: http, spec: enhancement, only: '일반 검출', times: 2}
+          - {part: enh2, config: http, spec: enhancement, only: '일반 검출', times: 2}
     env:
       LC_ALL: C.UTF-8
       CUDA_VISIBLE_DEVICES: ''
@@ -113,51 +99,6 @@ jobs:
           node ../scripts/ci/redact.mjs "${command[@]}" --repeat-each="$TIMES" --reporter=list > "$RUNNER_TEMP/out.log" 2>&1
           cat "$RUNNER_TEMP/out.log"
           grep -E "^ *(✓|✘|ok|x) |Error: |passed|failed|학습하지" "$RUNNER_TEMP/out.log" | cut -c1-230 | sed 's/^/RESULT /'
-          exit 0
-  repaired:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 60
-    strategy:
-      fail-fast: false
-      matrix:
-        machine: [1, 2]
-    env:
-      CUDA_VISIBLE_DEVICES: ''
-      OMP_NUM_THREADS: '1'
-      MKL_NUM_THREADS: '1'
-      OPENBLAS_NUM_THREADS: '1'
-      MODU_GETITUNE_PYTHON: ${{ github.workspace }}/.team-engine/bin/python
-      MODU_GETITUNE_PRETRAINED: '0'
-      MODU_ANOMALY_PYTHON: ${{ github.workspace }}/.team-anomaly/bin/python
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
-        with:
-          python-version: '3.13'
-          cache: pip
-          cache-dependency-path: build/ci/requirements-ubuntu-py313-cpu.lock
-      - run: bash scripts/ci/install-backend.sh
-      - run: |
-          bash scripts/ci/install-engine.sh training &
-          first=$!
-          bash scripts/ci/install-engine.sh anomaly
-          wait $first
-      - run: bash scripts/ci/feature-weights.sh resnet18.a1.safetensors
-      - name: The repaired cases, twice
-        env:
-          MODU_ANOMALY_WEIGHTS: ${{ runner.temp }}/weights/resnet18.a1.safetensors
-          HF_HUB_OFFLINE: '1'
-        run: |
-          set +e
-          export PYTHONPATH="$PWD"
-          for turn in 1 2; do
-            python -m pytest -v -rfEs --tb=short -p no:cacheprovider --basetemp "$RUNNER_TEMP/t$turn" \
-              backend/tests/test_v2_synthetic_defects.py backend/tests/test_automatic_training.py \
-              -k "model_record or good_only or compares_real_masks" > "$RUNNER_TEMP/$turn.log" 2>&1
-            grep -E "^E  |PASSED|FAILED|SKIPPED|passed|failed" "$RUNNER_TEMP/$turn.log" | cut -c1-230 | sed 's/^/RESULT /'
-          done
           exit 0
   web:
     runs-on: ubuntu-24.04
