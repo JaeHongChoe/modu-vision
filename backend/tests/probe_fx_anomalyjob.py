@@ -39,6 +39,14 @@ def left(folder):
 
 
 def boxes(folder, times):
+    """A project of its own for every training."""
+    for number in range(times):
+        one = Path(folder) / str(number)
+        one.mkdir(parents=True)
+        _boxes(one, 1, number)
+
+
+def _boxes(folder, times, project):
     from backend.tests.test_api_v2 import create
     from backend.tests.test_getitune_journey import live_daemon
     from backend.tests.training_end import told
@@ -89,13 +97,29 @@ def boxes(folder, times):
             seconds = round(time.monotonic() - began)
             root, = Path(folder).glob(f"projects/*/models/{job}")
             recipe = json.loads((root / "getitune-input.json").read_text())
-            say("training", number, view["state"], seconds, "s", "splits", view.get("splitCounts"), "weights", digest(root / "training.safetensors"),
+            say("project", project, "training", number, view["state"], seconds, "s", "splits", view.get("splitCounts"), "weights", digest(root / "training.safetensors"),
                 "epochs", recipe["epochs"], "seed", (recipe.get("advanced") or {}).get("seed"))
             meta = json.loads((root / "model_meta.json").read_text()) if (root / "model_meta.json").is_file() else {}
             say("  epochsRun", meta.get("epochsRun"), "confidence", meta.get("confidence"), "val", {k: round(v, 3) for k, v in (meta.get("validation_metrics") or {}).items() if "map" in k or "mar" in k or "f1" in k.lower()})
             for line in (root / "local_worker.log").read_text(errors="replace").splitlines():
                 if "tells nothing apart" in line:
                     say("  log", line.split("apart:")[-1][-200:])
+            order = [(Path(r[0]).name, r[2]) for r in recipe["rows"]]
+            say("  order of the photos", hashlib.sha256(json.dumps([r[4] for r in recipe["rows"]]).encode()).hexdigest()[:10],
+                "check failed", (root / "learning-check-failed").exists(), "rows", len(order))
+            for name in root.glob("*.json"):
+                try:
+                    kept = json.loads(name.read_text())
+                except ValueError:
+                    continue
+                kept = kept.get("validation") and kept or kept if isinstance(kept, dict) else {}
+                if "validationScores" in kept and "confidenceThreshold" in kept:
+                    say("  ", name.name, "cutoff", kept["confidenceThreshold"], "placed", (kept.get("validation") or kept).get("photosWithMatchedDefect"),
+                        "defect", [[r[1] and round(r[1], 4), r[2] and round(r[2], 4)] for r in kept["validationScores"] if r[0]][:6],
+                        "good", [[r[1] and round(r[1], 4), r[2] and round(r[2], 4)] for r in kept["validationScores"] if not r[0]][:8])
+            for line in (root / "local_worker.log").read_text(errors="replace").splitlines():
+                if "could not be checked" in line or "Error:" in line:
+                    say("  log", line.rsplit("/", 1)[-1][-200:])
             if view["state"] != "done":
                 say("  " + told(view))
                 continue
@@ -113,9 +137,61 @@ def boxes(folder, times):
             say("  budgets", asked.status_code, answer.get("status"), [[b["budget"], b["threshold"], b["pointingRecall"]] for b in answer.get("budgets", [])])
 
 
+def synthetic(folder, times):
+    """The case of the synthetic training: as it is (every picture shows the square), and with good photos that show none."""
+    import io
+    from PIL import Image
+    from backend.tests.test_api_v2 import create, wait
+    from backend.tests.test_api_v2_segmentation import sample
+    from backend.tests.test_getitune_journey import live_daemon
+
+    def files(clean):
+        found = []
+        for i in range(20):
+            image, ann = sample(i)
+            if i % 2:
+                body = json.loads(ann[1][1])
+                body["shapes"] = []
+                ann = ("files", (ann[1][0], json.dumps(body), "application/json"))
+                if clean:
+                    out = io.BytesIO()
+                    Image.new("RGB", (96, 96), (20 + i, 25, 25)).save(out, "PNG")
+                    image = ("files", (image[1][0], out.getvalue(), "image/png"))
+            found.extend((image, ann))
+        return found
+
+    with live_daemon(Path(folder)) as start:
+        api, _ = start()
+        for model, mode in (("patch_resnet18", "syntheticOnly"), ("segnext_t", "mixed")):
+            for name, clean, epochs, again in (("as-is", False, 1, 2), ("clean", True, 1, 1), ("clean", True, 8, 1), ("as-is", False, 8, 1)):
+                for number in range(times):
+                    pid = create(api, f"{model} {name} {epochs} {number}", "segmentation")
+                    base = f"/api/v2/projects/{pid}"
+                    job = api.post(base + "/imports", files=files(clean))
+                    assert wait(api, pid, job.json()["id"])["state"] == "done"
+                    for _ in range(again):
+                        began = time.monotonic()
+                        job = api.post(base + "/training", json=dict(confirmations=["pretrained_required"], advanced=dict(
+                            model=model, epochs=epochs, synthesis=dict(mode=mode, targetClass="pit", pasteFraction=float(mode == "mixed")))))
+                        job.raise_for_status()
+                        view = wait(api, pid, job.json()["id"], timeout=600)
+                        root, = Path(folder).glob(f"projects/*/models/{job.json()['id']}")
+                        rows = []
+                        for result in ("patch-results.json", "segmentation-results.json"):
+                            if (root / result).is_file():
+                                rows = [r for r in json.loads((root / result).read_text()) if r["split"] == "val"]
+                        recipe = json.loads((root / "getitune-input.json").read_text())
+                        say(model, name, "epochs", epochs, "project", number, view["state"], (view.get("failure") or {}).get("code"),
+                            round(time.monotonic() - began), "s order", hashlib.sha256(json.dumps([r[4] for r in recipe["rows"]]).encode()).hexdigest()[:6],
+                            "model", digest(root / "training.safetensors") or digest(root / "patch.onnx"),
+                            "defect", [round(r["score"], 3) for r in rows if r["defective"]], "good", [round(r["score"], 3) for r in rows if not r["defective"]])
+
+
 if __name__ == "__main__":
     machine()
     if sys.argv[1] == "left":
         left(sys.argv[2])
     elif sys.argv[1] == "boxes":
         boxes(sys.argv[2], int(sys.argv[3]))
+    elif sys.argv[1] == "synthetic":
+        synthetic(sys.argv[2], int(sys.argv[3]))

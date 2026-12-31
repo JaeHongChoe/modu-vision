@@ -43,25 +43,14 @@ jobs:
           bash scripts/ci/install-engine.sh anomaly
           wait $first
       - run: bash scripts/ci/feature-weights.sh resnet18.a1.safetensors
-      - name: The two cases as they are, again, and with the instructions of an older processor
+      - name: Projects of the case, as it is and with good photos that show no defect
         env:
           MODU_ANOMALY_WEIGHTS: ${{ runner.temp }}/weights/resnet18.a1.safetensors
           HF_HUB_OFFLINE: '1'
         run: |
-          set +e
           export PYTHONPATH="$PWD"
-          run() {
-            echo "RESULT == $1"
-            python -m pytest -q -rfEs --tb=short -p no:cacheprovider -p scripts.ci.record --record "$RUNNER_TEMP/$1.xml" \
-              --basetemp "$RUNNER_TEMP/$1" backend/tests/test_v2_synthetic_defects.py -k "model_record or good_only" > "$RUNNER_TEMP/$1.log" 2>&1
-            grep -E "^E  |passed|failed" "$RUNNER_TEMP/$1.log" | sed 's/^/RESULT /'
-            python backend/tests/probe_fx_anomalyjob.py left "$RUNNER_TEMP/$1"
-          }
-          run asis1
-          run asis2
-          export ATEN_CPU_CAPABILITY=avx2 ONEDNN_MAX_CPU_ISA=AVX2 MKL_ENABLE_INSTRUCTIONS=AVX2
-          run avx2
-          exit 0
+          mkdir "$RUNNER_TEMP/a"
+          python backend/tests/probe_fx_anomalyjob.py synthetic "$RUNNER_TEMP/a" 4
   boxes:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
@@ -84,12 +73,8 @@ jobs:
           cache-dependency-path: build/ci/requirements-ubuntu-py313-cpu.lock
       - run: bash scripts/ci/install-backend.sh
       - run: bash scripts/ci/install-engine.sh training
-      - name: Trainings of one project, one after another
+      - name: Trainings, each in a project of its own
         run: |
-          set +e
           export PYTHONPATH="$PWD"
-          mkdir -p "$RUNNER_TEMP/a" "$RUNNER_TEMP/b"
-          python backend/tests/probe_fx_anomalyjob.py boxes "$RUNNER_TEMP/a" 3 2>"$RUNNER_TEMP/err" || tail -5 "$RUNNER_TEMP/err"
-          export ATEN_CPU_CAPABILITY=avx2 ONEDNN_MAX_CPU_ISA=AVX2 MKL_ENABLE_INSTRUCTIONS=AVX2
-          echo "RESULT == avx2"
-          python backend/tests/probe_fx_anomalyjob.py boxes "$RUNNER_TEMP/b" 1 2>"$RUNNER_TEMP/err" || tail -5 "$RUNNER_TEMP/err"
+          mkdir "$RUNNER_TEMP/a"
+          python backend/tests/probe_fx_anomalyjob.py boxes "$RUNNER_TEMP/a" 5
