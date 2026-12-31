@@ -3,7 +3,8 @@ import { useId, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useApi } from '../../api/context';
 import { friendlyMessage } from '../../api/errors';
-import { useMovePhotos } from '../../api/hooks';
+import { saidInOutcome, useMovePhotos } from '../../api/hooks';
+import { PhotoOutcomeNotice } from '../data/PhotoOutcomeNotice';
 import { labelId, previewUrl, UNLABELED } from '../../api/http/mapping';
 import { PhotoLightbox } from '../../components/PhotoLightbox';
 import { ZoomIcon } from '../../components/icons';
@@ -171,7 +172,7 @@ function Proposal({
 export function CandidateReview({ id }: { id: string }) {
   const service = useApi().field!;
   const cache = useQueryClient();
-  const move = useMovePhotos(id);
+  const move = useMovePhotos(id, [['fieldPending', id]]);
   const [issue, setIssue] = useState('');
   // 먼저 저장한 사람의 결정으로 사진이 목록에서 빠지더라도 안내가 남아야 한다.
   const refresh = () => {
@@ -188,7 +189,8 @@ export function CandidateReview({ id }: { id: string }) {
     move.mutate(
       { ids: [photo.id], target, revisions: { [photo.id]: photo.revision } },
       {
-        onError: (error) => setIssue(M.saveError(photo.name, error.message)),
+        onError: (error) =>
+          setIssue(saidInOutcome(error) ? '' : M.saveError(photo.name, error.message)),
         onSettled: refresh,
       },
     );
@@ -215,6 +217,7 @@ export function CandidateReview({ id }: { id: string }) {
   };
   return (
     <div className="stack" ref={group}>
+      <PhotoOutcomeNotice projectId={id} />
       {issue && (
         <div className="row">
           <FormError>{issue}</FormError>

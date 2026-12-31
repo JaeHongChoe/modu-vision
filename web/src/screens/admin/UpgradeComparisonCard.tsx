@@ -195,22 +195,29 @@ export function ApprovalScope({ report }: { report: Report }) {
 }
 
 /** 화면의 보고서를 지금 믿을 수 있는가. 아니면 승인을 보내지 않고 그 까닭을 적는다. */
-type Reading = 'read' | 'reading' | 'failed';
+type Reading = 'read' | 'reading' | 'failed' | 'otherSending';
+const WAITS = { reading: M.rereading, failed: M.notReread, otherSending: M.otherSending };
 
 /**
- * 막힌 보고서 하나의 승인. 비밀번호는 보낸 뒤 바로 지운다. 화면에 있는 보고서만 승인한다: 서버가 거절하면 보고서를 다시
- * 읽고, 다 읽기 전에는 보낼 수 없다. 다른 보고서가 오면 이 칸은 새로 만들어져 사유가 비어 있다.
+ * 막힌 보고서 하나의 승인. 최신과 이전 보고서의 칸이 함께 있을 수 있으며 사유와 비밀번호는 칸마다 따로다. 비밀번호는
+ * 보낸 뒤 바로 지운다. 위에 있는 보고서만 승인한다: 서버가 거절하면 보고서를 다시 읽고, 다 읽기 전에는 어느 칸에서도 보낼
+ * 수 없다. 다른 보고서가 오면 그 자리의 칸은 새로 만들어져 사유가 비어 있다.
  */
 export function Approval({
   report,
   reading,
   open,
   setOpen,
+  onSend,
+  onAnswer,
 }: {
   report: Report;
   reading: Reading;
   open: boolean;
   setOpen: (open: boolean) => void;
+  onSend: () => void;
+  /** 답이 왔다. 그사이 이 칸이 없어졌어도 부른다. */
+  onAnswer: () => void;
 }) {
   const change = useUpgradeChange();
   const [reason, setReason] = useState('');
@@ -232,7 +239,11 @@ export function Approval({
         event.preventDefault();
         if (!ready) return;
         setPassword('');
-        change.mutate({ kind: 'approve', reportId: report.id, reason: reason.trim(), password });
+        onSend();
+        change
+          .mutateAsync({ kind: 'approve', reportId: report.id, reason: reason.trim(), password })
+          .catch(() => undefined) // 까닭은 change.error로 보인다.
+          .finally(onAnswer);
       }}
     >
       <h4 className="h4" id={`${id}-title`}>
@@ -289,7 +300,7 @@ export function Approval({
         </Button>
         {reading !== 'read' && (
           <span role="status" className="small">
-            {reading === 'reading' ? M.rereading : M.notReread}
+            {WAITS[reading]}
           </span>
         )}
       </div>
@@ -297,13 +308,16 @@ export function Approval({
   );
 }
 
-/** 승인을 적던 보고서가 다른 보고서로 바뀌었다. 새 보고서 앞에 두고, 적던 칸이 없어지므로 초점도 여기로 옮긴다. */
-function ReportChanged() {
+/**
+ * 승인을 적던 보고서가 다른 보고서로 바뀌었다. 새 보고서가 이미 승인되었어도, 방금 보낸 승인이 기록된 것으로 읽히지
+ * 않게 새 보고서 앞에서 먼저 말한다. 적던 칸이 없어지므로 초점도 여기로 옮긴다.
+ */
+export function ReportChanged({ sent }: { sent: keyof typeof M.sentApproval | null }) {
   const note = useRef<HTMLParagraphElement>(null);
   useEffect(() => note.current?.focus(), []);
   return (
     <p role="alert" tabIndex={-1} ref={note} className="prelabel-note warn report-changed">
-      {M.reportChanged}
+      {[M.reportChanged, sent && M.sentApproval[sent], M.readChanged].filter(Boolean).join(' ')}
     </p>
   );
 }
@@ -473,12 +487,54 @@ function References({ data }: { data: UpgradeComparisons }) {
 export function UpgradeComparisonCard() {
   const query = useUpgradeComparisons();
   const data = query.data;
-  /** 승인 칸을 연 보고서 */
-  const [asked, setAsked] = useState<string | null>(null);
+  /** 열린 승인 칸. newest: 최신 보고서의 자리에서 열었다. */
+  const [forms, setForms] = useState<{ id: string; newest: boolean; sent: boolean }[]>([]);
+  /** 승인을 적던 보고서가 바뀌었다. sent: 바뀌기 전에 승인을 보낸 보고서 */
+  const [changed, setChanged] = useState<{ sent: string | null } | null>(null);
+  const [sending, setSending] = useState<string | null>(null);
   if (data && !data.teamInstall) return null;
-  const [latest, ...earlier] = data?.reports ?? [];
+  const reports = data?.reports ?? [];
+  const [latest, ...earlier] = reports;
+  const listed = (id: string) => reports.find((report) => report.id === id);
+  // 최신의 자리에서 밀려났거나 목록에서 없어진 보고서의 칸은 닫고, 최신의 칸이었으면 새 보고서의 칸을 대신 연다.
+  const lost = latest
+    ? forms.filter((form) => form.id !== latest.id && (form.newest || !listed(form.id)))
+    : [];
   // 승인을 마친 보고서의 칸은 끝났다. 다음 보고서는 적던 중에 바뀐 것이 아니다.
-  if (asked !== null && latest?.id === asked && latest.approval) setAsked(null);
+  const left = forms.filter((form) => !lost.includes(form) && !listed(form.id)?.approval);
+  if (latest && lost.length) {
+    setChanged({ sent: lost.find((form) => form.sent)?.id ?? null });
+    const writing =
+      lost.some((form) => form.newest) && latest.result === 'blocked' && !latest.approval;
+    setForms(writing ? [...left, { id: latest.id, newest: true, sent: false }] : left);
+  } else if (left.length < forms.length) setForms(left);
+  const before = changed?.sent ? listed(changed.sent) : undefined;
+  const outcome = !before ? 'unknown' : before.approval ? 'recorded' : 'notRecorded';
+  const approval = (report: Report, newest: boolean) => {
+    const put = (form: { sent: boolean } | null) => {
+      setForms((all) => [
+        ...all.filter((other) => other.id !== report.id),
+        ...(form ? [{ id: report.id, newest, ...form }] : []),
+      ]);
+      // 바뀌었다는 말은 새 보고서의 칸을 쓰거나 닫을 때까지 남는다.
+      if (newest) setChanged(null);
+    };
+    const reading = query.isFetching ? 'reading' : query.isError ? 'failed' : 'read';
+    return (
+      <Approval
+        key={report.id}
+        report={report}
+        reading={sending && sending !== report.id ? 'otherSending' : reading}
+        open={forms.some((form) => form.id === report.id)}
+        setOpen={(open) => put(open ? { sent: false } : null)}
+        onSend={() => {
+          put({ sent: true });
+          setSending(report.id);
+        }}
+        onAnswer={() => setSending(null)}
+      />
+    );
+  };
   return (
     <section aria-labelledby="upgrade-comparison-title" className="stack">
       <h2 id="upgrade-comparison-title" className="h3">
@@ -509,8 +565,8 @@ export function UpgradeComparisonCard() {
             </p>
           )}
           <h3 className="h4">{M.latest}</h3>
-          {asked !== null && latest && latest.id !== asked && !latest.approval && (
-            <ReportChanged key={latest.id} />
+          {changed && latest && (
+            <ReportChanged key={'changed-' + latest.id} sent={changed.sent ? outcome : null} />
           )}
           {latest ? (
             <ReportFacts report={latest} />
@@ -523,19 +579,21 @@ export function UpgradeComparisonCard() {
                 {M.approved}
               </p>
             ) : (
-              <Approval
-                key={latest.id}
-                report={latest}
-                reading={query.isFetching ? 'reading' : query.isError ? 'failed' : 'read'}
-                open={asked !== null}
-                setOpen={(open) => setAsked(open ? latest.id : null)}
-              />
+              approval(latest, true)
             ))}
           {earlier.length > 0 && (
             <Fold summary={M.earlierCount(earlier.length)}>
               <div className="stack">
                 {earlier.map((report) => (
-                  <ReportFacts key={report.id} report={report} />
+                  <div key={report.id}>
+                    <ReportFacts report={report} />
+                    {report.result === 'blocked' && (
+                      <>
+                        <p className="small">{M.newerReport}</p>
+                        {!report.approval && approval(report, false)}
+                      </>
+                    )}
+                  </div>
                 ))}
               </div>
             </Fold>

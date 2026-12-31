@@ -10,7 +10,7 @@ import { operatePath } from '../operation/paths';
 import { missingRun, runErrorMessage } from './keepRead';
 import { disconnected } from './unsaved';
 import { usePressAfterMove } from './movedUnder';
-import { WithdrawalWait, WithdrawalWarnings } from './WithdrawalWarnings';
+import { WithdrawalOfRun } from './WithdrawalWarnings';
 import './run-read-error.css';
 
 /** 검사를 한 번도 읽지 못했거나 더는 볼 수 없는 화면. 모든 역할이 같은 문장과 같은 길을 본다. */
@@ -30,10 +30,8 @@ export function RunReadError({
       <PageHead
         back={{ to: operatePath(projectId, 'inspect'), label: readError.toList }}
         title={runStart.runIdTitle(formatShortId(runId))}
-      >
-        <WithdrawalWait projectId={projectId} />
-      </PageHead>
-      <WithdrawalWarnings projectId={projectId} run={runId} />
+      />
+      <WithdrawalOfRun projectId={projectId} run={runId} />
       <ErrorBlock message={runErrorMessage(error)} {...(missingRun(error) ? {} : { onRetry })} />
     </section>
   );

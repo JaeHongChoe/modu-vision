@@ -186,6 +186,8 @@ def test_maintenance_never_replaces_a_registered_disk(launch, tmp_path, entry, s
         assert tree(data.parent) == before
         assert result.returncode == 78 and str(data) in result.stderr, result.stderr
         assert len(result.stderr.splitlines()) == 1 and "디스크" in result.stderr
+        if entry[0] == "restore":
+            assert "직접 로그인" in result.stderr and "deploy/teamctl stop" not in result.stderr
         if entry[0] in {"install", "offline/start", "team_server", "team_restore", "restore",
                         "self-signed-cert", "install-optional"}:
             assert "등록" in result.stderr and "--new-installation" in result.stderr
@@ -305,6 +307,7 @@ def test_restore_command_can_create_a_missing_destination(launch, tmp_path, regi
     result = start("restore", *(["--new-installation"] if registered else []), archive)
     assert result.returncode == 0 and (data / "accounts/accounts.sqlite").is_file(), result.stderr
     assert not (tmp_path / "unexpected-command").exists()
+    assert result.stdout.index("--host 127.0.0.1") < result.stdout.index("관리 → 통보 설정") < result.stdout.index("deploy/teamctl start")
     assert "라인 키" in result.stdout and "계정 권한" in result.stdout and "시작하기 전에" in result.stdout
 
 

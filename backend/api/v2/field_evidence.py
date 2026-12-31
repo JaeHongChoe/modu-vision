@@ -681,14 +681,18 @@ def assignments(db, key, *, include_unread=False):
     return (row for row in _records(db, key) if include_unread or not row.get("assignmentUnread"))
 
 
-def _records(db, key):
+def _records_of(key, columns):
     """The records of one rule as the count reads them. One whose assignment cannot be read stops none of the others, and is
     read as ``feared``; where it does not even name its rule, it is one of every rule of its model.
     A name that says no model is no rule's: it finds the records that say it and no others."""
     model = json.loads(key)[0] if _names_a_model(key) else None
-    return _assignments(db, f"""json_extract(body,'$.fieldAssignment.key') is not null and json_extract(body,'$.fieldAssignment.key')=?
-        union all select {_READ} where {_UNNAMED} and json_extract(body,'$.modelId')=?
-        union all select {_READ} where {stored_values.UNASSIGNED} and {_UNNAMED} and ? is not null""", (key, model, model))
+    return (f"""json_extract(body,'$.fieldAssignment.key') is not null and json_extract(body,'$.fieldAssignment.key')=?
+        union all select {columns} where {_UNNAMED} and json_extract(body,'$.modelId')=?
+        union all select {columns} where {stored_values.UNASSIGNED} and {_UNNAMED} and ? is not null""", (key, model, model))
+
+
+def _records(db, key):
+    return _assignments(db, *_records_of(key, _READ))
 
 
 # An assignment that names no rule (``_names_a_model``). A record that is no JSON is none of them, and stops nothing here: this
@@ -1510,13 +1514,14 @@ def _counting_rows(db, key):
     if not progress:
         yield from _records(db, key)
         return
-    total = db.execute("""select count(*) from mes.decisions indexed by field_records
-        where json_extract(body,'$.fieldAssignment.key') is not null
-        and json_extract(body,'$.fieldAssignment.key')=?""", (key,)).fetchone()[0]
+    # The same selection includes damaged assignments from the outset. The denominator stays fixed.
+    count = "count(*) from mes.decisions"
+    where, args = _records_of(key, count)
+    total = sum(n for n, in db.execute(f"select {count} where {where}", args))
     for done, row in enumerate(_records(db, key), 1):
         yield row
-        if done % field_tally.PROGRESS_EVERY == 0:
-            progress(done, max(done, total))  # damaged assignments can also belong to this rule
+        if done == total or done % field_tally.PROGRESS_EVERY == 0:
+            progress.records(done, total)
 
 
 def _recount(db, key, since):
@@ -1536,7 +1541,8 @@ def _count_again(db, key, since):
     from . import evidence_check
     if evidence_check.large(db):
         rows = ((row, word(row)) for row in _counting_rows(db, key))
-        return field_tally.build(db, key, since, rows, stream=True, progress=_recount_progress.get())
+        progress = _recount_progress.get()
+        return field_tally.build(db, key, since, rows, stream=True, progress=progress.groups if progress else None)
     rows = list(_counting_rows(db, key))
     totals = _totals(rows, since)
     if field_tally.build(db, key, since, [(row, word(row)) for row in rows]) != totals:
@@ -1578,11 +1584,32 @@ _together: ContextVar[bool] = ContextVar("field_evidence_together", default=Fals
 _recount_progress = ContextVar("field_evidence_progress", default=None)
 
 
+class _RecountProgress:
+    """Each rule has its own record and group totals. Never report the rule number as a record count."""
+    def __init__(self, report):
+        self.report = report
+        self.rule = ""
+        self.message = None
+
+    def records(self, done, total):
+        self.message = f"{self.rule}판정 기록 {total:,}건 가운데 {done:,}건을 읽었습니다."
+        self.report(done, total)
+
+    def groups(self, done, total):
+        self.message = f"{self.rule}부품 묶음 {total:,}개 가운데 {done:,}개를 집계했습니다."
+        self.report(done, total)
+
+
+def recount_message():
+    current = _recount_progress.get()
+    return current.message if current else None
+
+
 @contextmanager
 def together(*, progress=None):
     """Batch changes until ``finish``, except for the upgrade recount and its receipt."""
     token = _together.set(True)
-    report = _recount_progress.set(progress)
+    report = _recount_progress.set(_RecountProgress(progress) if progress else None)
     try:
         yield
     finally:
@@ -1632,11 +1659,11 @@ def recount_withdrawals(db, affected):
         return
     progress = _recount_progress.get()
     for index, (key, fallback) in enumerate(affected.items(), 1):
+        if progress:
+            progress.rule = f"집계 기준 {index:,}/{len(affected):,} · "
         one = (fallback or {}).get("onlyRecord")
         since = _since(db, key, fallback)
         _keep(db, key, _count_one(db, key, since, *one) if one else _after_change(db, key, since))
-        if progress:
-            progress(index, len(affected))
     _policies(db, {json.loads(key)[0] for key in affected})
 
 
@@ -1749,7 +1776,10 @@ def finish(db, *, verify=True):
     before = {key: read(db, key) for key in prior}
     current = db.execute("select 1 from mes.field_repairs where name='unit_receipts'").fetchone()
     changed, check = set(), {}
-    for key in sorted(keys):
+    progress = _recount_progress.get()
+    for index, key in enumerate(sorted(keys), 1):
+        if progress:
+            progress.rule = f"판정 반영 후 집계 기준 {index:,}/{len(keys):,} · "
         since = _since(db, key)
         kept = db.execute("select rule,sums from mes.field_tallies where key=?", (key,)).fetchone()
         if not current or key in rebuild or not kept or not evidence_check.current(kept[1]):

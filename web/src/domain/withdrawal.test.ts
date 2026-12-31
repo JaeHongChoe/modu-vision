@@ -128,6 +128,26 @@ describe('합격 취소 경고', () => {
     expect(said(place.photo('p', 'r', 4))).toEqual(['사본']);
   });
 
+  it('빠진 사진이 없는 답은 말하지 않은 사진과 검사에서 읽은 사본 경고만 거둔다', () => {
+    const { kept, said } = book();
+    const [gone, stays] = [place.photo('p', 'gone', 1), place.photo('p', 'r', 4)];
+    const list = [[stays, COPY]] as const;
+    const early = kept.begin();
+    for (const at of [gone, stays, photo, place.run('p', 'gone'), run])
+      kept.read(kept.begin(), [[at, { ...COPY, ...NOTICE }]]);
+    kept.acted(photo, COPY);
+    kept.read(early, [['p', { ...COPY, ...NOTICE }]], true, list, true);
+    expect(said(gone)).toEqual(['사본', '통보']);
+    // 앞의 답이 다시 확인한 경고가 아니므로 그 뒤에 보낸 읽기가 거둔다.
+    kept.read(kept.begin(), [['p', { ...COPY, ...NOTICE }]], true, list, true);
+    expect(said(gone)).toEqual(['통보']);
+    expect(said(place.run('p', 'gone'))).toEqual(['통보']);
+    expect(said(stays)).toEqual(['사본', '통보']);
+    expect(said(run)).toEqual(['사본', '통보']);
+    // 쓰기가 남긴 경고는 다른 검사의 사본일 수 있어 목록에 없어도 남는다.
+    expect(said(photo)).toEqual(['사본', '통보']);
+  });
+
   it('같은 경고를 다시 읽으면 화면을 다시 그리지 않는다', () => {
     const { kept, read } = book();
     read(run, COPY);

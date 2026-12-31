@@ -773,6 +773,8 @@ export function useBoxEdits({
     },
     /** 저장하려던 변경 대신 다른 사람이 바꾼 박스가 이 사진에 나온 횟수. 늘었으면 그 박스를 본 뒤의 확인만 센다. */
     renewals: (photoId: string) => renewals.current.get(photoId) ?? 0,
+    /** 사람이 누른 `다시 불러오기`의 늦은 답 */
+    readLate,
     // 다시 읽은 목록에서 이미 저장됨으로 맺었으면 그대로 둔다.
     clearError: (id: string) => {
       if (statesRef.current.get(id)?.kind === 'error') setStatus(id, { kind: 'idle' });

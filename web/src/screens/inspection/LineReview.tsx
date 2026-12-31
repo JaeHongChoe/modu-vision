@@ -40,8 +40,7 @@ import { acted, confirmButtonHandlers, useConfirmGate, usePendingPass } from './
 import { useSeenPass } from './useSeenPass';
 import { lineOutcome, settlementOpen, type Outcome } from './lineOutcome';
 import { useReviewSight } from './ReviewSight';
-import { useWithdrawalStatus } from '../../api/withdrawalHooks';
-import { WithdrawalWait, WithdrawalWarnings } from './WithdrawalWarnings';
+import { WithdrawalOfLine } from './WithdrawalWarnings';
 
 type Verdict = LineAnswer['verdict'];
 type Change = { item: QueueItem; body: LineAnswer };
@@ -67,7 +66,6 @@ function OfferedLineReview({ project, decisionId }: { project: Project; decision
   const id = project.id;
   const api = useApi().projectAccess;
   const cache = useQueryClient();
-  useWithdrawalStatus(id, { opening: true });
   const navigate = useNavigate();
   const { query, canInspect, enabled, first, current, total, open, shared } = useLineQueue(
     project,
@@ -344,14 +342,13 @@ function OfferedLineReview({ project, decisionId }: { project: Project; decision
           {I.reviewToday}
         </Button>
       </div>
-      <WithdrawalWait projectId={id} />
     </div>
   );
   return (
     <section className="screen inspection">
       <div className="review">
         {header}
-        <WithdrawalWarnings projectId={id} line={decisionId} />
+        <WithdrawalOfLine projectId={id} />
         {pendingList && valid && (
           <LinePending
             id={id}

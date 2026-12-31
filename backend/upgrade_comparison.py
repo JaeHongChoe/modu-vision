@@ -452,6 +452,8 @@ def ask(client, method, project, path, **sent):
             since, seen = time.monotonic(), body.get("details")
         if failed >= 3 or time.monotonic() - since > STALLED:
             far = f"(검사 기록 {seen.get('done')}/{seen.get('total')}건)" if seen else ""
+            if seen and seen.get("recount"):
+                far = f"({seen['recount']})"
             raise CheckNotDone(f"프로젝트 {project}의 이전 기록을 이 버전의 규칙으로 확인하는 일이 "
                                + ("실패했습니다." if failed >= 3 else f"{STALLED // 60}분 동안 진행되지 않았습니다{far}."))
         time.sleep(6 if code == "upgrade_check_failed" else 1)
@@ -726,26 +728,83 @@ def key(item):
                       ensure_ascii=False)
 
 
-def approval_for(data, following, blocks):
-    """The newest approval of the same release that covers every finding."""
-    needed = {key(item) for item in blocks}
+NEWER_REPORT = "더 최근에 작성된 보고서가 있으므로 승인할 때 최신 보고서도 확인하십시오."
+
+
+def _compared(report):
+    return {(row["project"], row["model"]): row["judged"] for row in report["models"] if "judged" in row}
+
+
+def _differences(found, blocks, facts):
+    """One approval at a time. Never pool approvals of different runs or trade one model's lost photos for another's."""
+    covers = set(found["covers"])
+    new = [item for item in blocks if key(item) not in covers]
+    if new:
+        yield f"승인한 보고서에 없던 전환 차단 항목이 {len(new):,}건 있습니다."
+        for item in new[:10]:
+            name = f" · {item['name']}" if item.get("name") else ""
+            yield f"새 차단 항목 · {item['projectName']}{name} · {KINDS.get(item['kind'], item['kind'])}"
+    if facts is None or without_comparison(facts):
+        return
+    # A two-element entry cannot collide with a six-element finding. The approval can outlive its report.
+    counts = next((json.loads(item)[1] for item in covers if item.startswith('["judged",')), None)
+    allowed = {row["project"]: row for row in found.get("unread", ())} if counts is not None else {}
+    for row in unread_records(facts):
+        earlier = allowed.get(row["project"], {})
+        if "records" in earlier:
+            extra = sorted(set(row["records"]) - set(earlier["records"]))
+            if extra:
+                yield f"{row['name']} · 승인할 때와 달리 읽지 못한 기록이 {len(extra):,}건 있습니다({', '.join(extra[:3])})."
+        elif len(row["records"]) > earlier.get("total", 0):
+            yield (f"{row['name']} · 읽지 못한 기록이 승인 당시 {earlier.get('total', 0):,}건에서 "
+                   f"{len(row['records']):,}건으로 늘었습니다.")
+    if counts is None:
+        # The published approval recorded no minimum. It cannot vouch for any missing comparison.
+        if any(row.get("judged", 0) < row["photos"] for row in facts["models"]) or any(
+                item["kind"] in ("too_few", "not_compared", "no_photos", "reference_missing") for item in blocks):
+            yield "이전 승인에는 대조한 사진 수가 없어 대조하지 못한 사진을 다시 확인해야 합니다."
+        return
+    if not facts["models"] and "deviceBefore" not in facts:
+        return  # preflight has no comparison yet
+    current = _compared(facts)
+    for project, model, minimum in counts:
+        compared = current.get((project, model), 0)
+        if compared < minimum:
+            yield f"프로젝트 {project} · 모델 {model}에서 대조한 사진이 승인 당시 {minimum:,}장에서 {compared:,}장으로 줄었습니다."
+
+
+def approval_for(data, following, blocks, *, facts=None, changes=None):
+    """Accept one complete approval. Explain a refusal against the most recent approval of this release."""
     for path in sorted((data / REPORTS).glob("*.approval.json"), reverse=True):
         found = _report(data, path.name)
-        if found["next"] == following and needed <= set(found["covers"]):
+        if found["next"] != following:
+            continue
+        differences = list(_differences(found, blocks, facts))
+        if not differences:
             return found
+        if changes is not None and not changes:
+            changes.extend(differences)
     return None
 
 
 def finish(data, following, facts):
     """Write the report and say what it means. Returns the exit status."""
     folder = data / REPORTS
-    approval = approval_for(data, following, facts["blocks"]) if facts["blocks"] else None
-    result = "passed" if not facts["blocks"] else "overridden" if approval else "blocked"
+    changes = []
+    approval = approval_for(data, following, facts["blocks"], facts=facts, changes=changes)
+    blocked = facts["blocks"] or unread_records(facts)
+    if approval:
+        changes.clear()
+    if blocked and approval:
+        result = "overridden"
+    else:
+        approval = None
+        result = "blocked" if blocked or changes else "passed"
     identifier = f"{datetime.now(timezone.utc):%Y%m%dT%H%M%S%fZ}-{following[:12]}"
     facts = dict(facts)
     pending = facts.pop("_recounted", ())
     report = dict(facts, version=1, id=identifier, next=following, at=now(), result=result, outcome=None,
-                  notices=[*RELEASE_NOTICES, *facts.get("notices", ())],
+                  notices=[*RELEASE_NOTICES, *facts.get("notices", ()), *changes],
                   approval={name: approval[name] for name in ("by", "at", "reason", "report")} if approval else None)
     write_json(folder / f"{identifier}.json", report, data)
     # A failed report must not consume the notice. Leave the count itself available to later starts.
@@ -796,7 +855,7 @@ def summary(report):
         lines.append(f"- {model['name']} · {basis_text(model)}")
         if "judged" not in model:
             continue
-        lines.append(f"  새로 합격 {model['newPass']}장 · 합격에서 재검·불합격 {model['lostPass']}장 · 그 밖의 변화 "
+        lines.append(f"  대조한 사진 {model['judged']}장 · 새로 합격 {model['newPass']}장 · 합격에서 재검·불합격 {model['lostPass']}장 · 그 밖의 변화 "
                      f"{model['changed']}장 · 같음 {model['unchanged']}장 · 대조하지 못함 {model['notCompared']}장")
         if model.get("heldCandidates"):
             lines.append(f"  같은 판정 중 {model['heldCandidates']}장은 모델이 두 버전 모두 합격 후보로 판정했지만 "
@@ -831,8 +890,10 @@ def summary(report):
         lines.extend(notices[len(RELEASE_NOTICES):])
     if report["result"] == "blocked" and without_comparison(report):
         lines.append(WITHOUT_TEXT)
-    if report["result"] == "blocked" and unread_records(report):
-        lines.append("읽을 수 없는 기록은 대조하지 않았으므로 이 결과를 승인해도 확인한 것이 아닙니다.")
+    if report["result"] == "blocked" and (unread := unread_records(report)):
+        count = sum(len(row["records"]) for row in unread)
+        lines.append(f"전환 차단 · 기록 {count:,}건을 읽을 수 없어 판정이 바뀌었는지 알 수 없습니다. "
+                     "이 결과를 승인해도 확인한 것이 아닙니다.")
     if report["result"] == "overridden":
         lines.append(f"관리자가 승인해 계속합니다. {report['approval']['by']} · {report['approval']['at']} · "
                      f"{report['approval']['reason']}")
@@ -902,6 +963,9 @@ def approve(data, identifier, by, reason, *, accounts=None, actor=None):
         found = dict(report=identifier, next=report["next"], by=by, at=now(), reason=reason,
                      covers=sorted({key(item) for item in report["blocks"]}), unread=unread_records(report),
                      withoutComparison=without_comparison(report))
+        # Keep the minimum alongside the finding keys, including an empty list for a preflight approval.
+        compared = [[project, model, count] for (project, model), count in _compared(report).items()]
+        found["covers"].append(json.dumps(["judged", compared]))
         audit(accounts, actor or by, found)
         path = data / REPORTS / f"{identifier}.approval.json"
         try:
@@ -917,7 +981,7 @@ def audit(accounts, actor, found):
     """In the account store's own audit trail as well, next to the other actions that ask for the password."""
     with accounts._db() as db:
         accounts._audit(db, actor, "upgrade.comparison.override", None, "allowed", report=found["report"],
-                        next=found["next"], findings=len(found["covers"]), reason=found["reason"], approvedAt=found["at"],
+                        next=found["next"], findings=len(found["covers"]) - 1, reason=found["reason"], approvedAt=found["at"],
                         unreadRecords=sum(len(row["records"]) for row in found["unread"]),
                         withoutComparison=bool(found["withoutComparison"]))
 
@@ -929,6 +993,8 @@ def approve_in_terminal(data, identifier):
 
     report = load(data, identifier)
     print("\n".join(summary(report)))
+    if any(path.stem > identifier for path in report_files(data)):
+        print(NEWER_REPORT)
     if not sys.stdin.isatty():
         raise ValueError("승인은 서버 터미널에서 관리자가 직접 하십시오.")
     accounts = AccountStore(data / "accounts" / "accounts.sqlite")
@@ -946,7 +1012,7 @@ def approve_in_terminal(data, identifier):
     found = approve(data, identifier, name, input("승인 사유(10자 이상) > "), accounts=accounts, actor=row["id"])
     print("승인을 기록했습니다. 같은 버전으로 업그레이드를 다시 실행하십시오. " + (
         "그때도 대조하지 못하면 대조 없이 전환합니다." if found["withoutComparison"]
-        else "대조한 사진에서 승인한 항목 밖의 변화가 나오면 다시 막습니다."))
+        else "새 차단 항목이나 읽지 못한 기록이 추가되거나 대조한 사진이 줄면 전환을 다시 막습니다."))
 
 
 # ---------- running like the service ----------

@@ -14,7 +14,7 @@ from backend import inspection_device, team_restore, upgrade_comparison as compa
 from backend.api.v2 import carried, decision_records as ledger, field_evidence as evidence, field_tally, store, upgrade_comparisons
 from backend.tests.test_a_project_is_repaired_before_its_first_request_2026_12_26 import place, site  # noqa: F401
 from backend.tests.test_crosscheck_openmarks_2026_12_30 import prepared, server, tree  # noqa: F401
-from backend.tests.test_crosscheck_openmarks_second_2026_12_31 import BEFORE, held_recount, om, returning, told  # noqa: F401
+from backend.tests.test_crosscheck_openmarks_second_2026_12_31 import BEFORE, begun, held_recount, om, returning, told  # noqa: F401
 from backend.tests.test_crosscheck_upgrade_merge_2026_12_28 import _comparison_project, _fake_answers
 from backend.tests.test_crosscheck_paths import until
 from backend.tests.test_field_evidence import config, confirm, inspect
@@ -103,7 +103,6 @@ def test_nothing_is_written_where_the_state_cannot_be_read(night):
         assert tree(night.volume) == before
 
 
-@om(18, "a state that cannot be read is told as a service to stop, with a command that fails for the same reason")
 def test_a_state_that_cannot_be_read_is_told_as_such(night):
     """`su` to the service account or a shell without a user session: systemctl --user has no bus. The service may be stopped."""
     refused = night.restore("--new-installation")
@@ -126,7 +125,6 @@ def test_an_interrupted_restore_goes_on_with_the_same_command(night):
     assert not (night.data / ".team-restore-incomplete").exists()
 
 
-@om(19, "after a restore a person is told to withdraw keys and accounts before the service starts, which only its pages can do")
 def test_what_is_asked_after_a_restore_can_be_done(night):
     night.unit.write_text("inactive\n")
     said = night.restore("--new-installation").stdout
@@ -196,7 +194,6 @@ def opened(directory):
     return dict(id=directory.parent.name, name="p1", project_dir=str(directory.parent))
 
 
-@om(20, "the pages call the number of rules, or of units, a number of inspection records")
 def test_the_progress_counts_what_its_sentence_says(tmp_path, monkeypatch):
     directory = project(tmp_path, "p1")
     previous(directory, monkeypatch)
@@ -327,8 +324,7 @@ def test_the_device_line_reaches_the_notices_of_the_page(tmp_path, monkeypatch, 
 TRIAL = 'echo data; echo asked'   # the real answer of a machine that applies the restriction
 
 
-@pytest.mark.parametrize("there", [True, pytest.param(False, marks=om(
-    21, "the installer says that the service can write to the inspection folder it leaves out"))])
+@pytest.mark.parametrize("there", [True, False])
 def test_the_installer_names_an_inspection_folder_that_is_left_out(tmp_path, monkeypatch, there):
     """systemd leaves a missing path with a dash out. A folder made later stays read-only until the service starts again."""
     from backend.tests.test_acceptance_service_sandbox import install
@@ -407,7 +403,6 @@ def test_an_approval_is_of_one_release_and_of_no_photo_it_did_not_hold(upgrade):
     assert upgrade(new=[0])[0] == 0
 
 
-@om(22, "an approval lets a run go on that could not read records the approved report did not name")
 def test_an_approval_does_not_cover_records_it_did_not_name(upgrade):
     _, report = upgrade(new=[0], unread=["r1"])
     assert upgrade.approve(report)["unread"][0]["records"] == ["r1"]
@@ -415,7 +410,6 @@ def test_an_approval_does_not_cover_records_it_did_not_name(upgrade):
     assert status == comparison.BLOCKED, later["result"]
 
 
-@om(22, "an approval of too few compared photos lets a run go on that compared none")
 def test_an_approval_of_eight_compared_photos_does_not_cover_none(upgrade):
     status, report = upgrade(none=2)
     assert status == comparison.BLOCKED and [row["kind"] for row in report["blocks"]] == ["too_few"]
@@ -426,11 +420,13 @@ def test_an_approval_of_eight_compared_photos_does_not_cover_none(upgrade):
     assert status == comparison.BLOCKED, later["result"]
 
 
-def test_records_nobody_could_read_block_no_run_by_themselves(upgrade):
-    """Observed, for the weight of OM22: without another finding the same run passes and asks nobody."""
+def test_unread_records_alone_block_until_approved(upgrade):
     status, report = upgrade(new=[], unread=["r1", "r2", "r3"])
-    assert status == 0 and report["result"] == "passed"
+    assert status == comparison.BLOCKED and report["result"] == "blocked"
     assert "읽을 수 없어 제외한 기록 3건" in "\n".join(comparison.summary(report))
+    assert "기록 3건을 읽을 수 없어 판정이 바뀌었는지 알 수 없습니다" in "\n".join(comparison.summary(report))
+    upgrade.approve(report)
+    assert upgrade(new=[], unread=["r1", "r2", "r3"])[0] == 0
 
 
 # ---------------------------------------------------------------- the pages during a recount (OM10)
@@ -458,8 +454,9 @@ def in_time(call, limit=30):
 
 def test_the_list_and_the_storage_page_during_a_recount_say_what_is_so(held_recount):  # noqa: F811
     here = held_recount
-    threading.Thread(target=lambda: here.api.get(here.base + "/photos"), daemon=True).start()
-    assert here.began.wait(20)
+    asking = threading.Thread(target=lambda: here.api.get(here.base + "/photos"), daemon=True)
+    asking.start()
+    begun(here, asking)
     rows, _ = in_time(lambda: here.api.get("/api/v2/projects"))
     assert rows[0] == 200 and rows[1] < 5, rows
     row, = [row for row in rows[2]["items"] if row["id"] == here.base.rsplit("/", 1)[1]]

@@ -63,12 +63,14 @@ export class WithdrawalBook {
   /**
    * `began`에 보낸 읽기의 답. `known`이 거짓이면 경고가 없어도 거두지 않는다.
    * `named`는 답이 번호로 말한 사진의 경고이다. 답은 일부만 말할 수 있으므로 여기에 없는 사진은 거두지 않는다.
+   * `all`이면 사본이 남은 사진을 빠짐없이 말한 답이다. 그때는 답이 말하지 않은 검사와 사진에서 읽은 사본 경고도 거둔다.
    */
   read(
     began: number,
     answers: readonly (readonly [string, Warned])[],
     known = true,
     named: readonly (readonly [string, Warned])[] = [],
+    all = false,
   ) {
     const arrived = ++this.clock;
     let changed = false;
@@ -83,6 +85,14 @@ export class WithdrawalBook {
       }
       const left = this.kept.filter((item) => {
         if (!inside(item.place, scope)) return true;
+        const ended =
+          all &&
+          item.field === 'passCopyWarning' &&
+          item.from === 'read' &&
+          item.at < began &&
+          item.place.startsWith(scope + '/run/') &&
+          !named.some(([at]) => inside(at, item.place));
+        if (ended) return false;
         if (answer[item.field]) {
           item.at = arrived;
           return true;
@@ -142,13 +152,4 @@ export function shownAt(kept: readonly Withdrawal[], scope: string): Shown {
     acts: rest(here.filter((item) => item.from === 'act')),
     places: rest(here),
   };
-}
-
-/** 이 범위 밖에만 있는 종류의 경고. 범위 안에 같은 종류가 있으면 그 문장이 이미 말하므로 다시 적지 않는다. */
-export function beyond(kept: readonly Withdrawal[], project: string, scope: string) {
-  return WARNING_FIELDS.flatMap((field) => {
-    const items = kept.filter((item) => item.field === field && inside(item.place, project));
-    if (!items.length || items.some((item) => inside(item.place, scope))) return [];
-    return [{ field, text: items[0]!.text }];
-  });
 }

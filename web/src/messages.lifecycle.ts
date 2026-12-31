@@ -297,8 +297,8 @@ export const upgradeCheck = {
     '서버를 시작하면서 이 프로젝트의 판정 기록을 확인하고 있습니다. 확인이 끝날 때까지 검사와 판정은 응답하지 않습니다. 잠시 뒤 다시 시도하십시오.',
   title: '업그레이드 확인을 진행하는 중입니다.',
   body: '이전 검사 기록을 다시 읽어 판정을 대조하고 있습니다. 확인이 끝날 때까지 이 프로젝트의 검사와 판정은 응답하지 않으며, 끝나면 화면을 자동으로 다시 읽습니다.',
-  progress: (done: number, total: number) =>
-    `검사 기록 ${count(total)}건 가운데 ${count(done)}건을 확인했습니다.`,
+  progress: (done: number, total: number, recount?: string) =>
+    recount ?? `검사 기록 ${count(total)}건 가운데 ${count(done)}건을 확인했습니다.`,
   finishing: '검사 기록을 모두 읽었습니다. 이어받은 판정을 대조하는 중입니다.',
   counting: '확인할 검사 기록을 세는 중입니다.',
   bar: '업그레이드 확인 진행',

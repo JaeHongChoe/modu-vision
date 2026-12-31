@@ -26,7 +26,7 @@ import type {
 import { expect, test, type Page } from '@playwright/test';
 import { openFind } from '../e2e/label-page';
 import { partImage, png, writeFolder } from './images';
-import { waitForMarks } from './label-photos';
+import { waitForMarks, waitForSeen } from './label-photos';
 import { chooseTask, openMoreTasks } from '../e2e/home';
 import {
   answerNormal,
@@ -1265,6 +1265,7 @@ test('불량 위치 검출: 실제 사진의 박스와 충돌을 확인하고 �
     await expect(stage).toHaveAccessibleName(new RegExp('^' + name));
     await expect(stage).toHaveAttribute('aria-busy', 'false');
     await waitForMarks(page); // 사진이 나온 뒤 0.4초가 지나 시작한 누름만 센다
+    await waitForSeen(page);
     await button('불량 없음').click();
     await expect(page.getByRole('button', { name: `${name}, 확인됨`, exact: true })).toBeVisible();
   }
