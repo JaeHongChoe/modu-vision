@@ -152,8 +152,10 @@ export async function toApiError(res: Response): Promise<ApiError> {
     /* 본문이 JSON이 아니면 기본 문구 */
   }
   if (res.status === 507) code = 'disk_nearly_full';
-  const error = serverError(code, message, details);
-  return error.message.trim() ? error : new ApiError(code, common.serverFailed, error.details);
+  let error = serverError(code, message, details);
+  if (!error.message.trim()) error = new ApiError(code, common.serverFailed, error.details);
+  error.status = res.status;
+  return error;
 }
 
 /** 파일 이름: Content-Disposition의 filename*를 먼저 읽는다 */

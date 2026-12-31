@@ -12,6 +12,7 @@ import {
   type ImportReceipt,
 } from '../../api';
 import { newIdempotencyKey } from '../../domain/idempotency';
+import { REREAD_LIMIT_MS, within } from '../../domain/within';
 import { changeOfDrop, sameDrop, sameTarget, type Drop } from './uploadTarget';
 export { sameDrop } from './uploadTarget';
 
@@ -23,9 +24,22 @@ type Choice = ReturnType<typeof changeOfDrop> & {
 
 export type UploadState =
   | { phase: 'idle' }
-  | { phase: 'running'; progress: ImportProgress; labelId?: string; cancelling: boolean }
-  | { phase: 'finished'; result: ImportResult; labelId?: string }
+  | { phase: 'running'; progress: ImportProgress; labelId?: string }
+  | {
+      phase: 'finished';
+      result: ImportResult;
+      labelId?: string;
+      /** 취소는 끝났고, 그 전에 서버에 들어간 사진 수를 묻는 중이거나 끝내 듣지 못했다 */
+      count?: 'checking' | 'unknown';
+    }
   | { phase: 'error'; error: Error };
+
+const cancelled = (count: 'checking' | 'unknown', labelId?: string): UploadState => ({
+  phase: 'finished',
+  result: { added: 0, unlabeled: 0, cancelled: true },
+  count,
+  ...(labelId ? { labelId } : {}),
+});
 
 /**
  * 사진 올리기 한 번(드롭 한 번)의 상태: 진행, 취소, 끝난 뒤 요약, 실패한 파일 다시 보내기.
@@ -54,6 +68,10 @@ export function useUpload(
   const qc = useQueryClient();
   const [state, setState] = useState<UploadState>({ phase: 'idle' });
   const abort = useRef<AbortController | null>(null);
+  /** 화면이 마지막으로 보인 올리기. 취소한 올리기의 늦은 답이 그 뒤에 시작한 것을 덮지 않게 한다. */
+  const shown = useRef<AbortController | null>(null);
+  /** 마지막으로 시작한 올리기의 끝 */
+  const ended = useRef<Promise<void>>(Promise.resolve());
   useEffect(() => () => abort.current?.abort(), []);
 
   const run = useCallback(
@@ -62,16 +80,15 @@ export function useUpload(
       setChoice(undefined);
       const { labelId } = drop;
       const ctrl = new AbortController();
-      abort.current = ctrl;
+      abort.current = shown.current = ctrl;
       last.current = { drop, key };
       setState({
         phase: 'running',
         // 전체 수는 어댑터가 사진 파일만 세어 알려 준다 (숨김·사진 아닌 파일 제외)
         progress: { done: 0, total: 0 },
-        cancelling: false,
         ...(labelId ? { labelId } : {}),
       });
-      api
+      ended.current = api
         .importPhotos(projectId, {
           idempotencyKey: key,
           ...drop,
@@ -89,19 +106,27 @@ export function useUpload(
             } else receipts.current.set(id, value);
           },
           signal: ctrl.signal,
-          onProgress: (progress) =>
-            setState((s) => (s.phase === 'running' ? { ...s, progress } : s)),
+          onProgress: (progress) => {
+            if (abort.current === ctrl)
+              setState((s) => (s.phase === 'running' ? { ...s, progress } : s));
+          },
         })
         .then(
-          (result) => setState({ phase: 'finished', result, ...(labelId ? { labelId } : {}) }),
-          (error: unknown) =>
+          (result) => {
+            if (shown.current === ctrl)
+              setState({ phase: 'finished', result, ...(labelId ? { labelId } : {}) });
+          },
+          (error: unknown) => {
+            if (shown.current !== ctrl) return;
+            if (ctrl.signal.aborted) return setState(cancelled('unknown', labelId));
             setState({
               phase: 'error',
               error: error instanceof Error ? error : new ApiError('unknown', String(error)),
-            }),
+            });
+          },
         )
         .finally(() => {
-          abort.current = null;
+          if (abort.current === ctrl) abort.current = null;
           void qc.invalidateQueries({ queryKey: keys.dataset(projectId) });
           // 일부만 접수되어도 사진이 있는 이름표와 서버의 양품 구분이 달라질 수 있다.
           void qc.invalidateQueries({ queryKey: keys.project(projectId) });
@@ -165,9 +190,10 @@ export function useUpload(
       if (!pending.length) return;
       const results = await Promise.all(
         pending.map(async ([id, read]) => {
-          const paths = typeof read === 'function' ? await read() : read;
+          if (typeof read !== 'function') return read;
+          const paths = await within(REREAD_LIMIT_MS, read).catch(() => null);
           if (paths && receipts.current.get(id) === read) receipts.current.set(id, paths);
-          return paths;
+          return paths ?? null;
         }),
       );
       const updated = describe(false, results.includes(null));
@@ -204,12 +230,24 @@ export function useUpload(
     [state, begin, compare, resume, toast],
   );
   const cancel = useCallback(() => {
-    if (!abort.current) return;
-    setState((s) => (s.phase === 'running' ? { ...s, cancelling: true } : s));
-    abort.current.abort();
-  }, []);
+    const ctrl = abort.current;
+    if (!ctrl) return;
+    // 취소는 누른 때에 끝난다. 이미 들어간 사진 수는 뒤에서 묻고, 그동안 다른 사진을 올릴 수 있다.
+    abort.current = null;
+    setState((s) => (s.phase === 'running' ? cancelled('checking', s.labelId) : s));
+    ctrl.abort();
+    const settled = ended.current.then(() => true);
+    void within(REREAD_LIMIT_MS, () => settled).then((heard) => {
+      if (heard || shown.current !== ctrl) return;
+      setState((s) =>
+        s.phase === 'finished' && s.count === 'checking' ? cancelled('unknown', s.labelId) : s,
+      );
+      void qc.invalidateQueries({ queryKey: keys.dataset(projectId) });
+    });
+  }, [projectId, qc]);
   const dismiss = useCallback(() => {
     original.current = last.current = undefined;
+    shown.current = null;
     receipts.current.clear();
     setChoice(undefined);
     setState({ phase: 'idle' });

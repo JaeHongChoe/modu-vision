@@ -1,5 +1,6 @@
 import { useEffect } from 'react';
 import { useQuery } from '@tanstack/react-query';
+import { statusQuery } from '../../api/statusReads';
 import { useApi } from '../../api';
 import type { InspectionRun } from '../../api';
 import type { Reception } from '../../domain/inspection';
@@ -19,8 +20,7 @@ export function useReception(
   const api = useApi();
   const asked = runs.some(live);
   const query = useQuery({
-    queryKey: ['operations-status', projectId],
-    queryFn: () => api.operationsStatus(projectId),
+    ...statusQuery(api, projectId),
     enabled: asked,
     refetchInterval: 15_000,
   });

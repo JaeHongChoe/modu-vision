@@ -763,3 +763,87 @@ The guards were `test_opened_server.py`, `test_service_text_encoding.py`, `test_
 **Q75 is visible in both real recordings.** I read the XML and ran `outcomes.join` on each focused record with the list restricted to collected names. The first and last runs each produced 12 unresolved names, all belonging to `backend/tests/test_joined_outcomes_2026_12_30.py::test_a_folder_of_this_run_becomes_its_role_and_the_line_goes_on`. Six say “collected, and then deselected or never started” and six say “passed before its body”. In the final record 245 passes and all 11 expected failures had `entered=yes`. The other six passes had `entered=no`. The six additional rows had no outcome. The terminal showed no failed or deselected case. Disabling the app cleanup plugin did not change these diagnostics.
 
 In my initial ninth run the path parameter of `test_user_in_output` also produced one extra name. I gave its two inputs explicit IDs and reproduced the split in an isolated child. The final join had zero unresolved names from this reader. Check the hosted join specifically for the author's role cases even when the backend job passes. I did not run the actual hosted workflow, inspect its artifacts, check repository settings, start a real retry, or run Windows, integration suites, the full backend suite, engine lanes or browser tests. All test processes ended. Only the checking shell remained at the final listing, and I dropped the development checkout.
+
+## Tenth reading — recorder and hosted regression
+
+**Sign the recorder repairs on `495be83486` under the tenth-round rule.** I found no real repository test credited to the wrong lane or credited without running, and no real machine identity or parent path in the Python output I examined. This signature covers the recorder only. The hosted workflow still failed, including one of my older tests. The green join measures entry even for failed tests. It cannot supply missing diagnostic text or prove that every possible runtime parameter is public. The permitted Q71 path case remains open.
+
+| Finding | Decision | Place | What happened | Strict case in `test_crosscheck_late_tenth_2026_12_31.py` |
+|---|---|---|---|---|
+| Q76 | list | `test_crosscheck_late_eighth_2026_12_31.py:28–40,119–124` | Rewrite the same child test from `camera` to `driver` within one timestamp second with bytecode writes enabled. Both lane records say `camera`. The join correctly refuses the missing reason. The actual reader ran and failed. Its generated child is synthetic. | `test_skip_words_with_one_timestamp[True]` |
+| Q77 | list | `test_v2_synthetic_defects.py:138–139`, `scripts/ci/suite.py:298` | The failed job dictionary is abbreviated before the filter sees it. The printed assertion loses the cause. Include the safe failure code explicitly when checking the state. | `test_training_error_visible_in_quiet_output` |
+| Q78 | list | `scripts/ci/record.py:104–113,170–172,250–259` | A synthetic whole account name becomes `<user>` in a skip reason but stays in the public parameter name and the XML `ids` field. The detailed Korean note says this. The English summary promises too much. I found no actual identity in the collected names. | `test_account_in_parameter_id` |
+
+### Q68–Q75 on this tree
+
+The ninth file lost exactly nine mark lines. The cases and assertions are intact.
+
+- **Q68 closed.** For one displayed name, `["a-b", "c"]` in one lane and `["a", "b-c"]` in another make the join refuse both, including when listed. The two lists travel in `ids`. Equal lists cannot distinguish values assigned the same IDs.
+- **Q69 closed.** The stand-in has the same qualified name and basename but a different resolved file. It no longer earns entry. A named import can count when the collecting module lacks its own definition. An opaque decorator gives `unknown` even if it does call the underlying function.
+- **Q70 closed for the three reports.** The whole synthetic account is replaced in a temporary-folder suffix, in plain text and in a captured failure. The standalone host is masked. See Q78 for IDs.
+- **Q71 host case closed.** A synthetic runtime host in a parameter is replaced. The outside-path case still exposes the value in a collected name and the join can repeat it. Its strict mark stays by ruling.
+- **Q72 closed.** A parent escape after a directory containing a space now cuts the line at `<path>`. The explicit pytest base becomes `<tmp>`. The parent and a hyphenated sibling are cut.
+- **Q73 closed.** A queued entry with only creation time says Waiting and “created”. The known start still says “started”.
+- **Q74 closed.** The more recent failed retry of an older run on page two beats a first-page success. Ten full pages of 50 trigger a refusal instead of a partial decision. These histories are simulated.
+- **Q75 closed.** Changing the role map during a test leaves its collected name intact. The isolated child yields a single entered pass. The six role tests no longer create the twelve unresolved entries.
+
+### Hosted run 52839452172
+
+I read the join log (job 163667609891), the eight backend logs, the three engine logs, anomaly, smartlabel and the two integration logs. The join printed 15 producer summaries, `29349 tests, 109 on the list of what no lane runs` and `Every test ran in at least one lane or is on the list.` There is no Q75 line, no unrun section, no cross-lane ID conflict and no `not provable` count. The summaries include failed bodies. The per-lane counts are printed before `outcomes.report` replaces ambiguous results, so check the separate conflict heading and the exit result too.
+
+- Backend 1 selected the published comparisons, 2 the older-Python checks, 3 the approval cases and 6 the recorder cases. The three old groups are absent from the unresolved output. The 23 published comparisons and three Python cases now have their prerequisites. The eleven impossible nested settings are excluded at parameter creation. They did not become eleven passes.
+- All eight backend logs show CPython 3.10.22 installed and the pinned commit `888996cf5f` fetched. The first step **installs** the interpreter with environment updates off. Despite its title, the step does not read acceptance scripts. The selected tests later locate the interpreter, compile the scripts and exercise the receiver. A setup failure stops the job there. A syntax failure shows in the pytest step. The fetch step reads the pin, fetches just that commit and verifies its type with `git cat-file -e`. A missing pin, failed fetch or invalid commit gives a failing shell step before pytest. These failure paths were read, not induced.
+- Windows reported 1,160 passes in the first Python run and four more in the client run. No pytest line showed the common application-data base. Nor did these successful tests print a `<tmp>` example. The substitution is covered by the separate fixture test. Setup, service and compiler output did contain machine paths outside the ruled Python-test boundary. I did not download the hosted XML archives.
+
+### The two hosted failures
+
+**Backend 3/8, job 163569102590.** The expectation of two distinct reasons is correct only if both generated sources actually run. My eighth reader rewrites one file with equal byte length. Pytest's rewritten bytecode can remain valid by size and timestamp second. Disabling the pytest cache provider does not disable Python bytecode. The development interpreter reports `sys.dont_write_bytecode=True`. The hosted workflow does not set that option. Both use Python 3.13.18 and pytest 9.0.3.
+
+I ran the actual node `backend/tests/test_crosscheck_late_eighth_2026_12_31.py::test_skip_words` in two child processes with fixed child-source timestamps. With writes off it passed. With writes on it failed at line 124 exactly as hosted. I checked that the source now said `driver`, a rewritten cache existed, and both XML files said `camera`. That is a reproducible explanation for the hosted difference. Its log did not retain the two child files, so I cannot read their timestamps directly. Give each lane its own module directory or disable bytecode writes for these children. The join reports the actual recorded skips consistently.
+
+**Anomaly, job 163569095600.** The only failure was `backend/tests/test_v2_synthetic_defects.py::test_synthesis_model_record[patch_resnet18-syntheticOnly]` at line 139, with 603 passes. The printed dictionary ends with `'device': 'cpu', ...}`. Pytest's assertion rewriter calls `saferepr` for a non-string assertion message. Its dictionary limit is four entries. Here those are `cancel`, `createdAt`, `createdBy` and `device`. Everything later, including any error field, is omitted. My synthetic failure gave the same assertion line with and without the recorder, and passing the plain line through `record.public` left it unchanged. A path cut would have left `<path>`. The hosted log establishes the failed state and where it was noticed. It does not establish why training failed. There is no basis to assign a particular training cause from that output.
+
+### What the proposed Q71 refusal would reject
+
+With the recorder enabled I collected **28,157** backend cases at the local join before adding this reader. Applying `record.names` to the complete recorded names returned **602 across 48 files**. The 46 published file counts matched exactly (599), with three more across the two omitted files. All 602 produced a path cut. Testing each component of `ids` on its own instead gives **600 across 47 files**. For example a lone slash becomes path-like when followed by the closing bracket. Thus 602 is correct for a whole-name check. There is no enabled refusal to count directly. The author's earlier denominator was 28,102. I did not rerun that earlier tree.
+
+| Collected example | What the filter saw |
+|---|---|
+| `test_a_body_of_its_kind_is_read` | The `/access` route. |
+| `test_a_folder_of_this_run_becomes_its_role_and_the_line_goes_on` | A comparison with a fabricated home directory. |
+| `test_a_file_that_still_tells_the_pass_is_refused` | A synthetic project decision-search route and CSV query. |
+| `test_a_fixture_of_a_conftest_is_followed` | A Python input string containing escaped newlines. |
+| `test_malformed_or_encoded_traversal_is_refused` | Two encoded request paths from a rejection case. |
+| `test_administrator_routes_refuse_member` | A DELETE route for a synthetic inference key. |
+| `test_a_page_costs_the_same_whatever_was_decided_before` | The `/review/disagreements` route. |
+| `test_task_specific_model_routes` | The `/results` route for an enhancement model. |
+| `test_assistant_store_no_space_is_a_507_on_reads` | The `/runs` route. |
+| `test_service_counter_is_optional` | The root group `/` in a bracketed ID. |
+
+### Limits of the statement
+
+The entry, hidden-wrapper and identical-ID qualifications hold for the cases reviewed. Entry says nothing about assertion quality. Parameter identity comes from the displayed parts, not the values. Ordinary output masks exact whole host and account words longer than two characters. Short names, embedded strings, accounts in IDs (Q78), outside paths in IDs (Q71), short root spellings and the documented neighboring directory remain exceptions. A skip reason and its parameter ID can therefore show different text. No collected backend name changed under an additional whole-account or host substitution on the development server.
+
+The exclusions for step headers and non-Python work are material. Direct integration commands on **Linux too**, including the fast workflow, lack the second pass through `suite.run`. Text bypassing pytest's writer there also bypasses its filter. An ordinary failure message may be abbreviated even before filtering (Q77). The 109 exceptions are explicit. The printed total does not prove their prerequisites are genuine. None of these qualifications by itself demonstrated either condition that would hold this signature.
+
+### Tenth reading runs
+
+I used `mvr` on the development server. One collection-only invocation on `495be83486` produced 28,157 names. One focused pytest invocation on `49b8c74ac` with the recorder enabled gave **283 passed, 4 strict expected failures, 0 failed and 0 skipped**.
+
+| Scope | Passed | Strict expected failures |
+|---|---:|---:|
+| Eighth reader | 9 | 0 |
+| Ninth reader | 30 | 1 (Q71) |
+| Tenth reader | 2 | 3 (Q76–Q78) |
+| `test_joined_outcomes_2026_12_30.py` | 174 | 0 |
+| `test_opened_server.py`, `test_service_text_encoding.py`, `test_release_gate.py` | 68 | 0 |
+
+The focused XML had 287 entries with `entered=yes`, including all 22 role cases. Joining that record against the relevant list entries found zero unresolved, stale or ambiguous identities. The totals count outer pytest cases. In addition to the ordinary eighth file, the tenth reader invoked its skip-word node twice as described above, compared one synthetic job failure with and without the plugin, repeated the recorded failure once for Q77 and exercised one synthetic account ID. The child assertion failures are intentional.
+
+I read the existing hosted logs. I did not start a hosted run, induce workflow setup failures, rerun training, run Windows, the engine lanes, integrations, browsers or the whole backend suite, or repeat the author's rollbacks. Only this report and the new reader test changed. All test processes ended. The final listing showed only the checking shell and I dropped the development checkout.
+
+### Q76 closed after the tenth reading
+
+Commit `49c5aaf330` starts each generated-package child with `-B`, so the next rewrite cannot reuse its bytecode. The assertions in `test_skip_words` are unchanged. Both fixed-timestamp variants now require success.
+
+On the development server, one `mvr` pytest run with bytecode writes enabled and `--keep-duplicates` ran each reader file 20 times. The XML confirmed 20 passes each for `test_skip_words` and both timestamp variants. The eighth file had **180 passes**. The tenth had **60 passes and 40 strict expected failures** (20 each for Q77 and Q78). The three static guards passed once each (68 cases). Total **308 passed, 40 expected failures, 0 failed, 0 skipped**. I did not rerun the hosted workflow or the whole suite. All test processes ended, only the checking shell remained, and I dropped the development checkout.

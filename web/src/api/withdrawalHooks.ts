@@ -1,46 +1,57 @@
 import { useEffect, useRef } from 'react';
 import { focusManager, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useApi } from './context';
+import { readStatusNow, statusQuery, statusReads } from './statusReads';
 
 /** 보이는 탭이 프로젝트의 경고를 다시 읽는 간격. 사본의 이동과 수신 확인은 서버가 알려 주지 않는다. */
 export const WITHDRAWAL_READ_MS = 30_000;
 
 /**
  * 프로젝트 전체의 경고(운영 현황의 답)를 읽는 한 곳. 프로젝트의 틀(ProjectWarnings)만 부르며, 다른 화면은 경고 때문에
- * 따로 읽거나 시계를 두지 않는다. 프로젝트의 화면(`page`)을 열 때, 탭이 다시 보일 때, 보이는 동안 30초마다 읽는다.
- * 답을 적어 두는 일은 withdrawalWarnings.ts가 한다.
+ * 따로 읽거나 시계를 두지 않는다. 프로젝트의 화면(`page`)을 열 때, 탭이 다시 보일 때, 보이는 동안 마지막 요청을 보낸
+ * 때부터 30초마다 새 요청을 보내고, 가고 있는 요청을 기다리지 않는다. 답의 차례는 statusReads.ts가 지키고, 답을 적어 두는
+ * 일은 withdrawalWarnings.ts가 한다.
  */
 export function useWithdrawalStatus(projectId: string, page: string) {
   const api = useApi();
   const qc = useQueryClient();
   const query = useQuery({
-    queryKey: ['operations-status', projectId],
-    queryFn: () => api.operationsStatus(projectId),
+    ...statusQuery(api, projectId),
     staleTime: WITHDRAWAL_READ_MS,
     refetchOnMount: 'always',
-    // 다시 보일 때는 아래에서 새로 보낸다. 조회 도구는 가고 있던 요청에 합친다.
+    // 다시 보일 때와 30초마다는 아래에서 새로 보낸다. 조회 도구는 가고 있던 요청에 합치고, 답이 온 뒤부터 시간을 센다.
     refetchOnWindowFocus: false,
-    refetchInterval: WITHDRAWAL_READ_MS,
   });
-  const { refetch } = query;
-  const shown = useRef(page);
+  // 화면을 연 때의 차례. 이 화면을 그리면서 이미 새로 보냈으면 한 번 더 보내지 않는다.
+  const opened = useRef({ at: '', turn: 0 });
+  const at = `${projectId} ${page}`;
+  if (opened.current.at !== at) opened.current = { at, turn: statusReads(api, projectId).last };
   useEffect(() => {
-    if (shown.current === page) return;
-    shown.current = page;
-    void refetch({ cancelRefetch: false });
-  }, [page, refetch]);
-  // 가려지기 전에 보낸 요청의 답은 다시 보인 뒤의 답이 아니다. 그 요청을 놓고 새 요청을 보낸다.
+    if (statusReads(api, projectId).last === opened.current.turn) void readStatusNow(qc, projectId);
+  }, [api, qc, projectId, page]);
+  // 가려지기 전에 보낸 요청의 답은 다시 보인 뒤의 답이 아니다.
   useEffect(
     () =>
       focusManager.subscribe((visible) => {
-        if (!visible) return;
-        const queryKey = ['operations-status', projectId];
-        void qc
-          .cancelQueries({ queryKey, exact: true })
-          .then(() => qc.refetchQueries({ queryKey, exact: true }));
+        if (visible) void readStatusNow(qc, projectId);
       }),
     [projectId, qc],
   );
+  useEffect(() => {
+    let timer = 0;
+    const wait = (ms: number) => {
+      timer = window.setTimeout(tick, ms);
+    };
+    const tick = () => {
+      // 다른 까닭으로 읽었으면 그때부터 30초를 센다.
+      const left = statusReads(api, projectId).sentAt + WITHDRAWAL_READ_MS - performance.now();
+      if (left > 0) return wait(left);
+      if (focusManager.isFocused()) void readStatusNow(qc, projectId);
+      wait(WITHDRAWAL_READ_MS);
+    };
+    wait(WITHDRAWAL_READ_MS);
+    return () => window.clearTimeout(timer);
+  }, [api, qc, projectId]);
   // 앞서 읽은 답은 간격보다 오래되지 않았을 때만 첫 답으로 삼는다.
   const waiting = !query.isError && (!query.data || (query.isStale && !query.isFetchedAfterMount));
   return { query, waiting };

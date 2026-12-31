@@ -97,12 +97,14 @@ import { anomalyDataset, localReadiness } from './anomalyMapping';
 import { friendlyMessage, readinessReason, serverNotice } from '../errors';
 import { isUnknownOutcome } from '../unknownOutcome';
 import { newIdempotencyKey } from '../../domain/idempotency';
+import { REREAD_LIMIT_MS, within } from '../../domain/within';
 import { duplicateSelection, labelKey } from '../../domain/dataset';
 import { anomalyFolderLabel, anomalyFolderRoles } from '../../domain/importRoles';
 import { fileAtBytes, originalNames, photosIn, pinPath, planUpload } from '../../domain/uploadPlan';
 import { sameInspectionChoice, shownFor } from '../inspection';
 import {
   anomaly as A,
+  board as B,
   common,
   patch as P,
   server as M,
@@ -579,6 +581,13 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
     }
   }
 
+  /** 서버가 받아들인 변경 뒤의 목록. 제때 읽지 못하면 변경은 되었고 목록만 모르는 것이라고 따로 말한다. */
+  async function readAfterWrite(projectId: string): Promise<Dataset> {
+    const read = await within(REREAD_LIMIT_MS, () => loadDataset(projectId));
+    if (!read) throw new ApiError('photo_list_unread', B.listUnread);
+    return read.dataset;
+  }
+
   /* ---------- 가져오기 ---------- */
   async function waitForImport(projectId: string, jobId: string): Promise<ServerJob> {
     for (;;) {
@@ -979,9 +988,11 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
             if (err.code === 'label_role_changed') throw err;
             const connectionLost = isUnknownOutcome(err);
             if (connectionLost && current) {
-              const receipt = await http
-                .get<ServerJob>(`/projects/${projectId}/jobs/${current}`)
-                .catch(() => null);
+              const asked = `/projects/${projectId}/jobs/${current}`;
+              const receipt =
+                (await within(REREAD_LIMIT_MS, () => http.get<ServerJob>(asked)).catch(
+                  () => null,
+                )) ?? null;
               if (receipt?.state === 'done' || receipt?.code === 'upload_interrupted') {
                 if (receipt.code === 'upload_interrupted' && uncertainBatch) retryOriginal = true;
                 job = receipt;
@@ -1123,7 +1134,7 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
           }),
         );
       onProgress?.(photoIds.length, photoIds.length);
-      return (await loadDataset(projectId)).dataset;
+      return readAfterWrite(projectId);
     },
 
     async loadBin(projectId, bin, count, target) {
@@ -1145,7 +1156,7 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
         );
       else if (photoIds.length > 1)
         await http.post(`/projects/${projectId}/photos/delete`, { ids: photoIds, revisions });
-      return (await loadDataset(projectId)).dataset;
+      return readAfterWrite(projectId);
     },
     async listDuplicates(projectId) {
       const { counts } = await fetchCounts(projectId);
@@ -1532,8 +1543,8 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
         body: JSON.stringify(input),
       });
     },
-    operationsStatus: (projectId) =>
-      http.get<OperationsStatus>(`/projects/${projectId}/operations-status`),
+    operationsStatus: (projectId, signal) =>
+      http.get<OperationsStatus>(`/projects/${projectId}/operations-status`, signal),
     saveWatchLimit: (projectId, input) =>
       http.json<WatchLimit>(`/projects/${projectId}/operations-status/watch-limit`, {
         method: 'PUT',

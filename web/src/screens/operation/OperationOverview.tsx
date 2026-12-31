@@ -44,6 +44,7 @@ import {
   type QueryFilters,
   type UseQueryResult,
 } from '@tanstack/react-query';
+import { statusQuery } from '../../api/statusReads';
 import { useOperationDay } from '../../api/operationDay';
 import { inputAlerts, inputZone, lineKeyNames, type InputClock } from './inputAlerts';
 import { lineChangeUnconfirmed } from '../../api/line';
@@ -174,8 +175,7 @@ function Overview({ project, outage }: { project: Project; outage: React.ReactNo
   const api = useApi();
   const cache = useQueryClient();
   const status = useQuery({
-    queryKey: ['operations-status', project.id],
-    queryFn: () => api.operationsStatus(project.id),
+    ...statusQuery(api, project.id),
     refetchInterval: 15_000,
   });
   // 두 요청 사이에 다른 담당자가 지정할 수 있다. 이전 모델의 합격 상태를 현재 상태로 표시하지 않는다.

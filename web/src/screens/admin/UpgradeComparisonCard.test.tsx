@@ -1,13 +1,16 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { ApiError } from '../../api';
 import type { UpgradeComparisons } from '../../api/setup';
 import { createFakeSetup, FAKE_UPGRADE_NOTICES } from '../../api/fake/setup';
+import { formatEventTime } from '../../domain/format';
 import { upgradeComparison as M } from '../../messages.adminSetup';
 import {
   Approval,
+  ApprovalNotice,
   ApprovalScope,
-  ReportChanged,
+  sentOutcome,
   UpgradeComparisonCard,
 } from './UpgradeComparisonCard';
 
@@ -187,16 +190,56 @@ describe('업그레이드 전후 판정 대조', () => {
     expect(html).toContain(M.reason);
   });
 
-  it.each([
-    [null, null],
-    ['notRecorded', '방금 보낸 승인은 기록되지 않았습니다.'],
-    ['recorded', '방금 보낸 승인은 앞의 보고서에 기록되었습니다.'],
-    ['unknown', '방금 보낸 승인이 기록되었는지 확인할 수 없습니다.'],
-  ] as const)('보고서가 바뀌면 보낸 승인(%s)이 어떻게 되었는지 말한다', (sent, line) => {
-    const html = renderToStaticMarkup(<ReportChanged sent={sent} />);
+  const notice = (props: Partial<Parameters<typeof ApprovalNotice>[0]>) =>
+    renderToStaticMarkup(
+      <ApprovalNotice sent={null} replaced={null} gone={null} onClose={() => {}} {...props} />,
+    );
+  const refused = (status: number | undefined, code = 'upgrade_comparison_not_approvable') =>
+    Object.assign(new ApiError(code, '이미 승인한 보고서입니다.'), { status });
+
+  it('서버가 받았다고 답한 승인만 기록했다고 하고, 답이 없거나 서버가 실패하면 알 수 없다고 한다', () => {
+    expect(sentOutcome('r', undefined)).toEqual({ report: 'r', kind: 'recorded' });
+    expect(sentOutcome('r', refused(409))).toMatchObject({ kind: 'notRecorded', closed: true });
+    expect(sentOutcome('r', refused(401, 'password'))).toMatchObject({
+      kind: 'notRecorded',
+      closed: false,
+    });
+    for (const error of [
+      refused(500),
+      refused(503),
+      refused(undefined, 'unreachable'),
+      new Error(),
+    ])
+      expect(sentOutcome('r', error).kind).toBe('unknown');
+  });
+
+  it('거절된 승인은 서버의 까닭과 먼저 승인한 사람과 때를 함께 말한다', () => {
+    const at = '2026-12-31T01:02:00Z';
+    const sent = {
+      ...sentOutcome('r', refused(409)),
+      approval: { by: '다른 관리자', at, reason: '근거' },
+    };
+    const html = notice({ sent });
+    expect(html).toContain(
+      '방금 보낸 승인은 기록되지 않았습니다. 이미 승인한 보고서입니다. ' +
+        M.approvedBy('다른 관리자', formatEventTime(at)!),
+    );
     expect(html).toContain('role="alert"');
-    expect(html).toContain(['대조 보고서가 바뀌었습니다.', line].filter(Boolean).join(' '));
-    expect(html.includes('방금 보낸 승인')).toBe(sent !== null);
+    expect(html).toContain('닫기');
+    expect(html).not.toContain(M.reportChanged);
+    expect(notice({ sent: { report: 'r', kind: 'recorded' } })).toContain('role="status"');
+  });
+
+  it('최신 보고서가 바뀐 때에만 새 보고서를 확인하라고 하고, 없어진 보고서는 그대로 말한다', () => {
+    const changed = notice({ replaced: 'next' });
+    expect(changed).toContain(`${M.reportChanged} ${M.readChanged}`);
+    expect(changed).toContain('report-changed');
+    expect(changed).not.toContain('방금 보낸 승인');
+    const gone = notice({ gone: 'older', sent: sentOutcome('r', refused(409)) });
+    expect(gone).toContain('이전 보고서를 더 이상 읽을 수 없습니다.');
+    expect(gone).toContain(M.sentApproval.notRecorded);
+    expect(gone).not.toContain(M.readChanged);
+    expect(gone).not.toContain('report-changed');
   });
 
   it('업그레이드의 판정 장치를 다르게 쓴 안내도 다른 안내와 같이 서버가 쓴 그대로 보인다', () => {

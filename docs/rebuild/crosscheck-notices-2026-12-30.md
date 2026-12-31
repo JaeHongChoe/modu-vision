@@ -143,3 +143,108 @@ Development server (`mvr`), one process each.
 ## Not checked in the third reading
 
 A browser, the assistant as a running service, a receiver over a real connection, each repair taken out alone, an upgrade of a real older installation, the whole backend suite, the hosted lane.
+
+# Fourth reading: W8 to W13 after the repair, and the two repairs of the first approval
+
+**Verdict: not signed.** W8 to W13 are closed as reported, but a project whose decision ledger has a damaged page can never be deleted, on the page or through the assistant (W14, W15), and a deletion goes on over undecided photos that its preview did not show (W16).
+
+Read: the joined head ff3195d2b2 with 2553d5736a, 3d199795dd, d0e557e677, 129bd781ee, 2bd787205a and bbb60cc4d0. No product file was changed in this branch.
+
+## 1. Closed or not
+
+The proof is one group rollback, not one repair at a time: the backend changes of 2bd787205a, 129bd781ee and 2553d5736a taken back together, in the working copy on the server only. In `_open_work` the list lane's `verdict_sql()` stayed and only the author's cast went. All eight cases of W8 to W13 failed there with the answers of the third reading, and all pass now.
+
+| No. | State | Fails before, passes after |
+|---|---|---|
+| W8 | closed | `test_a_project_with_a_broken_inspection_can_still_be_deleted` (`none`, `answers`) |
+| W9 | closed | `test_the_card_of_the_assistant_names_the_corrections` |
+| W10 | closed. My cases accept a refusal too; that the deletion succeeds with unknown is proven by the author's `test_known_delivery_and_unknown_loss` | `test_an_unreadable_record_is_not_counted_as_nothing_owed`, `test_a_lost_ledger_is_not_counted_as_nothing_owed` |
+| W11 | closed for the fault it named; W14 is the same dead end by another fault | `test_a_count_that_cannot_be_read_is_unknown_at_every_place` |
+| W12 | closed for the corrections; not for the other two numbers, see W16 | `test_an_approval_holds_for_the_corrections_it_was_shown` |
+| W13 | closed | `test_the_first_approval_through_the_assistant_stands` |
+
+The author's change in my file removes marks only. No assertion was changed.
+
+## 2. New findings
+
+| No. | Severity, for whom | Place | Input | Answer of the product | Required | Case |
+|---|---|---|---|---|---|---|
+| W14 | MAJOR. For who deletes a project | `backend/api/v2/decision_records.py`, `settle_removal`: every error of `_settle_and_send` becomes 409 "look again" | No receiver, one correction owed. One page of `decisions` or of `notice_pass_due` is damaged; or a decision is no JSON in a ledger without the indexes over the text | The preview says unknown and offers the approval. The approval of exactly that is 409 `project_removal_changed` every time, though nothing changed. The assistant ends in 422, for the text in an unnamed 409. No way out in the product | The approval of unknown deletes, and the record says unknown | `test_a_project_with_a_damaged_ledger_can_be_deleted` (`decisions`, `notice_pass_due`, `body, no index`) |
+| W15 | MEDIUM. For who deletes a project after an update | `backend/api/v2/routes.py`, `_project`: a failed comparison is let through only when the ledger cannot be opened (`receiver is None`) | The ledger of a version before `notice_told` (2026-12-23) holds one decision that is no UTF-8 | The first preview is 200 with unknown. The approval and every later preview are 503 `upgrade_check_failed`; so is the project itself, and the assistant ends in 503 | The deletion is let through whenever the comparison failed | the same, `earlier ledger` |
+| W16 | MEDIUM. For who approves | `backend/api/v2/project_removal.py`, `Review.accepts`; `routes.py`, `delete_project` | (a) Assistant: the card says that open work is unknown; the index restores the decision and one photo is undecided. (b) Page: the dialog says nothing is left; then one photo becomes undecided | Both are deleted at the first approval. The record says 1. The assistant's reply and result do not say it; the page's answer has it, and the web client drops it | Refused with the new number, or the result says it. A number that becomes 0 may go on | `test_open_work_that_was_not_shown_is_not_deleted_in_silence` |
+| W17 | MINOR. For who approves | `Review.accepts`: `recovered` need only have grown | A restored decision is changed between its restoration and the approval (its verdict, or when it was opened) | Deleted; the change is not noticed, because the restored text was never on the card. A change of another decision is refused | The restored text is compared with what its inspection gives | `test_a_restored_decision_that_is_changed_before_the_approval_is_noticed`. The change is written into the ledger by the case; I found no page that makes it without touching the inspection |
+| W18 | MEDIUM. For who approves | `backend/api/v2/approval_revision.py`, `project_removal._catalogue`, `queue_state` | Something that runs without a person writes between card and approval; the orders are in section 5 | 412 at the first approval | Not compared, or as the lost ledger is now | `test_the_first_approval_stands_when_no_person_changed_anything` (five orders), `test_what_a_start_prepares_does_not_change_the_card` |
+| W19 | MINOR. For who deletes through the assistant | `project_removal._read`: raised again when the receiver could be read | One page of `outbox`, `failed_alerts`, `mail_outbox` or `mail_route` is damaged | 422 at every request, "ask the administrator". The page deletes the same project at once; the sentence does not say so | A card that says unknown, or a sentence that names the page | `test_the_assistant_deletes_what_the_page_deletes` |
+| W20 | MINOR. For the receiver | `decision_records._queue_corrections` sends the stored text | The owed decision is stored in the earlier spelling and a receiver is set | The correction says `NG` or `REVIEW`; the pass before it said 합격 | 불합격, 재검 | `test_the_correction_of_a_removal_speaks_the_words_of_every_notice` |
+| W21 | MINOR. For who deletes and loses the answer | `web/src/assistant/useAssistantRun.ts:247`; `web/src/screens/StartScreen.tsx:1080` | The answer of the approval is lost. (a) A project manager in the assistant, who may not read the history of a deleted project. (b) The start page | (a) "The result could not be confirmed"; the correction sentence of the card is gone. (b) "서버에 연결하지 못했습니다"; the project is gone from the list and nothing is said of the corrections | The sentence of the card or dialog stays until it is closed | `web/e2e-assistant/crosscheck-notices.spec.ts`: `member lost` (two sizes), `오늘 화면 lost` |
+
+W14, W15, W17 and W19 use damage that a case writes into the file. Whether W14 and W15 are older than the repair I cannot say: the older code has no `correctionIds`, so these cases stop there for another reason. The five orders of W18 were refused before the repair too, four of them as 그 밖의 프로젝트 설정.
+
+## 3. One number at every place
+
+Corrections (number, decisions, sentence) come from `corrections_on_removal` at each place, and I found them equal, known or unknown: preview, details of the 409, answer, line of `deleted-projects.jsonl`, card, reply to the approval, result event and final text of the assistant, dialog and closing message of the start page. No place says 0 or nothing for unknown corrections, except after a lost answer (W21).
+
+The other two numbers (second checks, undecided photos) are not carried as far. The preview, the card and the record say `null` for unknown; the answer leaves the two keys out; the assistant's reply and result never have them; no approval on the page is compared with them (W16).
+
+**The statement settled at the join is right.** Preview, answer and record were equal in all five fields for `OK`, `NG`, `REVIEW`, a word nobody knows (unknown), a line decision, and a line decision with a human verdict, each with and without a receiver: `test_every_stored_form_is_counted_the_same_at_the_three_places`, 12 cases. A body that is no UTF-8 is unknown at all three; one that is no JSON is unknown where the deletion succeeds, see W14.
+
+**The recount table** (3b e) changes nothing. With it absent, made in between and present the whole preview was equal, also with an undecided photo: `test_the_recount_table_changes_no_number_of_the_preview`. The author's `first_approval` compares the three correction fields only, fewer than rule 2 names; that is how W16 was not seen.
+
+## 4. The two repairs of the first approval
+
+- **3a (a)** The removal goes on: W16. **(b)** Beside the two numbers only the restored text itself can differ (W17). A change of another decision was refused. **(c)** Yes, there are such states: W14, W15 and, for the assistant alone, W19. The sentence of the 422 names the administrator, not what the administrator can do.
+- **Ledger that lacks several older tables.** Seven combinations, readable and damaged, page and assistant (28 runs of a probe). Readable: always deleted. Damaged: 503 whenever `notice_told` was among the missing (W15). With one damaged decision and no `photo_decisions` the first approval on the page was 409 and the second succeeded. With `notice_pass_due` and `notice_told` both gone and no receiver set, the preview says 0: nothing in such a ledger tells what a receiver ever got. I report this and do not count it.
+- **3b (a)** `driftWatch` holds the model, a level, times and numbers of photos, for all inputs and for each. No card rests on it. Releasing a hold, the settings of the watch and a new reference are not offered to the assistant (`route_policy.py`, `direct`); the pages send `holdId`, `revision` or the operating model. The assistant only reads the state of the watch. No start says that it is allowed because the watch is quiet.
+- **3b (b)** One place writes `restarted`: `drift_watch._start_again`. The cause is `ledger`, `store` or `restored`, none by a person's hand in the watch. Only `ledger` is dropped; the other two are still compared.
+- **3b (c)** A hold, a history or a start without the number differs from 0, and the refusal names 변화 감지 보류 횟수.
+- **3b (d)** Each of the six parts stops all three tools by its own name and never as 그 밖의 프로젝트 설정; so do folder upload, watch start, designation, re-evaluation, fine-tuning, the recipe and a tool nobody has listed. (b) to (d): `test_the_six_named_parts_of_the_watch_stop_an_approval_by_their_name`, at the comparison itself; through the assistant's own route for the deletion only. Tools that bind less (labels, photos, one model, one decision, the drift limits) do not compare these parts, as before.
+
+## 5. What writes without a person
+
+"Compared" is for the deletion; T marks an order that refuses a training and a folder inspection too, by the parts of the approval.
+
+| Writer | What it writes | Compared | Judgement |
+|---|---|---|---|
+| Watch, ledger lost | start, number 0, one history line | no longer | right |
+| the same with 200 history lines | the line pushes the oldest one out | yes, T: 변화 감지 보류 이력 | W18 |
+| Watch, its own store unreadable | the same line with cause `store` | yes, T: 변화 감지 보류 이력 | W18; no more material than the lost ledger |
+| Watch, after a restore | the same line with cause `restored` | yes, T | right: a person restored |
+| Watch, caution | puts a notice into `driftNotices`, takes it out when it is queued | yes, T: 변화 감지 통보 대기 내역 | W18; not material |
+| Watch, hold | hold, number, history, notice | yes, T, by name | right, material |
+| Watch, interrupted recall | history and access history | yes, T for the history | read only; a person began it, the time is the server's |
+| Pixel digests behind a start | `uprightPixels`, the photo records | yes, T: 그 밖의 프로젝트 설정 | W18; not material, and the sentence names nothing |
+| Answers prepared behind a start | tables `photo_answers`, `photo_writes` in the catalogue | yes, the general sentence | W18; not material |
+| Delivery loop | the queue | yes, the general sentence | W18 when a waiting notice has arrived. A notice given up is material |
+| Carried comparison, index | decisions, `damaged_decisions` | yes, restored rows excused | W16, W17 |
+| Recount of field credit | its table and marks | no | right |
+| Reference built again after the orientation check | `driftReference`, `driftWatch` | yes, T, by name | right; read only |
+| Missed defects of earlier results | tables `missed_*` in the catalogue | yes | as the prepared answers; read only |
+| End of a training or evaluation | the job | yes; training tools excuse it | right for a deletion; read only |
+| Folder watch, resumed inspections | the inspection, decisions | yes | right: new decisions |
+| Retention, pass copies, originals | files | yes for the originals, not for progress | right; read only |
+| Backups | nothing in the project | no | right |
+| Start: designation, pass rule, model files noted | state and jobs | yes | done before the first request; read only |
+
+In the probe the look of the watch, index, comparison, missed defects, retention, upgrade comparison and server care changed nothing of a healthy project, and the first approval stood.
+
+## 6. The other questions
+
+- **Other ways out (4).** What the author says of the single inspection, the restore, the move and the other cards agrees with the code. One way is not in its list, and it is the one its own refusal recommends: switching the notice off, or changing the address, deletes the queued corrections. Both confirmations say how many notices wait and that decision notices are deleted, not that some of them take back a pass. Nothing is lost by it alone: the ledger keeps what is owed, and the preview of the deletion then names it. No number for this.
+- **The page (6).** On the start page the result stayed for 12 seconds and until it was closed, for two lost and for unknown, at 1366 and 390 wide. In the assistant it stayed at both widths for an administrator, also after a lost answer, and for a manager whose answer arrived. See W21 for the rest. The number 2 is put into the server's answers by the spec.
+- **The two contracts (7)** still compare the whole answer; three keys came. No assertion became weaker.
+- **Refused starts of the watch in a setup.** None in my runs (load 22 to 36, up to four processes).
+
+## Runs of the fourth reading
+
+Development server (`mvr`).
+
+- Joined head, four processes: my file 74 passed, 20 expected failures; `test_removal_notices.py`, `test_notices_third_2026_12_30.py` and `test_assistant_project_removal.py` 82 passed; `test_team_assistant.py`, `test_crosscheck_lineorig_round2_2026_12_22.py`, `test_opened_server.py`, `test_service_text_encoding.py` and `test_release_gate.py` 165 passed, 1 skipped (it needs a real provider key). Together 321 passed, 20 expected failures, 0 failed, 1 skipped.
+- Group rollback, marks ignored: the cases of W8 to W13 with `test_the_three_counts_agree` 8 failed, 1 passed; `test_removal_notices.py` 38 failed, 1 passed (`test_index_recovery_during_approval[amendment]`); my new cases 35 failed, 1 passed. The last count proves little: most of them stop at a field that the older code does not have.
+- Before the final cases, two probe files that are not kept, for the 28 combinations of tables, 17 kinds of damage and 14 writers. Their numbers are in the text above.
+- Web unit tests, five files: 232 passed.
+- Mocked browser: `e2e/crosscheck-notices.spec.ts` (new) 4 and `e2e/lifecycle.spec.ts` 7 passed.
+- Assistant browser cases against the team server with the stand-in provider: `e2e-assistant/crosscheck-notices.spec.ts` (new) 7 passed and 3 expected failures (W21). ESLint, `tsc --noEmit` and Prettier pass; Prettier changed only the layout of the two specs after the run.
+
+## Not checked in the fourth reading
+
+Every order of simultaneous events: only the orders named here, one after the other. A real older installation, a real disk fault, a receiver over a real connection, a move of the data folder, `journey.spec.ts`, each repair taken out alone, the whole backend suite, the hosted lane.

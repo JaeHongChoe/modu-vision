@@ -116,9 +116,18 @@ export const withdrawal = {
   ofRun: (photos: string[]) =>
     '이 검사에 합격 취소가 완료되지 않은 사진이 있습니다.' +
     (photos.length ? ` 방금 취소한 사진: ${photos.join(', ')}` : ''),
-  ofLine: (photos: string[]) => `합격 취소가 완료되지 않은 라인 사진: ${photos.join(', ')}`,
-  /** 접힌 목록의 제목 옆 */
+  /** 쓰기의 답만 있고 서버의 다음 답이 아직 없는 때. 사본이 어디에 남았는지는 말하지 않는다. */
+  justNow: (what: '사진' | '라인 사진', photos: string[], copy: boolean, notice: boolean) =>
+    [
+      photos.length > 0 && `방금 취소한 ${what}: ${photos.join(', ')}.`,
+      copy && '사본이 합격 폴더에 남아 있는지 확인하고 있습니다.',
+      notice && '수신처에 취소가 전달되었는지 확인하고 있습니다.',
+    ]
+      .filter(Boolean)
+      .join(' '),
+  /** 접힌 목록의 제목 옆. 수는 센 때의 것이므로 시각과 함께만 적는다. */
   among: (photos: number) => `합격 취소 미완료 ${photos.toLocaleString('ko-KR')}장`,
+  amongAt: (time: string) => `${time} 기준`,
   amongCounting: '합격 취소 미완료 · 확인 중',
   /** 대기 사진 중에 있는지는 모르고 검사에 있는 것만 아는 때 */
   amongRun: '이 검사에 합격 취소 미완료 사진 있음',
@@ -562,7 +571,6 @@ export const upload = {
     '선택한 폴더를 읽을 수 없습니다. 폴더의 읽기 권한을 확인한 뒤 다시 선택하십시오.',
   regionLabel: '사진 업로드',
   running: '사진 업로드 중',
-  cancelling: '업로드 취소 중…',
   count: (done: number, total: number | string) => `${num(done)} / ${num(total)}장`,
   cancel: '업로드 취소',
   progressLabel: '업로드 진행',
@@ -576,6 +584,9 @@ export const upload = {
     n > 0
       ? `취소 전에 올라간 사진 ${num(n)}장은 프로젝트에 남아 있습니다.`
       : '추가된 사진은 없습니다.',
+  cancelChecking: '취소 전에 저장된 사진이 있는지 확인하고 있습니다.',
+  cancelUnknown:
+    '취소 전에 저장된 사진이 있는지 확인하지 못했습니다. 이어서 저장된 사진이 있을 수 있으니 사진 목록에서 확인하십시오.',
   /** 일부만 보낸 경우의 결과 한 줄 (바로 아래에 다시 보내기) */
   partialSummary: (added: number, failed: number) =>
     `${num(added)}장 추가 완료 · ${num(failed)}장 전송 실패`,
@@ -599,7 +610,8 @@ export const upload = {
   savedUnder: (dest: string, n: number) =>
     `${dest} 이미 저장한 ${num(n)}장은 그대로 남습니다. 이름표를 바꾸려면 사진을 옮기십시오.`,
   checkEarlier: '앞서 보낸 사진의 접수 내역을 확인하고 있습니다.',
-  stillUnknown: '저장 여부를 확인하지 못한 사진이 있습니다. 새로 보내면 중복될 수 있습니다.',
+  stillUnknown:
+    '앞서 보낸 사진 가운데 저장 여부를 확인하지 못한 사진이 있습니다. 새로 보내면 중복될 수 있습니다.',
   previousDrop: (dest: string) => `${dest} 이어서 보내기`,
   newDrop: (dest: string, n: number) => `앞선 전송을 그만두고 ${dest} ${num(n)}장 보내기`,
   allStored: '모두 저장되어 다시 보낼 사진이 없습니다.',
@@ -640,6 +652,19 @@ export const board = {
   moving: (done: number, total: number) => `이동 중… ${num(done)} / ${num(total)}장`,
   movingAria: '사진 이동 진행',
   refreshed: '응답이 끊겨 사진 목록을 다시 읽었습니다. 변경 내용을 확인하십시오.',
+  /** 답도 목록도 받지 못한 작업. 되었다고도 실패했다고도 말하지 않는다. */
+  outcomeUnknown: {
+    move: '사진의 이름표가 바뀌었는지 확인하지 못했습니다. 사진 목록을 다시 읽어 확인하십시오.',
+    remove: '사진이 삭제되었는지 확인하지 못했습니다. 사진 목록을 다시 읽어 확인하십시오.',
+    exclude: '사진이 제외되었는지 확인하지 못했습니다. 사진 목록을 다시 읽어 확인하십시오.',
+    restore: '제외한 사진이 되돌아왔는지 확인하지 못했습니다. 사진 목록을 다시 읽어 확인하십시오.',
+    purge: '사진이 영구 삭제되었는지 확인하지 못했습니다. 사진 목록을 다시 읽어 확인하십시오.',
+  },
+  /** 서버가 받아들였고 그 뒤의 목록만 읽지 못했다 */
+  listUnread: '변경은 저장되었으나 사진 목록을 새로 읽지 못했습니다. 사진 목록을 다시 읽으십시오.',
+  readList: '사진 목록 다시 읽기',
+  readingList: '사진 목록을 읽는 중…',
+  listRead: '사진 목록을 다시 읽었습니다. 변경 내용을 확인하십시오.',
   moveFailed: '사진을 이동하지 못했습니다.',
   dedupeDone: (n: number) => `중복 사진 ${num(n)}장을 삭제했습니다.`,
   dedupeFailed: '중복 사진을 삭제하지 못했습니다.',
@@ -2573,7 +2598,10 @@ export const segmentation = {
   conflict:
     '다른 곳에서 이 사진의 마스크를 먼저 수정했습니다. 최신 마스크를 다시 불러왔습니다. 저장하지 못한 획은 ‘획 복원’으로 되살릴 수 있습니다.',
   reloadFailed: '최신 마스크를 불러오지 못했습니다. 저장 여부를 확인하려면 다시 불러오십시오.',
-  unknown: '마스크 저장 여부를 확인하지 못했습니다. 연결이 돌아오면 저장을 다시 누르십시오.',
+  unknown: '마스크 저장 여부를 확인하지 못했습니다. ‘다시 저장’을 누르십시오.',
+  /** 되돌리기·다시 실행의 저장 */
+  unknownStep: '마스크 저장 여부를 확인하지 못했습니다. ‘다시 불러오기’를 눌러 확인하십시오.',
+  retrySave: '다시 저장',
   reloaded: '최신 마스크를 다시 불러왔습니다. 칠한 영역을 확인하십시오.',
   retryLoad: '다시 불러오기',
   maskLoading: '마스크를 불러오는 중…',

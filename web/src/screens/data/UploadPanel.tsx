@@ -65,7 +65,7 @@ export function UploadPanel({
     const progress = (
       <div className="upload" role="region" aria-label={M.regionLabel}>
         <div className="upload-head">
-          <b>{state.cancelling ? M.cancelling : M.running}</b>
+          <b>{M.running}</b>
           <span className="upload-count" aria-live="polite">
             {M.count(done, total || '?')}
             {bytesTotal && bytesDone != null
@@ -73,7 +73,7 @@ export function UploadPanel({
               : ''}
           </span>
           <span className="sp" />
-          <Button size="sm" disabled={state.cancelling} onClick={uploader.cancel}>
+          <Button size="sm" onClick={uploader.cancel}>
             {M.cancel}
           </Button>
         </div>
@@ -119,7 +119,12 @@ export function UploadPanel({
     >
       {result.cancelled && (
         <p>
-          <b>{M.cancelledTitle}</b> {M.cancelledBody(result.added)}
+          <b>{M.cancelledTitle}</b>{' '}
+          {state.count === 'checking'
+            ? M.cancelChecking
+            : state.count === 'unknown'
+              ? M.cancelUnknown
+              : M.cancelledBody(result.added)}
         </p>
       )}
       {recorded > 0 && <p className="upload-lone">{recordedMiss.imported(recorded)}</p>}
