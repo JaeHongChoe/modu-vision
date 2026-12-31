@@ -65,6 +65,8 @@ UNREADABLE = (sqlite3.Error, ValueError, TypeError, AttributeError, KeyError)
 _CLOSED = ("unable to open", "disk i/o", "readonly", "read-only")   # it is there and does not open (rights, a folder in its place)
 ROUNDS = 2                # in how many rounds of the loop in a row a file did not open before it counts as unreadable
 BUSY_SECONDS = 10         # so long at most a pass stands that cannot be asked, because somebody writes its inspection
+BUSY_LOOKS = 3            # and not before so many looks in a row met a writer
+LOOK_APART = 1            # seconds: looks that are closer together are one
 ROOM_BYTES = 1 << 20      # what has to fit beside an inspection file before a full disk counts as over (``require_room``)
 CORRECTION_SECONDS = 60   # how long a project whose ledger is back waits at most for the corrections of its told passes
 SAY_AGAIN_SECONDS = 600    # after this a wait that goes on is in the log again, then after twice as long, and so on
@@ -77,7 +79,7 @@ _since = {}         # project store -> when a request first found its settings u
 _inspections = {}   # project store -> {inspection: when its file was found unreadable}
 _looked = {}        # that file -> its time and size when the follow-up loop read it last: it is read again when it changes
 _waiting = {}       # project store -> {inspection: [since when its file does not open, in how many rounds]}
-_busy = {}          # project store -> {(inspection, photo): since when every look at it met somebody who writes the file}
+_busy = {}          # project store -> {(inspection, photo): [when the first of the looks that met a writer was, how many in a row, the last]}
 _unwritten = {}     # project store -> {inspection: dict(since=, reason=, say=, pause=): it cannot store what it judges (``wait``)}
 _nameless = {}      # project store -> in how many rounds its ``project.json`` could not be read (``project_of``)
 _ledgers = {}       # project store -> dict(rounds=, stamp=): its decision ledger cannot be read
@@ -693,11 +695,22 @@ def waited_for(project, run):
 def busy(project, run, pid):
     """Somebody writes the file of this inspection at this moment (``record_wait.busy``: a lock that a later try can outlast,
     never a file that is lost, damaged or does not open), so that the pass of this photo cannot be compared with it. True:
-    that says nothing about the pass, and it is asked again. False: no look at this photo has found the file free since
-    ``BUSY_SECONDS``, however often it was tried, and a pass that nobody can confirm for so long is a re-check."""
+    that says nothing about the pass, and it is asked again. False: ``BUSY_LOOKS`` looks at this photo in a row met a writer,
+    the first of them ``BUSY_SECONDS`` ago or longer, and a pass that nobody can confirm for so long is a re-check. Looks
+    that are closer together than ``LOOK_APART`` can have met the same write and count as one. Two that lie far apart met
+    two writers, whatever was between them."""
+    now = time.monotonic()
     with _guard:
-        since = _busy.setdefault(_key(project), {}).setdefault((run, pid), time.monotonic())
-    return time.monotonic() - since < BUSY_SECONDS
+        kept = _busy.setdefault(_key(project), {}).setdefault((run, pid), [now, 0, None])
+        if kept[2] is None or now - kept[2] >= LOOK_APART:
+            kept[1], kept[2] = kept[1] + 1, now
+        return kept[1] < BUSY_LOOKS or now - kept[0] < BUSY_SECONDS
+
+
+def busy_photos(project):
+    """The identifiers of the photos whose last look met a writer. They are looked at again in every round of the loop."""
+    with _guard:
+        return [f"{run}-{pid}" for run, pid in _busy.get(_key(project), ())]
 
 
 def not_busy(project, run, pid):

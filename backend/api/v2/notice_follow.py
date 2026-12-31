@@ -296,7 +296,7 @@ def _concerned(db, identifiers, models, differs):
 def follow(directory):
     """Compare the next records and queue what the receiver has to be told. One call is short; ``deliver`` makes it
     again and again."""
-    from . import carried, decision_records, pass_stops
+    from . import carried, decision_records, pass_stops, unstarted
 
     project = dict(project_dir=str(directory.parent))
     lost = _lost(directory)
@@ -328,8 +328,11 @@ def follow(directory):
             _held_without_address(directory, db, place["changed"])
             return
         looked = [pixels for pixels, in db.execute("select pixels from mes.notice_look limit 50")]
+        # Beside the pictures somebody spoke of: the photos whose inspection was being written when they were asked.
+        met = unstarted.busy_photos(project)
         rows = db.execute("""select t.id,t.verdict,t.sure,t.queued,d.body from mes.notice_told t left join mes.decisions d using(id)
-                             where t.pixels in (select value from json_each(?))""", (json.dumps(looked),)).fetchall() if looked else []
+                             where t.pixels in (select value from json_each(?)) or t.id in (select value from json_each(?))""",
+                          (json.dumps(looked), json.dumps(met))).fetchall() if looked or met else []
         seen = _seen.setdefault(str(directory), {})
         # A change is compared as fast as it goes, and how far it came is stored. The slow round starts anywhere.
         size = STEP if place["change"] else ROLL if time.monotonic() - seen.get("at", -ROLL_SECONDS) >= ROLL_SECONDS else 0

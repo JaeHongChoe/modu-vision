@@ -641,15 +641,26 @@ def being_written(plant, monkeypatch):  # noqa: F811
             writer.close()
 
 
+def an_hour_later(project):
+    """As if the looks that met a writer until now had been an hour ago."""
+    for kept in unstarted._busy[str(store.v2_dir(project))].values():
+        kept[0] -= 3600
+        kept[2] -= 3600
+
+
 def test_a_file_that_is_being_written_ends_no_pass_until_that_lasts(plant, told, by_hand, monkeypatch):  # noqa: F811
-    """R800: the copy lay in the review folder for as long as somebody wrote the inspection."""
+    """R800: the copy lay in the review folder for as long as somebody wrote the inspection. Two looks that met a writer,
+    an hour apart, are two writers. The third in a row says that nobody can confirm the pass."""
     odd, before = plant.odd, len(told.verdicts(plant.odd.run))
+    monkeypatch.setattr(unstarted, "LOOK_APART", 60)   # a round can take longer than a second here
     with being_written(plant, monkeypatch):
-        for _ in range(3):
+        for _ in range(2):
             by_hand.round()
+            by_hand.round()   # at once: the same writer
             assert plant.folder(odd) == PASS
-        assert told.verdicts(odd.run)[before:] == []
-        monkeypatch.setattr(unstarted, "BUSY_SECONDS", 0)   # it has lasted too long: nobody can confirm the pass
+            (first, looks, last), = unstarted._busy[str(store.v2_dir(odd.project))].values()
+            an_hour_later(odd.project)
+        assert looks == 2 and told.verdicts(odd.run)[before:] == []
         by_hand.round()
         assert plant.folder(odd) == REVIEW
         until(lambda: told.verdicts(odd.run)[before:] == [REVIEW], 30)
@@ -663,14 +674,19 @@ def test_a_notice_waits_while_the_inspection_is_being_written(plant, told, monke
     directory, identifier = store.v2_dir(plant.odd.project), run_id(plant.odd.run) + "-1"
     with decision_records.connection(directory) as db:
         notice = json.loads(db.execute("select body from mes.decisions where id=?", (identifier,)).fetchone()[0])
+    monkeypatch.setattr(live_copies, "retry_waiting", lambda project: 0)   # only the notice looks
     with being_written(plant, monkeypatch):
-        assert decision_records._published(directory, notice) is None
-        with monkeypatch.context() as patch:
-            patch.setattr(unstarted, "BUSY_SECONDS", 0)
-            late = decision_records._published(directory, notice)
-        assert (late["verdict"], late["reasons"]) == (REVIEW, ["inspection_unavailable"])
+        for _ in range(2):
+            assert decision_records._published(directory, notice) is None
+            an_hour_later(plant.odd.project)
     assert decision_records._published(directory, notice)["verdict"] == PASS
     assert not unstarted._busy.get(str(directory))   # that look found the file free: the next writer is another one
+    with being_written(plant, monkeypatch):
+        for _ in range(2):
+            assert decision_records._published(directory, notice) is None
+            an_hour_later(plant.odd.project)
+        late = decision_records._published(directory, notice)
+        assert (late["verdict"], late["reasons"]) == (REVIEW, ["inspection_unavailable"])
 
 
 def test_the_limit_of_a_busy_file_is_not_started_again_by_a_retry(plant, told, by_hand, monkeypatch):  # noqa: F811
@@ -688,6 +704,21 @@ def test_the_limit_of_a_busy_file_is_not_started_again_by_a_retry(plant, told, b
     by_hand.gate.open = True
     until(lambda: plant.folder(odd) == PASS and told.verdicts(odd.run)[-1:] == [PASS], 30)
     assert told.verdicts(odd.run)[before:] in ([], [REVIEW, PASS])   # the receiver may have been asked for in a pause
+
+
+def test_a_photo_met_while_it_was_written_is_looked_at_in_every_round(plant, told, by_hand, monkeypatch):  # noqa: F811
+    """The passes of a large project are compared in turns that can lie far apart. One that could not be asked does not wait
+    for its turn: how long it stands unconfirmed does not depend on the size of the project."""
+    odd, key = plant.odd, str(store.v2_dir(plant.odd.project))
+    with being_written(plant, monkeypatch):
+        by_hand.round()
+        assert plant.folder(odd) == PASS and unstarted.busy_photos(odd.project) == [run_id(odd.run) + "-1"]
+        for looks in (2, 3):
+            an_hour_later(odd.project)
+            live_copies._met_a_writer(odd.project)
+            assert [kept[1] for kept in unstarted._busy[key].values()] == [looks]
+    by_hand.gate.open = True
+    until(lambda: plant.folder(odd) == PASS and not unstarted.busy_photos(odd.project), 30)
 
 
 LOST = {"no file": lambda file: file.unlink(), "no database": lambda file: file.write_bytes(b"no database" * 1000)}

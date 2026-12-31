@@ -5943,6 +5943,16 @@ def short_round(app, stop, seconds):
     decision_records.background(app, thread)
 
 
+def _met_a_writer(project):
+    """The passes that could not be asked because somebody wrote their inspection (``unstarted.busy``) do not wait for the
+    turn of all others: how long one stands unconfirmed does not depend on the size of the project."""
+    from . import unstarted
+
+    met = unstarted.busy_photos(project)
+    return bool(met and _compare(project, _settings(project), f"{_PASSES} and c.run||'-'||c.pid in (select value from json_each(?))",
+                                 (json.dumps(met),)))
+
+
 def retry_waiting(project):
     """From the follow-up loop (carried.follow_up): try again the copies whose output folder could not be reached.
 
@@ -5957,6 +5967,8 @@ def retry_waiting(project):
     with _guard:
         if (mine := _passes.get(key)) and mine["held"]:
             _go_on(dict(project), mine)   # every other project had its turn since
+    if _met_a_writer(project):
+        return settle(project, wait=ROUND_SECONDS)
     if time.monotonic() < _retry_at.get(key, 0):
         return retry_withdrawals(project)
     _retry_at[key] = time.monotonic() + RETRY_SECONDS

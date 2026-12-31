@@ -231,7 +231,7 @@ class Stops:
         # no answer to compare at the end (``once``, ``asked_again``).
         self.others = {}
         self._originals = None
-        self._busy = set()   # the inspections whose file somebody was writing when it was asked (``unstarted.busy``)
+        self._busy = {}   # the inspections whose file somebody was writing when it was asked, and what that says of a photo
 
     @property
     def unread(self):
@@ -313,7 +313,12 @@ class Stops:
 
         run, _, pid = str(record.get("decisionId") or "").rpartition("-")
         run = record.get("runId") or run
-        return run in self._busy and unstarted.busy(self.project, run, int(pid))
+        if run not in self._busy:
+            return False
+        known = self._busy[run]   # one look, however often it is asked
+        if pid not in known:
+            known[pid] = unstarted.busy(self.project, run, int(pid))
+        return known[pid]
 
     def inspection(self, run):
         """What is wrong with the file of an inspection, or None. It holds every pass that was given there."""
@@ -618,7 +623,7 @@ def _inspection(stops, run):
             return record_recovery.UNAVAILABLE
         found = carried.follows(stops.project, run, stops.ledger, opened=stops._opened,
                                 waits=() if "behind" in stops._known else (.02, .1),
-                                busy=lambda: stops._busy.add(run))
+                                busy=lambda: stops._busy.setdefault(run, {}))
         if found == record_recovery.BEHIND:
             stops.once("behind", lambda: True)   # a ledger that was put back differs from many: waited for once
         return found
