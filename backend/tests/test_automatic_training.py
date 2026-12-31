@@ -1,9 +1,11 @@
+import io
 import json
 import os
 from pathlib import Path
 import sys
 from types import SimpleNamespace
 
+from PIL import Image
 import pytest
 
 from backend.api.v2 import durations, store
@@ -12,6 +14,7 @@ from backend.tests.learnable_photos import imported_learnable
 from backend.tests.test_api_v2 import save_good_label, create, imported, server, wait
 from backend.tests.test_crosscheck_verdict import project_of
 from backend.tests.test_getitune_journey import EVERY_CANDIDATE, live_daemon
+from backend.tests.training_end import require_done
 
 
 def scored(missed, flagged, hits=4, cohort="val"):
@@ -292,6 +295,9 @@ def test_segmentation_compares_real_masks_with_training_only_paste(tmp_path):
                 obj = json.loads(ann[1][1])
                 obj["shapes"] = []
                 ann = ("files", (ann[1][0], json.dumps(obj), "application/json"))
+                plain = io.BytesIO()   # a good photo shows no defect (R789)
+                Image.new("RGB", (96, 96), (20 + i, 25, 25)).save(plain, "PNG")
+                image = ("files", (image[1][0], plain.getvalue(), "image/png"))
             files.extend((image, ann))
         imported_job = api.post(base + "/imports", files=files)
         assert wait(api, pid, imported_job.json()["id"])["state"] == "done"
@@ -307,7 +313,7 @@ def test_segmentation_compares_real_masks_with_training_only_paste(tmp_path):
         assert len(job["candidates"]) == 2, job
         assert job["candidates"][1]["options"]["synthesis"]["mode"] == "mixed"
         done = wait(api, pid, job["id"], timeout=1200, while_moving=True)
-        assert done["state"] == "done", done
+        require_done(done)
         baseline, pasted = done["candidates"]
         assert baseline["state"] == pasted["state"] == "done", done
         assert baseline["validation"]["photoIdsHash"] == pasted["validation"]["photoIdsHash"]

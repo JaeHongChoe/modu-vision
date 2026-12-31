@@ -45,6 +45,8 @@ export interface CatalogueModel {
    * 그때만 화면이 "서버가 정함"이라고 한다. 분할 비율은 [학습, 검증, 시험] 배열이다.
    */
   defaults?: Record<string, DefaultValue> | null;
+  /** 검출 모델만: 파일이나 이전 모델에서 시작할 때 개선 없이 기다릴 회차. 처음부터 학습하면 최대 회차와 같다 */
+  patienceWithWeights?: number | null;
   /** 분류 모델만: 사전 학습 없이 시작할 때 서버가 정하는 길이 (backend/api/v2/scratch_recipe.py) */
   fromNothing?: {
     photos: number;

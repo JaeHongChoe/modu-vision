@@ -1,3 +1,4 @@
+import { refusalCode } from '../../api/useOnePress';
 import { recordWarning } from '../../api/errors';
 import { RejectSafetyNotice } from '../operation/RejectSafetyNotice';
 import { FolderSelect } from '../../components/FolderSelect';
@@ -128,7 +129,7 @@ export function WatchStartView({ project }: { project: Project }) {
       },
       {
         onError: (error) => {
-          if (error instanceof ApiError && error.code === 'folder_changed') changed();
+          if (refusalCode(error) === 'folder_changed') changed();
         },
         onSuccess: (run) => navigate(`/p/${project.id}/operate/inspect/${run.id}`),
       },
@@ -405,6 +406,17 @@ export function WatchStartView({ project }: { project: Project }) {
               {error?.code === 'outcome_unknown' && (
                 <p role="alert" className="small warn-text">
                   {error.message}
+                  {refusalCode(error) === 'inspection_policy_changed' && model.name && (
+                    <> {I.currentInspectionModel(model.name, model.choice.trial)}</>
+                  )}
+                  {refusalCode(error) === 'not_found' && (
+                    <Button
+                      size="sm"
+                      onClick={() => void folders.refetch().then(() => start.reset())}
+                    >
+                      {I.reloadFolders}
+                    </Button>
+                  )}
                 </p>
               )}
               {watchBlock ? (
@@ -460,7 +472,7 @@ export function WatchStartView({ project }: { project: Project }) {
                 Boolean(watching) ||
                 folders.isError ||
                 Boolean(missingOutput) ||
-                error?.code === 'not_found' ||
+                refusalCode(error) === 'not_found' ||
                 chosen === '' ||
                 source.hold ||
                 start.isPending ||

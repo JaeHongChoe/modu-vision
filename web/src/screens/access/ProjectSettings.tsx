@@ -7,8 +7,14 @@ import { RegionCard } from '../data/RegionCard';
 import { SmallestDefectCard } from './SmallestDefectCard';
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
-import { useIsMutating, useQuery, useQueryClient } from '@tanstack/react-query';
-import { storeWrite, useMutation, useWaitingQuery } from '../../api/cacheWrite';
+import { useIsMutating, useQueryClient } from '@tanstack/react-query';
+import {
+  beginRequest,
+  storeWrite,
+  useMutation,
+  useQuery,
+  useWaitingQuery,
+} from '../../api/cacheWrite';
 import {
   useApi,
   useCapabilities,
@@ -36,10 +42,7 @@ import {
   type Draft,
   type Input,
 } from './criteriaDraft';
-import type {
-  Assignment,
-  backend__api__v2__review_queue__Settings as CheckSettings,
-} from '../../api/generated';
+import type { Assignment, Settings_Output as CheckSettings } from '../../api/generated';
 import {
   CLAIM_MINUTES,
   expectedClaim,
@@ -1490,17 +1493,24 @@ function SecondCheck({ id, api }: { id: string; api: ProjectAccessApi }) {
   const locked = unavailable !== null && applied === 0;
   const save = useMutation({
     mutationFn: async ({ before, value }: { before: number; value: number }) => {
-      // 표본 확인 비율과 달리 이 경로는 저장 조건을 받지 않는다. 적용 직전에 서버 값을 다시 확인한다.
+      // 적용 직전에 서버 값을 다시 확인한다. 그 뒤에 바뀐 값은 서버가 expected로 알아보고 저장을 거절한다.
       const checked = await current.refetch();
       if (!checked.isSuccess || checked.data.secondCheckPercent !== before) return false;
-      await api.secondCheck(id, { secondCheckPercent: value });
-      return true;
+      // 저장은 방금 읽은 답보다 나중에 시작한 요청이다.
+      const since = beginRequest();
+      await api.secondCheck(id, {
+        secondCheckPercent: value,
+        expected: { secondCheckPercent: before },
+      });
+      return since;
     },
-    onSuccess: (confirmed, { value }) => {
-      if (!confirmed) return;
+    onSuccess: (since, { value }) => {
+      if (since === false) return;
       setSaved({ value, message: M.second.saved(value, now()) });
       // 비율만 보냈으므로 서버는 가림 설정을 그대로 둔다. 캐시도 그 값을 남긴다.
-      storeWrite<CheckSettings>(cache, key, (old) => ({ ...old, secondCheckPercent: value }));
+      storeWrite<CheckSettings>(cache, key, (old) => ({ ...old, secondCheckPercent: value }), {
+        since,
+      });
       setDraft(undefined);
       void copies.refetch();
     },
@@ -1516,7 +1526,7 @@ function SecondCheck({ id, api }: { id: string; api: ProjectAccessApi }) {
       save.reset();
     }
   };
-  // 첫 확인자의 이름과 의견 표시 안 함. 서버는 처음에 켜 둔다. 저장 경로는 비율을 함께 받으므로 방금 읽은 비율을 그대로 보낸다.
+  // 첫 확인자의 이름과 의견 표시 안 함. 서버는 처음에 켜 둔다. 바꾼 항목만 보내므로 두 사람 확인은 그대로 남는다.
   const blind = current.isSuccess ? current.data.secondCheckBlind !== false : undefined;
   const partCheck = current.isSuccess ? current.data.partCheckAllowed !== false : undefined;
   const { line } = useRelease();
@@ -1534,18 +1544,18 @@ function SecondCheck({ id, api }: { id: string; api: ProjectAccessApi }) {
       const checked = await current.refetch();
       if (!checked.isSuccess) throw checked.error ?? new Error(M.second.malformed);
       if ((checked.data[name] !== false) !== before) return false;
-      await api.secondCheck(id, {
-        secondCheckPercent: checked.data.secondCheckPercent,
-        [name]: on,
-      });
-      return true;
+      const since = beginRequest();
+      await api.secondCheck(id, { [name]: on, expected: { [name]: before } });
+      return since;
     },
-    onSuccess: (confirmed, { name, on }) => {
-      if (!confirmed) {
+    onSuccess: (since, { name, on }) => {
+      if (since === false) {
         setSwitchDone({ name, message: M.second.blindChanged });
         return;
       }
-      storeWrite<CheckSettings>(cache, key, (old) => (old ? { ...old, [name]: on } : old));
+      storeWrite<CheckSettings>(cache, key, (old) => (old ? { ...old, [name]: on } : old), {
+        since,
+      });
       setSwitchDone({
         name,
         message: (name === 'secondCheckBlind' ? M.second.blindSaved : M.second.partSaved)(
@@ -1564,7 +1574,7 @@ function SecondCheck({ id, api }: { id: string; api: ProjectAccessApi }) {
   // 켜면 이미 내린 합격도 두 번째 확인을 기다린다. 적용하기 전에 몇 건에 미치는지 서버에서 센다.
   // 끄면 기다리던 합격이 확정되어 합격 통보가 나간다. 두 방향 모두 통보 건수를 미리 보여 준다.
   const changing = valid && applied !== undefined && on !== (applied !== 0) && !disabled;
-  const raise = useQuery({
+  const raise = useWaitingQuery({
     queryKey: ['access', id, 'second-check-raise', applied, value],
     queryFn: () => api.raisePreview!(id, value),
     enabled: changing && Boolean(api.raisePreview),

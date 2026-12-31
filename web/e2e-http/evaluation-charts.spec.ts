@@ -102,12 +102,16 @@ test('분류: 서버가 계산한 분포·놓친 불량을 보여 주고, 엄격
     );
     const review = card(page).locator('[data-tile="review"]');
     await expect(review).toContainText(`${at.held.review}장`);
-    await expect(review).toContainText('합격 후보 포함');
-    await expect(card(page).locator('.tp-notice.is-held')).toHaveText(
-      `${LOCKED} 검증 사진 16장 중 이 기준에서 재검은 ${at.held.review}장입니다.`,
+    await expect(review).toContainText('보류한 합격 후보');
+    await expect(card(page).locator('.tp-notice.is-held')).toContainText(LOCKED);
+    await expect(card(page).locator('.tp-notice.is-held')).toContainText(
+      `검증 사진 16장 중 이 기준에서 사람이 확인할 사진 ${at.held.review}장(재검 `,
+    );
+    await expect(card(page).locator('.tp-notice.is-held')).toContainText(
+      '모델이 바로 불합격으로 기록하지만',
     );
     await expect(card(page)).toContainText(
-      '재검 수에는 현장에서 사람이 확인하려고 합격·불합격 후보 중 따로 뽑는 사진이 포함되지 않습니다.',
+      '사람이 확인할 사진에는 현장에서 표본으로 확인하려고 합격·불합격 후보 중 따로 뽑는 사진이 포함되지 않습니다.',
     );
     if (process.env.MV_CAPTURE_DIR)
       await card(page).screenshot({
@@ -407,7 +411,7 @@ test('분류의 저장 판정 기준을 적용한 놓친 불량이 목록·지�
   await expect(headline).toHaveText(`불량 8장 중 ${missed}장을 놓쳤습니다.`);
   await expect(header.locator('[data-row="defect"] td').first()).toContainText(`${missed}놓침`);
   const workload = page.locator('[data-figure="review"]');
-  await expect(workload).toContainText('시험 16장 중 재검');
+  await expect(workload).toContainText(/시험 16장 중 (재검|사람이 확인할 사진) \d+장/);
   await expect(workload).toContainText(
     '비운영 검사에서는 사람이 확인할 사진을 합격·불합격 후보 중에서 따로 뽑지 않습니다.',
   );

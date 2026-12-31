@@ -55,7 +55,7 @@ import {
 } from './train/StartChecks';
 import { rounds as RO } from '../messages.rounds';
 import { trainingEstimateSeconds } from '../domain/training';
-import { classificationWarnings, fewestPhotos } from '../domain/checks';
+import { classificationWarnings, editorDuplicateWarning, fewestPhotos } from '../domain/checks';
 import { formatClock } from '../domain/format';
 import {
   candidateTime,
@@ -209,6 +209,7 @@ function GenericTrainScreen({ onDataReady }: TrainProps) {
       !plan.data.conflictingDuplicates?.count,
   );
   const dataset = useDataset(projectId);
+  const duplicate = editorDuplicateWarning(dataset.data);
   const imbalanceWarning =
     dataset.data?.kind === 'classification' && !dataset.data.anomaly
       ? classificationWarnings(dataset.data, project.data?.normalLabel ?? null).find(
@@ -442,6 +443,15 @@ function GenericTrainScreen({ onDataReady }: TrainProps) {
         </WarningBox>
       )}
       <MaskRecoveryNotice projectId={projectId} dataset={dataset.data} disabled={pending} />
+      {duplicate && (
+        <WarningBox tone="warn" title={duplicate.title} body={duplicate.body}>
+          {!dataProblem && (
+            <Button size="sm" onClick={() => navigate(`/p/${projectId}/data`)}>
+              {M.backToData}
+            </Button>
+          )}
+        </WarningBox>
+      )}
       {deviceProblem}
       {dataProblem}
       {plan.data?.conflictingDuplicates && (
@@ -899,6 +909,17 @@ function GenericTrainScreen({ onDataReady }: TrainProps) {
                     ? R.prep.lead
                     : M.leadRunning}
           </p>
+          {startError instanceof ApiError && startError.code === 'outcome_unknown' && (
+            <div role="alert">
+              <WarningBox
+                tone="warn"
+                title={onePress.progressTitle}
+                body={onePress.progressBody(
+                  startError.cause instanceof Error ? startError.cause.message : undefined,
+                )}
+              />
+            </div>
+          )}
         </div>
         <Card pad>
           {!stopping && job?.secondStart && job.status === 'running' ? (

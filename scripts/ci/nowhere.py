@@ -74,7 +74,8 @@ VARIABLES = {
     'RUNNER_TOOL_CACHE': 'on the hosted machines',
 }
 # Read by a test that can skip, and not what it skips for.
-ORDINARY = {'PATH', 'PYTHONPATH', 'XDG_RUNTIME_DIR', 'VISION_AI_STUDIO_USER_DATA_DIR', 'MV_TIMEZONE', 'MV_TEST_NO_FSYNC', 'GITHUB_RUN_ATTEMPT'}
+ORDINARY = {'PATH', 'PYTHONPATH', 'XDG_RUNTIME_DIR', 'VISION_AI_STUDIO_USER_DATA_DIR', 'MV_TIMEZONE', 'MV_TEST_NO_FSYNC', 'GITHUB_RUN_ATTEMPT',
+            'LD_LIBRARY_PATH'}   # the last one: of the machine, handed on to a child
 
 
 # ---------------------------------------------------------------- in the child

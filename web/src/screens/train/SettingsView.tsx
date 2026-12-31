@@ -37,6 +37,7 @@ import {
   buildAdvanced,
   weightFields,
   weightNames,
+  defaultPatience,
   defaultText,
   settingValue,
   rangeKind,
@@ -168,17 +169,18 @@ export function SettingsView({
     entries.find((m) => m.model === catalogue.data?.default) ??
     entries[0];
   // 분류 모델을 사전 학습 없이 처음부터 학습하는 설정이면 서버가 정하는 회차도 달라진다.
-  const scratch =
-    chosen && !(chosen.warmStart && draft.warm) && !(pretrained ?? chosen.defaults?.pretrained)
-      ? chosen.fromNothing
-      : null;
-  const current = useMemo(
-    () =>
-      chosen && scratch
-        ? { ...chosen, defaults: { ...chosen.defaults, epochs: scratch.rounds } }
-        : chosen,
-    [chosen, scratch],
+  const fromNothing = Boolean(
+    chosen && !(chosen.warmStart && draft.warm) && !(pretrained ?? chosen.defaults?.pretrained),
   );
+  const scratch = fromNothing ? chosen?.fromNothing : null;
+  const current = useMemo(() => {
+    if (!chosen) return chosen;
+    const defaults = { ...chosen.defaults };
+    if (scratch) defaults.epochs = scratch.rounds;
+    if (chosen.patienceWithWeights != null)
+      defaults.patience = defaultPatience(chosen, fromNothing, values.epochs) ?? null;
+    return { ...chosen, defaults };
+  }, [chosen, scratch, fromNothing, values.epochs]);
   const focusSplit = useLocation().state?.focusSplit === true && !splitFixed;
   const focused = useRef(false);
   useEffect(() => {

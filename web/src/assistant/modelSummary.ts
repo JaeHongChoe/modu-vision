@@ -100,6 +100,7 @@ export function comparisonSummary(
           reviewText({
             review,
             modelReview: count(m.modelReview),
+            recordedReview: count(m.recordedReview),
             heldPasses: count(m.heldPasses),
           }),
         );

@@ -173,6 +173,7 @@ class AssistantRemoval(BaseModel):
     secondChecks: int | None
     undecided: int | None
     undeliveredCorrections: int | None
+    unverifiedDecisionIds: list[str] = []
     correctionIds: list[str]
     correctionMessage: str
 

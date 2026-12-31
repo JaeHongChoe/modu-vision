@@ -16,7 +16,8 @@ const sizes = [
   { width: 1920, height: 1080 },
 ];
 const number = (page: Page) => page.locator('.review h2 .mono');
-const failed = (page: Page) => page.getByRole('status').filter({ hasText: '저장되지 않은 판정' });
+/** 저장하지 못했거나, 저장되었는지 모르는 판정의 안내 */
+const failed = (page: Page) => page.locator('.unsaved-decisions[role="status"]:not(:empty)');
 const attempts = (page: Page) =>
   page.evaluate(() => window.runFaults.asked.decideInspection.length);
 const capture = async (page: Page, state: string) => {
@@ -96,7 +97,10 @@ for (const viewport of sizes)
           await expect(page.locator('.decide-btn.pass')).toBeEnabled();
           await page.keyboard.press('Enter');
         }
-        await expect(failed(page)).toContainText(`저장되지 않은 판정이 1장 있습니다: ${first}`);
+        // 연결이 끊겨 다시 읽지도 못했다: 저장되지 않았다고 단정하지 않는다.
+        await expect(failed(page)).toContainText(
+          `저장되었는지 확인하지 못한 판정이 1장 있습니다: ${first}`,
+        );
         await expect(page.locator('.run-read-notice')).toContainText('판정을 저장할 수 없습니다');
         await expect(number(page)).not.toHaveText(first);
         const second = await number(page).innerText();

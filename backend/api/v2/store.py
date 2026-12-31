@@ -26,6 +26,7 @@ from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
 from typing import Callable, Dict, Iterator, List, Optional
 
+from backend.api.v2 import at_rest
 from backend.api.v2.errors import ApiV2Error
 
 STATE_VERSION = 1
@@ -44,7 +45,9 @@ class ListedProject(dict):
         super().__init__(project)
         self.directory = directory
         self.folder = directory / "v2"
+        self.key = str(self.folder)
         self.storage = None
+        self.before = None   # the state of its files before the first of them was read (``at_rest.before_reading``)
 
 
 def project_lock(project: dict) -> threading.RLock:
@@ -58,6 +61,11 @@ def v2_dir(project: dict) -> Path:
     if isinstance(project, ListedProject):
         return project.folder
     return Path(project["project_dir"]).resolve() / "v2"
+
+
+def v2_key(project: dict) -> str:
+    """``v2_dir`` as text. A list asks it many times of each project."""
+    return project.key if isinstance(project, ListedProject) else str(v2_dir(project))
 
 
 def photos_dir(project: dict) -> Path:
@@ -86,7 +94,7 @@ def run_file(root):
 
 
 def is_v2_project(project_dir: Path) -> bool:
-    return (Path(project_dir) / "v2" / "state.json").is_file()
+    return os.path.isfile(f"{project_dir}/v2/state.json")
 
 
 def _empty_state() -> dict:
@@ -641,11 +649,12 @@ class JobRow(dict):
 
 
 def catalogue_mark(project: dict):
-    """What the catalogue is now. SQLite counts every commit in the header of the file."""
+    """What the catalogue is now. SQLite counts every commit in the header of the file, once it stands there."""
+    path = v2_dir(project) / "catalog.sqlite"
     try:
-        with (v2_dir(project) / "catalog.sqlite").open("rb") as stream:
-            info, counter = os.fstat(stream.fileno()), stream.read(28)[24:]
-        return info.st_ino, info.st_size, info.st_mtime_ns, counter
+        found = at_rest.store_mark(path)
+        with path.open("rb") as stream:
+            return found and (*found, stream.read(28)[24:])
     except OSError:
         return None
 

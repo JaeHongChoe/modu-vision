@@ -708,7 +708,9 @@ def test_a_reject_is_named_in_the_pass_folder_while_another_file_lies_there(floo
     settled(floor)
     for _ in range(2):
         if folder == "another":
-            foreign, item = items(floor)
+            item, foreign = items(floor)
+            assert item["inPassFolder"] and item["warnsPhoto"] and not foreign["inPassFolder"]
+            assert floor.api.get(part.run).raise_for_status().json()["passCopyWarning"] == live.WITHDRAW_WARNING
             assert (foreign["state"], foreign["place"]) == (live.FOREIGN, PASS) and foreign["finding"]
             assert item.get("place") is None and item["folderChanged"]
             assert (item["state"], item["target"], item["reason"]) == ("waiting", REJECT, live.OTHER_FOLDER)
@@ -803,7 +805,9 @@ def test_only_the_foreign_finding_can_be_acknowledged_while_the_original_folder_
     settled(floor)
     # A file with other bytes lies in the pass folder that is connected now: somebody has to look at it first.
     for number in range(2):
-        foreign, item = items(floor)
+        item, foreign = items(floor)
+        assert item["inPassFolder"] and item["warnsPhoto"] and not foreign["inPassFolder"]
+        assert floor.api.get(part.run).raise_for_status().json()["passCopyWarning"] == live.WITHDRAW_WARNING
         assert (foreign["state"], foreign["place"]) == (live.FOREIGN, PASS) and foreign["finding"]
         assert item["folderChanged"] and item.get("place") is None
         assert (item["state"], item["target"], item["reason"]) == ("waiting", REJECT, live.OTHER_FOLDER)
@@ -1085,24 +1089,32 @@ def test_a_stop_while_the_pass_folder_does_not_answer(floor, monkeypatch, kind, 
         assert entered.wait(10)
         until(lambda: live._stuck and items(floor), 10)
         thread, = live._stuck.values()
-        if meanwhile == "a person rejects the photo":
-            floor.say(part, "NG")
-        assert floor.on_its_way(part)
-        # What an administrator sees of it: a copy that waits, in the folder it came from and not in the pass folder.
-        assert floor.issues() == (0, 1, [("waiting", REVIEW, PASS if ends != REJECT else REJECT)])
-        data = store.v2_dir(floor.project).parent.parent.parent
-        with copy_records.connection(data) as db, opened(floor.out) as fd:
-            row, = db.execute("select * from copies").fetchall()
-            assert row["path"].split("/")[-2] == REVIEW
-            assert inspection_retention.waiting(db, row["registration"], floor.out, fd) == {}
-        with decision_records.connection(store.v2_dir(floor.project)) as db:
-            assert db.execute("select label from mes.copy_files").fetchone()[0] == REVIEW
-        if meanwhile == "somebody writes into the file":
-            next(floor.out.glob(".modu-expired-*")).write_bytes(MINE)
-        stops.set()
-        thread.join(30)
-    copy_records._moving.clear()   # (these were in the memory of the server that stopped)
-    live._stuck.clear()
+        try:
+            if meanwhile == "a person rejects the photo":
+                floor.say(part, "NG")
+            assert floor.on_its_way(part)
+            # A receipt for review cannot say where the move into pass stopped.
+            place, target = (None, REJECT) if ends == REJECT else (REVIEW, PASS)
+            assert floor.issues() == (0, 1, [("waiting", place, target)])
+            if ends == REJECT:
+                item, = items(floor)
+                assert item["inPassFolder"] and item["warnsPhoto"]
+                assert floor.api.get(part.run).raise_for_status().json()["passCopyWarning"] == live.WITHDRAW_WARNING
+            data = store.v2_dir(floor.project).parent.parent.parent
+            with copy_records.connection(data) as db, opened(floor.out) as fd:
+                row, = db.execute("select * from copies").fetchall()
+                assert row["path"].split("/")[-2] == REVIEW
+                assert inspection_retention.waiting(db, row["registration"], floor.out, fd) == {}
+            with decision_records.connection(store.v2_dir(floor.project)) as db:
+                assert db.execute("select label from mes.copy_files").fetchone()[0] == REVIEW
+            if meanwhile == "somebody writes into the file":
+                next(floor.out.glob(".modu-expired-*")).write_bytes(MINE)
+        finally:
+            # Even a failed assertion must release the simulated outage before the next test.
+            stops.set()
+            thread.join(30)
+            copy_records._moving.clear()
+            live._stuck.clear()
     _restart(floor.project, service=True)
     live.starting(floor.project)
     a_round_of_the_loop(floor.project)

@@ -9,7 +9,7 @@ from types import SimpleNamespace
 import pytest
 
 from backend.api.v2 import decision_records as ledger, drift_watch, held_now, inspection, operation_trends as trends, report_access
-from backend.api.v2 import review_queue, store, unstarted, waiting_records
+from backend.api.v2 import review_queue, shared_cards, store, unstarted, waiting_records
 from backend.tests.test_api_v2 import png, server  # noqa: F401  (fixture)
 from backend.tests.test_queue_scale_2026_12_29 import RUN, files, photo, plant, said, steps, write  # noqa: F401  (fixtures)
 
@@ -192,7 +192,10 @@ def another(plant):  # noqa: F811
 
 def test_a_project_in_which_nothing_waits_is_not_opened(plant, counted, monkeypatch):  # noqa: F811
     monkeypatch.setattr(unstarted, "SETTLED", -1)   # the files of this case are seconds old
-    ask = lambda: today(plant, others=True)  # noqa: E731
+
+    def ask():
+        shared_cards.forget()   # what is counted is the reading, not an answer that was kept meanwhile
+        return today(plant, others=True)
     another(plant)
     ask()
     _, few = counted(ask)
@@ -203,7 +206,7 @@ def test_a_project_in_which_nothing_waits_is_not_opened(plant, counted, monkeypa
     # What is written there is seen at once.
     sent = plant.api.post(f"/api/v2/projects/{made[3]}/imports", files=[("files", ("one.png", png(), "image/png"))])
     assert sent.is_success, sent.text
-    assert [item["kind"] for item in ask()["otherProjects"][made[3]]] == ["photo"]
+    assert [item["kind"] for item in today(plant, others=True)["otherProjects"][made[3]]] == ["photo"]
 
 
 def test_a_catalogue_that_changed_just_now_is_read(plant, monkeypatch):  # noqa: F811

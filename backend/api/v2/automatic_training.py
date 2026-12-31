@@ -1,4 +1,6 @@
 """Plan a bounded inspection search from training labels and the installed engines."""
+import json
+
 from . import anomaly, detection, splits, store, training_options as options
 from .verdict import project_normal_classes
 
@@ -260,4 +262,19 @@ def rows_after_a_move(project, model, entry):
     if (beside or lying != sorted(path for path, _, _ in frozen) or sorted(found) != sorted(frozen)
             or {label for _, label, _ in found} != set(model.metadata["classes"])):
         return None
-    return found
+    return in_own_order(model, source, found)
+
+
+def in_own_order(model, source, rows):
+    """The same rows as the model's own list has them, so that its evaluation reads the same at the new place as at the
+    old one. A list that cannot be read, or that has other photos, gives no order."""
+    from pathlib import Path
+
+    names = {Path(path).relative_to(source).parts: [path, *rest] for path, *rest in rows}
+    try:
+        recorded = json.loads((model.root / "getitune-input.json").read_text(encoding="utf-8"))["rows"]
+        # The place of the folder is another one now; below it nothing moved.
+        places = {tuple(Path(row[0]).parts[-2:]): at for at, row in enumerate(recorded)}
+        return [tuple(names[name]) for name in sorted(names, key=lambda name: places[name[-2:]])]
+    except (OSError, ValueError, KeyError, IndexError, TypeError):
+        return rows

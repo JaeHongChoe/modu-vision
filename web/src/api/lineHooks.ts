@@ -1,7 +1,7 @@
 import { useOnePress } from './useOnePress';
 import { useMutationWithError, useSaveMutation } from './saveMutation';
-import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query';
-import { storeWrite, useMutation, voidAfterWrite } from './cacheWrite';
+import { keepPreviousData, useQueryClient } from '@tanstack/react-query';
+import { storeWrite, useMutation, useQuery, voidAfterWrite } from './cacheWrite';
 import { ledgerFileName } from '../domain/ledgerFile';
 import { useApi } from './context';
 import { useFileDownload } from './fileDownload';
@@ -47,8 +47,13 @@ export function useStartWatch(projectId: string, expected: InspectionChoice) {
   const press = useOnePress('실시간 검사가');
   const mutation = useMutationWithError({
     mutationFn: (options: WatchRequest) =>
-      press.send([projectId, expected, options], (act) =>
-        site.startWatch(projectId, options, expected, act),
+      press.send(
+        [projectId, expected, options],
+        (act) => site.startWatch(projectId, options, expected, act),
+        async () => {
+          await qc.refetchQueries({ queryKey: keys.inspections(projectId) });
+          return undefined;
+        },
       ),
     onError: (error) => inspectionStartError(qc, projectId, error),
     onSuccess: (run) => {

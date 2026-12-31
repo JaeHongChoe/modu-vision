@@ -1,5 +1,6 @@
 import { useEffect } from 'react';
-import { replaceEqualDeep, useQuery, useQueryClient } from '@tanstack/react-query';
+import { replaceEqualDeep, useQueryClient } from '@tanstack/react-query';
+import { extendRead, useQuery } from './cacheWrite';
 import { appendPage, keepLoaded } from '../domain/datasetPages';
 import { useApi } from './context';
 import type { Dataset } from './types';
@@ -27,8 +28,11 @@ export function useDatasetMore(projectId: string, data: Dataset | undefined) {
   });
   useEffect(() => {
     if (!cursor || !page.data) return;
-    qc.setQueryData<Dataset>(['dataset', projectId], (d) =>
-      d ? appendPage(d, cursor, page.data) : d,
+    extendRead<Dataset>(
+      qc,
+      ['dataset', projectId],
+      ['datasetMore', projectId, cursor],
+      (d, latest) => appendPage(d, cursor, page.data, latest),
     );
   }, [qc, projectId, cursor, page.data]);
   return page;

@@ -64,6 +64,43 @@ ready() {
     fail "no HTTPS answer, status=$(systemctl --user show modu-team -p ExecMainStatus --value)"
     return 1
 }
+RECOVERY_WAIT=30   # seconds a start may need until it prints the way back. The product promises no time.
+recovery() {
+    # $1: the moment before the restart, as journalctl reads it. The four seconds are the least time the server is asked
+    # whether it answers: a command that is printed early does not shorten that look.
+    local since=$1 begun=$SECONDS answered='' found=''
+    while :; do
+        if health >/dev/null; then answered=yes; fi
+        # Without the machine's name (cat). Read whole into a file: a pipe that ends early would look like a missing line.
+        journalctl --user -u modu-team --since "$since" --no-pager -o cat > "$LIFE/journal" || true
+        if grep -Fq 'tools/upgrade --return' "$LIFE/journal"; then found=${found:-$((SECONDS-begun))}; fi
+        if [[ -n $found ]] && ((SECONDS-begun >= 4)); then break; fi
+        if ((SECONDS-begun >= RECOVERY_WAIT)); then break; fi
+        sleep 1
+    done
+    result "after interruption revision=$(health || echo offline)"
+    if [[ -n $answered ]]; then fail "answered before recovery"; fi
+    if [[ -n $found ]]; then
+        result "recovery command in journal after ${found}s"
+        return 0
+    fi
+    result "no recovery command within ${RECOVERY_WAIT}s, $(systemctl --user show modu-team -p ActiveState -p SubState -p ExecMainStatus -p NRestarts | tr '\n' ' ' || true)"
+    journalctl --user --since "$since" --no-pager -o cat > "$LIFE/journal.all" || true
+    result "the command in lines without the unit's name: $(grep -Fc 'tools/upgrade --return' "$LIFE/journal.all" || true)"
+    said < "$LIFE/journal"
+    fail "missing recovery command in journal"
+}
+said() {
+    # What the product said, for a public log: customer_run.py's rule for lines, and of a path only its last name.
+    local lines shown
+    lines=$(cat)
+    shown=$(grep -Eiv 'onnxruntime:Default|RuntimeWarning|://|[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+|password|token|secret|key=|^[[:alnum:]_]+=' <<< "$lines" |
+        sed -E 's/\b[A-Z][A-Z_0-9]*=[^ ]+/[setting]/g; s#/home/[^/ ]+#[home]#g; s#(\[home\])?/([^/ ]+/)+#[path]/#g') || true
+    result "journal since the restart: $(grep -c . <<< "$lines" || true) lines, $(grep -c . <<< "$shown" || true) of them may be shown, the last 40 follow"
+    while IFS= read -r line; do
+        if [[ -n $line ]]; then result "journal: ${line:0:280}"; fi
+    done < <(tail -n 40 <<< "$shown")
+}
 listener() {
     # A directly connected pair, no route beyond this machine. The product refuses loopback webhooks.
     local host peer
@@ -122,8 +159,12 @@ register() {
     MV_TIMEZONE=UTC deploy/install-service --host 127.0.0.1 --port 8443 --origin "$origin" \
         --cert "$MV_DATA/tls/server.crt" --key "$MV_DATA/tls/server.key" >"$LIFE/register" 2>&1 ||
         fail "register exit=$?"
-    # The published unit exits with status 218 on stock Ubuntu 24.04 (docs/deploy.md §3).
-    sleep 3
+    # The published unit exits with status 218 on stock Ubuntu 24.04 (docs/deploy.md §3). A slow machine says so late:
+    # wait for that or for an answer. A server that needs longer than this is waited for by ready.
+    for _ in {1..15}; do
+        if [[ $(systemctl --user show modu-team -p ExecMainStatus --value) == 218 ]] || health >/dev/null; then break; fi
+        sleep 1
+    done
     if [[ $(systemctl --user show modu-team -p ExecMainStatus --value) == 218 ]]; then
         [[ $(git rev-parse HEAD 2>/dev/null || true) == "$old" ]] || fail "new unit failed with status 218"
         result "published unit status=218, retry without ProtectKernelModules as in section 3"
@@ -267,22 +308,61 @@ remove_install() {
     step=inspect-last
     api last
 }
+at_the_switch() {
+    # Ends the upgrade between its copy and the switch of the code, a window too short to meet by timing. The product knows
+    # nothing of this: the hook is a git that stands first on the PATH of this one command. At ``git checkout --detach`` it
+    # kills the process group that customer_run.py made for the upgrade, and it hands everything else to the real git.
+    mkdir -p "$LIFE/hook"
+    cat > "$LIFE/hook/git" <<HOOK
+#!/usr/bin/env bash
+if [[ "\$1 \$2" == "checkout --detach" ]]; then touch "$LIFE/at-the-switch"; kill -KILL 0; fi
+exec $(command -v git) "\$@"
+HOOK
+    chmod 700 "$LIFE/hook/git"
+    PATH="$LIFE/hook:$PATH" "$@"
+}
+before_switch() {
+    # The published version starts without a word about the upgrade and records (R808). Nothing of that may be lost.
+    local pid code=0 said="버전을 바꾸기 전에 멈췄으므로 설치된 버전과 데이터는 바뀌지 않았습니다"
+    [[ -f $LIFE/at-the-switch && $(git rev-parse HEAD) == "$old" && -f $MV_DATA/.before-upgrade/return.json ]] || fail "not stopped between copy and switch"
+    systemctl --user restart modu-team || true
+    ready "$old" || return 1
+    api meanwhile
+    pid=$(systemctl --user show modu-team -p MainPID --value)
+    bash "$LIFE/upgrade" "$PWD" "$PWD/deploy/teamctl" "$MV_RELEASE" > "$LIFE/$step.next" 2>&1 || code=$?
+    if ((code == 0)) || ! grep -Fq "$said" "$LIFE/$step.next" || ! grep -Fq 'tools/upgrade --return' "$LIFE/$step.next"; then
+        fail "the next upgrade does not say what stopped (exit=$code)"
+    fi
+    result "the next upgrade is refused (exit=$code) and names the command"
+    code=0
+    "$PWD/.team-previous/tools/upgrade" --return "$PWD" "$PWD/deploy/teamctl" > "$LIFE/$step.recover" 2>&1 || code=$?
+    if ((code)) || ! grep -Fq "$said" "$LIFE/$step.recover" || grep -Fq '새 버전' "$LIFE/$step.recover"; then
+        fail "the return does not say that nothing was changed (exit=$code)"
+    fi
+    result "the return says: $(grep -F -e '판정' -e "$said" "$LIFE/$step.recover" | grep -v / | paste -sd ' ' | cut -c1-280 || true)"
+    [[ $(systemctl --user show modu-team -p MainPID --value) == "$pid" ]] || fail "the running service was touched"
+    if [[ -e $MV_DATA/.before-upgrade || -e .team-previous ]] || compgen -G "$MV_DATA/backups/.after-upgrade-*" >/dev/null; then
+        fail "something of the ended upgrade is left"
+    fi
+}
 interruptions() {
-    local code digest started unit="$units/modu-team.service"
+    local code digest started since hook unit="$units/modu-team.service"
     systemctl --user stop modu-team-backup.timer
     printf '\n# local service choice\n[Service]\nRestartSec=6\n' >> "$unit"
     printf 'MV_TIMEZONE=UTC\n' >> "$config"
     systemctl --user daemon-reload
     git show "$MV_RELEASE:deploy/upgrade" > "$LIFE/upgrade"
-    for step in dirty low-space fill kill-backup kill-install kill-migrated port; do
-        [[ " ${CASES:-dirty low-space fill kill-backup kill-install kill-migrated port} " == *" $step "* ]] || continue
+    for step in dirty low-space fill kill-backup before-switch kill-install kill-migrated port; do
+        [[ " ${CASES:-dirty low-space fill kill-backup before-switch kill-install kill-migrated port} " == *" $step "* ]] || continue
         started=$(systemctl --user show modu-team -p MainPID --value)
         case $step in
             dirty) printf '\n' >> README.md;;
             low-space) fallocate -l "$(($(df --output=avail -B1 "$MV_DATA" | tail -1) - 100*1024**2))" "$MV_DATA/backups/filler";;
         esac
         code=0
-        MV_UPGRADE_START_WAIT=15 python3 "$src/scripts/acceptance/customer_run.py" "$step" bash "$LIFE/upgrade" \
+        hook="env"
+        if [[ $step == before-switch ]]; then hook=at_the_switch; fi
+        MV_UPGRADE_START_WAIT=15 "$hook" python3 "$src/scripts/acceptance/customer_run.py" "$step" bash "$LIFE/upgrade" \
             "$PWD" "$PWD/deploy/teamctl" "$MV_RELEASE" || code=$?
         rm -f "$MV_DATA/backups/filler"
         if [[ $step == dirty ]]; then
@@ -293,14 +373,10 @@ interruptions() {
             [[ $code != 0 && $(systemctl --user show modu-team -p MainPID --value) == "$started" ]] || fail "expected refusal before stop"
         elif [[ $step == kill-* ]]; then
             [[ $code == 247 ]] || fail "not killed by SIGKILL ($code)"
+            since=@$(date +%s.%6N)
             systemctl --user restart modu-team || true
-            sleep 4
-            result "after interruption revision=$(health || echo offline)"
             if [[ $step != kill-backup ]]; then
-                if health >/dev/null; then fail "answered before recovery"; fi
-                if ! journalctl --user -u modu-team --since '-10 sec' --no-pager | grep -F 'tools/upgrade --return' >/dev/null; then
-                    fail "missing recovery command in journal"
-                fi
+                recovery "$since"
                 systemctl --user stop modu-team
                 digest="$PWD/.team-previous/tools/upgrade"
                 if [[ -x $digest ]]; then
@@ -308,6 +384,9 @@ interruptions() {
                         fail "journal command exit=$?"
                 fi
             fi
+        elif [[ $step == before-switch ]]; then
+            [[ $code == 247 ]] || fail "not killed by SIGKILL ($code)"
+            before_switch
         elif [[ $step == port ]]; then
             [[ $code != 0 ]] || fail "update while port occupied"
             if grep -Fq 'tools/upgrade --return' "$LIFE/port.log"; then

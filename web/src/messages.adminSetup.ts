@@ -562,6 +562,7 @@ export const upgradeComparison = {
     overridden: '관리자 승인 후 계속',
   },
   outcome: {
+    stopped: '전환하지 않았습니다.',
     opened: '새 버전으로 전환했습니다.',
     returned: '이전 버전의 코드와 데이터로 자동으로 되돌렸습니다.',
     kept: '새 버전이 이미 기록을 남겼거나 이전 데이터를 읽을 수 없어 자동으로 되돌리지 않았습니다. 되돌릴지 담당자가 정해야 합니다.',

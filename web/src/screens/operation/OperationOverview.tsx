@@ -5,7 +5,8 @@ import { PassNote } from '../../components/ReleaseNote';
 import { release } from '../../messages.release';
 import { unknownScaleMeaning } from '../../messages.seen';
 import { OperationalNotices } from './OperationalNotices';
-import { ModelStanding } from '../../components/ModelStanding';
+import { StandingPill } from '../../components/ModelStanding';
+import { STOPPED } from '../../domain/modelStanding';
 import { NoInspectionModel } from './BeforeDesignation';
 import { lastDeletedModel } from '../result/DeletedModel';
 import { trainingInProgress } from '../../domain/tasks';
@@ -36,13 +37,8 @@ import { inspectionNeedsPretrained } from '../../messages.weak';
 import { PretrainedAdminLink, usePretrainedNeedsText } from '../../components/PretrainedPath';
 import { permission } from '../../messages.access';
 import { common } from '../../messages';
-import {
-  useQuery,
-  useQueryClient,
-  type QueryFilters,
-  type UseQueryResult,
-} from '@tanstack/react-query';
-import { useMutation } from '../../api/cacheWrite';
+import { useQueryClient, type QueryFilters, type UseQueryResult } from '@tanstack/react-query';
+import { useMutation, useQuery } from '../../api/cacheWrite';
 import { statusQuery } from '../../api/statusReads';
 import { useOperationDay } from '../../api/operationDay';
 import { inputAlerts, inputZone, lineKeyNames, type InputClock } from './inputAlerts';
@@ -1336,7 +1332,7 @@ function Status({
           <dt>{M.state.model}</dt>
           <dd>
             <b>{activeId ? modelName(activeId) : M.state.noModel}</b>{' '}
-            {stopped && <ModelStanding operating stopped />}{' '}
+            {stopped && <StandingPill {...STOPPED} />}{' '}
             {entry && (
               <span className="muted">
                 {M.state.designated(

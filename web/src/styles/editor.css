@@ -536,6 +536,16 @@
   background: var(--surface);
   color: var(--text-2);
 }
+/* 좁은 띠에서도 확인 표시와 박스 수를 가리지 않는다. */
+.strip .thumb .flag:has(.strip-duplicate) {
+  padding-inline: var(--s-1);
+  background: var(--review-bg);
+  color: var(--review);
+  line-height: 1.3;
+}
+.strip-duplicate {
+  display: block;
+}
 /* ‘+ 박스 추가’로 놓았지만 아직 저장하지 않은 박스 */
 .box.placed {
   border-style: dashed;

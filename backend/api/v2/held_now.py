@@ -2,13 +2,14 @@
 
 ``pass_stops.Stops`` says it of one photo, wherever that photo is shown. A sum, a filter and a work list cannot ask it of every
 photo of a project, so they ask here, of the ledger alone, and ALL OF THEM HERE: the summary of an inspection and its filter,
-the overview, 오늘, the work list, the search and the trends. The four conditions, in the order in which ``CONDITIONS`` names them:
+the overview, 오늘, the work list, the search and the trends. The five conditions, in the order in which ``CONDITIONS`` names them:
 
 - a reject that nobody can link to its photo (``mes.unlinked_words``): it holds every pass of the project;
 - the watch over changes (``pass_stops._change_watch``): it holds the passes the model gave, by what their photos' arrival
   kept (``drift_watch.intake``). A record that kept nothing of it is no pass;
 - what people say of the same picture elsewhere (``carried.standing``): a reject, a dispute, a reject in an inspection that was
   deleted. It holds the model's passes and a person's own, also one given after that reject;
+- how a photo came in (``pass_stops._signal``): without a completion signal the model alone passes none;
 - this release (``release_gate.automatic_pass``): while it opens no automatic pass, every pass that an earlier one gave by the
   model alone waits for a person (docs/rebuild/design-release-locks-2026-12-23.md, 3.3).
 
@@ -19,11 +20,12 @@ The passes the model gave are named by ``trend_waiting`` (``PASSED``). WHILE THA
 say cheaply which of them something holds, so all of them wait (``Held.rest``): no sum says more passes than the photos do, for
 any length of time (R682). They are found by the facts of the trends then, or by the records where those are not counted yet
 either (``Held.passes``), and an inspection counts its own photos (``Held.inside``)."""
-from collections import Counter, defaultdict
-from contextlib import nullcontext
+from collections import Counter, OrderedDict, defaultdict
+from contextlib import closing, nullcontext
 from functools import cached_property
 import json
 import os
+import sqlite3
 import time
 from typing import NamedTuple
 
@@ -31,7 +33,7 @@ import numpy as np
 
 from backend import release_gate
 from .errors import ApiV2Error
-from . import carried, decision_reasons, decision_records, drift_watch, inspection, model_binding, opinions, pass_stops, record_recovery, record_wait, review_claims, store, stored_values, verdicts, waiting_order, waiting_records
+from . import at_rest, carried, decision_reasons, decision_records, drift_watch, inspection, model_binding, opinions, pass_stops, record_recovery, record_wait, review_claims, store, stored_values, verdicts, waiting_order, waiting_records, watch
 
 # Named in the queries: SQLite takes the index of the kinds instead and reads every pass of the model.
 BASIS = "indexed by trend_waiting_model"
@@ -54,6 +56,7 @@ UNFILLED = "evidence_check_running"   # their reason when this release opens the
 PREPARING = "이전 결정 기록을 정리하는 중입니다. 정리가 끝나면 확인할 목록과 건수를 표시합니다. 잠시 뒤 다시 시도하십시오."
 
 
+INSPECTIONS = 2000   # of so many it is remembered what their photos were judged by (``_judged_there``)
 UNINDEXED = 2000   # so many records that were written past the index are read by one question. More: the index is not whole
 
 
@@ -98,6 +101,7 @@ class Held:
         self.facts = _counted(db)
         if self.ready:
             self.closed = self.watch.keys(db)
+            self.closed = self.watch.unsigned(db) | self.closed   # the watch over changes is asked first
             made = {name for name, in db.execute(
                 "select name from mes.sqlite_master where name in ('trend_waiting_oldest','trend_run_passes')")}
             self.oldest = OLDEST if "trend_waiting_oldest" in made else ""
@@ -182,7 +186,8 @@ class Held:
                 self.itself.add(identifier)
                 continue
             reason = self._outside(identifier, *_arrival(row)) or row.get("pixels") and (
-                against(row["pixels"], (run, int(pid)), False) or [None])[0] or self.release
+                against(row["pixels"], (run, int(pid)), False) or [None])[0] or self.watch.signal(
+                    identifier, row.get("passBasis"), row.get("intake")) or self.release
             if reason:
                 self.rejected[identifier] = Hold(reason)
 
@@ -230,11 +235,12 @@ class Held:
         """Is there a hold over many of the model's passes at once?"""
         return self.asks and bool(self.rest or self.ready and (self.unlinked or self.closed))
 
-    def photo(self, identifier, model, known, intake):
+    def photo(self, identifier, model, known, intake, *, came=False, judged=None):
         """The reason for this pass of the model, whose record is at hand (``known``: it keeps what it was judged by). None:
-        nothing here holds it."""
+        nothing here holds it. ``came``: ask as well how the photo came in; ``judged`` is the ``passBasis`` then."""
         rejected = self.rejected[identifier].reason if identifier in self.rejected else None
-        return self._outside(identifier, model, known, intake) or rejected or self.rest
+        return (self._outside(identifier, model, known, intake) or rejected
+                or came and self.watch and self.watch.signal(identifier, judged, intake) or self.rest)
 
     def _outside(self, identifier, model, known, intake):
         if self.unlinked and identifier != self.exempt:
@@ -242,12 +248,14 @@ class Held:
         return self.watch.reason(model, known, intake) if self.watch else None
 
     def first(self, identifier, reason):
-        """``reason``: of the passes that are held together. What was said of the picture goes before that of the release."""
-        return self.rejected[identifier].reason if reason == self.rest and identifier in self.rejected else reason
+        """``reason``: of the passes that are held together. What was said of the picture goes before how the photo came in and
+        before the release."""
+        return self.rejected[identifier].reason if reason in (self.rest, watch.NO_SIGNAL) and identifier in self.rejected else reason
 
     def record(self, row):
         """``photo`` for a stored record that says pass: only a pass the model gave alone is asked about."""
-        return None if not _models_own(row) else self.photo(row.get("decisionId"), *_arrival(row))
+        return None if not _models_own(row) else self.photo(row.get("decisionId"), *_arrival(row), came=True,
+                                                            judged=row.get("passBasis"))
 
     def of(self, run, *, ledger=None):
         """``{photo: Hold}`` of one inspection."""
@@ -369,6 +377,23 @@ class _Watch:
                                                 pass_stops.Pass(pass_stops.PHOTO, pass_stops.OWN, model, intake=intake))
         return self.said[text]
 
+    def signal(self, identifier, judged, intake):
+        """Was this photo taken in without a completion signal (``pass_stops._signal``)? Then a person passes it."""
+        def ask():
+            run, _, pid = identifier.rpartition("-")
+            return pass_stops._signal(self.stops, pass_stops.Pass(
+                pass_stops.PHOTO, pass_stops.OWN, judged=judged, photo=(run, int(pid)), intake=intake))
+        return self.stops._asked(ask)
+
+    def unsigned(self, db):
+        """The same as ``keys``. A basis has the start of the inspection in it, so all its photos came in one way."""
+        found = {}
+        for basis, body in _bases(db, records=True):
+            row = record_recovery.readable(body) or {}
+            if reason := self.signal(str(row.get("decisionId")), row.get("passBasis"), row.get("intake")):
+                found[basis] = reason
+        return found
+
     def keys(self, db):
         """``{basis: reason}`` of the rows of ``trend_waiting`` that it holds. One record says for all of a basis what was read
         when its photo came in: the index leads from one basis to the next, whatever the number of the records."""
@@ -458,12 +483,16 @@ MODEL_PAGE = {
     "model_not_designated": "model", "pass_rule_changed": "settings",
     "normal_label_required": "settings", "normal_label_changed": "settings",
     "inspection_region_hidden": "region", "inspection_region_changed": "region", "inspection_region_unreadable": "region",
-    "model_files_changed": "model", "model_files_unconfirmed": "model",
+    "model_files_changed": "model", "model_files_unconfirmed": "model", pass_stops.LEARNING_UNCHECKED: "model",
     "pass_candidate_held": "evidence", "label_added_after_training": "evidence",
 }
 
 
-def model_stops(held, db, state, present, warnings=None, count_rows=None):
+# What a record says of the settings it was judged under. One without any of them is of an earlier version.
+SETTINGS = frozenset({"task", "createdAt", "designationRevision", "normalRevision", "passRuleRevision", "region"})
+
+
+def model_stops(held, db, state, present, count_rows=None):
     """Partition model holds for the work list, in the snapshot of its photo rows. ``count_rows``: how many of the indexed rows of
     these bases there are to count (``waiting_order``), so that a great many are not asked one by one.
 
@@ -475,26 +504,19 @@ def model_stops(held, db, state, present, warnings=None, count_rows=None):
         return []
     stops = pass_stops.Stops(held.project, state, db)
     checks = [condition for condition in pass_stops.CONDITIONS if condition.name in (
-        "settings", "inspection_region", "model_files", "stored_evaluation", "region_evaluated")]
+        "settings", "inspection_region", "model_files", "learning_check", "stored_evaluation", "region_evaluated")]
 
     def reason(record):
         basis = record.get("passBasis")
-        settings = {"task", "createdAt", "designationRevision", "normalRevision", "passRuleRevision", "region"}
-        if basis is None or isinstance(basis, dict) and not settings.intersection(basis):
+        if basis is None or isinstance(basis, dict) and not SETTINGS.intersection(basis):
             return None   # an earlier record: no model-wide change inferred from absent settings
-        if not isinstance(basis, dict) or not settings.issubset(basis):
+        if not isinstance(basis, dict) or not SETTINGS.issubset(basis):
             return pass_stops.UNREADABLE
         identifier = record.get("decisionId")
         if not isinstance(identifier, str) or not identifier.rpartition("-")[2].isdecimal():
             return None
         if held.release:
-            # A warning about the files never moves photos out of the shipped queue.
-            # Like the other checks this uses one record per basis, with one fingerprint per project.
-            if warnings is not None and held.project["id"] not in warnings and identifier.rpartition("-")[0] not in held.deleted:
-                given = stops._given(record, kept=False)
-                if stops._asked(pass_stops._model_files, stops, given) == model_binding.UNCONFIRMED:
-                    warnings[held.project["id"]] = model_binding.UNCONFIRMED
-            return None
+            return None   # the files of the model are asked about without the ledger (``files_unconfirmed``)
         given = stops._given(record, kept=False)
         for condition in checks:
             if code := stops._asked(condition.ask, stops, given):
@@ -545,12 +567,151 @@ def model_stops(held, db, state, present, warnings=None, count_rows=None):
             for code, n in sorted(counts.items()) if n > 0]
 
 
+def _judged(record):
+    """``(model, identity of its files, designation)`` by which this record says it was judged. None: a version that kept this in the
+    inspection alone wrote it. False: what it says is damaged, and the photo itself says so."""
+    basis = record.get("passBasis")
+    if basis is None or isinstance(basis, dict) and not SETTINGS.intersection(basis):
+        return None
+    if not isinstance(basis, dict) or not SETTINGS.issubset(basis):
+        return False
+    return record.get("modelId"), basis.get("modelFingerprint"), basis["designationRevision"]
+
+
+def judged_files(held, db, present):
+    """What the photos that wait in the shipped release say about the files that judged them, read in the snapshot of the
+    list: ``(known, older)``. ``known``: ``_judged`` of one waiting photo for all that were judged alike. ``older``: ``{(inspection,
+    model): photos}`` where only the inspection says it, with the photos that the index does not name; the others are read when it matters
+    (``waiting_in``). A photo in a deleted inspection, or one that is gone, does not wait and says nothing."""
+    known, older = set(), {}
+    if not (held.ready and held.release):
+        return known, older
+
+    def waits(identifier):
+        run, _, pid = identifier.rpartition("-")
+        return pid.isdecimal() and run not in held.deleted and present(identifier)
+
+    for basis, example in list(_bases(db, records=True)):
+        if not (record := record_recovery.readable(example)):
+            continue   # none of them can be read, and each photo says so
+        judged = _judged(record)
+        if judged is None:
+            # One row for each inspection. Its photos can be as many as the project has.
+            of = "select run from mes.trend_run_passes where basis=?" if not held.unkept else (
+                f"""select distinct substr(rtrim(w.id,'0123456789'),1,length(rtrim(w.id,'0123456789'))-1)
+                    from mes.trend_waiting w {BASIS} where w.basis=? and {MODEL}""")
+            older.update({(run, record.get("modelId")): [] for run, in db.execute(of, (basis,)) if run not in held.deleted})
+        elif judged:
+            with closing(db.execute(f"select w.id from mes.trend_waiting w {BASIS} where w.basis=? and {MODEL}", (basis,))) as rows:
+                if any(waits(identifier) for identifier, in rows):
+                    known.add(judged)
+    if held.late:
+        for identifier, body in db.execute("""select l.id,d.body from mes.trend_lookup l
+                cross join mes.decisions d on d.id=l.id where l.dirty=1"""):
+            record = record_recovery.readable(body) or {}
+            if identifier not in held.itself and _models_own(record) and not record.get("trial") and waits(identifier):
+                run, _, pid = identifier.rpartition("-")
+                if (judged := _judged(record)) is None:
+                    older.setdefault((run, record.get("modelId")), []).append(int(pid))
+                elif judged:
+                    known.add(judged)
+    return known, older
+
+
+def waiting_in(db, run):
+    """The photos of this inspection that wait although the model passed them, by the index."""
+    return [int(identifier.rpartition("-")[2]) for identifier, in db.execute(
+        f"select w.id from mes.trend_waiting w where w.id>? and w.id<? and {MODEL} order by w.id", (run + "-", run + "."))]
+
+
+_in_inspections = OrderedDict()   # inspection file -> (its state, what its photos were judged by)
+
+
+def _judged_there(stops, run, model):
+    """``_judged`` of the photos of an inspection as the page of the photo reads it (``Stops._kept``): of one for all with the same
+    settings and files. Read again only when something was written there."""
+    path = store.v2_dir(stops.project) / "inspections" / run / "run.sqlite"
+    at, state = at_rest.now(), (at_rest.store_mark(path), model)
+    kept = _in_inspections.get(str(path))
+    if kept and kept[0] == state:
+        return kept[1]
+    found = set()
+    try:
+        with stops.originals():
+            db, *_ = stops._original(run, 0)
+            if db is None:
+                return found
+            part = "(select count(*) from watch_models m where m.last_photo<photos.id)" if db.execute(
+                "select 1 from sqlite_master where name='watch_models'").fetchone() else "null"   # a bare number would name a column
+            for pid, in db.execute(f"""select min(id) from photos where json_valid(result) group by {part},
+                    json_extract(result,'$.modelFingerprint'), json_type(result,'$.receivedAt') is null,
+                    json_type(result,'$.fieldAssignment.receivedAt') is null""").fetchall():
+                if judged := _judged_one(stops, run, model, pid):
+                    found.add(judged)
+    except (OSError, sqlite3.Error, ValueError, KeyError, TypeError, AttributeError):
+        return found   # the inspection is named as one that cannot be read, and so is each photo of it
+    if at_rest.settled(state[0], at):
+        _in_inspections[str(path)] = state, found
+        while len(_in_inspections) > INSPECTIONS:
+            _in_inspections.pop(next(iter(_in_inspections)), None)
+    return found
+
+
+def _judged_one(stops, run, model, pid):
+    basis = stops._kept(run, pid)[0]
+    return basis and (model, basis["modelFingerprint"], basis["designationRevision"])
+
+
+def files_unconfirmed(held, state, asked, mark, present, ledger):
+    """Does a photo that waits have model files that cannot be confirmed? Asked while nobody holds the ledger: after a start
+    the first question reads every file of the model. ``asked``: ``judged_files`` of the ledger as it was in ``mark``.
+    A decision that was stored meanwhile can have ended the wait, so the ledger is read again then. The files are known by
+    then. After the third time the last answer stands: a line stores decisions all day. ``ledger``: opens it for one reading."""
+    stops, told = pass_stops.Stops(held.project, state, None), {}
+    file = store.v2_dir(held.project) / decision_records.FILE
+
+    def unconfirmed(judged):
+        if judged not in told:
+            model, files, designation = judged
+            given = pass_stops.Pass(pass_stops.PHOTO, pass_stops.OWN, model,
+                                    dict(modelFingerprint=files, designationRevision=designation))
+            told[judged] = stops._asked(pass_stops._model_files, stops, given) == model_binding.UNCONFIRMED
+        return told[judged]
+
+    def among(run, model, late):
+        """Is it a photo that waits? The others of the inspection can have been decided."""
+        if not any(map(unconfirmed, _judged_there(stops, run, model))):
+            return False
+        with ledger() as db:
+            photos = [*late, *(waiting_in(db, run) if db else ())]
+        with stops.originals():
+            return any(present(f"{run}-{pid}") and stops._asked(
+                lambda: (judged := _judged_one(stops, run, model, pid)) and unconfirmed(judged)) is True for pid in photos)
+
+    for _ in range(3):
+        known, older = asked
+        found = any(map(unconfirmed, known)) or any(among(run, model, late) for (run, model), late in older.items())
+        now = at_rest.store_mark(file)
+        if now == mark:
+            break
+        try:
+            mark = now
+            with ledger() as db:
+                asked = judged_files(held, db, present) if db else (set(), {})
+        except sqlite3.Error as exc:
+            if not record_wait.busy(exc):
+                raise
+            break
+    return found
+
+
 def _countable(held, db):
     """Until the facts of the trends name every record, a list of the passes that wait reads them all: not those of a large ledger."""
     from . import pass_releases
 
     if held.together and not held.ready and not held.facts and pass_releases._many(db):
-        raise ApiV2Error(503, "records_preparing", PREPARING)
+        from . import operation_trends
+        raise operation_trends.preparing(store.v2_dir(held.project), PREPARING)
 
 
 def apart_rows(held, db):
@@ -808,14 +969,7 @@ class Moment:
 
     def _written(self):
         """Has nobody stored a decision, the files say so without being opened."""
-        found = []
-        for name in (decision_records.FILE, decision_records.FILE + "-wal"):
-            try:
-                entry = os.stat(store.v2_dir(self.project) / name)
-                found.append((entry.st_ino, entry.st_size, entry.st_mtime_ns))
-            except OSError:
-                found.append(None)
-        return found
+        return at_rest.store_mark(store.v2_dir(self.project) / decision_records.FILE)
 
     def lasted(self):
         """Does the same still hold every pass? When not, the inspections are counted again."""

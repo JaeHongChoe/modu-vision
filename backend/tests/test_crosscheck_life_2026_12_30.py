@@ -4,6 +4,7 @@ import io
 import json
 import sqlite3
 import subprocess
+import sys
 import zipfile
 from datetime import datetime, timezone
 from pathlib import Path
@@ -52,18 +53,21 @@ def check(tmp_path, monkeypatch):
     monkeypatch.setattr(life, "verify_passes", lambda copies: None)
     monkeypatch.setattr(life, "expected_copies", dict)
 
-    def compare(path, old, new, *, step="compare", status=200, previous=200, running=None):
+    def compare(path, old, new, *, step="compare", status=200, previous=200, running=None, extra=()):
         errors = []
-        paths = ["/api/v2" + path]
+        paths, replies = [], {}
+        for i, (route, before, after) in enumerate([(path, old, new), *extra]):
+            paths.append("/api/v2" + route)
+            replies[paths[-1]] = after
+            (folder / str(i)).write_bytes(blob(before))
+            (folder / f"{i}.status").write_text(str(previous))
         (folder / "urls").write_bytes(blob(paths))
-        (folder / "0").write_bytes(blob(old))
-        (folder / "0.status").write_text(str(previous))
 
         def read(url, timeout):
-            assert url == paths[0]
-            if isinstance(new, Exception):
-                raise new
-            return SimpleNamespace(status_code=status, content=blob(new))
+            reply = replies[url]
+            if isinstance(reply, Exception):
+                raise reply
+            return SimpleNamespace(status_code=status, content=blob(reply))
 
         api = SimpleNamespace(origin="", http=SimpleNamespace(get=read))
         monkeypatch.setattr(life, "api", api, raising=False)
@@ -1825,8 +1829,12 @@ def test_success_before_first_receipt(sixth):
 
 @pytest.mark.parametrize("late", [False, pytest.param(True)])
 def test_last_batch_receipt_between_two_reads(life_journal, monkeypatch, late):
+    last_batch(life_journal, monkeypatch, late)
+
+
+def last_batch(life_journal, monkeypatch, late=False, restored=None):
     # The listener keeps running while reconcile reads status and photos after it has sampled receipts.
-    _, events, errors = life_journal
+    records, events, errors = life_journal
     (life.root / "line").mkdir()
     stamp = life_receipt({}, 0, 0)["arrivedAt"]
     clock = [stamp]
@@ -1836,6 +1844,10 @@ def test_last_batch_receipt_between_two_reads(life_journal, monkeypatch, late):
     monkeypatch.setattr(life, "notices", lambda: list(events))
     for release in (life.PUBLISHED, life.RELEASED, life.NOBODY, life.RELEASED):
         with life.acting("serving", release=release):
+            clock[0] += 1
+        if restored and release == life.PUBLISHED:
+            records.append(dict(life_record(), runId="r"))
+            events.append(dict(records[0], place=0, arrivedAt=clock[0], delivery="1"))
             clock[0] += 1
     initial = [dict(life_record(), decisionId=f"z-{n}", runId="z", rowId=n, name=f"last-{n - 1}.png",
                     reasons=["low_confidence"]) for n in (1, 2)]
@@ -1874,7 +1886,12 @@ def test_last_batch_receipt_between_two_reads(life_journal, monkeypatch, late):
             return dict(items=[dict(id=n, decisionRevision=len(row["overrideHistory"]), decision=row["humanVerdict"],
                                     verdict="REVIEW") for n, row in enumerate(rows, 1)])
         if path.endswith("/decisions"):
+            if restored:
+                old = dict(records[0], verdict=restored, initialVerdict=restored, modelVerdict=life.SHORT[restored])
+                return dict(items=[old, *rows])
             return dict(items=rows)
+        if path.endswith("/inspections/z"):
+            return dict(total=2, processed=2, counts=dict(OK=1, NG=1), reviewCount=0)
         if late and path.endswith("/operations-status"):
             tell(initial[1], 105)
         return {}
@@ -1887,9 +1904,750 @@ def test_last_batch_receipt_between_two_reads(life_journal, monkeypatch, late):
     monkeypatch.setattr(life, "photo", lambda *args: (b"x",), raising=False)
     monkeypatch.setattr(life, "notices_in", ledger)
     life.inspect_last()
+    if restored:
+        life.every_photo("last")
+        assert life.receiver(events)[0]["r-1"]["verdict"] == "재검"
+        if restored == "불합격":
+            reject(errors)
+            return
     if late:
         assert life.receiver(events)[0]["z-2"]["verdict"] == "재검" and rows[1]["verdict"] == "불합격"
         assert life.last_word(events)
         reject(errors)
     else:
         assert not errors
+
+
+# Eighth reading. The receiver still holds its copy from before the restore.
+@pytest.mark.parametrize("word", ["재검", pytest.param("불합격", marks=gap("K107"))], ids=["review", "reject"])
+def test_eighth_restored_word(life_journal, monkeypatch, word):
+    last_batch(life_journal, monkeypatch, restored=word)
+
+
+@pytest.mark.parametrize("word", ["재검", pytest.param("불합격", marks=gap("K108")), pytest.param("합격", marks=gap("K109"))],
+                         ids=["review", "reject", "pass"])
+def test_eighth_final_pages(sixth, life_journal, monkeypatch, word):
+    run = P + "/inspections/new"
+    second = dict(sixth.initial, decisionId="new-2", rowId=2, name="b.png")
+    sixth.listed.append(second)
+    sixth.events.append(dict(life_receipt(life.named_body(second), 13, 6), place=5, delivery="6"))
+    sixth.log["last"] = 6
+    sixth.log["attempts"].insert(0, [6, "2026-12-30T01:00:13Z", 1, 204, None, "decision"])
+    first = dict(id=1, name="a.png", decision="NG", verdict="REVIEW", decisionRevision=1, needsReview=False)
+    pages = {R: dict(total=1, processed=1, counts=dict(REVIEW=1), reviewCount=1),
+             R + "/photos": dict(items=[dict(first, decision=None, decisionRevision=2, needsReview=True)])}
+
+    def report(verdict):
+        shown = life.SHORT[verdict]
+        # The last complete read can change without any change to the receipts or human decisions.
+        pages[P + "/decisions"] = dict(items=[*sixth.listed[:-1], dict(second, verdict=verdict)])
+        pages[run + "/photos"] = dict(items=[first, dict(id=2, name="b.png", decision=None, verdict=shown,
+                                                       decisionRevision=0, needsReview=shown == "REVIEW")])
+        counts = dict(NG=2) if shown == "NG" else {"NG": 1, shown: 1}
+        pages[run] = dict(total=2, processed=2, counts=counts, reviewCount=counts.get("REVIEW", 0))
+
+    monkeypatch.setattr(life, "get", lambda path: pages.get(path, dict(items=[])))
+    report("재검")
+    assert not sixth.compare()
+    report(word)
+    life.every_photo("copy", "rejected")
+    errors = list(life_journal[2])
+    assert life.receiver(sixth.events)[0]["new-2"]["verdict"] == "재검"
+    assert not second["overrideHistory"] and second["modelVerdict"] == "REVIEW"
+    if word == "재검":
+        assert not errors and not sixth.later()
+    else:
+        reject(errors or sixth.later())
+
+
+@pytest.mark.parametrize("key", ["counts", "reviewCount"])
+def test_eighth_one_count_alone(key):
+    view = dict(total=1, processed=1, counts=dict(REVIEW=1), reviewCount=1)
+    photo = dict(id=1, verdict="REVIEW", decision=None, needsReview=True)
+    view[key] = dict(OK=1) if key == "counts" else 0
+    errors = life.verdicts_agree(R, view, [photo], [life_record()], whole=True)
+    assert len(errors) == 1 and f"the {key} of the inspection" in errors.pop()
+
+
+@pytest.mark.parametrize("split,wrong", [("val", 0), ("test", 0),
+                                         pytest.param("val", 1, marks=gap("K110")),
+                                         pytest.param("test", 1, marks=gap("K111"))])
+def test_eighth_two_pages_one_evaluation(check, monkeypatch, split, wrong):
+    from backend.api.v2 import verdict
+
+    names = ["불량", "양품"] * 10
+    chart = dict(normalLabels=["양품"], currentDefectThreshold=.6, photos=[
+        dict(defective=name == "불량", predicted=name, score=.9) for name in names])
+    counts = verdict.validation_counts([(name, name, .9) for name in names], ["양품"], .6, .6)
+    policy = dict(reason=None, effectiveThreshold=.6, effectiveDefectThreshold=.6, counts=counts)
+    current = dict(policy, additionalZeroMissDefectsNeeded=None, notShown=life.NOT_SHOWN, heldCounts=counts)
+    if split == "test":
+        current.update(testCounts=counts)
+    # In validation the matrix proves a rejection despite a perfect chart. In test the matrix
+    # proves zero errors despite the model list. In both cases the results and card have all six cells.
+    rejected = wrong if split == "val" else 0
+    facts = dict(split=split, total=20, defects=10, missed=0, overcalls=rejected)
+    result = dict(split=split, total=20, evaluationFacts=facts, validationPolicy=policy,
+                  confusion=dict(labels=["불량", "양품"], cells=[[10, 0], [rejected, 10 - rejected]]),
+                  mistakes=[dict(truth="양품", prediction="불량", confidence=1.)] * rejected)
+    saved = {M + "/results": result, M + "/evaluation-charts": dict(preview=chart)}
+    monkeypatch.setattr(life, "published", saved.get)
+    metrics = dict(total=20, missed=0)
+    model = dict(id="m", metrics={split: metrics})
+    card = clean_card(split)
+    assert card["code"] == "usable" and card["cells"]["goodPassed"] == 10
+    new = dict(model, modelUse=card, metrics={split: dict(metrics, wrong=wrong)})
+    errors = check(P + "/models", dict(items=[model]), dict(items=[new]),
+                   extra=[(M + "/results", result, dict(result, validationPolicy=current))])
+    if wrong:
+        reject(errors)
+    else:
+        assert not errors
+
+
+@gap("K112")
+def test_eighth_answer_during_last_journal_read(tmp_path):
+    script = Path(life.__file__).with_name("customer_life.sh").read_text()
+    recovery = script[script.index("RECOVERY_WAIT="):script.index("\nlistener() {")]
+    done = subprocess.run(["bash", "-c", "set -euo pipefail\n" + recovery + """
+LIFE=$PWD
+unset SECONDS; SECONDS=0
+sleep() { SECONDS=$((SECONDS+$1)); }
+result() { echo "RESULT $*"; }
+fail() { echo "FAILED $*"; }
+health() { [[ -e up ]] && echo live; }
+journalctl() { if ((SECONDS >= 4)); then touch up; fi; echo 'tools/upgrade --return'; }
+recovery @7
+"""], cwd=tmp_path, capture_output=True, text=True, check=True, timeout=10)
+    assert "after interruption revision=live" in done.stdout
+    reject("FAILED" in done.stdout)
+
+
+@pytest.mark.parametrize("threshold", [.6, .7, pytest.param(None, marks=gap("K113"))])
+def test_eighth_current_threshold(check, monkeypatch, threshold):
+    from backend.api.v2 import verdict
+
+    rows = [(name, name, .9) for name in ("양품", "불량")]
+    chart = dict(normalLabels=["양품"], currentDefectThreshold=.6, photos=[
+        dict(defective=name == "불량", predicted=name, score=score) for name, _, score in rows])
+    held = verdict.validation_counts(rows, ["양품"], .6, .6, True)
+    counts = verdict.called_good_counts(rows, ["양품"], .6, .6)
+    policy = dict(reason="no_training_pass_cutoff", effectiveThreshold=.6, counts=held)
+    old = dict(split="val", validationPolicy=policy)
+    saved = {M + "/results": old, M + "/evaluation-charts": dict(preview=chart)}
+    monkeypatch.setattr(life, "published", saved.get)
+    new = dict(old, validationPolicy=dict(policy, counts=counts, heldCounts=held, noPassLine=True,
+                                          independentMisses=None, missRateUpper95=None,
+                                          additionalZeroMissDefectsNeeded=None, notShown=life.NOT_SHOWN))
+    if threshold is not None:
+        new.update(settingsForecast=dict(settingsRevision='"' + "a" * 64 + '"', ordinaryThreshold=threshold,
+                                         counts=counts, testCounts=None))
+    errors = check(M + "/results", old, new)
+    if threshold == .6:
+        assert not errors
+    else:
+        reject(errors)
+
+
+def test_eighth_sorting_repeat(life_journal, monkeypatch):
+    from backend.api.v2 import decision_records
+
+    before = life.named_body(dict(life_record(), sorting=True, verdict="분류 · 종류", modelDisplayName="처음",
+                                  modelVerdict=None, prediction="종류", reasons=["sorted_by_model"]))
+    after = dict(before, modelDisplayName="나중")
+    (life.root / "before.notices").write_bytes(blob(queue(waiting=[[1, "decision", 0, "r-1"]], texts=[[1, before]])))
+    monkeypatch.setattr(life, "acts", lambda name: [(dict(release=life.NOBODY), dict(place=1), None)])
+    events = [dict(body, place=i, delivery="1", noticeRevision=1) for i, body in enumerate((before, after))]
+    assert decision_records._waited_pass(decision_records.RESTORED, json.dumps(before), after)
+    assert not life.receiver(events)[1]
+    events[1]["verdict"] = "분류 · 다름"
+    assert life.receiver(events)[1]
+
+
+# R808. The upgrade keeps the target release's own return program. Exercise the two
+# commands against the same generations of genuine tools, in independent installations.
+@pytest.mark.parametrize("command", ["printed", "changed"])
+def test_r808_earlier_copy(tmp_path, monkeypatch, command):
+    import os
+    import shutil
+    import socket
+    import sys
+    import threading
+    import time
+    from contextlib import closing
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+    from tempfile import TemporaryDirectory
+
+    from backend.tests import test_acceptance_rollback_2026_12_22 as roll
+    from backend.tests import test_upgrade_return_2026_12_22 as upgrades
+
+    installed, first, current = "d7cd1b7ff6", "2ab0b5103d", "HEAD"
+    if sys.platform != "linux" or not shutil.which("ss"):
+        pytest.skip("The installation fixture runs on Linux with ss")
+    for commit in (installed, first, current):
+        if subprocess.run(["git", "cat-file", "-e", commit + "^{commit}"], cwd=roll.REPO, capture_output=True).returncode:
+            pytest.skip("The three historical releases are needed")
+    notices = []
+
+    class Listener(BaseHTTPRequestHandler):
+        def do_POST(self):
+            body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            notices.append(dict(body, delivery=self.headers["X-Modu-Delivery-Id"], place=len(notices)))
+            self.send_response(204)
+            self.end_headers()
+
+        def log_message(self, *args):
+            pass
+
+    def port():
+        with socket.socket() as sock:
+            sock.bind(("localhost", 0))
+            number = sock.getsockname()[1]
+        assert not subprocess.check_output(["ss", "-Hltn", "sport", "=", str(number)])
+        return number
+
+    with TemporaryDirectory(dir=tmp_path) as scratch, HTTPServer(("localhost", port()), Listener) as listener:
+        root = Path(scratch)
+        site = upgrades.Installation.__new__(upgrades.Installation)
+        site.checkout, site.data = root / "checkout", root / "data"
+        site.pid, site.log, site.port = root / "pid", root / "log", port()
+        tools, home = root / "bin", root / "home"
+        for name in ("npm", "uv", "systemctl", "node"):
+            roll.script(tools / name, "#!/bin/sh\necho 24\n" if name == "node" else "#!/bin/sh\nexit 0\n")
+        site.env = dict(PATH=os.pathsep.join([str(tools), os.defpath]), HOME=str(home), LANG="C.UTF-8",
+                        MV_DATA=str(site.data), MV_DEVICE="cpu", CUDA_VISIBLE_DEVICES="", MV_UPGRADE_START_WAIT="90",
+                        GIT_CONFIG_GLOBAL=os.devnull, OMP_NUM_THREADS="1", OPENBLAS_NUM_THREADS="1",
+                        SERVICE_LOG=str(site.log), SERVICE_PID=str(site.pid), SERVICE_PORT=str(site.port),
+                        TEST_PORT=str(listener.server_port), TMPDIR=str(root))
+        for key in ("VISION_AI_STUDIO_USER_DATA_DIR", "MODU_FLOW_TEMPLATE_DIR", "MODU_SPLIT_MANIFEST_DIR", "MODU_THUMBNAIL_CACHE_DIR"):
+            site.env[key] = str(root / key)
+        if "LD_LIBRARY_PATH" in os.environ:
+            site.env["LD_LIBRARY_PATH"] = os.environ["LD_LIBRARY_PATH"]
+        subprocess.run(["git", "clone", "-q", "--shared", "--no-checkout", str(roll.REPO), str(site.checkout)],
+                       env=site.env, check=True)
+        site.run("git", "checkout", "-q", "--detach", installed)
+        assert site.head().startswith(installed)
+        current = subprocess.check_output(["git", "rev-parse", current], cwd=roll.REPO, text=True).strip()
+        # As in the installation tests, use the existing interpreter, a service controller
+        # and a synthetic model. Substitute only the network leg of the notice with local HTTP.
+        python = site.checkout / ".team-backend/bin/python"
+        controller = root / "control"
+        entry = root / "serve.py"
+        entry.write_text("""
+import http.client, os
+from backend import team_server, webhook_transport
+def local(url, data, headers):
+    c = http.client.HTTPConnection("localhost", int(os.environ["TEST_PORT"]), timeout=5)
+    try:
+        c.request("POST", "/", body=data, headers=headers)
+        return c.getresponse().status
+    finally:
+        c.close()
+webhook_transport.post = local
+team_server.main()
+""")
+        roll.script(python, f"""#!/bin/sh
+if [ "$1 $2 $3" = "-m backend.team_server serve" ]; then
+    shift 2
+    PYTHONPATH="$PWD" exec "{sys.executable}" "{entry}" "$@"
+fi
+exec "{sys.executable}" "$@"
+""")
+        roll.script(controller, roll.TEAMCTL.replace(".team-backend/bin/python -m backend.team_server serve", "deploy/run"))
+        (site.checkout / "web/dist/assets").mkdir(parents=True, exist_ok=True)
+        (site.checkout / "web/dist/index.html").write_text("frontend")
+        site.data.mkdir()
+        site.run(python, "-m", "backend.team_server", "init", "--data", site.data, "--admin", "admin",
+                 input=roll.PASSWORD + "\n")
+        (site.data / "projects").mkdir(exist_ok=True)
+        site.run("deploy/self-signed-cert", "--name", "localhost")
+        site.certificate = (site.data / "tls/server.crt").read_bytes()
+        settings = home / ".config/modu-team/env"
+        settings.parent.mkdir(parents=True, exist_ok=True)
+        settings.write_text(f"MV_DATA={site.data}\n")
+        seed = site.run(python, "backend/tests/upgrade_site.py", site.data, PYTHONPATH=str(site.checkout))
+        seeded = json.loads(seed.stdout.splitlines()[-1])
+        run = f"/api/v2/projects/{seeded['project']}/inspections/{seeded['run']}"
+        ledger, = site.data.glob("projects/*/v2/line-decisions.sqlite")
+        with closing(sqlite3.connect(ledger)) as db, db:
+            db.execute("insert or replace into hook(id,url,secret) values(1,?,?)",
+                       (f"https://localhost:{listener.server_port}/", "synthetic"))
+        previous, today = root / "first", root / "today"
+        for dest, rev in ((previous, first), (today, current)):
+            roll.script(dest, site.run("git", "show", rev + ":deploy/upgrade").stdout)
+
+        def screen(what, result):
+            print(what, result.returncode, (result.stdout + result.stderr).replace(str(root), "SCRATCH"), flush=True)
+
+        def state(ledger, key):
+            with closing(sqlite3.connect(ledger)) as db:
+                return json.loads(db.execute("select body from decisions where id=?", (key,)).fetchone()[0])
+
+        thread = threading.Thread(target=listener.serve_forever)
+        thread.start()
+        try:
+            site.run(controller, "start")
+            assert site.health() == 200
+            # Intercept the first checkout before git runs. Kill only the upgrade PID we spawned.
+            roll.script(tools / "git", """#!/bin/sh
+if [ "$1 $2" = "checkout --detach" ] && [ -n "$CUT_PID" ]; then
+    [ "$PPID" = "$UPGRADE_PID" ] || exit 2
+    echo "$PPID" > "$CUT_PID"
+    kill -KILL "$PPID"
+    exit 1
+fi
+exec /usr/bin/git "$@"
+""")
+            cut = root / "cut"
+            with subprocess.Popen(["bash", "-c", 'export UPGRADE_PID=$$; exec "$@"', "upgrade",
+                                   previous, site.checkout, controller, first], cwd=site.checkout,
+                                  env=dict(site.env, CUT_PID=str(cut)), stdout=subprocess.PIPE,
+                                  stderr=subprocess.PIPE, text=True) as proc:
+                out, err = proc.communicate(timeout=240)
+                screen("first", subprocess.CompletedProcess([], proc.returncode, out, err))
+                assert proc.returncode == -9 and int(cut.read_text()) == proc.pid
+            facts = json.loads((site.data / ".before-upgrade/return.json").read_text())
+            assert facts["phase"] == "switching" and "installing" not in facts and site.head().startswith(installed)
+            kept = site.checkout / ".team-previous/tools/upgrade_return.py"
+            assert kept.read_text() == site.run("git", "show", first + ":backend/upgrade_return.py").stdout
+            site.run(controller, "start")
+            assert site.health() == 200
+            monkeypatch.setattr(life, "root", root, raising=False)
+            monkeypatch.setattr(life, "step", "continue", raising=False)
+            (root / "base").write_text(f"/projects/{seeded['project']}")
+
+            def reject_photo():
+                with site.browser() as client:
+                    rows = client.get(run + "/photos").raise_for_status().json()["items"]
+                    row = next(r for r in rows if not r["decision"] and r["verdict"] != "NG")
+                    key = f"{seeded['run']}-{row['id']}"
+                    before = state(ledger, key)
+                    policy = client.get(run).raise_for_status().json()["policyRevision"]
+                    decision = client.post(run + f"/photos/{row['id']}/decision", json=dict(
+                        decision="NG", override=True, revision=row["decisionRevision"], policyRevision=policy))
+                    assert decision.status_code == 200, decision.text
+                    assert decision.json()["decision"] == "NG"
+                for _ in range(200):
+                    if any(e.get("decisionId") == key and e.get("verdict") == "불합격" for e in notices):
+                        break
+                    time.sleep(.1)
+                assert life.receiver(notices)[0][key]["verdict"] == "불합격"
+                assert state(ledger, key)["humanVerdict"] == "NG"
+                print("after restart", before["verdict"], "->", state(ledger, key)["verdict"], flush=True)
+                return row, before, key
+
+            row, before, key = reject_photo()
+            refused = site.run(today, site.checkout, controller, current, check=False)
+            screen("second", refused)
+            assert refused.returncode == 1 and "끝나지 않은 업그레이드" in refused.stderr
+            printed, = [line.strip() for line in refused.stderr.splitlines() if line.startswith("  MV_DATA=")]
+            assert " --return " in printed and str(site.checkout) in printed
+            preview = site.run(today, "--return", site.checkout, controller, check=False)
+            screen("same record, current preview", preview)
+            assert preview.returncode == 3 and "사람이 불합격으로 판정한 기록 1건" in preview.stdout
+            assert "전체 목록:" in preview.stdout and "--accept-loss" in preview.stdout
+            assert json.loads((site.data / ".before-upgrade/return.json").read_text()) == facts
+            assert site.head().startswith(installed) and state(ledger, key)["humanVerdict"] == "NG"
+            assert site.health() == 200 and life.receiver(notices)[0][key]["verdict"] == "불합격"
+            if command == "changed":
+                # Consent names the list for one photo. A second rejection came in meanwhile.
+                printed, = [line.strip() for line in preview.stdout.splitlines() if line.startswith("  MV_DATA=")]
+                assert "--accept-loss" in printed
+                first_key = key
+                summary, = (site.data / "backups/upgrades/records").glob("*.json")
+                consent = json.loads(summary.read_text())["records"]
+                listed_ids = {item.get("id") for item in consent if item["kind"] == "decision"}
+                row, before, key = reject_photo()
+                assert first_key in listed_ids and key not in listed_ids
+                print("second rejection outside the consent list", flush=True)
+            back = site.run("env", "-u", "MV_DATA", "bash", "-c", printed, check=False)
+            screen(command, back)
+            listed = "전체 목록:" in back.stdout + back.stderr and "--accept-loss" in back.stdout + back.stderr
+            assert back.returncode in (0, 3)
+            if listed and back.returncode == 3:
+                assert state(ledger, key)["humanVerdict"] == "NG"
+                return
+            assert site.health() == 200
+            with site.browser() as client:
+                rows = client.get(run + "/photos").raise_for_status().json()["items"]
+            after = next(r for r in rows if r["id"] == row["id"])
+            held = life.receiver(notices)[0][key]["verdict"]
+            aside = list(root.glob("data.after-upgrade-*/projects/*/v2/line-decisions.sqlite"))
+            print("list", listed, "live", state(ledger, key)["verdict"], "human", after["decision"], "receiver", held,
+                  "aside", [state(path, key)["verdict"] for path in aside], flush=True)
+            if not listed and after["decision"] is None and state(ledger, key)["verdict"] == before["verdict"]:
+                assert held == "불합격"
+                assert len(aside) == 1 and state(aside[0], key)["humanVerdict"] == "NG"
+                raise Silent("the rejection left live data without a list")
+            assert listed or after["decision"] == "NG"
+        finally:
+            site.run(controller, "stop", check=False)
+            listener.shutdown()
+            thread.join()
+
+
+def test_r808_return_record_before_startup_marker(tmp_path, monkeypatch):
+    """A service can start between publishing the return record and publishing the startup barrier."""
+    from backend import upgrade_return as undo
+    from backend.tests import test_return_before_switch_2026_12_31 as window
+    from backend.tests.prepared_installation import prepare
+    from deploy import prepared
+
+    checkout, data = tmp_path / "checkout", tmp_path / "data"
+    checkout.mkdir()
+    data.mkdir()
+    prepare(data)
+    window.copies.ledger(data, {1: (window.live.REVIEW, None)})
+    monkeypatch.chdir(checkout)
+    monkeypatch.setattr(undo.os, "sync", lambda: None)
+    for role in ("AUTHOR", "COMMITTER"):
+        for field in ("NAME", "EMAIL"):
+            monkeypatch.setenv(f"GIT_{role}_{field}", "test")
+
+    def git(*args):
+        return undo._git(checkout, *args)
+
+    git("init", "-q")
+    git("commit", "--allow-empty", "-qm", "previous")
+    old = git("rev-parse", "HEAD")
+    git("commit", "--allow-empty", "-qm", "installed")
+    current = git("rev-parse", "HEAD")
+    git("checkout", "-q", "--detach", old)
+    undo.keep(data, checkout, old, current, tmp_path / "archive")
+    git("checkout", "-q", "--detach", current)
+    undo.mark(data, checkout, installing=True, phase="opened", openedAt=undo.now())
+    assert not undo.losses(data)
+
+    class Cut(Exception):
+        pass
+
+    def interrupt(_):
+        raise Cut
+
+    with monkeypatch.context() as m:
+        m.setattr(undo, "_mark", interrupt)
+        with pytest.raises(Cut):
+            undo.put_back(data, checkout)
+
+    if undo.verify(data, checkout)["phase"] != "returning":
+        return  # no sealed instruction to skip a fresh comparison
+    assert git("rev-parse", "HEAD") == current
+    try:
+        prepared.require_prepared(data, starting=True, remember=True)
+    except ValueError:
+        return  # the startup barrier covers the cut
+    assert not (data / undo.MARKER_FILE).exists()
+    print("returning, no marker, start allowed")
+    relative = window.copies.LEDGER.format("sample")
+    new = f"{window.copies.RUN}-2"
+    window.record(data / relative, new, window.live.REJECT)
+    assert new in window.recorded(data / relative)
+    assert any(row.get("id") == new and row["kind"] == "verdict" for row in undo.losses(data))
+    print("new rejection in live ledger and visible to a fresh comparison")
+    undo.ready(data, checkout)
+    try:
+        aside, notes = undo.put_back(data, checkout)
+    except undo.LossNotAccepted:
+        return
+    assert git("rev-parse", "HEAD") == old
+    if new not in window.recorded(data / relative):
+        assert new in window.recorded(aside / relative)
+        assert not any(line.startswith("again ") for line in notes)
+        print("resumed without consent, rejection only in aside")
+        raise Silent("resumed return moved a new rejection out of live data")
+
+
+def test_r808_meanwhile_rechecks_the_record(tmp_path, monkeypatch):
+    """The decision call answers NG but the following photo page and CSV are still at review."""
+    errors, posts = [], []
+    (tmp_path / "base").write_text(P)
+    (tmp_path / "copy").write_bytes(blob([R, "copy"]))
+    monkeypatch.setattr(life, "root", tmp_path, raising=False)
+    monkeypatch.setattr(life, "step", "before-switch", raising=False)
+    monkeypatch.setattr(life, "fail", errors.append)
+    pages = {"/projects": dict(items=[dict(id="p", name="sample")]), P + "/models": dict(activeModelId="m"),
+             R: dict(policyRevision=1), R + "/results.csv": b"REVIEW",
+             R + "/photos": dict(items=[dict(id=1, decision=None, decisionRevision=0, verdict="REVIEW")])}
+    monkeypatch.setattr(life, "get", pages.__getitem__)
+
+    def reply(method, path, json):
+        posts.append((method, path, json["decision"]))
+        return dict(decision="NG", decisionRevision=1)
+
+    monkeypatch.setattr(life, "api", SimpleNamespace(v2=reply), raising=False)
+    life.records(True)
+    life.attempt("meanwhile", life.decide_meanwhile)
+    assert posts == [("POST", R + "/photos/1/decision", "NG")]
+    life.attempt("records", lambda: life.records(False))
+    reject(errors)
+
+
+# Ninth reading. Use the installed release's real start check and the writer's
+# own Python and shell. The current comparison runs against this earlier pair.
+@pytest.fixture
+def ninth_installation(tmp_path):
+    from backend.tests import test_upgrade_return_2026_12_22 as upgrades
+
+    site = upgrades.Installation(tmp_path)
+    assert not subprocess.check_output(["ss", "-Hltn", "sport", "=", str(site.port)])
+    try:
+        # No outgoing hook is needed for the two ledgers here.
+        site.run("deploy/teamctl", "start")
+        assert site.health() == 200
+        site.before = site.records()
+        yield site
+    finally:
+        site.run("deploy/teamctl", "stop", check=False)
+
+
+@gap("K124")
+@pytest.mark.skipif(sys.platform != "linux", reason="Linux deploy scripts")
+@pytest.mark.parametrize("writer", ["2ab0b5103d", "16984d9803"])
+@pytest.mark.parametrize("command", ["printed", "current"])
+def test_ninth_returning_without_a_recheck(ninth_installation, writer, command):
+    """The first return stops inside _mark. Both shells must ask about a later rejection."""
+    import shutil
+    from backend import upgrade_return as undo
+    from backend.tests import test_return_before_switch_2026_12_31 as old
+    from backend.tests import test_return_goes_on_2026_12_31 as resume
+
+    site = ninth_installation
+    checkout, data, root = site.checkout, site.data, site.checkout.parent
+    controller = checkout / "deploy/teamctl"
+    current = old.upgrades.REPO / "deploy/upgrade"
+    late = writer != old.WRITER
+    today = site.release("deploy/added", "#!/bin/sh\n")
+    tools = old.earlier_tools(old.WRITER, root / "earlier")
+    shell = tools / "deploy/upgrade"
+    module = tools / "backend/upgrade_return.py"
+
+    def show(path):
+        return subprocess.run(["git", "show", f"{writer}:{path}"], cwd=old.upgrades.REPO, capture_output=True)
+
+    def screen(name, done):
+        text = done.stdout + done.stderr
+        print(writer, command, name, done.returncode, text.replace(str(root), "SCRATCH"), flush=True)
+        return text
+
+    # Only these two tools changed between the two generations. The test
+    # archive stops at the first. A snapshot can still test both record shapes.
+    prepared = checkout / "deploy/prepared.py"
+    original = show("deploy/prepared.py")
+    if original.returncode == 0:
+        prepared.write_bytes(original.stdout)
+        if late:
+            for path, dest in (("deploy/upgrade", shell), ("backend/upgrade_return.py", module)):
+                raw = show(path)
+                assert raw.returncode == 0
+                dest.write_bytes(raw.stdout)
+    else:
+        text = prepared.read_text()
+        assert text.count(resume.GUARD) == 1
+        prepared.write_text(text.replace(resume.GUARD, 'marker and phase == "returning" and starting'))
+    for file in (tools / "backend").iterdir():
+        shutil.copyfile(file, checkout / "backend" / file.name)
+    shutil.copyfile(shell, checkout / "deploy/upgrade")
+    # Trace only the module identity, never inputs or environment values.
+    site.env["TRACE_FILE"] = str(root / "modules")
+    old.rollback.script(checkout / ".team-backend/bin/python", f"""#!/bin/sh
+case "$1" in
+    */upgrade_return.py) echo "$2 $(sha256sum < "$1")" >> "$TRACE_FILE";;
+esac
+exec "{sys.executable}" "$@"
+""")
+    # A directory at the temporary marker path makes the real _mark fail
+    # before it publishes the startup marker. Remove it only after the cut.
+    obstruction = data / (undo.MARKER_FILE + ".tmp")
+    install = '#!/bin/sh\nmkdir "$MV_DATA/.team-restore-incomplete.tmp"\nexit 7\n' if late else old.INSTALLS
+    target = site.release("deploy/install", install)
+    upgrade = site.run(shell, checkout, controller, target, check=False)
+    screen("upgrade", upgrade)
+    assert site.head() == target
+    if late:
+        assert upgrade.returncode == 7
+    else:
+        assert upgrade.returncode == 0 and undo.record(data)["phase"] == "opened"
+        obstruction.mkdir()
+        cut = site.run(shell, "--return", checkout, controller, check=False)
+        text = screen("first return", cut)
+        if cut.returncode == 3:
+            assert not old.rejects(site.ledger)
+            cut = old.by_hand(site, old.printed(text))
+            screen("first consent", cut)
+        assert cut.returncode == 1
+    obstruction.rmdir()
+    if late and original.returncode:
+        undo.mark(data, checkout, installing=True)
+    facts = undo.verify(data, checkout)
+    assert facts["phase"] == "returning" and not (data / undo.MARKER_FILE).exists()
+    assert "asked" not in facts and "finished" not in facts
+    assert (facts.get("installing") is True and not facts.get("openedAt")) if late else (
+        "installing" not in facts and facts["openedAt"])
+    assert not old.rejects(site.ledger)
+    site.run(controller, "start")
+    assert site.health() == 200
+    key = old.rejected_by_a_person(site, 0)
+    assert old.rejects(site.ledger) == {key}
+    assert any(row.get("id") == key for row in undo.to_accept(data))
+    refused = site.upgrade(today)
+    said = screen("room", refused)
+    assert refused.returncode == 1 and "끝나지 않은 업그레이드" in said
+    assert old.rejects(site.ledger) == {key} and site.health() == 200
+    trace = root / "modules"
+    trace.write_text("")
+    if command == "printed":
+        back = old.by_hand(site, old.printed(said))
+    else:
+        back = site.run(current, "--return", checkout, controller, check=False)
+    text = screen("resume", back)
+    if back.returncode == 3:
+        assert "--accept-loss" in text and "전체 목록:" in text and key in old.rejects(site.ledger)
+        return
+    assert back.returncode == 0 and site.head() == site.previous and site.health() == 200
+    actions = trace.read_text().splitlines()
+    used = hashlib.sha256(module.read_bytes()).hexdigest()
+    assert any(line.startswith("put-back " + used) for line in actions)
+    if key not in old.rejects(site.ledger) and "--accept-loss" not in text and "전체 목록:" not in text:
+        aside, = site.kept_aside()
+        ledger, = aside.glob("projects/*/v2/line-decisions.sqlite")
+        assert key in old.rejects(ledger) and str(aside) in text
+        print(writer, command, "writer module confirmed, rejection only in named aside", flush=True)
+        raise Silent("a pre-P1 return resumed without asking about the new rejection")
+    assert key in old.rejects(site.ledger)
+
+
+@gap("K125")
+@pytest.mark.skipif(sys.platform != "linux", reason="Linux deploy scripts")
+def test_ninth_unsealed_next_step(ninth_installation):
+    """The earlier installation is still up. Can an administrator identify the unsealed copy and preserve its newer work?"""
+    from backend.tests import test_return_before_switch_2026_12_31 as old
+
+    site = ninth_installation
+    prepared = site.checkout / "deploy/prepared.py"
+    text = prepared.read_text()
+    assert text.count(old.GUARD) == 1
+    prepared.write_text(text.replace(old.GUARD, "if"))
+    site.previous = site.commit()
+    target = old.begun_by(site, "d7cd1b7ff6", stand_in=False)
+    key = old.rejected_by_a_person(site, 0)
+    assert (site.data / ".before-upgrade/tools/upgrade").is_file()
+    assert not (site.checkout / ".team-previous/seal.json").exists()
+    calls = site.calls()
+    screens = []
+    for done in (site.upgrade(target), site.run(old.upgrades.REPO / "deploy/upgrade", "--return",
+                                               site.checkout, site.checkout / "deploy/teamctl", check=False)):
+        screens.append(done.stdout + done.stderr)
+        print("unsealed", done.returncode, screens[-1].replace(str(site.checkout.parent), "SCRATCH"), flush=True)
+        assert done.returncode == 1 and site.head() == site.previous and site.health() == 200
+        assert site.calls() == calls and old.rejects(site.ledger) == {key}
+    if not any(".before-upgrade" in text or "docs/deploy.md" in text for text in screens):
+        raise Silent("neither refusal identifies the preserved return directory or points to manual recovery")
+
+
+@gap("K126")
+def test_ninth_offline_checkout_omits_earlier_tools():
+    """Use the same Git export rules as the full checkout step of deploy/offline/build."""
+    import tarfile
+
+    repo = Path(__file__).resolve().parents[2]
+    fixture = "backend/tests/fixtures/earlier_upgrade_tools.tar.xz"
+    archive = subprocess.check_output(["git", "archive", "HEAD", "backend/tests/fixtures"], cwd=repo)
+    with tarfile.open(fileobj=io.BytesIO(archive)) as bundle:
+        if fixture in bundle.getnames():
+            raise Silent("the checkout sent to the offline installer contains earlier upgrade tools")
+
+
+@pytest.mark.parametrize("compressed", [False, pytest.param(True, marks=gap("K127"))])
+def test_ninth_comparison_client(compressed):
+    """Can the upgrade still see a change of verdict if the answer has a content encoding?"""
+    import gzip
+
+    from fastapi import FastAPI, Header, Response, UploadFile
+    from fastapi.testclient import TestClient
+    from backend import upgrade_comparison as compare
+
+    app, requests = FastAPI(), []
+    headers = {"X-Vision-Token": "synthetic"}
+
+    @app.post("/api/v2/projects/p/models/m/predict")
+    def predict(file: UploadFile, x_vision_token: str = Header()):
+        requests.append((file.filename, file.file.read(), x_vision_token))
+        raw = b'{"verdict":"NG","confidence":0.8}'
+        if compressed:
+            return Response(gzip.compress(raw), media_type="application/json", headers={"Content-Encoding": "gzip"})
+        return Response(raw, media_type="application/json")
+
+    @app.get("/api/v2/projects/p/models/m/designation-preview")
+    def preview(x_vision_token: str = Header()):
+        requests.append(x_vision_token)
+        return {"passCriterion": {"rule": "held"}}
+
+    answers = compare.Answers.__new__(compare.Answers)
+    answers.client = TestClient(app, headers=headers, raise_server_exceptions=False)
+    prior = answers.photo("p", "m", "part.png", b"abc")
+    assert prior["verdict"] == "NG" and answers.passes("p", "m") is False
+    answers.client = compare.in_process(app, **headers)
+    assert answers.passes("p", "m") is False
+    try:
+        now = answers.photo("p", "m", "part.png", b"abc")
+    except Exception as exc:
+        if not compressed or type(exc).__name__ != "DecodingError":
+            raise
+        assert requests[0] == requests[-1] == ("part.png", b"abc", "synthetic")
+        raise Silent("the old client read the rejection and the new client tried to decode the same gzip body twice") from exc
+    assert requests == [("part.png", b"abc", "synthetic"), "synthetic", "synthetic", ("part.png", b"abc", "synthetic")]
+    assert prior == now
+
+
+@pytest.mark.parametrize("page,csv_word", [("NG", "불합격"), (None, "불합격"), ("NG", "재검")])
+def test_ninth_meanwhile_needs_both_readings(tmp_path, monkeypatch, page, csv_word):
+    pages = {"/projects": dict(items=[dict(id="p", name="sample")]), P + "/models": dict(activeModelId="m"),
+             R: dict(policyRevision=1), R + "/results.csv": "번호,현재 판정\n1,재검\n".encode(),
+             R + "/photos": dict(items=[dict(id=1, decision=None, decisionRevision=0, verdict="REVIEW")])}
+    errors = []
+    (tmp_path / "base").write_text(P)
+    (tmp_path / "copy").write_bytes(blob([R, "copy"]))
+    monkeypatch.setattr(life, "root", tmp_path, raising=False)
+    monkeypatch.setattr(life, "step", "before-switch", raising=False)
+    monkeypatch.setattr(life, "fail", errors.append)
+    monkeypatch.setattr(life, "get", pages.__getitem__)
+
+    def reply(method, path, json):
+        assert (method, path, json["decision"]) == ("POST", R + "/photos/1/decision", "NG")
+        pages[R + "/photos"]["items"][0].update(decision=page)
+        pages[R + "/results.csv"] = f"번호,현재 판정\n1,{csv_word}\n".encode()
+        return dict(decision="NG", decisionRevision=1)
+
+    monkeypatch.setattr(life, "api", SimpleNamespace(v2=reply), raising=False)
+    life.records(True)
+    life.decide_meanwhile()
+    if page == "NG" and csv_word == "불합격":
+        assert not errors
+    else:
+        assert len(errors) == 1 and "the reject of photo 1" in errors[0]
+
+
+@gap("K128")
+@pytest.mark.skipif(sys.platform != "linux", reason="Linux deploy scripts")
+def test_ninth_resume_preview_checks_which_service_runs(ninth_installation, monkeypatch):
+    """The author's earlier-start fixture asks for a line saying no version runs. Check actual health too."""
+    from backend.tests import test_return_goes_on_2026_12_31 as resume
+
+    site = ninth_installation
+    path = site.checkout / "deploy/prepared.py"
+    text = path.read_text()
+    assert text.count(resume.GUARD) == 1
+    path.write_text(text.replace(resume.GUARD, 'marker and phase == "returning" and (starting or _returning(root))'))
+    site.previous = site.commit()
+    resume.under_way(site, monkeypatch, "before the mark")
+    site.run("deploy/teamctl", "start")
+    assert site.health() == 200
+    key = resume.rejected_by_a_person(site, 0)
+    calls = site.calls()
+    asked = resume.go_on(site)
+    assert asked.returncode == 3 and "--accept-loss" in asked.stdout
+    assert key in resume.earlier.rejects(site.ledger)
+    if resume.upgrades.NONE_RUNS in asked.stdout and site.calls() == calls and site.health() == 200:
+        with site.browser() as client:
+            assert client.get(site.project + "/models").status_code == 200
+        raise Silent("the preview says no version is running while the service still answers")

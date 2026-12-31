@@ -11,8 +11,8 @@ import {
   type PointerEvent,
   type ReactNode,
 } from 'react';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { storeWrite } from '../../api/cacheWrite';
+import { useQueryClient } from '@tanstack/react-query';
+import { beginRequest, storeWrite, useQuery } from '../../api/cacheWrite';
 import { ApiError, useApi, useReloadEditedPhoto, type Photo } from '../../api';
 import type { Prompt, SmartProposal } from '../../api/generated';
 import { Button } from '../../components/Button';
@@ -147,16 +147,22 @@ export function AssistEditor({
           ? 'proposal'
           : 'saving';
   const refusedDrag = useRefusedDrag(onRefused);
-  /** 서버가 지금 가진 제안. 기다리던 화면을 떠난 뒤에 온 답도 여기에 두어, 그 사진으로 돌아오면 보인다. */
-  const keep = (value: SmartProposal | null) => {
-    suggestion.expectLocal(value ? (mask ? value.maskPng : value.tightBox.join(',')) : '');
-    // 거두는 요청이 서버에 닿기 전에 다시 읽으면 거둔 제안이 돌아온다.
-    storeWrite(qc, proposalKey, value, { reread: false });
+  /**
+   * 서버가 지금 가진 제안. 기다리던 화면을 떠난 뒤에 온 답도 여기에 두어, 그 사진으로 돌아오면 보인다. since는 그 답을 낸 요청이
+   * 시작한 차례다: 그 뒤에 물은 답이나 정한 것이 이미 있으면 넣지 않고 다시 읽는다. 거절한 제안이 그 전에 물은 답으로 돌아오지
+   * 않는다 (V56).
+   */
+  const keep = (value: SmartProposal | null, since: number, reread = true) => {
+    const stored = storeWrite(qc, proposalKey, value, { since, reread }) !== undefined;
+    if (stored)
+      suggestion.expectLocal(value ? (mask ? value.maskPng : value.tightBox.join(',')) : '');
+    return stored;
   };
   /** 쓸 수 없는 제안을 서버에서도 거둔다. 거두지 못하면 사진을 다시 열 때 다시 거둔다. */
   const withdraw = (id: string) => {
     setGone(true);
-    keep(null);
+    // 거두는 요청이 서버에 닿기 전에 다시 읽으면 거둔 제안이 돌아온다. 끝낸 조회를 다시 읽지 않는다.
+    keep(null, beginRequest(), false);
     withdrawn.current = smart
       ?.decide(project, photo.id, id, { action: 'reject' })
       .catch(() => undefined);
@@ -214,13 +220,14 @@ export function AssistEditor({
     if (!proposal || !smart || !allowed) throw new Error(M.cannotApply);
     if (accept) await beforeAccept?.();
     setRemove(false);
+    const since = beginRequest();
     try {
       const result = await smart.decide(project, photo.id, proposal.id, {
         action: accept ? 'accept' : 'reject',
         label,
       });
       if (accept) await onAccepted(proposal, result.revision);
-      keep(null);
+      keep(null, since);
       return 'done';
     } catch (e) {
       if (accept && e instanceof ApiError && e.code === 'label_request_open') {
@@ -273,10 +280,10 @@ export function AssistEditor({
     setWaiting(true);
     try {
       await withdrawn.current;
+      const since = beginRequest();
       const next = await smart.prompt(project, photo.id, body);
       // 새 제안이 왔으니 거둔 제안의 문장은 끝난다. 남으면 새 제안이 바꿀 종류를 가리고, 사진을 옮길 때 채택하지 않는다.
-      setGone(false);
-      keep(next);
+      if (keep(next, since)) setGone(false);
     } catch (e) {
       if (mine !== turn.current) return;
       if (e instanceof ApiError && e.code === 'revision_conflict') {

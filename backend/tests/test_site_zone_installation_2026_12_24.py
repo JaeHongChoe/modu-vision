@@ -20,7 +20,7 @@ import pytest
 
 from backend.site_time import _host, zone_name
 from backend.tests.test_acceptance_rollback_2026_12_22 import site as installation, upgrade  # noqa: F401
-from backend.tests.test_installer_first_day import free_port, run, site  # noqa: F401
+from backend.tests.test_installer_first_day import LISTEN, free_port, install_answering_service, run, site  # noqa: F401
 
 pytestmark = pytest.mark.skipif(sys.platform != "linux", reason="Linux installer")
 
@@ -349,10 +349,7 @@ unit="$HOME/.config/systemd/user/modu-team-backup.timer"
 [ -e "$HOME/loaded" ] || cp "$unit" "$HOME/loaded" 2>/dev/null
 case "$*" in
     *"enable --now modu-team.service"*)
-        .team-backend/bin/python -c 'import os, socket
-with socket.create_server(("127.0.0.1", int(os.environ["TEST_PORT"]))) as listener:
-    listener.settimeout(10)
-    listener.accept()[0].close()' </dev/null >/dev/null 2>&1 & ;;
+        """ + LISTEN + """ ;;
     *"show modu-team.service -p ActiveState"*) echo active;;
     *daemon-reload*) [ -e "$HOME/reload-fails" ] && exit 1; cp "$unit" "$HOME/loaded";;
     *"show modu-team-backup.timer"*)
@@ -483,12 +480,10 @@ def test_a_reload_that_fails_is_said_and_the_backup_is_not_promised_at_the_new_t
 ], ids=["as installed", "stopped", "no next run", "not there", "no answer", "without a zone"])
 def test_the_installer_says_of_the_backup_only_what_the_service_manager_answers(new, shown, said):
     root, env, tmp = new
-    script(tmp / "bin/systemctl", MANAGER.replace("$HOME/.config", "$XDG_CONFIG_HOME"))
+    manager = MANAGER.replace("$HOME/.config", "$XDG_CONFIG_HOME")
     if shown is not None:
         (Path(env["HOME"]) / "answer").write_text(shown, encoding="utf-8")
-    port = free_port()
-    reply = run(new, "install-service", "--port", port, "--self-signed",
-                extra={"MV_TIMEZONE": "Asia/Seoul", "TEST_PORT": port})
+    _, reply = install_answering_service(new, manager, MV_TIMEZONE="Asia/Seoul")
     assert reply.returncode == 0, reply.stderr
     assert "서버가 응답합니다." in reply.stdout
     assert said in reply.stdout + reply.stderr

@@ -16,7 +16,7 @@ import time
 import pytest
 
 from backend import line_records, release_gate, team_upgrade_precheck as precheck
-from backend.api.v2 import carried, decision_records, field_reviews, line_answers, line_originals, notice_follow, record_recovery
+from backend.api.v2 import carried, decision_records, field_reviews, line_answers, line_originals, notice_follow, record_recovery, store
 from backend.tests import test_acceptance_rollback_2026_12_22 as rollback
 
 LINE = "0123456789abcdef0123456789abcdef"
@@ -555,7 +555,7 @@ def test_the_sentences(data):
         f"이 버전으로 올릴 수 없는 프로젝트 | {name} | 라인 기록 1건",
         "서버를 시작하지 않았습니다. 이 데이터 폴더를 만든 버전으로 여십시오."]
     assert list(precheck.refusal_lines([("a\nb", precheck.UNKNOWN), (name, precheck.NEWER), (name, 12345)])) == [
-        "이 버전으로 올릴 수 없는 프로젝트 | 'a\\nb' | 판정 기록을 읽을 수 없어 라인 기록이 있는지 확인하지 못했습니다.",
+        "이 버전으로 올릴 수 없는 프로젝트 | a�b | 판정 기록을 읽을 수 없어 라인 기록이 있는지 확인하지 못했습니다.",
         f"이 버전으로 올릴 수 없는 프로젝트 | {name} | 더 새로운 버전이 저장한 자료입니다.",
         f"이 버전으로 올릴 수 없는 프로젝트 | {name} | 라인 기록 12,345건"]
 
@@ -722,7 +722,7 @@ def installed(tmp_path):
     made.previous = made.commit()
     made.next = made.release("backend/release_gate.py", shipped)
     home = made.data / "projects" / "part-12345678" / "v2"
-    home.mkdir(parents=True)
+    store.init_project(dict(project_dir=str(home.parent)))
     (home.parent / "project.json").write_text(json.dumps(dict(id="12345678", name="검사", task="classification")), encoding="utf-8")
     write_new = "create table decisions(id text primary key, at text, body text)"
     with closing(sqlite3.connect(home / "line-decisions.sqlite")) as db, db:

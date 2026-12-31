@@ -11,7 +11,8 @@ import {
   type MutableRefObject,
 } from 'react';
 import { Link } from 'react-router-dom';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQueryClient } from '@tanstack/react-query';
+import { useQuery } from '../api/cacheWrite';
 import { accounts as M, app, common } from '../messages';
 import { operation } from '../messages.operation';
 import { storageText } from '../messages.lifecycle';

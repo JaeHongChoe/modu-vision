@@ -24,6 +24,8 @@ export interface ClientOptions {
   /** 기본은 같은 출처의 /api/v2 (개발 서버가 /api를 백엔드로 넘긴다) */
   baseUrl?: string;
   fetch?: Fetch;
+  /** 접수 여부를 알 수 없는 요청 뒤에 현재 보이는 목록과 작업 상태를 다시 읽는다. */
+  refreshViews?: (path: string) => Promise<void>;
   /** 서버가 작업으로 넘긴 평가를 다시 묻는 간격 */
   pollMs?: number;
 }
@@ -173,7 +175,7 @@ export function filenameOf(headers: Headers, fallback: string): string {
 }
 
 export class Http {
-  readonly admission = creationRequests();
+  readonly admission: ReturnType<typeof creationRequests>;
 
   create<T>(subject: string, path: string, body?: unknown): Promise<T> {
     return this.admission(subject, path, body, (key) =>
@@ -187,6 +189,7 @@ export class Http {
   readonly timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
 
   constructor(options: ClientOptions = {}) {
+    this.admission = creationRequests(options.refreshViews);
     this.base = options.baseUrl ?? '/api/v2';
     this.doFetch = options.fetch ?? ((...a) => fetch(...a));
     this.pollMs = options.pollMs ?? 1000;

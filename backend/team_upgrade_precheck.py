@@ -20,6 +20,11 @@ SYSTEM_TREES = tuple(Path(item) for item in (
 TOO_BROAD = frozenset(Path(item) for item in ("/home", "/tmp", "/var", "/var/tmp", "/mnt", "/media", "/opt", "/srv"))
 
 
+def shown_name(name):
+    """Keep Unicode spacing and joined characters, but no terminal controls or extra lines."""
+    return re.sub(r"[\x00-\x1f\x7f-\x9f\u2028\u2029\ud800-\udfff]", "�", name)
+
+
 def one_line(path):
     """A folder path without control characters or line breaks. Shared with the server's own check."""
     return not any(ord(ch) < 32 or 127 <= ord(ch) < 160 or ch in "\u2028\u2029" for ch in path)
@@ -585,7 +590,7 @@ def refusal_lines(found):
     for name, why in found:
         said = {UNKNOWN: "판정 기록을 읽을 수 없어 라인 기록이 있는지 확인하지 못했습니다.",
                 NEWER: "더 새로운 버전이 저장한 자료입니다."}.get(why, f"라인 기록 {why:,}건" if isinstance(why, int) else "")
-        yield f"이 버전으로 올릴 수 없는 프로젝트 | {name if one_line(name) else ascii(name)} | {said}"
+        yield f"이 버전으로 올릴 수 없는 프로젝트 | {shown_name(name)} | {said}"
 
 
 STOPPED = ("라인 기록 때문에 업그레이드를 멈췄습니다. 이번 버전은 라인 연동을 제공하지 않으며, 라인 기록이 있는 설치를 열지 않습니다. "
@@ -649,7 +654,7 @@ def closed_registrations(data):
     for name, *paths in rows:
         outside = [path for path in paths if path and not any(Path(path).is_relative_to(root) for root in allowed)]
         if outside:
-            shown = ", ".join(path if one_line(path) else ascii(path) for path in outside)
+            shown = ", ".join(shown_name(path) for path in outside)
             yield f"{name} ({shown})"
 
 
@@ -676,7 +681,7 @@ if __name__ == "__main__":
     if RELEASE_NOTICES and "--again" not in sys.argv[2:]:   # the upgrade runs this check twice
         print("업그레이드 뒤 달라지는 점:", *RELEASE_NOTICES, file=sys.stderr)
     for name in closed_registrations(data):
-        print(f"업그레이드 후 열 수 없는 서버 폴더 | {name} | 등록할 수 있는 경로 밖에 있습니다. 업그레이드한 뒤 "
+        print(f"업그레이드 후 열 수 없는 서버 폴더 | {shown_name(name)} | 등록할 수 있는 경로 밖에 있습니다. 업그레이드한 뒤 "
               "관리 → 서버 폴더에서 입력과 복사 경로를 각각 추가하십시오. 그 전에는 이 폴더로 검사할 수 없습니다.", file=sys.stderr)
     if signing_certificate(data):
         print("업그레이드 시 자체 서명 인증서 교체 예정 | 이전 판이 만든 인증서는 다른 사이트의 인증서에도 서명할 수 있습니다. "
@@ -685,7 +690,7 @@ if __name__ == "__main__":
               file=sys.stderr)
     if refused := list(refused_roots(data)):
         for value in refused:
-            print(f"업그레이드 후 서비스를 시작할 수 없는 설정 | MODU_INSPECTION_ROOTS | {value if one_line(value) else ascii(value)} | "
+            print(f"업그레이드 후 서비스를 시작할 수 없는 설정 | MODU_INSPECTION_ROOTS | {shown_name(value)} | "
                   "운영체제 폴더, 여러 용도의 최상위 폴더, 제품의 데이터 폴더나 설치 폴더와 겹치는 경로와 제어 문자가 있는 "
                   "경로는 쓸 수 없습니다. 그 안의 검사용 폴더로 바꾸십시오.",
                   file=sys.stderr)
@@ -694,15 +699,15 @@ if __name__ == "__main__":
     normal_checks, unsettled, unread = [], [], set()
     rows = list(affected(data, cache, normal_checks=normal_checks, unread=unsettled))
     for directory in normal_checks:
-        print(f"업그레이드 시 양품 이름표 확인 예정 | {directory.name} | "
+        print(f"업그레이드 시 양품 이름표 확인 예정 | {shown_name(directory.name)} | "
               "기존 이름에서 하나로 정해지면 기록합니다. 그 외에는 라인 검사를 중지하고 사진을 재검으로 보냅니다.",
               file=sys.stderr)
     for directory, count in inherited_to_review(data, unread):
-        print(f"업그레이드 시 이어받은 판정 재검 예정 | {directory.name} | {count}장 | "
+        print(f"업그레이드 시 이어받은 판정 재검 예정 | {shown_name(directory.name)} | {count}장 | "
               "이번 판부터 합격은 이어받지 않습니다. 이어받은 합격과, 원래 검사에서 판정이 바뀌었거나 같은 사진의 판정이 "
               "서로 다른 이어받은 판정을 재검으로 되돌립니다.", file=sys.stderr)
     for directory, (tracked, withdrawn, unverified) in line_passes_to_review(data, unread):
-        print(f"업그레이드 시 라인 합격 확인 예정 | {directory.name} | 사람의 판정을 이어받아 라인에 합격으로 답한 기록 "
+        print(f"업그레이드 시 라인 합격 확인 예정 | {shown_name(directory.name)} | 사람의 판정을 이어받아 라인에 합격으로 답한 기록 "
               f"{tracked + withdrawn + unverified}건 | 그대로 유지 {tracked}건 | 이어받은 합격 종료로 재검 {withdrawn}건 | "
               f"원래 판정을 확인할 수 없어 재검 {unverified}건 | 재검으로 바뀐 기록은 합격으로 세지 않으며 "
               "운영 현황에 알립니다. 이미 보낸 답은 바꾸지 않습니다.", file=sys.stderr)
@@ -710,19 +715,19 @@ if __name__ == "__main__":
         if directory.is_symlink() or (directory / "v2").is_symlink() or not (directory / "v2").is_dir():
             continue
         if count := unreadable_records(directory):
-            print(f"업그레이드 시 읽을 수 없는 결정 기록 확인 예정 | {directory.name} | {count}건 | 이 안내의 다른 건수에는 "
+            print(f"업그레이드 시 읽을 수 없는 결정 기록 확인 예정 | {shown_name(directory.name)} | {count}건 | 이 안내의 다른 건수에는 "
                   "포함하지 않았습니다. 업그레이드 뒤 처음 시작할 때 원문을 따로 보관하고, 검사 기록으로 다시 만들 수 없으면 "
                   "재검으로 둡니다.", file=sys.stderr)
         if count := single_person_line_passes(directory, unread):
-            print(f"업그레이드 시 라인 합격 두 사람 확인 안내 예정 | {directory.name} | 두 사람 확인 대상인데 한 사람의 "
+            print(f"업그레이드 시 라인 합격 두 사람 확인 안내 예정 | {shown_name(directory.name)} | 두 사람 확인 대상인데 한 사람의 "
                   f"판정만으로 합격이 된 라인 기록 {count}건 | 기록은 바꾸지 않고 운영 현황에 목록과 건수를 알립니다.",
                   file=sys.stderr)
     for directory in unsettled:
-        print(f"프로젝트 설정을 읽지 못해 확인하지 못함 | {directory.name}", file=sys.stderr)
+        print(f"프로젝트 설정을 읽지 못해 확인하지 못함 | {shown_name(directory.name)}", file=sys.stderr)
     for directory in sorted(unread - {*unsettled}):
-        print(f"기록을 읽지 못해 세지 못함 | {directory.name}", file=sys.stderr)
+        print(f"기록을 읽지 못해 세지 못함 | {shown_name(directory.name)}", file=sys.stderr)
     for directory, model in rows:
-        print(f"업그레이드 시 운영 모델 지정 해제 예정 | {directory.name} | {model}", file=sys.stderr)
+        print(f"업그레이드 시 운영 모델 지정 해제 예정 | {shown_name(directory.name)} | {shown_name(model)}", file=sys.stderr)
     if rows and "--ack-pretrained-removal" not in sys.argv[2:]:
         print("지정 해제 대상을 확인한 뒤 --ack-pretrained-removal 옵션으로 다시 실행하십시오.", file=sys.stderr)
         sys.exit(3)

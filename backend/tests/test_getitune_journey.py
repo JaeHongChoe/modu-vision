@@ -14,6 +14,7 @@ import requests
 
 from backend.tests.learnable_photos import SMALL_RECIPE, coloured, imported_learnable
 from backend.tests.test_api_v2 import create, imported, png, wait
+from backend.tests.training_end import require_done
 
 ENGINE = os.environ.get("MODU_GETITUNE_PYTHON")
 
@@ -125,7 +126,7 @@ def test_real_classification_restart_predict_and_cancel(daemon, tmp_path):
     first.wait(timeout=10)
     api, _ = daemon()
     done = trained(api, project, job)
-    assert done["state"] == "done", done
+    require_done(done)
     assert done["stage"] == "done" and done["engineStage"] and done["elapsedSeconds"] > 0
     assert json.loads(journal_path.read_text())["owner_pid"] == owner
     results = api.get(f"{base}/models/{job}/results").json()
@@ -260,7 +261,7 @@ def test_one_button_frozen_results_and_pass_gate(daemon):
     assert response.status_code == 202, response.text
     job = response.json()["id"]
     done = wait(api, project, job)
-    assert done["state"]=="done", done
+    require_done(done)
     endpoint = f"{base}/models/{job}"
     result = api.get(endpoint+"/results").json()
     assert result["trainingOptions"]["model"]=="frozen_resnet18"
@@ -334,7 +335,7 @@ routes._predict = predict
             response = api.post(base + "/training", json={"speed": "fast", "advanced": SMALL_RECIPE})
             response.raise_for_status()
             job = trained(api, project, response.json()["id"])
-            assert job["state"] == "done", job
+            require_done(job)
             return job["modelId"]
 
         def designate(model):

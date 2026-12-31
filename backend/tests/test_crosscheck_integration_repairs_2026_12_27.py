@@ -220,9 +220,17 @@ def test_external_edit_is_seen_before_the_search_and_counts_are_refilled(reviewe
     current = _summary(api, base, key)
     assert current[:2] == ("재검", "재검")
     work = project_removal.open_work(project)
-    assert current[2] == {"합격": "재검"}
-    assert current[3] == {"inspected": 1, "passed": 1, "failed": 0, "waiting": 0}
-    assert current[4] == [] and work == (0, 1)
+    # R796, by the coordinator's ruling of 2026-12-31. Until then: {"합격": "재검"}; passed 1, waiting 0; an empty queue.
+    # The sums follow the ledger, so they are asked once the comparison that the first question began has ended.
+    from backend.api.v2 import carried
+    from backend.tests.test_crosscheck_paths import until
+    carried.compare(project)
+    until(lambda: carried.ready(project), 60)
+    assert carried.idle(30)
+    current = _summary(api, base, key)
+    assert current[2] == {"재검": "재검"}
+    assert current[3] == {"inspected": 1, "passed": 0, "failed": 0, "waiting": 1}
+    assert current[4] == [("blocked/" + key, "stored_unreadable")] and work == (0, 1)
 
 
 def test_human_reject_after_review(site, monkeypatch):

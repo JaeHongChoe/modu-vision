@@ -89,6 +89,8 @@ class HomeProject(BaseModel):
     watchBehind: WatchBehind | None = None
     awaitingReviewCount: int
     trialReviewCount: int = 0
+    readAt: str | None = Field(None, description="when all of this was read, if that is not now: an inspection of the project "
+                               "stores without a pause and its files are busy")
     waitsToStore: bool | None = Field(None, description="an inspection of it cannot store its results for now and goes on by itself")
     ledgerLoss: operations_status.LedgerLoss | None = None
     copyFolderHold: Literal["unconfirmed", "missing", "other"] | None = Field(
@@ -423,16 +425,21 @@ def _copies_wait(project):
     return next((reason for reason in ("unconfirmed", "missing", "other") if reason in why), None)
 
 
+def card(project, actor):
+    """What the page says of this project, computed now."""
+    return review_counts.at_one_moment(lambda: summarize(project, actor),
+                                       lambda: review_counts.check_settings(store.metadata(project)[0]))
+
+
 def _item(page, project, actor):
     """What the page says of this project (None: the person has no role in it), and what is said new for every page."""
     # The counts of its inspections are read one after the other; all of them under the same two-person settings.
-    item, computed = page.ask(project, lambda: review_counts.at_one_moment(
-        lambda: summarize(project, actor), lambda: review_counts.check_settings(store.metadata(project)[0])))
+    item, computed, at = page.figures(project, lambda project: card(project, actor))
     if computed or item is None:
         return item
     if project.storage is not None:   # an output folder that cannot be asked about stops this page as well
         operations_status._installation_storage(project, Path(project["project_dir"]).parent.parent, time.time())
-    return dict(item, copyFolderHold=_copies_wait(project) if item["access"]["role"] in ("admin", "manager") else None)
+    return dict(item, readAt=at, copyFolderHold=_copies_wait(project) if item["access"]["role"] in ("admin", "manager") else None)
 
 
 @router.get("/home", openapi_extra=policy("read"))

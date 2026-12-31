@@ -15,6 +15,15 @@ from backend.tests.test_crosscheck_verdict import project_of
 MODEL = "job_two_photos"
 
 
+def _apart(typed, raw, at="report"):
+    """Where a typed answer says something else than the report of the finished job, which has more fields and no empty ones."""
+    if isinstance(typed, dict) and isinstance(raw, dict):
+        return [found for key, part in typed.items() if part is not None for found in _apart(part, raw.get(key), f"{at}.{key}")]
+    if isinstance(typed, list) and isinstance(raw, list) and len(typed) == len(raw):
+        return [found for n, parts in enumerate(zip(typed, raw)) for found in _apart(*parts, f"{at}[{n}]")]
+    return [] if typed == raw else [(at, typed, raw)]
+
+
 def trained(project, label, other_split):
     """A finished classifier with a saved good prediction on every test ID."""
     root = Path(project["models_dir"]) / MODEL
@@ -76,7 +85,14 @@ def test_later_evaluation_keeps_the_test_ids(server, monkeypatch, case):
         assert reply.status_code == 201, reply.text
         report = reply.json()
     history, = api.get(model + "/evaluations").raise_for_status().json()
-    assert history["id"] == report["id"]
+    # The answer of its creation and every later reading tell one evaluation with one set of numbers (R820).
+    if case == "poll":
+        assert _apart(history, report) == []
+    else:
+        assert history == report
+    told = report["metrics"]
+    assert None not in (told["modelReview"], told["heldPasses"]) and told["modelReview"] + told["heldPasses"] == told["review"]
+    assert told["heldPasses"] == sum(call["modelVerdict"] == "OK" for call in told["photos"]) > 0
     page = api.get(model + "/results").raise_for_status().json()
     for key in ("evaluatedAt", "total", "correct", "confusion", "manifestDigest"):
         assert page[key] == old[key]

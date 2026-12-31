@@ -46,6 +46,10 @@ main:has(> .data-screen .det) {
   align-items: center;
   column-gap: var(--s-4);
 }
+/* 중복 확인이 있을 때도 아래 편집기는 도구 단추까지 전체 폭을 쓴다. */
+.data-screen:has(.det):has(.editor-duplicates) {
+  grid-template-columns: auto minmax(0, 1fr) auto auto auto;
+}
 .data-screen:has(.det) > *,
 .reading-data:has(.reading-editor) > * {
   grid-column: 1 / -1;

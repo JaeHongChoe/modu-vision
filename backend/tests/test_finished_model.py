@@ -1,4 +1,6 @@
 """A training whose model finds nothing does not end as trained, whichever trainer made it (R100)."""
+import errno
+import hashlib
 import json
 import threading
 from types import SimpleNamespace
@@ -110,6 +112,7 @@ def test_photos_that_say_nothing_and_a_check_that_fails_refuse_no_model(tmp_path
     finished_model.require_learned(tmp_path, "anomaly", {})
     classification_rows(tmp_path, ["OK"], ["OK"])
     finished_model.require_learned(tmp_path, "classification", dict(normal_classes=[]))  # kinds without a good one
+    (tmp_path / "missing").mkdir()
     finished_model.require_learned(tmp_path / "missing", "segmentation", {})
     detector([[True, None, None]])
     stopped = threading.Event()
@@ -151,6 +154,29 @@ def test_failed_learning_check_follows_the_model_but_a_checked_model_has_no_warn
     assert not (root / "learning-check-failed").exists()
 
 
+def test_a_warning_that_cannot_be_saved_ends_the_training(tmp_path, monkeypatch):
+    """Without the mark the model would pass photos by itself as if it had been checked (AJ1)."""
+    from pathlib import Path
+
+    def full(self, *args, **kwargs):
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    monkeypatch.setattr(Path, "touch", full)
+    with pytest.raises(OSError, match="No space left"):
+        finished_model.require_learned(tmp_path, "classification", dict(normal_classes=["양품"]))
+
+
+def test_an_anomaly_score_that_is_missing_is_a_check_that_was_not_made(tmp_path):
+    """AJ3. Good photos alone leave nothing to compare, also where one of them has no score."""
+    mark = tmp_path / finished_model.CHECK_FAILED
+    anomaly_rows(tmp_path, [.9, None], [.1, .2])
+    finished_model.require_learned(tmp_path, "anomaly", {})
+    assert mark.is_file()
+    anomaly_rows(tmp_path, [], [.1, None])
+    finished_model.require_learned(tmp_path, "anomaly", {})
+    assert not mark.exists()
+
+
 @pytest.mark.parametrize("validation,test", [(0, 1), (1, 0)])
 def test_only_the_validation_locations_decide_whether_to_keep_the_detector(tmp_path, monkeypatch, validation, test):
     from backend.engine import getitune_detection
@@ -175,3 +201,54 @@ def test_a_candidate_does_not_even_score_the_detector_test_photos(tmp_path, monk
     monkeypatch.setattr(getitune_detection, "Detector", lambda project, model: SimpleNamespace(evaluate_split=evaluate))
     assert finished_model.counts(tmp_path, "detection", dict(validation_only=True)) == dict(
         defects=1, goods=1, missed=0, rejected=0, placed=True)
+
+
+def finished_detector(tmp_path, scale):
+    """A model folder as a training leaves it, before the catalogue names it. Its network marks the middle of a photo with
+    the brightness times ``scale``. The defects are bright and the good photos are dark."""
+    import numpy as np
+    import onnx
+    from onnx import TensorProto, helper, numpy_helper
+    from PIL import Image
+
+    root = tmp_path / "models" / "job_plain"
+    photos = tmp_path / "v2" / "family-inputs" / "detection-plain" / "images" / "val"
+    root.mkdir(parents=True)
+    photos.mkdir(parents=True)
+    rows, digests = [], {}
+    for number in range(6):
+        defect, path = number < 3, photos / f"p{number}.png"
+        Image.new("RGB", (32, 32), (250 - number,) * 3 if defect else (number,) * 3).save(path)
+        rows.append([str(path), [[8, 8, 24, 24, 0]] if defect else [], "val", f"p{number}", path.name])
+        digests[str(path)] = hashlib.sha256(path.read_bytes()).hexdigest()
+    write(root, "getitune-input.json", dict(task="detection", classes=["긁힘"], rows=rows, snapshotDigests=digests))
+    write(root, "model_meta.json", dict(engine="getitune", task="detection", recipe="yolox_tiny", classes=["긁힘"], input_size=[32, 32],
+                                        pad=114, mean=[0] * 3, std=[1] * 3, score_floor=.01, nms_iou=.65, confidence=.5))
+    constant = lambda name, value: numpy_helper.from_array(np.asarray(value), name)
+    graph = helper.make_graph([
+        helper.make_node("ReduceMean", ["x"], ["mean"], keepdims=0),
+        helper.make_node("Mul", ["mean", "scale"], ["score"]),
+        helper.make_node("Reshape", ["score", "shape"], ["scores"]),
+        helper.make_node("Concat", ["place", "scores"], ["boxes"], axis=2),
+        helper.make_node("Identity", ["label"], ["labels"]),
+    ], "middle", [helper.make_tensor_value_info("x", TensorProto.FLOAT, [1, 3, 32, 32])],
+        [helper.make_tensor_value_info("boxes", TensorProto.FLOAT, [1, 1, 5]), helper.make_tensor_value_info("labels", TensorProto.INT64, [1, 1])],
+        [constant("scale", np.float32(scale)), constant("shape", np.array([1, 1, 1], np.int64)),
+         constant("place", np.array([[[8, 8, 24, 24]]], np.float32)), constant("label", np.zeros((1, 1), np.int64))])
+    onnx.save(helper.make_model(graph, opset_imports=[helper.make_opsetid("", 13)], ir_version=8), root / "detector.onnx")
+    return root
+
+
+@pytest.mark.parametrize("only_validation", [False, True])
+def test_the_real_detector_is_asked_whether_it_learned(tmp_path, only_validation):
+    """The other cases put a stand-in in the place of ``Detector``, and none saw that the real one could not be asked: every
+    detector ended as trained, also one that finds nothing."""
+    recipe = dict(pretrained=False, **(dict(validation_only=True) if only_validation else {}))
+    learned = finished_detector(tmp_path / "learned", 1)
+    finished_model.require_learned(learned, "detection", recipe)
+    assert not (learned / finished_model.CHECK_FAILED).exists()
+    empty = finished_detector(tmp_path / "empty", 0)
+    with pytest.raises(NothingLearned) as told:
+        finished_model.require_learned(empty, "detection", recipe)
+    assert str(told.value) == NO_DEFECT_PLACED[FROM_NOTHING]
+    assert not (empty / finished_model.CHECK_FAILED).exists()

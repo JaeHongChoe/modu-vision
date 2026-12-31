@@ -171,3 +171,9 @@ export interface SegmentationPrediction {
   /** 예측 마스크의 투명 PNG */
   overlayUrl: string;
 }
+
+/** 저장된 마스크에 칠한 영역이 있는가. 픽셀 수를 주지 않는 이전 서버이면 쓰인 종류로 본다. */
+export const hasAreas = (mask: MaskInfo | undefined): boolean =>
+  mask?.defectPixels
+    ? Object.values(mask.defectPixels).some((n) => n > 0)
+    : Boolean(mask?.classes.length);

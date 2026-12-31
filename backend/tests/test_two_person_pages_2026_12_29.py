@@ -311,9 +311,8 @@ def _passed(row):
 
 def _agreed_reject_then_passed(plant):
     """``first`` passes and ``mgr`` agrees; ``first`` rejects and ``second`` agrees; ``first`` passes again. Then the check goes off."""
-    share = lambda value: plant.admin.put(  # noqa: E731
-        plant.base + "/review/settings", json=dict(secondCheckPercent=value, secondCheckBlind=False)).raise_for_status()
-    share(100)
+    settings = lambda **values: plant.admin.put(plant.base + "/review/settings", json=values).raise_for_status()  # noqa: E731
+    settings(secondCheckPercent=100, secondCheckBlind=False)
     run = upload(plant.admin, plant.base, ["part.png"])
     terminal(plant.admin, run)
     _says(plant.first, run, "OK").raise_for_status()
@@ -321,7 +320,7 @@ def _agreed_reject_then_passed(plant):
     _says(plant.first, run, "NG").raise_for_status()
     _agrees(plant.second, plant.base, run, 2)
     _says(plant.first, run, "OK").raise_for_status()
-    share(0)
+    settings(secondCheckPercent=0)   # by its own name: beside another setting it would have to say what was read
     return run
 
 

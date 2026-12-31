@@ -28,7 +28,7 @@ from urllib3.exceptions import HTTPError, TimeoutError as TransportTimeout
 
 from backend.assistant.catalogue import policy
 from backend import line_records, release_gate, webhook_transport
-from . import record_wait, seen_values
+from . import at_rest, record_wait, seen_values
 from . import (
     alert_retries, field_evidence, field_reviews, history_entries, leaving, ledger_mark, notice_body, opinions, read_form,
     record_recovery, release_answers, review_claims, review_pace as pace, routes, store, stored_values, verdicts,
@@ -381,6 +381,19 @@ def writable(db):
     """Can the writes of this version be tried on the attached ledger as it is? Every table and column is there. An index
     only makes a reading fast, and a damaged record can keep one from being made."""
     return _kept_columns() <= {tuple(row) for row in db.execute(_COLUMNS)}
+
+
+def consistent_read(directory, read):
+    """Use one unchanged version on one connection. A transaction across the queries
+    would hold up a writer's commit on this rollback-journal ledger."""
+    with connection(directory) as db:
+        for _ in range(3):
+            version = db.execute("pragma mes.data_version").fetchone()
+            answer = read(db)
+            if db.execute("pragma mes.data_version").fetchone() == version:
+                return answer
+    from .errors import record_in_use
+    raise record_in_use()
 
 
 @contextmanager
@@ -801,7 +814,7 @@ def derive(db, root, project_id, spec, pid, data=None):
     answers = runs.carry.region_answers(db, pid)
     if withdrawn:
         details = dict(details, regions=[], sourceRun=None)
-    digest = previous.get("photoHash") or item.get("photoDigest")   # ``photo_tiles.DIGEST``: the bytes that were judged
+    digest = stored_values.text(previous.get("photoHash")) or item.get("photoDigest")   # ``photo_tiles.DIGEST``: the bytes that were judged
     if data is not None:
         digest = hashlib.sha256(data).hexdigest()
     elif not digest and not runs.without_photo(item) and store.file_there(root / str(pid)):
@@ -1346,7 +1359,8 @@ def decision_summary(project_id: str, request: Request,
         if verdict in ("합격", "OK") and (
                 isinstance(answered, dict) and held_by_answer(answered, settings)
                 or human is None and prior is None and carried is None and not sorting and source in ("run", "watch")
-                and held.photo(identifier, read.get("modelId"), isinstance(read.get("passBasis"), dict), read.get("intake"))):
+                and held.photo(identifier, read.get("modelId"), isinstance(read.get("passBasis"), dict), read.get("intake"),
+                               came=not held.rest, judged=read.get("passBasis"))):
             counts.waiting += 1
             continue
         if line_sample_held(dict(source=source, verdict=verdict, fieldAssignment=assignment)):
@@ -1595,14 +1609,7 @@ _unmatched_seen = {}   # {project folder: (what the two files were, the answer)}
 
 
 def _files_now(directory):
-    found = []
-    for name in (FILE, FILE + "-wal", "catalog.sqlite", "catalog.sqlite-wal"):
-        try:
-            info = (directory / name).stat()
-            found.append((info.st_ino, info.st_size, info.st_mtime_ns))
-        except FileNotFoundError:
-            found.append(None)
-    return found
+    return [at_rest.store_mark(directory / name) for name in (FILE, "catalog.sqlite")]
 
 
 def unmatched_passes(project, state):
@@ -2100,7 +2107,8 @@ def hidden_review(row, state, reader):
     return _ended_unmatched(row, state, reader)
 
 
-NOT_MATCHED = (record_recovery.UNMATCHED, record_recovery.BEHIND)   # why a comparison ends a pass that it cannot match
+# Why a comparison ends a pass: it cannot be matched, or the stored result it was given on cannot be read.
+NOT_MATCHED = (record_recovery.UNMATCHED, record_recovery.BEHIND, stored_values.UNREADABLE)
 
 
 def _names(row, reasons):
@@ -2161,7 +2169,7 @@ def require_unmasked_document(project, state, reader):
         for (raw,) in db.execute(f"""select body from (select case when json_valid(body) then body end as body from mes.decisions)
                 where body is null or json_extract(body,'$.lineSecondCheck.state')='pending'
                 or (? and (json_extract(body,'$.humanVerdict') is not null or
-                    {stored_values.reason_sql(contains="?,?")}))""",
+                    {stored_values.reason_sql(contains=",".join("?" for _ in NOT_MATCHED))}))""",
                 (review_claims.checking(state), *NOT_MATCHED)):
             if raw is None:
                 raise ApiV2Error(403, "decision_unreadable", "읽을 수 없는 판정 기록이 있어 두 사람 확인을 기다리는 판정이 들어 "
@@ -2473,7 +2481,7 @@ class WebhookState(BaseModel):
     # A restore could not bring the receiver back: notices are kept, not sent, until it is registered again.
     reentryRequired: bool = False
     pendingCount: int
-    failedCount: int = 0
+    failedCount: int | None = 0
     attempts: list[DeliveryAttempt]
 
 
@@ -2490,7 +2498,7 @@ def held_after_restore(db):
     return db.execute("select 1 from mes.hook where url is null").fetchone() is not None
 
 
-def queue_state(db, *, mail=False):
+def queue_state(db, *, mail=False, pending_only=False, allow_unknown=False):
     """Bind confirmation to the pending deliveries, independent of retry timing or signing keys."""
     digest = hashlib.sha256()
 
@@ -2503,7 +2511,18 @@ def queue_state(db, *, mail=False):
         return count
 
     pending = add("select id from mes.mail_outbox order by id" if mail else "select id from mes.outbox order by id")
-    failed = add("select id from mes.mail_failed order by id" if mail else "select id from mes.failed_alerts order by id")
+    if pending_only:
+        # Switching off does not change the failed alerts. Still bind every
+        # pending delivery, even when the archive of failed alerts is damaged.
+        return pending, None, "pending-" + digest.hexdigest()
+    partial = digest.hexdigest() if allow_unknown else None
+    try:
+        failed = add("select id from mes.mail_failed order by id" if mail else "select id from mes.failed_alerts order by id")
+    except sqlite3.DatabaseError as exc:
+        if not allow_unknown or getattr(exc, "sqlite_errorcode", 0) & 255 != sqlite3.SQLITE_CORRUPT:
+            raise
+        db.rollback()
+        return pending, None, "pending-" + partial
     if mail:
         # A partial receipt reduces who will be retried without moving the notice out of the queue.
         for oid, accepted in db.execute("""select outbox_id,count(*) from mes.mail_accepted
@@ -2513,9 +2532,10 @@ def queue_state(db, *, mail=False):
     return pending, failed, digest.hexdigest()
 
 
-def check_queue(db, request, *, mail=False):
+def check_queue(db, request, *, mail=False, disconnect=False):
     expected = request.headers.get(QUEUE_REVISION)
-    if expected is not None and expected != queue_state(db, mail=mail)[2]:
+    partial = disconnect and expected and expected.startswith("pending-")
+    if expected is not None and expected != queue_state(db, mail=mail, pending_only=partial)[2]:
         raise ApiV2Error(412, "delivery_queue_changed",
                          "전송 대기 내역이 바뀌어 설정을 변경하지 않았습니다. 전송 대기와 운영 알림 전송 실패 건수를 다시 확인하십시오.")
 
@@ -2626,13 +2646,30 @@ def webhook_state(project_id: str, request: Request, response: Response) -> Webh
         response.headers[HOOK_REVISION] = _hook_revision(db)
         hook = db.execute("select url from mes.hook where url is not null").fetchone()
         reentry = held_after_restore(db)
-        actor = db.execute("select actor from mes.hook_actor").fetchone()
-        pending, failed, revision = queue_state(db)
-        response.headers[QUEUE_REVISION] = revision
         # Old attempts have no payload. Leave their kind unknown, even after an upgrade.
         kind_column = "kind" if _attempt_has_kind(db) else "null"
         rows = db.execute(f"""select outbox_id,at,attempt,http_status,error,{kind_column}
                               from mes.delivery_attempts order by id desc limit 20""").fetchall()
+        # A fallback disconnect leaves the old receiver's queue intact.
+        # Only operating alerts can ever be forwarded to the next address.
+        held = None
+        if not hook and not reentry:
+            held, = db.execute(f"""select count(*) from mes.outbox where
+                case when json_valid(body) then json_extract(body,'$.type') end
+                in ({','.join('?' for _ in RETRYABLE_ALERTS)})""", tuple(RETRYABLE_ALERTS)).fetchone()
+        pending, failed, revision = queue_state(db, allow_unknown=True)
+        response.headers[QUEUE_REVISION] = revision
+        if held is not None:
+            pending = held
+        # Load optional attribution last. A damaged page may abort the read
+        # transaction, but must not hide the switch or its preconditions.
+        try:
+            actor = db.execute("select actor from mes.hook_actor").fetchone() if hook else None
+        except sqlite3.DatabaseError as exc:
+            if getattr(exc, "sqlite_errorcode", 0) & 255 != sqlite3.SQLITE_CORRUPT:
+                raise
+            db.rollback()  # committing the failed read repeats SQLITE_CORRUPT
+            actor = None
     return dict(enabled=bool(hook), reentryRequired=reentry, configuredBy=actor[0] if hook and actor else None, url=hook[0] if hook else None,
                 pendingCount=pending, failedCount=failed,
                 attempts=[dict(deliveryId=oid, attemptedAt=at, attempt=n, status=status, error=error,
@@ -2662,6 +2699,50 @@ def configure(project_id: str, request: Request, body: Destination) -> WebhookCo
             webhook_transport.destination(str(body.url))
         except webhook_transport.DestinationError as exc:
             raise ApiV2Error(422, exc.code, str(exc)) from None
+    try:
+        return _configure(project, directory, request, body)
+    except sqlite3.DatabaseError as exc:
+        if body.url or getattr(exc, "sqlite_errorcode", 0) & 255 != sqlite3.SQLITE_CORRUPT:
+            raise
+        # A broken auxiliary page may have rolled back the entire transaction.
+        # Disconnect only. The normal connection path clears old decisions
+        # before any new address can receive them. Never bypass the queue or
+        # address the person approved, or end a restore without its audit.
+        try:
+            with ledger_mark.lock(directory), closing(sqlite3.connect(":memory:", uri=True, factory=record_wait.Ledger)) as db, db:
+                db.execute("attach database ? as mes", ((directory / FILE).resolve().as_uri() + "?mode=rw",))
+                db.execute("begin immediate")
+                _check_hook_revision(db, request)
+                check_queue(db, request, disconnect=True)
+                _previous_hook(db, request, body)
+                if held_after_restore(db):
+                    raise ApiV2Error(409, "webhook_unreadable",
+                                     "복원 후 보류한 통보를 종료한 기록을 남길 수 없어 통보를 끝내지 않았습니다. "
+                                     "프로젝트 삭제 화면에서 미전송 정정 통보를 확인하거나 백업을 복원한 뒤 다시 시도하십시오.")
+                db.execute("delete from mes.hook")
+                db.execute("insert or replace into mes.hook_revision values(1,?)", (secrets.token_hex(16),))
+                db.commit()
+                ledger_mark.address(directory, False)
+            return dict(enabled=False)
+        except sqlite3.DatabaseError as error:
+            raise ApiV2Error(409, "webhook_unreadable",
+                             "통보 설정을 읽을 수 없어 해제하지 못했습니다. 프로젝트 삭제 화면에서 "
+                             "미전송 정정 통보를 확인하거나 백업을 복원한 뒤 다시 시도하십시오.") from error
+
+
+def _previous_hook(db, request, body):
+    expected_url = request.headers.get("x-mv-webhook-previous")
+    if expected_url is None:
+        return None
+    previous = db.execute("select url,secret from mes.hook where url is not null").fetchone()
+    if hashlib.sha256((previous[0] if previous else "").encode()).hexdigest() != expected_url:
+        raise ApiV2Error(412, "stale_approval", "통보 주소가 바뀌었습니다. 변경할 주소를 다시 확인하십시오.")
+    if body.url and previous is None:
+        raise ApiV2Error(409, "webhook_disabled", "먼저 관리자 화면에서 통보 주소와 서명 키를 설정하십시오.")
+    return previous[1] if previous else None
+
+
+def _configure(project, directory, request, body):
     with ledger_mark.lock(directory), ExitStack() as stack:
         state = None
         if not body.url and (directory / FILE).is_file():
@@ -2674,16 +2755,8 @@ def configure(project_id: str, request: Request, body: Destination) -> WebhookCo
         # binds the change to the destination shown in the approval.
         db.execute("begin immediate")
         _check_hook_revision(db, request)
-        check_queue(db, request)
-        expected_url = request.headers.get("x-mv-webhook-previous")
-        prior_key = None
-        if expected_url is not None:
-            previous = db.execute("select url,secret from mes.hook where url is not null").fetchone()
-            if hashlib.sha256((previous[0] if previous else "").encode()).hexdigest() != expected_url:
-                raise ApiV2Error(412, "stale_approval", "통보 주소가 바뀌었습니다. 변경할 주소를 다시 확인하십시오.")
-            if body.url and previous is None:
-                raise ApiV2Error(409, "webhook_disabled", "먼저 관리자 화면에서 통보 주소와 서명 키를 설정하십시오.")
-            prior_key = previous[1] if previous else None
+        check_queue(db, request, disconnect=not body.url)
+        prior_key = _previous_hook(db, request, body)
         db.execute("insert or replace into mes.hook_actor values(1,?)",(getattr(request.state,"team_actor",{}).get("username","process-token"),))
         # A separate public revision also changes when only the signing key rotates.
         db.execute("insert or replace into mes.hook_revision values(1,?)", (secrets.token_hex(16),))
@@ -2724,7 +2797,7 @@ def configure(project_id: str, request: Request, body: Destination) -> WebhookCo
             if seen := _sure.pop(path, None):
                 _pending_mark[path] = seen
         if body.url:
-            return dict(enabled=True) if expected_url is not None else dict(enabled=True,secret=token)
+            return dict(enabled=True) if "x-mv-webhook-previous" in request.headers else dict(enabled=True,secret=token)
     return dict(enabled=False)
 
 
@@ -3243,14 +3316,34 @@ def _still_newest(directory, oid, attempts, notice, settings):
 
 def _corrections(db, project, state):
     """Current re-checks and rejects for a pass which is or was on the way to this receiver."""
+    rows = db.execute("""
+        select p.id,cast(d.body as blob),x.id from mes.notice_pass_due p
+        left join mes.decisions d on d.id=p.id
+        left join mes.damaged_decisions x on x.id=p.id order by p.id""")
+    yield from _check_receipts(db, project, state, rows)
+
+
+def _individual_receipts(db, keys, unknown):
+    """One unreadable leaf must not implicate passes on all the other leaves."""
+    for key in keys:
+        try:
+            row = db.execute("select cast(body as blob) from mes.decisions where id=?", (key,)).fetchone()
+        except REMOVAL_ERRORS:
+            row = None
+        try:
+            damaged = db.execute("select 1 from mes.damaged_decisions where id=?", (key,)).fetchone()
+        except REMOVAL_ERRORS:
+            unknown.add("판정 복원 기록")
+            damaged = None
+        yield key, row[0] if row else None, damaged
+
+
+def _check_receipts(db, project, state, rows):
     from . import pass_stops
 
     stops = pass_stops.Stops(project, state, db)
     with stops.originals():
-        for identifier, body, damaged in db.execute("""
-                select p.id,cast(d.body as blob),x.id from mes.notice_pass_due p
-                left join mes.decisions d on d.id=p.id
-                left join mes.damaged_decisions x on x.id=p.id order by p.id"""):
+        for identifier, body, damaged in rows:
             item = record_recovery.readable(body)
             if (not item or item.get("decisionId") != identifier
                     or item.get("verdict") not in (*NO_PASS, *stored_values.PASS)):
@@ -3297,8 +3390,15 @@ class CorrectionLoss:
     receiver: bool | None = None
     lost_ledger: bool = False
     unreadable: tuple[str, ...] = ()
+    revisions: tuple[tuple[str, str], ...] = ()
+    unverified: tuple[str, ...] = ()
 
-    def fields(self):
+    @property
+    def identity(self):
+        if self.revisions:
+            return hashlib.sha256(json.dumps((self.revisions, self.unverified)).encode()).hexdigest()
+
+    def fields(self, *, preview=False):
         if self.count is None:
             message = "수신처에 전달되지 않는 판정 정정 통보가 몇 건인지 확인할 수 없습니다."
         elif self.count:
@@ -3306,11 +3406,27 @@ class CorrectionLoss:
         else:
             message = ""
         if self.ids:
-            more = self.count - len(self.ids) if self.count else 0
-            message += " 판정 번호 " + ", ".join(self.ids) + (f" 외 {more:,}건" if more else "") + "."
-        if message:
+            shown = self.ids[:CORRECTION_EXAMPLES]
+            more = len(self.ids) - len(shown)
+            message += " 판정 번호 " + ", ".join(shown) + (f" 외 {more:,}건" if more else "") + "."
+            if self.count is None:
+                message += " 확인된 판정 외에 정정할 판정이 더 있을 수 있습니다."
+        if self.unverified:
+            examples = self.unverified[:CORRECTION_EXAMPLES]
+            more = len(self.unverified) - len(examples)
+            message += " 판정 기록을 읽을 수 없어 수신처에 잘못된 합격이 남아 있는지 확인하지 못했습니다. 판정 번호 "
+            message += ", ".join(examples) + (f" 외 {more:,}건" if more else "") + "."
+        if self.ids:
             message += " 변경된 판정을 수신처에 직접 알려 주십시오."
-        return dict(undeliveredCorrections=self.count, correctionIds=list(self.ids), correctionMessage=message)
+        elif message:
+            message += " 수신처와 판정을 대조하고 정정할 내용이 있으면 직접 알려 주십시오."
+        result = dict(undeliveredCorrections=self.count, correctionIds=list(self.ids), correctionMessage=message)
+        if self.unverified:
+            result["unverifiedDecisionIds"] = list(self.unverified)
+        if preview and len(self.ids) > CORRECTION_EXAMPLES:
+            result["allCorrectionIds"] = result["correctionIds"]
+            result["correctionIds"] = list(shown)
+        return result
 
 
 @contextmanager
@@ -3342,6 +3458,13 @@ def _removal_losses(ledger, project, state, pending, unknown):
         except REMOVAL_ERRORS:
             unknown.add(table)
     uncertain = set()
+    indexed = set()
+    try:
+        # The secondary receipt index may not exist until the first upgrade.
+        if ledger.execute("select 1 from mes.sqlite_master where name='notice_corrections'").fetchone():
+            indexed.update(key for key, in ledger.execute("select id from mes.notice_corrections"))
+    except REMOVAL_ERRORS:
+        unknown.add("정정 통보 기록")
     try:
         for identifier, body in _corrections(ledger, project, state):
             if body is None:
@@ -3351,12 +3474,25 @@ def _removal_losses(ledger, project, state, pending, unknown):
                 pending[identifier] = body
     except REMOVAL_ERRORS:
         unknown.add("판정 정정 통보")
-        # A failed join can still leave readable pass receipts. The decision
-        # itself might be missing, so do not send a verdict from a receipt.
-        try:
-            uncertain.update(row[0] for row in ledger.execute("select id from mes.notice_pass_due"))
-        except REMOVAL_ERRORS:
-            unknown.add("합격 통보 기록")
+        # A receipt alone is not a verdict. Recover the names independently,
+        # including receipts from before the pass index was installed.
+        keys = set(indexed)
+        for query in ("select id from mes.notice_pass_due",
+                      f"select id from mes.notice_told t where {_MAY_HOLD_PASS}",
+                      f"""select {NOTICE_DECISION} from mes.outbox
+                      where case when json_valid(body) then json_extract(body,'$.verdict') end in ('합격','OK')"""):
+            try:
+                keys.update(row[0] for row in ledger.execute(query))
+            except REMOVAL_ERRORS:
+                unknown.add("합격 통보 기록")
+        rows = _individual_receipts(ledger, keys, unknown)
+        for identifier, body in _check_receipts(ledger, project, state, rows):
+            if body is None:
+                uncertain.add(identifier)
+            else:
+                pending[identifier] = body
+    # A readable primary receipt and the current decision supersede stale
+    # warnings. Only a failed primary read needs the secondary names.
 
     # Only a removal that depends on a send needs to check the write path.
     # SQLite checks every b-tree, including the ones used after transport.
@@ -3366,10 +3502,46 @@ def _removal_losses(ledger, project, state, pending, unknown):
                 unknown.add("통보 전송 기록")
         except REMOVAL_ERRORS:
             unknown.add("통보 전송 기록")
-    if not receiver or "통보 전송 기록" in unknown:
-        uncertain.update(pending)
-    ids = sorted(key for key in uncertain if isinstance(key, str) and re.fullmatch(r"[a-zA-Z0-9_.:-]{1,128}", key))
-    return receiver, tuple(ids[:CORRECTION_EXAMPLES])
+    # A rebuilt decision can be sent, but cannot establish what the damaged
+    # original said. Keep it in the same group through exact reconstruction.
+    confirmed = pending.keys() - uncertain if not receiver or "통보 전송 기록" in unknown else set()
+    keys = sorted(key for key in uncertain | confirmed if isinstance(key, str) and re.fullmatch(r"[a-zA-Z0-9_.:-]{1,128}", key))
+    revisions = tuple((key, _removal_revision(ledger, project, key, unknown)) for key in keys)
+    if "통보 순번" in unknown:
+        try:
+            ledger.execute("select revision from mes.hook_revision where id=1").fetchone()
+        except REMOVAL_ERRORS:
+            unknown.add("통보 설정 순번")
+    return receiver, tuple(key for key in keys if key in confirmed), revisions, tuple(key for key in keys if key in uncertain)
+
+
+def _removal_revision(ledger, project, key, unknown):
+    try:
+        revision = _notice_revision(ledger, key)
+    except REMOVAL_ERRORS:
+        unknown.add("통보 순번")
+        revision = None
+    try:
+        row = ledger.execute("select cast(body as blob), at from mes.decisions where id=?", (key,)).fetchone()
+    except REMOVAL_ERRORS:
+        unknown.add("판정 기록")
+        row = None
+    body = row[0] if row else None
+    if row and unknown:
+        try:
+            # Use the pre-recovery bytes only for an exact reconstruction,
+            # just as the assistant does for the rest of the ledger.
+            from . import project_removal
+            original = ledger.execute("""select run,pid,cast(body as blob) from mes.damaged_decisions
+                                      where id=? and run is not null and restored is not null""", (key,)).fetchone()
+            if original and project_removal._from_inspection(project, original[0], original[1], row[1], body):
+                body = original[2]
+        except REMOVAL_ERRORS:
+            # A broken recovery index cannot erase a readable revision.
+            unknown.add("판정 복원 기록")
+    # A decision can change while forwarding is off, without a new notice.
+    digest = hashlib.sha256(str(revision).encode() + b":" + (body or b""))
+    return digest.hexdigest()
 
 
 def corrections_on_removal(project, state, *, db=None, pending=None):
@@ -3379,7 +3551,7 @@ def corrections_on_removal(project, state, *, db=None, pending=None):
     if pending is None:
         pending = {}
     from . import carried
-    receiver, lost, lost_ledger = None, [], False
+    receiver, lost, lost_ledger, revisions, unverified = None, (), False, (), ()
     unknown = set()
     if carried.comparison_failed(project):
         unknown.add("검사와 판정 대조")
@@ -3395,11 +3567,11 @@ def corrections_on_removal(project, state, *, db=None, pending=None):
         if lost_ledger:
             unknown.add(part)
         with read_form.reading(), _removal_read(directory, db) as ledger:
-            receiver, lost = _removal_losses(ledger, project, state, pending, unknown)
+            receiver, lost, revisions, unverified = _removal_losses(ledger, project, state, pending, unknown)
     except REMOVAL_ERRORS:
         unknown.add(part)
     return CorrectionLoss(None if unknown else 0 if receiver else len(pending), tuple(lost), receiver, lost_ledger,
-                          tuple(sorted(unknown)))
+                          tuple(sorted(unknown)), revisions, unverified)
 
 
 def settle_removal(project, removed, approved=None, *, state=None):
@@ -3416,10 +3588,20 @@ def settle_removal(project, removed, approved=None, *, state=None):
         approved = corrections_on_removal(project, state)
     removed.update(approved.fields())
     directory = store.v2_dir(project)
+    # The comparison itself may write the very re-check the person saw.
+    # Accept only that exact revision of an already approved decision, read
+    # in the comparison's own transaction. A later change still refuses.
+    covered = set(approved.revisions)
+    names = set(approved.ids) | set(approved.unverified)
+
+    def settled(db, key):
+        if key in names:
+            covered.add((key, _removal_revision(db, project, key, set(approved.unreadable))))
+
     if not (directory / FILE).is_file() or approved.receiver is None:
-        return
+        return covered
     try:
-        _settle_and_send(project, directory, state, approved)
+        _settle_and_send(project, directory, state, approved, settled, covered)
     except REMOVAL_ERRORS as exc:
         if isinstance(exc, ApiV2Error) and exc.code not in ("upgrade_check_failed", "record_file_unreadable"):
             raise
@@ -3429,27 +3611,34 @@ def settle_removal(project, removed, approved=None, *, state=None):
         # named for manual correction can outlive a failed write or acknowledgement.
         pending = {}
         now = corrections_on_removal(project, state, pending=pending)
-        if now.receiver and not pending.keys() <= set(approved.ids):
-            raise ApiV2Error(409, "project_removal_changed",
+        # With both revision pages unreadable neither transport nor a
+        # revision-checked disconnect can work. Only an explicit approval
+        # of that unknown and these exact names and bytes can finish.
+        cannot_switch = "통보 설정 순번" in approved.unreadable and "통보 설정 순번" in now.unreadable
+        if now.receiver and pending and (
+                ("통보 순번" in now.unreadable and not cannot_switch) or not pending.keys() <= names
+                or not set(now.revisions) <= covered):
+            raise ApiV2Error(409, "correction_send_failed",
                              "정정 통보를 전송하지 못했습니다. 판정 번호를 다시 확인하십시오. "
                              "서버 관리자는 설정에서 통보를 해제할 수 있습니다.",
                              details=project_removal.summary(project, state, now)) from exc
     if review is not None:
         project_removal.after_settlement(project, review)
+    return covered
 
 
-def _settle_and_send(project, directory, state, approved):
+def _settle_and_send(project, directory, state, approved, settled, covered):
     from backend.engine.runtime_process_control import runtime_state_lock
     from . import carried, inspection
 
     for root in inspection.home(project).glob("[!.]*"):
         if re.fullmatch("[a-f0-9]{32}", root.name) and not root.is_symlink():
             try:
-                carried.settle_before_removal(project, root, state)
+                carried.settle_before_removal(project, root, state, settled=settled)
             except REMOVAL_ERRORS:
                 # Only project removal can use this fallback. A single inspection still
                 # has to supply its own archived summary and the words it keeps.
-                carried.settle_from_ledger(project, root)
+                carried.settle_from_ledger(project, root, settled=settled)
     if not approved.receiver:
         return
     with connection(directory) as db:
@@ -3459,7 +3648,7 @@ def _settle_and_send(project, directory, state, approved):
         # roll back its transaction, so keep it off the writer's connection.
         current = corrections_on_removal(project, state, pending=pending)
         from . import project_removal
-        if not project_removal.accepts_statements(project_removal.statements(approved, None), project_removal.statements(current, None)):
+        if not project_removal.accepts_count(approved.count, current.count) or not set(current.revisions) <= covered:
             raise ApiV2Error(409, "project_removal_changed", "정정 통보 내역이 바뀌었습니다. 다시 확인한 뒤 삭제를 승인하십시오.",
                              details=project_removal.summary(project, state, current))
         if not pending or not current.receiver:
@@ -3683,7 +3872,7 @@ def dispatch(app):
     if not answers_a_line:
         logging.warning("라인 연동이 잠겨 있어 답 복구, 라인 알림, 라인 사진 정리, 응답 시간 기록을 실행하지 않습니다.")
     def loop():
-        from . import at_rest, line_answers, operations_status, unstarted
+        from . import line_answers, operations_status, unstarted
 
         next_input_check = 0.
         inputs, notices = at_rest.Resting(), at_rest.Resting()
@@ -3705,8 +3894,10 @@ def dispatch(app):
                         if not answers_a_line and common is not None:
                             marks = (at_rest.records(folder), at_rest.inspections(folder), jobs.get(str(folder.parent), ()),
                                      at_rest.by_heart(folder))
-                            if inputs.holds(folder, marks, common):
-                                continue
+                        if marks is None:
+                            inputs.drop(folder)
+                        elif inputs.holds(folder, marks, common):
+                            continue
                         manifest = json.loads((folder.parent / "project.json").read_text(encoding="utf-8"))
                         project = dict(id=manifest["id"], task=manifest["task"], project_dir=str(folder.parent))
                         if answers_a_line:

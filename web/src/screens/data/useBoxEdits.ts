@@ -5,6 +5,7 @@ import {
   ApiError,
   keys,
   prelabelKeys,
+  resendLimit,
   type PhotoPrelabel,
   useApi,
   useFoundAnnotation,
@@ -54,10 +55,25 @@ export type SaveStatus =
   | { kind: 'pending' }
   | { kind: 'saving' }
   | { kind: 'saved'; at: Date; revision: number | undefined }
-  | { kind: 'error'; photoId: string; file: string; message: string; code: string | null };
+  | {
+      kind: 'error';
+      photoId: string;
+      file: string;
+      message: string;
+      code: string | null;
+      /** 저장하지 못한 것이 아니라, 저장되었는지 확인하지 못했다 */
+      unconfirmed?: boolean;
+      /** 나중에 보낸 저장이 거절된 까닭. 앞의 저장은 다시 읽어야 안다. 읽어서 서버에 없으면 이 말만 남는다. */
+      refusal?: string;
+      /** 앞의 저장이 서버에 있는지 다시 읽는 중이다 */
+      checking?: boolean;
+    };
 
 const sameBoxes = (a: readonly Box[], b: readonly Box[]) =>
   a.length === b.length && a.every((x, i) => JSON.stringify(x) === JSON.stringify(b[i]));
+
+/** 저장한 뒤의 읽기에 실패했다 */
+const UNREAD = 'annotation_reload_failed';
 
 export const clockText = (d: Date) => siteText(d).slice(11);
 
@@ -145,6 +161,25 @@ export function useBoxEdits({
     [qc, projectId],
   );
 
+  /**
+   * 내 저장의 답이 다른 사람의 더 새로운 저장보다 늦게 왔다. 목록에는 새것이 남고, 화면은 내가 그린 박스를 그대로 둔다: 바뀌었다고
+   * 말하기 전에 화면의 박스를 바꾸지 않는다 (R822). 목록이 그보다 더 새로워지면(than) 다른 새 저장처럼 목록을 따른다.
+   */
+  const held = useRef(new Map<string, { saved: Annotation; than: number | undefined }>());
+  const behind = useCallback(
+    (photoId: string) => {
+      const own = held.current.get(photoId);
+      return own !== undefined && own.than === stored(photoId).revision;
+    },
+    [stored],
+  );
+  /** 화면에 있는, 서버가 저장했다고 답한 박스 */
+  const shown = useCallback(
+    (photoId: string): Annotation =>
+      behind(photoId) ? held.current.get(photoId)!.saved : stored(photoId),
+    [behind, stored],
+  );
+
   /** 이 사진의 박스를, 지금 바탕과 함께 이 브라우저에 남긴다 */
   const keep = useCallback(
     (photoId: string, { boxes, reviewed }: PhotoState): boolean => {
@@ -165,7 +200,7 @@ export function useBoxEdits({
     (photoId: string, edit: BoxEdit | undefined) => {
       const next = { ...editsRef.current };
       if (edit) {
-        if (!bases.current.has(photoId)) bases.current.set(photoId, stored(photoId));
+        if (!bases.current.has(photoId)) bases.current.set(photoId, shown(photoId));
         next[photoId] = edit;
         const base = bases.current.get(photoId)!;
         recover(photoId, {
@@ -190,7 +225,7 @@ export function useBoxEdits({
       editsRef.current = next;
       setEdits(next);
     },
-    [stored, keep, projectId, owner, recover],
+    [stored, shown, keep, projectId, owner, recover],
   );
 
   /** 화면의 박스와 되돌리기 이력에서 종류의 이름을 바꾼다. 바꾼 박스 수를 돌려준다. */
@@ -262,6 +297,7 @@ export function useBoxEdits({
       const back = restoreKept({ boxes: edit.boxes, reviewed: false, revision: -1, stored }, fresh);
       if (!back.added) return false;
       if (back.lost) lost.current.add(photoId);
+      held.current.delete(photoId);
       bases.current.set(photoId, fresh);
       setLocal(photoId, { boxes: back.boxes, reviewed: back.reviewed });
       histories.current.delete(photoId);
@@ -273,6 +309,7 @@ export function useBoxEdits({
 
   const forget = useCallback(
     (photoId: string) => {
+      held.current.delete(photoId);
       setLocal(photoId, undefined);
       histories.current.delete(photoId);
       historyRevisions.current.delete(photoId);
@@ -283,12 +320,17 @@ export function useBoxEdits({
   const acknowledge = useCallback(
     (id: string, edit: BoxEdit, saved: Annotation) => {
       unanswered.current.delete(id);
+      const now = stored(id);
+      // 저장된 뒤 다른 사람이 바꿨다. 지금 서버에 있는 것이 아니므로 확인한 사진으로 보이지 않는다.
+      if ((now.revision ?? 0) > (saved.revision ?? Infinity) && !sameBoxes(now.boxes, saved.boxes))
+        held.current.set(id, { saved: { ...saved, reviewed: false }, than: now.revision });
+      else held.current.delete(id);
       if (editsRef.current[id] === edit) setLocal(id, undefined);
       else if (editsRef.current[id]) bases.current.set(id, saved);
       historyRevisions.current.set(id, saved.revision);
       setStatus(id, { kind: 'saved', at: new Date(), revision: saved.revision });
     },
-    [setLocal, setStatus],
+    [stored, setLocal, setStatus],
   );
 
   /** 답을 잃은 저장 가운데 서버의 박스와 같은 것 */
@@ -344,11 +386,11 @@ export function useBoxEdits({
   }, [dataset, arrived, acknowledge, forget, renewed, setStatus, learnKinds, rebase, carryOver]);
 
   const historyFor = (photoId: string) =>
-    bases.current.has(photoId) || historyRevisions.current.get(photoId) === stored(photoId).revision
+    bases.current.has(photoId) || historyRevisions.current.get(photoId) === shown(photoId).revision
       ? histories.current.get(photoId)
       : undefined;
 
-  const serverBoxes = (photoId: string) => stored(photoId).boxes;
+  const serverBoxes = (photoId: string) => shown(photoId).boxes;
 
   /**
    * 기다림이 끝난 뒤에 온 답. 답을 잃은 저장이 그대로 저장되어 있을 때만 그 사진의 박스를 목록에 넣고, 목록이 바뀐 것을
@@ -409,6 +451,8 @@ export function useBoxEdits({
       };
       const prior = unanswered.current.get(photoId) ?? [];
       const attempts = [{ edit, sent }, ...prior];
+      // 앞의 저장이 답을 잃었으면 다시 보낸 것이다. 처음 저장처럼 끝없이 기다리지 않는다.
+      const until = prior.length ? resendLimit() : undefined;
       unanswered.current.set(photoId, attempts);
       const onLate = (latest: Dataset) => readLate(photoId, latest);
       recover(photoId, {
@@ -419,22 +463,30 @@ export function useBoxEdits({
         sent,
       });
       try {
-        const { annotation: saved } = await mutateRef.current({ photo, annotation: sent, onLate });
+        const { annotation: saved } = await mutateRef.current({
+          photo,
+          annotation: sent,
+          onLate,
+          until,
+        });
         acknowledge(photoId, edit, saved);
         return true;
       } catch (e) {
         let code = e instanceof ApiError ? e.code : null;
         let message = e instanceof Error ? e.message : String(e);
         const unknown = isUnknownOutcome(e);
+        let unconfirmed = code === UNREAD && prior.length > 0;
+        if (code === UNREAD && !unconfirmed) message = M.refusedReload;
         // 거절된 요청은 저장되지 않았다. 그 앞에 답을 잃은 것은 아직 모른다.
         if (code === 'revision_conflict') unanswered.current.delete(photoId);
-        else if (!unknown && code !== 'annotation_reload_failed')
-          unanswered.current.set(photoId, prior);
+        else if (!unknown) unanswered.current.set(photoId, prior);
         if (unknown || code === 'revision_conflict') {
-          const found = !unknown || (await readPhoto(photoId, onLate));
-          if (found) {
-            const fresh = stored(photoId);
-            if ((fresh.revision ?? 0) > (annotation?.revision ?? 0)) {
+          const found = !unknown || (await readPhoto(photoId, onLate, until));
+          const fresh = stored(photoId);
+          // 읽지 못했어도, 기다리는 동안 앞서 보낸 저장의 늦은 답이 목록에 들어왔을 수 있다.
+          const newer = (fresh.revision ?? 0) > (annotation?.revision ?? 0);
+          if (found || newer) {
+            if (newer) {
               const after = qc.getQueryData<Dataset>(keys.dataset(projectId));
               if (after?.kind === 'detection') learnKinds(data, after);
               for (const attempt of attempts) {
@@ -446,11 +498,36 @@ export function useBoxEdits({
               code = 'revision_conflict';
               message = M.conflict;
             }
-          } else message = S.unknown;
+          } else {
+            message = S.unknown;
+            unconfirmed = true;
+          }
+        }
+        // 거절은 이번에 보낸 것의 일이다. 그 앞에 답을 잃은 저장이 있으면 다시 읽어야 안다.
+        let refusal: string | undefined;
+        if (!unknown && prior.length && code !== 'revision_conflict' && code !== UNREAD) {
+          const found = await readPhoto(photoId, onLate, until);
+          const fresh = stored(photoId);
+          if ((fresh.revision ?? 0) > (annotation?.revision ?? 0)) {
+            const after = qc.getQueryData<Dataset>(keys.dataset(projectId));
+            if (after?.kind === 'detection') learnKinds(data, after);
+            const same = arrived(photoId, fresh, photo.original);
+            if (same) {
+              acknowledge(photoId, same.edit, fresh);
+              // 거절된 것이 더 있으면 flush가 저장된 것 위에 다시 보내고, 그 답이 정한다.
+              return true;
+            }
+            code = 'revision_conflict';
+            message = M.conflict;
+          } else if (!found) {
+            refusal = message;
+            message = S.refusedUnknown(refusal);
+            unconfirmed = true;
+          }
         }
         // 서버가 종류를 거절했거나 사진이 바뀌었다: 종류를 다시 읽어, 이름만 바뀌었으면 박스를 두고 새 이름으로 다시 보낸다.
-        if (code === 'invalid_box' || code === 'revision_conflict') {
-          if (code === 'invalid_box') await readPhoto(photoId, onLate);
+        if (refusal === undefined && (code === 'invalid_box' || code === 'revision_conflict')) {
+          if (code === 'invalid_box') await readPhoto(photoId, onLate, until);
           const after = qc.getQueryData<Dataset>(keys.dataset(projectId));
           if (after?.kind === 'detection') {
             learnKinds(data, after);
@@ -481,6 +558,8 @@ export function useBoxEdits({
           file: photo.file,
           message,
           code,
+          ...(unconfirmed ? { unconfirmed } : {}),
+          ...(refusal === undefined ? {} : { refusal }),
         });
         return false;
       }
@@ -501,6 +580,7 @@ export function useBoxEdits({
       learnKinds,
       rebase,
       carryOver,
+      arrived,
     ],
   );
 
@@ -530,6 +610,42 @@ export function useBoxEdits({
   );
 
   flushRef.current = flush;
+
+  /** 답을 잃은 앞의 저장이 서버에 있는지 다시 읽는다. 아무것도 보내지 않는다. */
+  const settle = async (photoId: string) => {
+    const was = statesRef.current.get(photoId);
+    if (was?.kind !== 'error' || !was.unconfirmed || was.checking) return;
+    const checking = { ...was, checking: true };
+    setStatus(photoId, checking);
+    const from = bases.current.get(photoId)?.revision ?? 0;
+    const found = await readPhoto(photoId, (latest) => readLate(photoId, latest));
+    // 읽는 동안 사람이 더 고쳤으면 그 저장이 정한다. 읽은 목록에 새 박스가 있으면 위의 효과가 먼저 맺었을 수 있다.
+    if (statesRef.current.get(photoId) !== checking) return;
+    const fresh = stored(photoId);
+    if ((fresh.revision ?? 0) > from) {
+      const size = datasetRef.current.photos.find((p) => p.id === photoId)?.original;
+      const same = arrived(photoId, fresh, size);
+      if (same) {
+        acknowledge(photoId, same.edit, fresh);
+        void flush(photoId);
+        return;
+      }
+      forget(photoId);
+      renewed(photoId);
+      setStatus(photoId, {
+        kind: 'error',
+        photoId,
+        file: was.file,
+        message: M.conflict,
+        code: 'revision_conflict',
+      });
+    } else if (!found) setStatus(photoId, was);
+    // 서버의 박스가 그대로다: 앞의 저장도 되지 않았다. 거절된 까닭만 남는다.
+    else {
+      const { file, code, message, refusal } = was;
+      setStatus(photoId, { kind: 'error', photoId, file, code, message: refusal ?? message });
+    }
+  };
 
   const schedule = useCallback(
     (photoId: string) => {
@@ -588,7 +704,7 @@ export function useBoxEdits({
   /** 지금 화면의 박스와, 다음 편집이 이어받을 확인 상태 */
   const current = (photoId: string): PhotoState => {
     const edit = editsRef.current[photoId];
-    const { boxes, reviewed } = edit ?? stored(photoId);
+    const { boxes, reviewed } = edit ?? shown(photoId);
     return { boxes, reviewed: edit?.confirming ?? reviewed };
   };
   const remember = (photoId: string, before: PhotoState, group?: string) =>
@@ -634,6 +750,7 @@ export function useBoxEdits({
     const refused = states.get(photoId);
     if (
       refused?.kind === 'error' &&
+      !refused.unconfirmed &&
       refused.code === 'label_request_open' &&
       sameBoxes(res.value.boxes, serverBoxes(photoId))
     ) {
@@ -673,7 +790,13 @@ export function useBoxEdits({
 
   const hasUnsaved = useCallback(() => Object.keys(editsRef.current).length > 0, []);
   const flushAll = useCallback(async () => {
-    const results = await Promise.all(Object.keys(editsRef.current).map((id) => flush(id)));
+    const results = await Promise.all(
+      Object.keys(editsRef.current).map((id) => {
+        const state = statesRef.current.get(id);
+        // 충돌한 판을 읽기 전에는 이동으로 같은 저장을 다시 보내지 않는다.
+        return state?.kind === 'error' && state.code === UNREAD ? false : flush(id);
+      }),
+    );
     return results.every(Boolean) && !hasUnsaved();
   }, [flush, hasUnsaved]);
 
@@ -691,14 +814,20 @@ export function useBoxEdits({
     ownBoxes: (photoId: string) =>
       Boolean(edits[photoId]) ||
       (historyRevisions.current.has(photoId) &&
-        historyRevisions.current.get(photoId) === stored(photoId).revision),
+        historyRevisions.current.get(photoId) === shown(photoId).revision),
     boxesOf: (photoId: string): Box[] => edits[photoId]?.boxes ?? serverBoxes(photoId),
     /** 화면의 박스가 나온 서버의 리비전 */
-    revisionOf: (photoId: string) => stored(photoId).revision,
+    revisionOf: (photoId: string) => shown(photoId).revision,
+    /** 화면의 박스는 내가 저장한 것이고, 서버에는 다른 사람이 그 뒤에 바꾼 박스가 있다 */
+    behind,
+    /** 서버의 박스를 화면에 보인다. 부른 쪽이 바뀌었다고 말한다. */
+    showStored: (photoId: string) => {
+      if (held.current.delete(photoId)) bump();
+    },
     /** 화면의 박스에 대한 확인 상태. 저장하지 못한 확인은 아직 확인이 아니다. */
     reviewedOf: (photoId: string): boolean => {
       const edit = edits[photoId];
-      return edit ? (edit.confirming ?? edit.reviewed) : stored(photoId).reviewed;
+      return edit ? (edit.confirming ?? edit.reviewed) : shown(photoId).reviewed;
     },
     /** 지금 화면의 확인 상태 (방금 부른 change·undo까지 반영한다) */
     reviewedNow: (photoId: string) => current(photoId).reviewed,
@@ -751,6 +880,19 @@ export function useBoxEdits({
     },
     hasChanges: (photoId: string) => photoId in edits,
     onlyEmpty: Object.values(edits).every((edit) => edit.reviewed && !edit.boxes.length),
+    /** 저장되었는지 확인하지 못한 변경이 있다. 저장하지 못했다고 말하지 않는다. */
+    unconfirmed: Object.keys(edits).some((id) => {
+      const s = states.get(id);
+      return s?.kind === 'error' && Boolean(s.unconfirmed);
+    }),
+    /** 그 가운데 확인하는 단추가 `다시 저장`이 아니라 `다시 불러오기`인 것이 있다 */
+    unread: Object.keys(edits).some((id) => {
+      const s = states.get(id);
+      return (
+        s?.kind === 'error' && (s.refusal !== undefined || (s.code === UNREAD && !!s.unconfirmed))
+      );
+    }),
+    settle,
     pending,
     statusFor: (photoId: string): SaveStatus => {
       const here = states.get(photoId);
@@ -762,7 +904,7 @@ export function useBoxEdits({
         errors.find((e) => e.code !== 'revision_conflict') ??
         errors[0];
       if (failure) return failure;
-      if (!here || (here.kind === 'saved' && here.revision !== stored(photoId).revision))
+      if (!here || (here.kind === 'saved' && here.revision !== shown(photoId).revision))
         return { kind: 'idle' };
       return here;
     },

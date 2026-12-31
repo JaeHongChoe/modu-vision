@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useSyncExternalStore } from 'react';
-import { focusManager, useQuery, useQueryClient } from '@tanstack/react-query';
+import { focusManager, useQueryClient } from '@tanstack/react-query';
+import { useQuery } from '../../api/cacheWrite';
 import { keys, useApi, type InspectionRun } from '../../api';
 import { SERVER_PAGE } from '../../api/serverPage';
 import { withdrawalBook } from '../../api/withdrawalWarnings';
@@ -57,7 +58,7 @@ export function WithdrawalOfLine({ projectId }: { projectId: string }) {
   );
 }
 
-/** 경고가 있는 사진의 짧은 표시 */
+/** 검사 목록에서는 검사 전체, 사진 목록에서는 그 사진의 표시 */
 export function WithdrawalMark({
   projectId,
   run,
@@ -65,9 +66,11 @@ export function WithdrawalMark({
 }: {
   projectId: string;
   run: string;
-  photo: number;
+  photo?: number;
 }) {
-  const { sentences } = useShown(place.photo(projectId, run, photo));
+  const { sentences } = useShown(
+    photo === undefined ? place.run(projectId, run) : place.photo(projectId, run, photo),
+  );
   return sentences.length ? <Pill tone="warn">{M.mark}</Pill> : null;
 }
 

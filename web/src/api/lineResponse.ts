@@ -1,4 +1,4 @@
-import { useQuery } from '@tanstack/react-query';
+import { useQuery } from './cacheWrite';
 import { useApi } from './context';
 import type { LineResponse, LineResponseCounts, LineResponseKey } from './generated';
 import type { Http } from './http/client';

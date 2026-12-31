@@ -9,6 +9,7 @@ from backend.api.v2.errors import ApiV2Error
 from backend.tests.learnable_photos import imported_learnable
 from backend.tests.test_api_v2 import create, imported, server, wait
 from backend.tests.test_getitune_journey import live_daemon, unlearned_is_kept
+from backend.tests.training_end import require_done
 
 
 @pytest.mark.parametrize(
@@ -200,7 +201,7 @@ def test_advanced_journey(tmp_path, unlearned_is_kept):
         assert search.status_code == 202, search.text
         assert search.json()["runs"] == 0
         ranked = wait(api, project, search.json()["id"], timeout=420)
-        assert ranked["state"] == "done", ranked
+        require_done(ranked)
         assert (
             ranked["runs"] == 2
             and ranked["usedForSelection"]
@@ -262,7 +263,7 @@ def test_advanced_journey(tmp_path, unlearned_is_kept):
             json=dict(advanced=dict(**candidates[0], warmStart=models[0])),
         )
         assert warm.status_code == 202, warm.text
-        assert wait(api, project, warm.json()["id"])["state"] == "done"
+        require_done(wait(api, project, warm.json()["id"]))
         results_url = base + f"/models/{models[1]}/results"
         before = api.get(results_url).json()
         held = [p for p in api.get(base + "/photos").json()["items"] if p["split"] == "test"]
@@ -349,7 +350,7 @@ def test_other_models(tmp_path, task, unlearned_is_kept):
         )
         assert reply.status_code == 202, reply.text
         done = wait(api, project, reply.json()["id"], timeout=420)
-        assert done["state"] == "done", done
+        require_done(done)
         entries = done["models"]
         assert len(entries) == 2
         ids = [e["modelId"] for e in entries]
@@ -526,6 +527,41 @@ def test_patch_catalogue_describes_the_projects_annotation_method(server, task, 
     for item in patch:
         assert source in item["typicalUse"]
         assert "실제 사진 시험에서는 기본 모델보다 낫다는 근거를 얻지 못했습니다." in item["typicalUse"]
+
+
+@pytest.mark.parametrize("task", ["classification", "detection", "segmentation"])
+def test_the_shown_patience_is_the_one_a_start_from_nothing_uses(server, monkeypatch, task):
+    """getitune_fit.default_patience: a detector from nothing runs all its rounds, one with its file waits 10."""
+    from backend.tests.test_api_v2_segmentation import sample
+
+    _, api = server
+    pid = create(api, "기다릴 회차", task)
+    base = f"/api/v2/projects/{pid}"
+    if task == "classification":
+        imported(api, pid)
+    else:
+        job = api.post(base + "/imports", files=[f for i in range(12) for f in sample(i)]).json()
+        assert wait(api, pid, job["id"])["state"] == "done"
+
+    def shown():
+        rows = {m["model"]: m for m in api.get(base + "/training/catalogue").json()["models"]}
+        return {name: rows[name] for name in opts.MODELS[task]}
+
+    monkeypatch.setattr(opts, "starts_from_file", lambda model: False)
+    nothing = shown()
+    monkeypatch.setattr(opts, "starts_from_file", lambda model: True)
+    file = shown()
+    for name in nothing:
+        if task == "detection":
+            # The number shown must be one that the same dialog accepts.
+            assert nothing[name]["ranges"]["patience"] == nothing[name]["ranges"]["epochs"] == [1, 200]
+            assert nothing[name]["defaults"]["patience"] == nothing[name]["defaults"]["epochs"]
+            assert file[name]["defaults"]["patience"] == 10
+            assert nothing[name]["patienceWithWeights"] == file[name]["patienceWithWeights"] == 10
+        else:
+            assert nothing[name]["ranges"]["patience"] == [1, 50]
+            assert nothing[name]["defaults"]["patience"] == file[name]["defaults"]["patience"]
+            assert nothing[name].get("patienceWithWeights") is None
 
 
 @pytest.mark.parametrize("source", ["classification_rows", "live", "validation_rows"])

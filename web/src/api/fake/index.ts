@@ -171,6 +171,8 @@ export interface FakeOptions {
   decidedElsewhere: boolean;
   /** 사전 박스: 검증 사진이 부족하다 */
   prelabelInsufficient: boolean;
+  /** 사전 박스: 어느 예산에도 기준값이 없는 모델 */
+  prelabelNone?: boolean;
   /** 사전 박스: 첫 검수가 오래된 사진으로 거절된다 (409 prelabel_stale) */
   prelabelStale: boolean;
   /** 서버 저장 공간이 거의 찼다 (507 disk_nearly_full) */
@@ -262,6 +264,7 @@ export function parseFakeOptions(search: string): FakeOptions {
     stalePolicy: flags.has('stale-policy'),
     decidedElsewhere: flags.has('decided-elsewhere'),
     prelabelInsufficient: flags.has('prelabel-insufficient'),
+    prelabelNone: flags.has('prelabel-none'),
     prelabelStale: flags.has('prelabel-stale'),
     diskFull: flags.has('disk-full'),
     ocrMissing: flags.has('ocr-missing'),
@@ -476,19 +479,24 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
   const passCopyKey = (item: PassCopyRef) =>
     `${item.run}-${item.photoId}-${item.publication ?? ''}-${item.finding ?? ''}`;
   /**
-   * 확인할 합격 사본. 서버처럼 사람이 처리할 것이 먼저다. (record=pass-copy-missing, pass-copy-many, pass-copy-found,
+   * 확인할 합격 사본. 사진에 경고를 띄울 사본부터 보여 준다. (record=pass-copy-missing, pass-copy-many, pass-copy-found,
    * pass-copy-replaced, pass-copy-leaving)
    */
   const openPassCopies = (): PassCopyIssue[] => {
+    const waitingInPass = scene.has('pass-copy-leaving');
     const copy = (
       state: PassCopyIssue['state'],
       run: string,
       photoId: number,
       name: string,
       at: string,
+      warnsPhoto = state === 'waiting' && waitingInPass,
       path?: string,
     ): PassCopyIssue => ({
       run,
+      warnsPhoto,
+      inPassFolder: warnsPhoto && state !== 'missing',
+      ...(state === 'missing' && { passFolderMissing: false }),
       photoId,
       publication: `.${run}-${photoId}`,
       name,
@@ -497,7 +505,10 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
       at,
       file: `${run}-${photoId}-${name}`,
       path,
-      ...(state === 'waiting' && { place: '합격', target: '불합격' }),
+      ...(state === 'waiting' && {
+        place: '합격',
+        target: '불합격',
+      }),
     });
     const few = scene.has('pass-copy-missing')
       ? [
@@ -507,9 +518,10 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
             8,
             'cam1-000219.png',
             '2026-12-01T05:20:00Z',
+            true,
             '/srv/vision/line1/out',
           ),
-          copy('missing', 'run-live-3', 14, 'cam2-000482.png', '2026-12-01T05:12:00Z'),
+          copy('missing', 'run-live-3', 14, 'cam2-000482.png', '2026-12-01T05:12:00Z', true),
           copy('waiting', 'run-live-3', 21, 'cam2-000517.png', '2026-12-01T05:14:00Z'),
         ]
       : [];
@@ -521,6 +533,7 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
             31,
             'cam1-000031.png',
             '2026-11-28T05:20:00Z',
+            true,
             '/srv/vision/line1/out',
           ),
           copy(
@@ -529,6 +542,7 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
             32,
             'cam2-000032.png',
             '2026-11-28T05:10:00Z',
+            false,
             '/srv/vision/line2/out',
           ),
           ...Array.from({ length: 23 }, (_, i) =>
@@ -552,7 +566,7 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
             finding: 1,
           },
           {
-            ...copy('found', 'run-live-3', 42, 'cam2-000042.png', '2026-12-01T05:15:00Z'),
+            ...copy('found', 'run-live-3', 42, 'cam2-000042.png', '2026-12-01T05:15:00Z', true),
             file: '합격/run-live-3-42-cam2-000042.png',
             place: '합격',
             finding: 2,
@@ -619,16 +633,22 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
           })),
         ]
       : [];
-    return [...few, ...many, ...found, ...replaced, ...leaving, ...noted].filter(
-      (item) => !acknowledgedCopies.has(passCopyKey(item)),
-    );
+    return [...few, ...many, ...found, ...replaced, ...leaving, ...noted]
+      .filter((item) => !acknowledgedCopies.has(passCopyKey(item)))
+      .sort(
+        (a, b) =>
+          Number(b.inPassFolder) - Number(a.inPassFolder) ||
+          Number(b.warnsPhoto) - Number(a.warnsPhoto) ||
+          Number(a.state === 'waiting') - Number(b.state === 'waiting'),
+      );
   };
-  const passCopies = (offset: number): PassCopyIssues => {
+  const passCopies = (offset: number): PassCopyIssues & { passFolderMissing: number } => {
     const open = openPassCopies();
     const count = (state: PassCopyIssue['state']) =>
       open.filter((item) => item.state === state).length;
     const items = open.slice(offset, offset + 20);
     return {
+      passFolderMissing: 0,
       missing: count('missing'),
       waiting: count('waiting'),
       released: count('released'),
@@ -641,7 +661,8 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
       unlisted: count('unlisted'),
       noted: count('noted'),
       folderChanged: open.filter((item) => item.folderChanged).length,
-      ...(scene.has('pass-copy-leaving') && { inPassFolder: open.length }),
+      inPassFolder: open.filter((item) => item.inPassFolder).length,
+      warnsPhoto: open.filter((item) => item.warnsPhoto).length,
       ...(scene.has('copy-folder-held') && {
         notCompared: {
           since: '2026-12-01T05:10:00Z',
@@ -3424,6 +3445,7 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
   const prelabel = createFakePrelabel({
     speedUp: opts.speedUp,
     insufficient: opts.prelabelInsufficient,
+    none: opts.prelabelNone ?? false,
     stale: opts.prelabelStale,
     onJob: (id, jobId) => prelabelLatest.set(id, jobId),
     modelOf: (id) => training.activeOf(id) ?? training.latest(id),

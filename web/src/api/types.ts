@@ -274,6 +274,8 @@ export interface ProjectSummary {
   sample?: boolean;
   /** 사람이 시작한 가장 최근 학습. 실패·중지했으면 오늘 화면이 알린다 */
   lastTraining?: TrainingRun | null;
+  /** 이 내용을 읽은 시각. 검사가 파일을 쓰고 있어 지금 읽지 못한 때만 있다 */
+  readAt?: string;
 }
 
 /** 서버에서 받은 파일과 서버가 정한 이름 */
@@ -347,7 +349,18 @@ export interface Annotation {
   boxes: Box[];
 }
 
+export interface EditorDuplicatePhoto {
+  canExclude: boolean;
+  id: string;
+  file: string;
+  duplicateOf?: string;
+  reviewed: boolean;
+  revision: number;
+  annotation: { boxes: number } | { painted: boolean };
+}
+
 export interface DetectionDataset {
+  duplicateCount?: number;
   inputIssues?: InputIssues;
   kind: 'detection';
   /** 보여 주는 순서대로 */
@@ -372,6 +385,7 @@ export interface DetectionDataset {
 
 /** 영역 분할: 사진마다 결함 영역을 칠한 마스크가 있다. 마스크 좌표는 원본 픽셀이다. */
 export interface SegmentationDataset {
+  duplicateCount?: number;
   inputIssues?: InputIssues;
   kind: 'segmentation';
   /** 보여 주는 순서대로. photo.original에 원본 주소와 크기가 있다. */
@@ -420,6 +434,7 @@ export interface DeleteProjectResult {
   name: string;
   undeliveredCorrections?: number | null;
   correctionIds?: string[];
+  unverifiedDecisionIds?: string[];
   correctionMessage?: string;
   photos: number;
   models: number;
@@ -430,6 +445,10 @@ export type ImportReceipt = string[] | (() => Promise<string[] | null>);
 
 export interface ImportInput {
   onReceipt?: (batch: number, receipt: ImportReceipt) => void;
+  /** 접수 경로와 건너뛴 순번으로 어느 파일인지까지 확인됐다. */
+  onStoredFiles?: (batch: number, files: File[]) => void;
+  /** 이 파일들을 이제 보낸다 (묶음마다, 다시 보낼 때마다) */
+  onSending?: (files: File[]) => void;
   expectedNormalLabel?: string;
   /** 이름표는 별도 미리보기에서 처리한다. 사진 올리기가 JSON을 자동으로 확인하지 않는다. */
   photosOnly?: boolean;
@@ -488,9 +507,14 @@ export interface ImportResult {
   failed?: FailedFile[];
   interrupted?: boolean;
   receivedPaths?: string[];
+  /** 보낸 것 가운데 저장되었는지 모르는 것이 있다. 다시 보낼 때에는 처음 것을 같은 번호로 보내야 한다. */
   retryOriginal?: boolean;
+  /** 앞서 보낸 것의 결과는 모르고, 그 뒤에 이어서 보낸 것은 서버가 이 이유로 받지 않았다 */
+  refused?: string;
   /** 사용자가 취소했다. added는 취소 전에 서버에 들어간 사진 수 */
   cancelled?: boolean;
+  /** 취소했고, added 말고도 서버에 들어간 사진이 있는지 확인하지 못했다 */
+  uncounted?: boolean;
 }
 
 export interface RemoveDuplicatesResult {
@@ -1018,6 +1042,7 @@ export interface Reevaluation {
     review?: number | null;
     modelReview?: number | null;
     recordedReview?: number | null;
+    heldPasses?: number | null;
   } | null;
 }
 
@@ -1193,6 +1218,8 @@ export interface Api {
     photoIds: string[],
     revisions?: Record<string, number>,
   ): Promise<Dataset>;
+  /** 검출·분할의 사본 전체 또는 대조할 원본 한 장. */
+  editorDuplicates?(projectId: string, originalId?: string): Promise<EditorDuplicatePhoto[]>;
   listDuplicates(projectId: string): Promise<DuplicateReview[]>;
   removeDuplicates(projectId: string, choice: DuplicateChoice): Promise<RemoveDuplicatesResult>;
   /** 같은 이름이 있으면 ApiError('duplicate-label') */
@@ -1380,6 +1407,8 @@ export interface Api {
     expected?: InspectionChoice,
     act?: Press,
   ): Promise<InspectionRun>;
+  /** 사진을 직접 올린 검사는 접수 번호로 조회할 수 있다. */
+  receivedInspection?(projectId: string, key: string): Promise<InspectionRun | null>;
   listInspections(
     projectId: string,
     archive?: InspectionArchiveFilter,

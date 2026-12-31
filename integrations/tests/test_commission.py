@@ -19,7 +19,7 @@ import commission_io as io
 from commission_report import Report, summary
 from iec import Program
 from test_faults import ATTEMPTS
-from linesim import MODES, GatewayProcess, InferenceStub, SpoolCamera, free_port, plc_end, read_status, toml_value
+from linesim import MODES, GatewayProcess, InferenceStub, SpoolCamera, plc_end, read_status, toml_value
 from test_collector import ScriptedSource
 from test_doctor import secret_permissions
 from test_mqtt_output import broker
@@ -89,11 +89,11 @@ class Ladder:
         if self.mode == "modbus-client":
             from pymodbus.datastore import ModbusDeviceContext, ModbusSequentialDataBlock, ModbusServerContext
             from pymodbus.server import ModbusTcpServer
-            self.port = free_port()
             self.device = ModbusDeviceContext(hr=ModbusSequentialDataBlock(1001, [0] * (2 + io.READBACK)))
             self.server = ModbusTcpServer(ModbusServerContext(devices={1: self.device}, single=False),
-                                          address=(LOOPBACK, self.port))
+                                          address=(LOOPBACK, 0))
             await self.server.serve_forever(background=True)
+            self.port = self.server.transport.sockets[0].getsockname()[1]
         else:
             self.server = self.end.server
             self.port = self.server.port

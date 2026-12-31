@@ -1,16 +1,98 @@
-import { useEffect, useRef, useSyncExternalStore } from 'react';
-import { focusManager, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useEffect, useMemo, useRef, useSyncExternalStore } from 'react';
+import { focusManager, useQueryClient } from '@tanstack/react-query';
+import { useQuery } from './cacheWrite';
+import { place, shownAt, type WithdrawalBook } from '../domain/withdrawal';
 import { useApi } from './context';
 import { leaveStatus, readStatusNow, statusQuery, statusReads } from './statusReads';
-import { withdrawalBook } from './withdrawalWarnings';
+import type { PassCopyIssues } from './generated';
+import type { Api } from './types';
+import { firstLists, listsOf, remaining, withdrawalBook } from './withdrawalWarnings';
 
 /** 보이는 탭이 프로젝트의 경고를 다시 읽는 간격. 사본의 이동과 수신 확인은 서버가 알려 주지 않는다. */
 export const WITHDRAWAL_READ_MS = 30_000;
 
+const useBook = <T>(book: WithdrawalBook, value: () => T) =>
+  useSyncExternalStore(book.subscribe, value, value);
+
+/**
+ * 합격 폴더에 남아 있을 수 있는 사본의 수를 적는 알림이 묻는 곳. 말해도 되는지는 WithdrawalBook이 정한다.
+ * inTitle: 화면 위의 틀이 그 수(또는 수를 모른다는 것)를 이미 말한다.
+ */
+export function usePassFolderCopies(api: Api, projectId: string) {
+  const book = withdrawalBook(api);
+  return {
+    copies: useBook(book, () => book.inPassFolder(projectId)),
+    inTitle: useBook(
+      book,
+      () =>
+        book.copies(projectId) !== 0 &&
+        shownAt(book.snapshot(), place.project(projectId)).sentences.length > 0,
+    ),
+    limit: useBook(book, () => book.listLimit(projectId)),
+  };
+}
+
+/**
+ * 알림이 그릴 사본의 목록: 첫 목록과 이어 읽은 목록, 남은 수. 책에 적힌 답이 지금 그리는 답과 다르면 곧 새 답을 그리므로, 그때까지
+ * 앞 답의 남은 수와 다음 목록의 자리를 말하지 않는다.
+ */
+export function useCopyLists(api: Api, projectId: string, issues: PassCopyIssues) {
+  const book = withdrawalBook(api);
+  const held = useBook(book, () => listsOf(book, projectId));
+  const relisting = useBook(book, () => book.sumsStale(projectId));
+  const first = useMemo(() => firstLists(issues), [issues]);
+  const same = held?.key === first.key;
+  const lists = same ? held : first;
+  const stale = relisting || (held !== null && !same);
+  return {
+    stale,
+    items: lists.rows,
+    next: stale ? null : lists.next,
+    rest: remaining(lists, stale),
+  };
+}
+
+/**
+ * 현황을 새로 받으면 사람이 펼쳤던 범위까지만 차례로 다시 읽는다. 실패하면 확인한 곳까지만
+ * 보이고, 같은 단추로 그 다음부터 다시 읽는다. 첫 목록이 달라졌으면 이미 새로 시작한 상태다.
+ */
+export function useRefreshCopies(
+  api: Api,
+  project: string,
+  issues: PassCopyIssues | null | undefined,
+  updated: number,
+) {
+  const book = withdrawalBook(api);
+  const stale = useBook(book, () => book.sumsStale(project));
+  useEffect(() => {
+    if (!issues || book.sumsStale(project)) return;
+    const prior = listsOf(book, project);
+    const first = firstLists(issues);
+    if (!prior || prior.key !== first.key || prior.rows.length <= first.rows.length) return;
+    book.restart(project, first);
+    const refresh = async () => {
+      let held = first;
+      while (held.next !== null && held.rows.length < prior.rows.length) {
+        try {
+          await api.listPassCopies(project, held.next);
+        } catch {
+          return;
+        }
+        const joined = listsOf(book, project);
+        if (!joined || joined.first !== first.first || joined.rows.length <= held.rows.length)
+          return;
+        held = joined;
+      }
+    };
+    void refresh();
+  }, [api, book, project, issues, updated]);
+  return stale;
+}
+
 /**
  * 프로젝트 전체의 경고(운영 현황의 답)를 읽는 한 곳. 프로젝트의 틀(ProjectWarnings)만 부르며, 다른 화면은 경고 때문에
  * 따로 읽거나 시계를 두지 않는다. 프로젝트의 화면(`page`)을 열 때, 탭이 다시 보일 때, 보이는 동안 마지막 요청을 보낸
- * 때부터 30초마다, 마지막 답이 세지 않은 사본의 경고가 생길 때 묻고, 가고 있는 요청을 기다리지 않는다. 답의 차례와
+ * 때부터 30초마다, 마지막 답의 사본 수를 믿을 수 없게 될 때 한 번 묻고, 가고 있는 요청을 기다리지 않는다. 답의 차례와
  * 자리는 statusReads.ts가 지키고, 답을 적어 두는 일은 withdrawalWarnings.ts가 한다.
  */
 export function useWithdrawalStatus(projectId: string, page: string) {
@@ -46,10 +128,11 @@ export function useWithdrawalStatus(projectId: string, page: string) {
       }),
     [api, projectId, qc],
   );
-  // 마지막 답이 세지 않은 사본의 경고. 그 뒤에 보낸 요청이 이미 가고 있으면 한 번 더 보내지 않는다.
+  // 마지막 답의 사본 수를 믿을 수 없게 된 때. 그 뒤에 보낸 요청이 이미 가고 있으면 한 번 더 보내지 않는다. 다시 물은 답도
+  // 믿을 수 없으면 이 값이 그대로이므로 그다음은 시계가 묻는다.
   const book = withdrawalBook(api);
-  const uncounted = () => book.uncounted(projectId);
-  const newer = useSyncExternalStore(book.subscribe, uncounted, uncounted);
+  const recount = () => book.recount(projectId);
+  const newer = useSyncExternalStore(book.subscribe, recount, recount);
   useEffect(() => {
     if (newer && !statusReads(api, projectId).open.some((one) => one.began > newer))
       void readStatusNow(api, qc, projectId);

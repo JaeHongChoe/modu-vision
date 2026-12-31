@@ -198,6 +198,81 @@ def catalogue(**model):
     return dict(models=[dict(dict(model="efficientnet_b0", engineAvailable=False, pretrainedChoices=[False], defaults={}, ranges={}), **model)])
 
 
+def patience_catalogues():
+    def entry(model, epochs, patience, limit, pretrained):
+        return dict(model=model, engineAvailable=True, pretrainedChoices=[pretrained],
+                    defaults=dict(epochs=epochs, patience=patience, pretrained=pretrained, warmStart=None),
+                    ranges=dict(epochs=[1, 200], patience=[1, limit]))
+
+    old = {
+        P + "/training/catalogue": dict(task="detection", models=[
+            entry("yolox_tiny", 36, 10, 50, False), entry("yolox_s", 36, 10, 50, True),
+            entry("patch_resnet18", 36, 6, 30, True),
+            dict(model="rfdetr_nano_obb", defaults=dict(epochs=8, pretrained=True), ranges=dict(epochs=[1, 200]))]),
+        "/projects/c/training/catalogue": dict(task="classification", models=[entry("efficientnet_b0", 40, 5, 50, False)]),
+        P + "/enhancement/catalogue": dict(task="image_enhancement", models=[
+            dict(model="restoration", defaults=dict(epochs=8), ranges=dict(epochs=[1, 50]))]),
+    }
+    new = deepcopy(old)
+    # Only the enhancement route serializes the shared response class, including its nulls.
+    new[P + "/enhancement/catalogue"]["models"][0]["patienceWithWeights"] = None
+    scratch, weighted = new[P + "/training/catalogue"]["models"][:2]
+    for detector in (scratch, weighted):
+        detector["patienceWithWeights"] = 10
+        detector["ranges"]["patience"] = [1, 200]
+    scratch["defaults"].update(epochs=42, patience=42)
+    weighted["defaults"]["epochs"] = 42
+    return old, new
+
+
+@pytest.mark.parametrize("step", ["compare", "restore-1", "restore-2"])
+def test_catalogue_patience_after_update(tmp_path, compare, step):  # noqa: F811
+    old, new = patience_catalogues()
+    (tmp_path / "compare").mkdir()
+    for i, answer in enumerate(new.values()):
+        (tmp_path / f"compare/{i}").write_bytes(blob(answer))
+        (tmp_path / f"compare/{i}.status").write_text("200")
+    assert compare(old, new, step=step) == []
+
+
+def test_catalogue_patience_uses_the_published_number(compare):  # noqa: F811
+    old, new = patience_catalogues()
+    path = P + "/training/catalogue"
+    old[path]["models"][0]["defaults"]["patience"] = 7
+    new[path]["models"][0]["patienceWithWeights"] = 7
+    assert compare(old, new) == []
+    new[path]["models"][0]["patienceWithWeights"] = 10
+    assert compare(old, new)
+
+
+@pytest.mark.parametrize("path, index, field, wrong", [
+    (P + "/training/catalogue", 0, "patienceWithWeights", 42),
+    (P + "/training/catalogue", 0, "patienceWithWeights", life.ABSENT),
+    (P + "/training/catalogue", 0, "defaults", 10),
+    (P + "/training/catalogue", 1, "defaults", 42),
+    (P + "/training/catalogue", 1, "ranges", [1, 50]),
+    (P + "/training/catalogue", 2, "patienceWithWeights", 6),
+    (P + "/training/catalogue", 2, "ranges", [1, 200]),
+    (P + "/training/catalogue", 3, "patienceWithWeights", 10),
+    ("/projects/c/training/catalogue", 0, "patienceWithWeights", 5),
+    ("/projects/c/training/catalogue", 0, "defaults", 40),
+    (P + "/enhancement/catalogue", 0, "patienceWithWeights", 10),
+], ids=["other-weight", "missing", "scratch", "weighted", "range", "patch", "patch-range", "rotated",
+        "classifier", "class-default", "enhancement"])
+def test_catalogue_patience_rejects_one_wrong_value(compare, path, index, field, wrong):  # noqa: F811
+    old, new = patience_catalogues()
+    assert compare(old, new) == []
+    model = new[path]["models"][index]
+    if wrong is life.ABSENT:
+        del model[field]
+    elif field == "patienceWithWeights":
+        model[field] = wrong
+    else:
+        model[field]["patience"] = wrong
+    errors = compare(old, new)
+    assert any(f".models[].{field}" in error for error in errors), errors
+
+
 @pytest.mark.parametrize("step", ["compare", "restore-1", "restore-2"])
 @pytest.mark.parametrize("shares, right", [
     ([.75, .25, 0.], True), ([.75, .25, 0], True), ([.75, .25, .01], False), ([.7, .3, 0.], False), ([.75, .25, False], False),
@@ -241,6 +316,47 @@ def test_a_list_inside_an_added_object_is_read_by_the_rule_of_the_object(compare
     errors = compare({M + "/acceleration": {}}, {M + "/acceleration": dict(sessionReuse=session)})
     assert (errors == []) is right, errors
     assert all(" adds .sessionReuse" in error for error in errors)
+
+
+READ = "2026-12-31T04:05:06.700000+00:00"
+TODAY = P + "/review?summary=true&includeOtherProjects=true"
+
+
+def shown(path, *read_at):
+    """An answer of the page, with the time at which its figures were read where one is given."""
+    told = dict(readAt=read_at[0]) if read_at else {}
+    if path == TODAY:
+        return dict(items=[], counts={}, otherProjects={}, unavailable={}, **told)
+    return dict(items=[dict(dict(id="p", projectId="p", name="a goodbad b"), **told)])
+
+
+@pytest.mark.parametrize("path, read_at, right", [
+    *((path, read_at, right) for path in ("/projects", "/home") for read_at, right in (
+        ((), True), ((READ,), True), (("soon",), False), ((7,), False), (("2026-12-31T04:05:06",), False))),
+    ("/projects", (None,), False), ("/home", (None,), True),   # the list says it only of a busy project
+    *((TODAY, read_at, right) for read_at, right in (
+        ((), True), (({"p": READ},), True), (({"p": READ, "q": READ},), True), (({},), False), (({"p": None},), False), ((READ,), False)))])
+def test_the_time_of_figures_of_a_moment_ago_is_named_where_a_project_can_be_busy(compare, path, read_at, right):  # noqa: F811
+    errors = compare({path: shown(path)}, {path: shown(path, *read_at)})
+    assert (errors == []) is right, errors
+    assert all("readAt" in error for error in errors)
+
+
+@pytest.mark.parametrize("path, first, second", [
+    *((path, first, second) for path in ("/projects", "/home") for first, second in (
+        ((), (READ,)), ((READ,), ()), ((READ,), (READ.replace("06", "09"),)))),
+    ("/home", (None,), (READ,)), ("/home", (READ,), (None,)),
+    (TODAY, (), ({"p": READ},)), (TODAY, ({"p": READ},), ()), (TODAY, ({"p": READ},), ({"q": READ},))])
+def test_a_project_can_be_busy_after_the_update_or_after_the_restore_alone(tmp_path, compare, path, first, second):  # noqa: F811
+    """A restore is held against the answer after the update: that a project was busy at one of the two moments is no difference."""
+    (tmp_path / "compare").mkdir()
+    (tmp_path / "compare/0").write_bytes(blob(shown(path, *first)))
+    (tmp_path / "compare/0.status").write_text("200")
+    assert compare({path: shown(path)}, {path: shown(path, *second)}, step="restore-1") == []
+    other = shown(path, *second)
+    other["items" if path == TODAY else "stoppedProjects"] = [dict(id="x")]
+    assert any("differs from the answer after the update" in error for error in
+               compare({path: shown(path)}, {path: other}, step="restore-1"))
 
 
 # ---------- one to one, by identity, in every project
@@ -412,6 +528,84 @@ echo finished
 """)
     assert (done.returncode == 0) is right, done
     assert ("api serving published end\napi compare before\nupgrade\nfinished" in done.stdout) is right and ("FAILED" in done.stdout) is not right
+
+
+def life_function(first, following):
+    script = (SCRIPTS / "customer_life.sh").read_text(encoding="utf-8")
+    return script[script.index(f"\n{first}() {{") + 1:script.index(f"\n{following}() {{") + 1]
+
+
+COMMAND = "  MV_DATA=/home/somebody/data /home/somebody/modu-vision/.team-previous/tools/upgrade --return /home/somebody/modu-vision"
+
+
+def after_interruption(tmp_path, line_at, answers_at=99):
+    """The wait after a killed upgrade on a clock of its own: the journal holds the command from second ``line_at``."""
+    script = (SCRIPTS / "customer_life.sh").read_text(encoding="utf-8")
+    limit = next(line for line in script.splitlines() if line.startswith("RECOVERY_WAIT="))
+    (tmp_path / "early").write_text(
+        "Started Modu Vision team web server.\nTraceback in /home/somebody/modu-vision/deploy/prepared.py\n"
+        "MV_ADMIN_PASSWORD=hunter\nhttps://10.1.2.3:9443 refused\n", encoding="utf-8")
+    (tmp_path / "late").write_text(COMMAND + "\n", encoding="utf-8")
+    return shell(tmp_path, f"""{limit}
+{life_function("recovery", "listener")}
+LIFE=$PWD step=kill-install
+unset SECONDS; SECONDS=0
+sleep() {{ SECONDS=$((SECONDS+$1)); }}
+result() {{ echo "RESULT $step: $*"; }}
+fail() {{ echo "FAILED $step: $*"; }}
+health() {{ ((SECONDS >= {answers_at})) && echo revision; }}
+systemctl() {{ echo ActiveState=activating; }}
+journalctl() {{ [[ "$*" == *'--since @7'* ]] || exit 9; cat early; if ((SECONDS >= {line_at})); then cat late; fi; }}
+recovery @7
+echo "looked for $SECONDS s"
+""")
+
+
+def test_a_recovery_command_that_comes_after_five_seconds_is_waited_for(tmp_path):
+    done = after_interruption(tmp_path, 5)
+    assert done.returncode == 0 and "FAILED" not in done.stdout, done
+    assert "recovery command in journal after 5s" in done.stdout and "looked for 5 s" in done.stdout
+
+
+def test_a_recovery_command_that_never_comes_fails_and_shows_what_the_product_said(tmp_path):
+    done = after_interruption(tmp_path, 99)
+    said = done.stdout.splitlines()
+    assert done.returncode == 0 and said[-1] == "looked for 30 s", done
+    assert said[-2] == "FAILED kill-install: missing recovery command in journal"
+    assert "RESULT kill-install: journal: Started Modu Vision team web server." in said
+    assert "RESULT kill-install: journal: Traceback in [path]/prepared.py" in said
+    assert any("4 lines, 2 of them may be shown" in line for line in said)
+    assert not any(word in done.stdout for word in ("somebody", "hunter", "10.1.2.3"))
+
+
+@pytest.mark.parametrize("answers_at, right", [(3, False), (99, True)])
+def test_an_early_recovery_command_does_not_shorten_the_look_at_the_server(tmp_path, answers_at, right):
+    done = after_interruption(tmp_path, 0, answers_at)
+    assert done.returncode == 0 and "looked for 4 s" in done.stdout, done
+    assert ("FAILED kill-install: answered before recovery" in done.stdout) is not right
+
+
+@pytest.mark.parametrize("status_at, answers_at, retried, waited", [(6, 99, True, 6), (99, 2, False, 2), (99, 99, False, 15)])
+def test_the_status_of_the_published_unit_is_waited_for(tmp_path, status_at, answers_at, retried, waited):
+    (tmp_path / "deploy").mkdir()
+    (tmp_path / "deploy/install-service").write_text("#!/bin/sh\n")
+    (tmp_path / "deploy/install-service").chmod(0o755)
+    (tmp_path / "modu-team.service").write_text("NoNewPrivileges=yes\nProtectKernelModules=yes\n")
+    done = shell(tmp_path, f"""{life_function("register", "install_code")}
+LIFE=$PWD units=$PWD origin=here MV_DATA=$PWD old=old
+unset SECONDS; SECONDS=0
+sleep() {{ SECONDS=$((SECONDS+$1)); }}
+result() {{ echo "RESULT $*"; }}
+fail() {{ echo "FAILED $*"; }}
+git() {{ echo old; }}
+health() {{ ((SECONDS >= {answers_at})); }}
+systemctl() {{ if [[ $2 == show ]]; then if ((SECONDS >= {status_at})); then echo 218; else echo 0; fi; else echo "$2"; fi; }}
+register
+echo "waited $SECONDS s"
+""")
+    assert done.returncode == 0 and "FAILED" not in done.stdout and f"waited {waited} s" in done.stdout, done
+    assert ("restart" in done.stdout.split()) is retried
+    assert ("ProtectKernelModules" in (tmp_path / "modu-team.service").read_text()) is not retried
 
 
 @pytest.mark.parametrize("fault", [None, "wrong pass", "other content", "a third pass"])
@@ -651,16 +845,22 @@ def test_the_copy_that_no_record_names_is_told_once(tmp_path, monkeypatch):
     (tmp_path / "base").write_text(P)
     (tmp_path / "copy").write_text(json.dumps(["run", "copies"]))
     monkeypatch.setattr(life, "root", tmp_path, raising=False)
-    item = dict(state="unlisted", run="", publication="", photoId=0, folderChanged=False, finding=1, at="2026-12-30T01:00:00Z",
-                file="copies/합격", folder="검사", place="합격", cause=None, name=None, other=None, path=None, reason=None, target=None)
+    item = dict(state="unlisted", run="", publication="", photoId=0, folderChanged=False, inPassFolder=False, warnsPhoto=False, finding=1,
+                at="2026-12-30T01:00:00Z", file="copies/합격", folder="검사", place="합격", cause=None, name=None,
+                other=None, path=None, reason=None, target=None)
     numbers = dict.fromkeys(("missing", "waiting", "released", "unconfirmed", "unclear", "found", "elsewhere", "foreign", "replaced", "noted",
-                             "folderChanged", "inPassFolder", "moved", "acknowledged"), 0)
+                             "folderChanged", "inPassFolder", "warnsPhoto", "passFolderMissing", "moved", "acknowledged"), 0)
     told = dict(numbers, unlisted=1, settingsUnreadSince=None, notCompared=None, next=None, items=[item])
 
     def right(value, project=P):
         return life.ADDED[life.PROJECT + "/operations-status"][".passCopyIssues"](value, {}, (), f"/api/v2{project}/operations-status")
     monkeypatch.setattr(life, "step", "compare", raising=False)
     assert right(told) and right(None, "/projects/q") and not right(None) and not right(told, "/projects/q")
+    assert not right(told | dict(items=[item | dict(inPassFolder=True)]))
+    assert not right(told | dict(items=[item | dict(warnsPhoto=True)]))
+    assert not right(told | dict(warnsPhoto=1))
+    assert not right(told | dict(passFolderMissing=1))
+    assert not right(told | dict(items=[item | dict(passFolderMissing=False)]))
     for wrong in (dict(unlisted=2), dict(missing=1), dict(items=[]), dict(items=[item, item]), dict(items=[item | dict(file="other/합격")])):
         assert not right(told | wrong), wrong
     monkeypatch.setattr(life, "step", "restore-1", raising=False)

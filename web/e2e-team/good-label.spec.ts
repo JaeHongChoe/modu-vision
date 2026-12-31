@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test';
 import { randomBytes } from 'node:crypto';
 import { partImage } from '../e2e-http/images';
 import { capture, SIZES } from './small-defect';
-import { importPhotos, login, saveGoodLabel, send, train } from './two-people';
+import { importPhotos, jobDone, login, saveGoodLabel, send, train } from './two-people';
 
 /**
  * 양품 이름표를 잘못 고른 채 학습하고 평가하면 양품 사진이 놓친 불량으로 남는다. 혼자 일하는 담당자가 선택을
@@ -56,9 +56,20 @@ test('잘못 고른 양품 이름표를 바로잡으면 놓친 불량의 수를 
     await importPhotos(page, id, images('doubt', 40, 7000, true), '정상');
     expect((await saveGoodLabel(page, project, wrong)).status).toBe(200);
     const model = await train(page, id, { speed: 'fast' });
-    const { mistakes } = (await send(page, `${project}/models/${model}/results`)).value as {
+    // 학습이 끝났어도 결과 계산은 별도 작업일 수 있습니다. 202는 그 작업의 접수증입니다.
+    const path = `${project}/models/${model}/results`;
+    let result = await send(page, path);
+    if (result.status === 202) {
+      expect(result.value).toMatchObject({ kind: 'results', modelId: model, state: 'running' });
+      await jobDone(page, id, result.value.id, 600_000);
+      result = await send(page, path);
+    }
+    expect(result.status, JSON.stringify(result.value)).toBe(200);
+    expect(result.value.modelId).toBe(model);
+    const { mistakes } = result.value as {
       mistakes: { photo: { id: string }; truth?: string }[];
     };
+    expect(Array.isArray(mistakes)).toBe(true);
     return { id, project, model, wrong, right, missed: mistakes.filter((m) => m.truth === right) };
   };
   // 짧게 학습한 모델은 거의 모든 사진을 한 이름표로 판정하기도 하며, 어느 쪽인지는 사진과 장비에 따라 다르다.
@@ -155,7 +166,7 @@ test('잘못 고른 양품 이름표를 바로잡으면 놓친 불량의 수를 
     summary.getByText('평가한 뒤 양품 이름표가 바뀌었습니다. 결과 확인에서 다시 평가하십시오.'),
   ).toHaveCount(1);
   // 옛 이름표로 센 예상량은 접힌 곳에도 없다
-  const forecast = page.getByText(/^시험 (\d+장 중 재검|사진에 양품이 없어)/);
+  const forecast = page.getByText(/^시험 (\d+장 중 (재검|사람이 확인할 사진)|사진에 양품이 없어)/);
   await expect(forecast).toHaveCount(0);
   // 채운 단추는 다시 평가 하나다
   await expect(page.locator('#main .btn.primary')).toHaveText(['현재 기준으로 다시 평가']);
@@ -211,7 +222,7 @@ test('잘못 고른 양품 이름표를 바로잡으면 놓친 불량의 수를 
   else await expect(summary).not.toContainText(ban);
   // 접힌 상세에는 새 이름표로 다시 낸 예상량이나 예상하지 못하는 까닭이 있다
   await expect(page.locator('[data-figure="review"]')).toContainText(
-    /시험 (\d+장 중 재검|사진에 양품이 없어)|신규 부품 전부|양품을 가리지 못합니다/,
+    /시험 (\d+장 중 (재검|사람이 확인할 사진)|사진에 양품이 없어)|신규 부품 전부|양품을 가리지 못합니다/,
   );
   await expect(summary).not.toContainText('평가한 뒤 양품 이름표가 바뀌었습니다');
   await expect(page.getByText(/^시험 양품 .*불합격 후보입니다/)).toHaveCount(0);

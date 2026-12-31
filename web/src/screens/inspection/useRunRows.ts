@@ -1,7 +1,8 @@
 import { useReconcileDecisions } from './unsaved';
 import { inspectionTask } from '../../domain/tasks';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQueryClient } from '@tanstack/react-query';
+import { keptNothing, useQuery } from '../../api/cacheWrite';
 import {
   keys,
   patchInspectionRows,
@@ -240,7 +241,9 @@ export function useRunRows(
     /** 목록을 다시 읽는 중이다: 판정이 바뀐 사진이 잠시 어느 목록에도 없을 수 있다 */
     refreshing: fetching || changed,
     loading:
-      !between && (queries.some((q) => q.isLoading) || (!rows.length && (changed || fetching))),
+      !between &&
+      (queries.some((q) => q.isLoading && !keptNothing(q)) ||
+        (!rows.length && (changed || fetching || queries.some(keptNothing)))),
     error: queries.find((q) => q.isError)?.error ?? null,
     hasMore: queries.some((q) => q.hasNextPage),
     loadingMore: queries.some((q) => q.isFetchingNextPage),

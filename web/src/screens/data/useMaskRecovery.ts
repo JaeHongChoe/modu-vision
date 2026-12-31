@@ -129,18 +129,19 @@ export function useMaskRecovery({
 
   return {
     /** 화면을 옮길 때는 예약된 기록을 기다리지 않고, 지금 보이는 획이 남았는지 확인한다. */
-    keep: async () => {
-      if (!key || checking || pendingOffer || revision === undefined) return false;
+    // 이 창이 앞서 보낸 그림을 서버에서 확인했으면 그 판 위에 복원한다.
+    keep: async (confirmedRevision = revision) => {
+      if (!key || checking || pendingOffer || confirmedRevision === undefined) return false;
       const strokes = readRef.current();
       if (!strokes.length) return false;
       clearTimeout(scheduled.current);
-      const snapshot = { strokes, revision, at: Date.now() };
+      const snapshot = { strokes, revision: confirmedRevision, at: Date.now() };
       await write(key, snapshot);
       const recorded = await store.get(key);
       return (
         readRef.current() === strokes &&
         recorded?.at === snapshot.at &&
-        recorded.revision === revision &&
+        recorded.revision === confirmedRevision &&
         JSON.stringify(recorded.strokes) === JSON.stringify(strokes)
       );
     },

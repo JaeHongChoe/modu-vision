@@ -226,7 +226,11 @@ export function ReviewMode({
   for (const item of outside) {
     const i = loaded.findIndex((r) => r.id === item.id);
     if (i < 0) loaded.push(item);
-    else if (loaded[i]!.decisionRevision < item.decisionRevision) loaded[i] = item;
+    else if (
+      loaded[i]!.decisionRevision < item.decisionRevision ||
+      (item.handled && !loaded[i]!.handled)
+    )
+      loaded[i] = item;
   }
   const person = usePersonName();
   const runStatus = reviewRunStatus(run, useReception(project.id, [run]).of(run.id));
@@ -355,7 +359,7 @@ export function ReviewMode({
     if (lastOpening.current === opened || row?.id !== opened.open) return;
     lastOpening.current = opened;
     const prior = failed.get(row.id);
-    if (prior && newerVerdict(row, prior)) {
+    if (prior && (newerVerdict(row, prior) || (prior.choice === null && row.handled))) {
       setRevisited(row);
       forget(row.id);
     } else setRevisited(undefined);

@@ -12,7 +12,7 @@ import { Button, LinkButton } from '../../components/Button';
 import { Fold } from '../../components/Fold';
 import { PretrainedAdminLink, usePretrainedNeedsText } from '../../components/PretrainedPath';
 import { DesignateDialog } from '../operation/DesignateDialog';
-import { FilesChangedNotice, operatingStopped } from '../operation/FilesChangedNotice';
+import { FilesChangedNotice } from '../operation/FilesChangedNotice';
 import { DesignationHistory } from '../operation/DesignationHistory';
 import { useResultModel } from './useResultModel';
 import { ReportButton } from './ReportButton';
@@ -104,7 +104,6 @@ export function ModelNote({
   const usedBlocked = pretrainedBlocked || pretrainingBlocks(used);
   const newerBlocked = pretrainingBlocks(newer);
   const inspection = inspectionNotice !== undefined;
-  const stopped = operatingStopped(project);
   // 검사할 수 없는 모델은 지정도 서버가 거절한다. 단추를 두지 않고 그 이유를 말한다.
   const usedRefusal = used?.inspectionRefusal?.message;
   const newerRefusal = newer?.inspectionRefusal?.message;
@@ -215,7 +214,8 @@ export function ModelNote({
         <div className={records || inspection ? 'small stack' : 'model-note small stack'}>
           {!inspection ? (
             <p role="status">
-              <b>{M.label}</b> {identity} <ModelStanding item={used} operating stopped={stopped} />{' '}
+              <b>{M.label}</b> {identity}{' '}
+              <ModelStanding project={project} modelId={usedId} item={used} operating />{' '}
               {!newer && list}
             </p>
           ) : (
@@ -386,7 +386,7 @@ export function ModelNote({
             ) : inspectionState === 'blocked' ? (
               <Pill tone="warn">{I.gateBlockedTag}</Pill>
             ) : activeId ? (
-              <ModelStanding item={used} operating stopped={stopped} />
+              <ModelStanding project={project} modelId={usedId} item={used} operating />
             ) : (
               <Pill tone="warn">{M.none}</Pill>
             )}

@@ -5,6 +5,7 @@ import type {
   SweepPoint,
   ThresholdPreview,
 } from '../api/evaluationCharts';
+import type { ReviewCounts } from './reviewCount';
 
 /**
  * 판정 기준 미리 보기의 순수 계산.
@@ -58,6 +59,18 @@ export function modelCounts(p: ThresholdPreview, t: number): PreviewCounts {
   const reviewGood = held.reviewGood - (own.good - own.rejected - own.reviewGood);
   const reviewDefect = held.reviewDefect - (missed ?? 0);
   return { ...held, missed, reviewGood, reviewDefect, review: reviewGood + reviewDefect };
+}
+
+/**
+ * 이 기준에서 사람이 확인할 사진과 그 두 부분 (V47): 재검은 모델이 확신하지 못한 사진, 나머지는 보류한 합격 후보다.
+ * 놓친 불량을 서버가 세지 않았으면 두 부분을 모른다. 전체를 재검이라고 하지 않는다.
+ */
+export function previewWork(p: ThresholdPreview, t: number): ReviewCounts {
+  const point = pointAt(p, t);
+  const { review } = point?.held ?? countOutcomes(p, t, true);
+  const own = modelCounts(p, t);
+  if (point && own.missed === null) return { review };
+  return { review, modelReview: own.review, heldPasses: review - own.review };
 }
 
 /**

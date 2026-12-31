@@ -7,6 +7,7 @@ from pydantic import ValidationError
 from backend.api.v2.synthesis_options import Synthesis
 from backend.engine.synthetic_defects import KINDS, synthesize, donors
 from backend.tests.test_api_v2 import save_good_label, create, imported, photos, server
+from backend.tests.training_end import require_done
 
 
 @pytest.mark.parametrize("kind", KINDS)
@@ -123,6 +124,11 @@ def test_synthesis_model_record(tmp_path, model, mode):
                 obj = json.loads(ann[1][1])
                 obj["shapes"] = []
                 ann = ("files", (ann[1][0], json.dumps(obj), "application/json"))
+                # A good photo shows no defect. With the square still in it nothing tells the two kinds apart, and the
+                # product rightly keeps no such model: a matter of the order of the photos, which is new in every project.
+                plain = io.BytesIO()
+                Image.new("RGB", (96, 96), (20 + i, 25, 25)).save(plain, "PNG")
+                image = ("files", (image[1][0], plain.getvalue(), "image/png"))
             files.extend((image, ann))
         job = api.post(base + "/imports", files=files)
         assert wait(api, pid, job.json()["id"])["state"] == "done"
@@ -136,7 +142,7 @@ def test_synthesis_model_record(tmp_path, model, mode):
         job = api.post(base + "/training", json=dict(advanced=opts, confirmations=["pretrained_required"]))
         assert job.status_code == 202, job.text
         done = wait(api, pid, job.json()["id"], timeout=360)
-        assert done["state"] == "done", done
+        require_done(done)
         url = base + "/models/" + done["modelId"]
         result = api.get(url + "/results")
         result.raise_for_status()
@@ -168,7 +174,7 @@ def test_good_only_patch_training(tmp_path):
         )
         assert job.status_code == 202, job.text
         done = wait(api, pid, job.json()["id"])
-        assert done["state"] == "done", done
+        require_done(done)
         result = api.get(base + "/models/" + done["modelId"] + "/results").json()
         assert result["synthesisCounts"]["syntheticDefects"] > 0
         assert result["synthesisCounts"]["realDefectPhotos"] == 0

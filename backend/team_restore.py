@@ -560,11 +560,11 @@ def inventory(root):
     result = {}
     for path in team_photo_inventory.project_manifests(projects):
         try:
-            recorded = json.loads(path.read_bytes())
+            recorded = data_names.project_info(root, path)
             pid = recorded["id"]
             project = registry.local_project(pid, request)
         except (ValueError, TypeError, KeyError, AttributeError, OSError, HTTPException) as exc:
-            raise ValueError("재확인 필요 · 프로젝트 정보 또는 등록 위치를 확인할 수 없습니다.") from exc
+            raise ValueError(data_names.PROJECT_UNREADABLE) from exc
         # Older installations may only record the original data root in project.json.
         if recorded.get("project_dir") and Path(recorded["project_dir"]) != path.parent:
             raise ValueError(MIGRATE_REQUIRED)

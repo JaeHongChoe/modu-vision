@@ -130,8 +130,19 @@ export function classificationWarnings(
   return out;
 }
 
+export function editorDuplicateWarning(ds: Dataset | undefined): DataWarning | undefined {
+  if (!ds || ds.kind === 'classification' || !ds.duplicateCount) return;
+  return {
+    id: 'dups',
+    tone: 'warn',
+    title: M.duplicatesTitle(ds.duplicateCount),
+    body: M.editorDuplicatesBody,
+  };
+}
+
 export function detectionWarnings(ds: DetectionDataset): DataWarning[] {
-  const out: DataWarning[] = [];
+  const duplicate = editorDuplicateWarning(ds);
+  const out: DataWarning[] = duplicate ? [duplicate] : [];
   const counts = boxCountsByClass(ds);
   for (const c of ds.classes) {
     const n = counts[c] ?? 0;

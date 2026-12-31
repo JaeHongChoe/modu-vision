@@ -3,7 +3,6 @@ import asyncio
 import contextlib
 import math
 import os
-import socket
 import time
 
 import pytest
@@ -15,17 +14,23 @@ from backend.tests.test_line_prerequisites_2026_12_22 import line_key, own_pass,
 from backend.tests.test_team_server import team, login
 from gateway import Config, Inspector, TemplateFrames, serve
 from protocols import transport
-from linesim import Ladder, decision_of, free_port, plc_end
+from linesim import Ladder, decision_of, plc_end
 from modu_line import Client
 from proven_gateway import proven  # noqa: F401  (fixture)
 
 pytestmark = pytest.mark.usefixtures("opened_release")  # the server's answers to a line
 
 
-def port():
-    with socket.socket() as sock:
-        sock.bind(("127.0.0.1", 0))
-        return sock.getsockname()[1]
+async def start_http(app):
+    """Let the serving socket claim its own port and keep it until shutdown."""
+    server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=0, lifespan="off", log_level="error"))
+    http = asyncio.create_task(server.serve())
+    while not server.started:
+        if http.done():
+            await http
+            raise RuntimeError("HTTP server exited before startup")
+        await asyncio.sleep(.01)
+    return server, http, server.servers[0].sockets[0].getsockname()[1]
 
 
 def test_soak(team, tmp_path):
@@ -42,14 +47,8 @@ def test_soak(team, tmp_path):
         imported(api, pid)
         model = train(api, pid)["modelId"]
     async def run():
-        http_port = port()
-        server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=http_port, lifespan="off", log_level="error"))
-        http = asyncio.create_task(server.serve())
-        while not server.started:
-            if http.done():
-                await http
-            await asyncio.sleep(.01)
-        end = await plc_end("modbus-server").start()
+        server, http, http_port = await start_http(app)
+        end = await plc_end("modbus-server", in_process=True).start()
         cfg = Config("modbus-server", *end.gateway_endpoint(), f"http://127.0.0.1:{http_port}{base}/models/{model}/infer?timeoutSeconds=15",
                      str(tmp_path / "{trigger}.jpg"), poll=.02, deadline=20, watchdog=5)
         client = Client(cfg.inference_url, key, timeout=cfg.deadline)
@@ -117,14 +116,8 @@ def test_code_pass_requires_the_http_response_to_echo_the_identity(own_pass, rev
     key = line_key(api, base, "부품 코드 확인")["key"]
 
     async def exercise():
-        http_port = port()
-        server = uvicorn.Server(uvicorn.Config(app, host="localhost", port=http_port, lifespan="off", log_level="error"))
-        http = asyncio.create_task(server.serve())
+        server, http, http_port = await start_http(app)
         try:
-            while not server.started:
-                if http.done():
-                    await http
-                await asyncio.sleep(.01)
             client = Client(f"http://localhost:{http_port}{base}/models/operating/infer", key)
             inspector = Inspector(client, SpoolFrames(tmp_path, part_code="photo"))
             part = Part(7, "echo-7", time.monotonic() + 5)
@@ -180,15 +173,9 @@ def test_a_pass_reaches_the_plc_only_with_the_echo_of_the_read_code(own_pass, re
     monkeypatch.setattr(line_inference, "handed_out", answer)
 
     async def exercise():
-        http_port = free_port()
-        server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=http_port, lifespan="off", log_level="error"))
-        http = asyncio.create_task(server.serve())
+        server, http, http_port = await start_http(app)
         try:
-            while not server.started:
-                if http.done():
-                    await http
-                await asyncio.sleep(.01)
-            end = await plc_end("modbus-server").start()
+            end = await plc_end("modbus-server", in_process=True).start()
             cfg = Config("modbus-server", *end.gateway_endpoint(), f"http://127.0.0.1:{http_port}{base}/models/operating/infer",
                          spool=str(tmp_path), part_code="photo", poll=.02, deadline=10, watchdog=5)
             client = Client(cfg.inference_url, key, timeout=cfg.deadline)

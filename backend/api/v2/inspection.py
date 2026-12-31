@@ -55,7 +55,7 @@ from backend.engine.getitune_runtime import classifier
 from backend.engine.getitune_detection import Detector
 from backend.engine.checkpoint_paths import trusted_job_dir
 from backend.api.routes_evaluation import _evaluation_class_semantics
-from . import folder_facts, model_description, release_answers
+from . import first_figures, folder_facts, model_description, release_answers
 from .verdict import one_good_class, own_good_class, project_normal_classes
 from . import display_names, restored_passes
 from . import inspection_region, leaving, line_stops, seen_values, smallest_defect, stored_values
@@ -734,6 +734,7 @@ def watch_copy_label(root, db, pid, limit, *, recipe, project, asker=None, gate=
     item = values(db.execute("select * from photos where id=?", (pid,)).fetchone())
     facts = carry.read(db, pid) or {}
     item = stored_values.apply_photo(checked_result(item, facts), recipe)
+    carried.unreadable_results(db, [item])
     now = copy_verdict.moment(db, project, root.name, recipe, ledger=db, photo_ids=[pid], gate=gate, snapshot=snapshot)
     label, reason = copy_verdict.copy_verdict(live_copy_label(item, facts, recipe, limit), item, facts, now)
     if asker is not None:
@@ -747,7 +748,9 @@ def copy_watch_results(root, db, output_fd, *, opened, records=None, recipe=None
     """Sort each judged photo of a watch once. Which folder is ``watch_copy_label``; how a copy gets there and what is
     on record about it belongs to ``live_copies`` (``finish_earlier_attempt``, ``StagedCopy``, ``record_copy``).
     ``opened``: the registered folder of ``output_fd``. It raises ``FolderNotConfirmed`` when its mark is gone meanwhile.
-    A photo whose judged bytes nobody has any more gets no copy, and is done; the others are copied, and then it is told."""
+    A photo whose judged bytes nobody has any more gets no copy, and is done; the others are copied, and then it is told.
+    One whose record cannot be read gets none either where nobody knows which bytes were judged: the results show it as
+    unreadable, and the watch goes on."""
     from .image_cache import judged_bytes
     from .lifecycle import check_space
 
@@ -779,7 +782,10 @@ def copy_watch_results(root, db, output_fd, *, opened, records=None, recipe=None
         try:
             data = judged_bytes(root, pid, db)
         except ApiV2Error:
-            changed.append(photo)
+            if _unreadable(db, pid):
+                logging.warning("The record of photo %s of inspection %s cannot be read, so it was not copied", pid, root.name)
+            else:
+                changed.append(photo)
             live_copies.record_copy(project, db, root, pid, "", None)
             continue
         check_space(output_fd, required=len(data))
@@ -812,6 +818,10 @@ def copy_watch_results(root, db, output_fd, *, opened, records=None, recipe=None
 COPY_CHANGED = "판정한 뒤 파일이 바뀌어 복사하지 않았습니다."
 
 
+def _unreadable(db, pid):
+    return values(db.execute("select * from photos where id=?", (pid,)).fetchone()).get("reason") == stored_values.UNREADABLE
+
+
 def _not_copied(names):
     more = f" 외 {len(names) - 3:,}장" if len(names) > 3 else ""
     return (f"다음 사진은 {COPY_CHANGED} {', '.join(f'‘{name}’' for name in names[:3])}{more}. "
@@ -837,12 +847,14 @@ def recover_watches(app):
     unstarted.forget(app)
     app.state.opening_projects = set()
     app.state.opened_projects = 0
-    waiting = []
+    waiting, figures = [], first_figures.begin(app)
     for directory in Path(app.state.project_dir).glob("*"):
         if directory.is_symlink() or not store.is_v2_project(directory) or (directory / "v2" / "inspections").is_symlink():
             continue
         app.state.opening_projects.add(directory)
         start_project(app, directory, waiting)
+        figures.add(directory)
+    figures.end()
     if waiting:
         resume_after(app, waiting)
 
@@ -1064,8 +1076,9 @@ def record_stopped(project, root, recipe, writes, *, without_copy=False):
             try:
                 spec = photo_recipe(db, recipe, row["id"])
                 result = dict(verdict="REVIEW", reason=watch.STOPPED, heldModelGood=False, defectScore=None)
-                if row["receivedAt"] is not None:
-                    result["receivedAt"] = row["receivedAt"]
+                received_at = stored_values.moment(row["receivedAt"])
+                if received_at is not None:
+                    result["receivedAt"] = received_at
                 data = details = None
                 try:
                     data = watch.secured_bytes(root, row["id"], row["digest"])
@@ -1083,10 +1096,10 @@ def record_stopped(project, root, recipe, writes, *, without_copy=False):
                         carry.write(db, row["id"], details)
                     db.execute("update photos set result=? where id=?", (json.dumps(result), row["id"]))
                     if result.get("processingError") == watch.CHANGED:
-                        watch.give_up(db, row["id"], row["name"], row["receivedAt"], time.time())
-                    if row["receivedAt"] is not None:   # its wait ends with the stop
+                        watch.give_up(db, row["id"], row["name"], received_at, time.time())
+                    if received_at is not None:   # its wait ends with the stop
                         ended_at = watch.clock(root).now()
-                        watch_progress.finished(db, row["receivedAt"] - watch.clock(root).owed["run"], ended_at)
+                        watch_progress.finished(db, received_at - watch.clock(root).owed["run"], ended_at)
                     carried.first_record(project, db, root, spec, row["id"], data)
                     db.commit()
             except Exception as exc:
@@ -1122,9 +1135,14 @@ def hold_pass(result, project, recipe, state, field_config, files):
 
     Every inspected photo and the single photo (``judge_single``) are asked here, so that they give one answer."""
     from . import field_evidence
-    if not passes_without_the_lock(result):
-        return
     model_id = recipe["modelId"]
+    if not passes_without_the_lock(result):
+        # A candidate that waits for evidence of the field: more of it does not help a model that nobody could check.
+        if (result.get("reason") in pass_invariant.LACKS_EVIDENCE and result.get("verdict") == "REVIEW" and held_model_good(result, recipe)
+                and not recipe.get("trial") and state.get("activeModelId") == model_id
+                and pass_stops.learning_unchecked(project, model_id)):
+            result.update(reason=pass_stops.LEARNING_UNCHECKED, heldModelGood=True)
+        return
     reentry = designation.reentry_at(state, model_id)
     if (field_config or reentry is not None) and not result.get("fieldAssignment"):
         result.update(verdict="REVIEW", reason=field_evidence.REENTRY_REASON if reentry is not None else "pass_candidate_held")
@@ -1138,7 +1156,9 @@ def hold_pass(result, project, recipe, state, field_config, files):
     else:
         criterion = designation.model_criterion(project, state, model_id, designation.stored_pass_facts(project, state, model_id))
         result["passCriterion"] = criterion
-        if reason := designation.held_reason(criterion):
+        if unchecked := pass_stops.learning_unchecked(project, model_id):
+            result.update(verdict="REVIEW", reason=unchecked, heldModelGood=True)
+        elif reason := designation.held_reason(criterion):
             field_evidence.hold_new_label(result.get("fieldAssignment"), reason)
             result.update(verdict="REVIEW", reason=reason, heldModelGood=True)
         elif inspection_region.run_held(project, recipe, state):
@@ -1155,7 +1175,8 @@ def hold_for_drift(result, inherited_pass=False, region_hidden=False, reason=Non
     """No pass while a part of the photo is hidden from the model (named first), or while the drift watch closes the input
     for ``reason``. A pass candidate that something else holds keeps that reason unless a hold stood since it arrived."""
     from . import drift_watch, field_evidence
-    waits = result.get("reason") in ("pass_candidate_held", inspection_region.CHANGED_REASON, watch.NO_SIGNAL) and (
+    waits = result.get("reason") in ("pass_candidate_held", inspection_region.CHANGED_REASON, watch.NO_SIGNAL,
+                                       pass_stops.LEARNING_UNCHECKED) and (
         region_hidden or reason == field_evidence.DRIFT_HOLD or drift_watch.held_by_watch(result.get("passCriterion")))
     if not failed(result) and (inherited_pass or result.get("verdict") == "OK" or waits
                                or result.get("reason") in field_evidence.DRIFT_REASONS):
@@ -1579,7 +1600,7 @@ def work(request, project, root):
                     if decided and not details:
                         details = dict(pixels=None, fingerprint=None, regions=[], sourceRun=None,
                                        needsReview=False, blockOnUndo=False)
-                    received_at = row["receivedAt"] or recipe.get("receivedAt") or (
+                    received_at = stored_values.moment(row["receivedAt"]) or recipe.get("receivedAt") or (
                         datetime.fromisoformat(recipe["createdAt"]).timestamp() if recipe.get("createdAt") else 0.)
                     result["receivedAt"] = received_at
                     # The files that judged this photo, for every later question about its pass (pass_stops.basis).
@@ -2442,8 +2463,10 @@ def watch_control(project_id: str, jid: str, action: Literal["pause", "resume"],
             book.transition(jid, book.get(jid).revision, "resume", watch_folders=identity)
         if action == "resume":
             launch(request, project, root)
-    return _status_for_reader(status(root, project=project, check_state=getattr(request.state, "inspection_check_state", None),
-                                     tell_waiting=getattr(request.state, "tell_waiting", True), reader=actor(request)), display_names.display_zone(request))
+    summary = status(root, project=project, check_state=getattr(request.state, "inspection_check_state", None),
+                     tell_waiting=getattr(request.state, "tell_waiting", True), reader=actor(request))
+    live_copies.inspection_warnings(project, [summary])
+    return _status_for_reader(summary, display_names.display_zone(request))
 
 
 def context(request, jid):
@@ -3065,6 +3088,7 @@ def _inspection_page(project, request, state, archive, modelId, limit, offset, m
             summary = _status_for_reader(summary, zone, state)
             items.append(dict(summary, archivedAt=info.get("at"), deletedAt=info.get("deletedAt"),
                               cleanupPending=category == "deleted" and deleted_run_files_remain(project, jid)))
+    live_copies.inspection_warnings(project, items)
     candidates = {row["id"] for row in items if row["archivedAt"] and not row["deletedAt"] and row["reviewCount"]}
     if candidates:
         from . import field_evidence
@@ -3128,6 +3152,7 @@ def attach_undo_records(db, request, jid, items):
     user = actor(request)
     state = getattr(request.state, "inspection_check_state", None) or {}
     own, unread = [], photo_history.unreadable(db, [item["id"] for item in items])
+    carried.unreadable_results(db, items)
     if unread and stored_values.run_spec(db).get("mode") != "sorting":
         for item in items:
             if item["id"] in unread:
@@ -4274,7 +4299,8 @@ def shown_photo(db, project, request, root, project_id, pid):
     current_verdicts(db, project, root.name, [result], ledger=db, reader=actor(request), request=request)
     held_now.name_words(db, project, root.name, [result], getattr(request.state, "blind_reader", None), ledger=db)
     hide_samples(db, project, request, root.name, [result])
-    if warning := getattr(db, "withdraw_warning", None) or getattr(request.state, "withdraw_warning", None):
+    also = getattr(db, "withdraw_warning", None) or getattr(request.state, "withdraw_warning", None)
+    if warning := live_copies.copy_warning(db, root.name, pid, also=also):
         result["passCopyWarning"] = warning
     if warning := getattr(db, "correction_warning", None) or getattr(request.state, "correction_warning", None):
         result["correctionWarning"] = warning
@@ -4486,7 +4512,8 @@ def _answered_region(db, request, project, root, project_id, jid, pid):
     current_verdicts(db, project, jid, [result], ledger=db, reader=actor(request), request=request)
     held_now.name_words(db, project, jid, [result], getattr(request.state, "blind_reader", None), ledger=db)
     hide_samples(db, project, request, jid, [result])
-    if warning := getattr(db, "withdraw_warning", None) or getattr(request.state, "withdraw_warning", None):
+    also = getattr(db, "withdraw_warning", None) or getattr(request.state, "withdraw_warning", None)
+    if warning := live_copies.copy_warning(db, root.name, pid, also=also):
         result["passCopyWarning"] = warning
     if warning := getattr(db, "correction_warning", None) or getattr(request.state, "correction_warning", None):
         result["correctionWarning"] = warning
@@ -5065,6 +5092,7 @@ def _copy_label_now(db, row, spec, label_limit, now):
     facts = dict(inputIssue=row["issue"], modelInputIssue=row["model_issue"], sourceRun=row["source_run"],
                  pixels=row["pixels"])
     item = stored_values.apply_photo(checked_result(values(row), facts), now.recipe)
+    carried.unreadable_results(db, [item])
     return item, *copy_verdict.copy_verdict(_copy_label(item, spec["mode"], label_limit), item, facts, now)
 
 
@@ -5118,7 +5146,8 @@ def sorted_copy(root, folder, parent_fd, *, project_name, unprocessed, opened, r
     copied = {}
     written, folders = [], {}
     missing = 0
-    changed = []   # their file is no longer the photo that was judged
+    changed = []   # their file is no longer the photo that was judged, or nobody can read which one was (``unreadable``)
+    unreadable = 0
     passes = []
     files = []   # (photo, file name, photo name, folder), stored before the copy becomes visible
     inside = {}  # verdict folder -> the folder itself (``live_copies.identity``)
@@ -5144,7 +5173,9 @@ def sorted_copy(root, folder, parent_fd, *, project_name, unprocessed, opened, r
                 try:
                     data = judged_bytes(root, pid, db)
                 except ApiV2Error:
-                    changed.append(dict(id=pid, name=name, message=COPY_CHANGED))
+                    unread = _unreadable(db, pid)
+                    unreadable += unread
+                    changed.append(dict(id=pid, name=name, message=stored_values.MESSAGE if unread else COPY_CHANGED))
                     continue
                 if label == LABEL["OK"]:
                     passes.append(pid)
@@ -5158,12 +5189,13 @@ def sorted_copy(root, folder, parent_fd, *, project_name, unprocessed, opened, r
                 region_held += reason in inspection_region.STOPS
                 restored_held += reason == restored_passes.HELD
             if not copied and changed:
-                raise ApiV2Error(409, "photo_changed", _not_copied([row["name"] for row in changed]))
+                raise ApiV2Error(409, "photo_changed", stored_values.MESSAGE if unreadable == len(changed) else _not_copied(
+                    [row["name"] for row in changed if row["message"] == COPY_CHANGED]))
             if not copied:
                 raise ApiV2Error(409, "copy_originals_missing",
                                  "검사에 저장된 원본 사진이 없어 복사하지 못했습니다. 입력 폴더와 검사 기록을 확인하십시오.")
             # Keep the scope in the published name even when the project or input folder needs shortening.
-            scope = display_names.export_scope(unprocessed, missing, len(changed))
+            scope = display_names.export_scope(unprocessed, missing, len(changed) - unreadable, unreadable)
             limit = os.fpathconf(parent_fd, "PC_NAME_MAX")
             minimum = 64 + len(os.fsencode(prefix + scope))
             if 0 <= limit < minimum:

@@ -61,6 +61,7 @@ export interface OrganizeContextValue {
   loadingBins?: boolean;
   /** 일괄 작업 (제외·맡기기). 정리 기능이 없는 어댑터는 null */
   work?: PhotoWork | null;
+  reviewCopy?: (id: string) => void;
   editorHeld: boolean;
   holdEditor: (pending: boolean) => void;
 }

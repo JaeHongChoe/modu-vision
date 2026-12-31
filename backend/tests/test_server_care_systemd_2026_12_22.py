@@ -46,10 +46,8 @@ class Installation:
     def __init__(self, tmp):
         self.name = f"mv-test-{uuid.uuid4().hex[:12]}"
         self.data, checkout, home, tools = tmp / "data", tmp / "checkout", tmp / "home", tmp / "bin"
-        with socket.socket() as probe:
-            probe.bind(("127.0.0.1", 0))
-            port = probe.getsockname()[1]
-        self.origin = f"https://localhost:{port}"
+        self.origin = "https://localhost"
+        self.startup = tmp / "listener.log"
         shutil.copytree(REPO / "backend", checkout / "backend", ignore=shutil.ignore_patterns("tests", "__pycache__"))
         shutil.copytree(REPO / "deploy", checkout / "deploy")
         (checkout / "web" / "dist" / "assets").mkdir(parents=True)
@@ -72,7 +70,12 @@ class Installation:
         run(".team-backend/bin/python", "-m", "backend.team_server", "init", "--data", self.data, "--admin", "admin",
             input=PASSWORD + "\n")
         (self.data / "projects").mkdir(exist_ok=True)
-        run("deploy/install-service", "--no-start", "--self-signed", "--port", port, "--origin", self.origin)
+        # The installer validates a positive port even with --no-start. It never
+        # serves here. Only the scratch unit below starts the actual listener.
+        with socket.socket() as probe:
+            probe.bind(("127.0.0.1", 0))
+            port = probe.getsockname()[1]
+            run("deploy/install-service", "--no-start", "--self-signed", "--port", port, "--origin", self.origin)
 
         self.server, self.backup, self.timer = (self.name + end for end in (".service", "-backup.service", "-backup.timer"))
         more = {"MV_TEAM_UNIT": self.server, "MV_BACKUP_UNIT": self.name + "-backup", "HOME": str(home),
@@ -82,6 +85,10 @@ class Installation:
         self.files = []
         for ending, extra in ((".service", lines + "PrivateUsers=yes\n"), ("-backup.service", lines), ("-backup.timer", "")):
             text = (home / ".config/systemd/user" / f"modu-team{ending}").read_text(encoding="utf-8")
+            if ending == ".service":
+                assert f"--port {port} " in text
+                text = text.replace(f"--port {port} ", "--port 0 ")
+                extra += f"StandardError=truncate:{self.startup}\n"
             path = tmp / (self.name + ending)
             path.write_text(text.replace("[Service]\n", "[Service]\n" + extra), encoding="utf-8")
             self.files.append(path)
@@ -111,6 +118,12 @@ class Installation:
         def healthy():
             if int(systemctl("show", self.server, "-p", "NRestarts", "--value") or 0) > 1:
                 pytest.fail("the server does not stay up\n" + self.log())
+            if not self.startup.exists():
+                return False
+            address = re.search(r"Uvicorn running on https://[^ ]+:(\d+)", self.startup.read_text(errors="replace"))
+            if not address:
+                return False
+            self.client.base_url = f"{self.origin}:{address[1]}"
             try:
                 return self.client.get("/health").status_code == 200
             except httpx.TransportError:
@@ -126,7 +139,8 @@ class Installation:
             time.sleep(0.3)
 
     def log(self):
-        return subprocess.run(["journalctl", "--user", "-n", "40", "--no-pager", "-o", "cat", "-u", self.server,
+        server = self.startup.read_text(errors="replace")[-2000:] if self.startup.exists() else ""
+        return server + subprocess.run(["journalctl", "--user", "-n", "40", "--no-pager", "-o", "cat", "-u", self.server,
                                "-u", self.backup], capture_output=True, text=True).stdout[-4000:]
 
     def get(self, path):

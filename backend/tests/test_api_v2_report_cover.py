@@ -43,14 +43,14 @@ def test_deleted_model_report_starts_with_unsigned_summary_page(server):  # noqa
     html, workbook, sheets = files(api, response, expected_missed=1)
     page = cover_part(html)
     assert html.index('<section class="cover"') < html.index("<h2>보고서 정보</h2>")
-    for text in ("모델 결과 보고서", "요약", "대상", "기간", "운영 모델", "자동 합격 근거", "문서 번호", "RPT-", "평가 재검률", "놓친 불량"):
+    for text in ("모델 결과 보고서", "요약", "대상", "기간", "운영 모델", "자동 합격 근거", "문서 번호", "RPT-", "사람이 확인할 사진", "놓친 불량"):
         assert text in page, text
     assert page.count('<svg class="chart"') == 2
     assert "정답 종류별 분류 결과" in page and "사진 수 (장)" in page
     # The headline missed count is the model's recorded one (the same number every screen shows), even when
     # operating verdicts cannot be measured; those are never written as zero.
     assert re.search(r'k-label">놓친 불량</p><p class="k-value">1장', page)
-    assert re.search(r'k-label">평가 재검률</p><p class="k-value">미측정', page)
+    assert re.search(r'k-label">사람이 확인할 사진</p><p class="k-value">미측정', page)
     assert "운영 모델이 아닙니다" in page and "보류" in page
     assert 'k-label">평가 사진</p><p class="k-value">4장' in page
     assert "삭제한 모델" in page and "모델 삭제 시각" in page
@@ -444,10 +444,18 @@ def test_anomaly_report_separates_test_overcalls_from_rejected_good_photos(named
     for doc in ((tmp_path / "a.html").read_text(encoding="utf-8"), sheets):
         assert f"합격 후보 {low} 미만" in doc and f"불합격 후보 {high} 이상" in doc
         assert f"이상 점수 {low} 이상" in doc and "불합격 판정 0장" in doc
-        assert "재검 2장 / 평가 3장 · 현장 표본 확인 전" in doc
+        assert "사람이 확인할 사진 2장(재검 1 + 보류한 합격 후보 1) / 평가 3장 · 현장 표본 확인 전" in doc
         assert "정답별 운영 판정 구성 · 표본 확인 전" in doc
         assert "운영 판정 (표본 확인 전)" in doc
-        assert "현장에서 표본으로 확인하는 합격·불합격 후보는 재검 수에 포함하지 않습니다." in doc
+    # The bars by truth count the same two photos under the name of the sum, never 재검 beside a line that separates them (V54).
+    named = {name: sum(n for bar in report.cover.charts[0].bars for word, n, _ in bar.segments if word == name)
+             for name in ("재검", "사람이 확인할 사진")}
+    assert named == {"재검": 0, "사람이 확인할 사진": 2}
+    assert [name for name, tone in report.cover.charts[0].legend if tone == "review"] == ["사람이 확인할 사진"]
+    assert rc.sent_name(dict(review=2, own=2, held=0)) == "재검"
+    assert rc.sent_name() == rc.sent_name(dict(review=2, own=None, held=None)) == "사람이 확인할 사진"
+    for doc in ((tmp_path / "a.html").read_text(encoding="utf-8"), sheets):
+        assert "현장에서 표본으로 확인하는 합격·불합격 후보는 사람이 확인할 사진에 포함하지 않습니다." in doc
         assert doc.count(str(high)) >= 3  # cover, detailed rules and a photo at the upper edge
 
 
@@ -469,7 +477,7 @@ def test_partial_box_counts_are_unmeasured_on_cover_and_spreadsheet(named, monke
     assert "박스 수 한도" in rc.html(report.cover)
     kpi = {k.label: k.value for k in report.cover.kpis}
     assert kpi["놓친 불량"] == kpi["과검출"] == "미측정"
-    assert kpi["평가 재검률"] == "100.0%"
+    assert kpi["사람이 확인할 사진"] == "100.0%"
     assert "놓친 불량 (합격) 0장" not in str(report.cover.rows())
     assert "놓친 불량 (합격)" in str(rc.verdict_bar("불량 사진", ["OK", "REVIEW"], True, limited=True))
     info = dict(report[0].rows)
@@ -517,7 +525,7 @@ def test_previous_region_never_becomes_a_green_zero_or_the_current_headline(name
                          dict(defective=False, verdict="REVIEW", verdictAtThreshold="OK")], policy=policy,
                         evidence={"independentDefects": 0, "independentMisses": 0, "missRateTarget": .05})
     page, summary = rc.html(cover), dict(cover.rows())
-    for label in ("놓친 불량", "평가 재검률", "과검출", "평가 사진"):
+    for label in ("놓친 불량", "사람이 확인할 사진", "과검출", "평가 사진"):
         assert f"이전 영역 · {label}" in page and f"이전 영역 · {label}" in summary
         assert label not in summary
     assert cover.kpis[0].value == "0장" and cover.kpis[0].tone == "muted"
@@ -573,7 +581,7 @@ def test_model_cover_counts_missed_defects_and_never_claims_pass_when_held(named
                         evidence={"status": "open"})
     kpi = {k.label: k for k in cover.kpis}
     assert kpi["놓친 불량"].value == "2장" and kpi["놓친 불량"].tone == "fail"
-    assert kpi["평가 재검률"].value == "5.0%"
+    assert kpi["사람이 확인할 사진"].value == "5.0%"
     assert cover.basis_status.startswith("보류")
     page = rc.html(cover)
     assert "놓친 불량 (합격)" in page and "불량 사진: " in page
@@ -805,7 +813,7 @@ def test_current_photo_edits_and_original_scores_remain_distinct_in_model_export
     report, info, record = exported()
     reason = "평가한 뒤 사진 1장의 이름표가 바뀌었습니다."
     assert info["데이터 변경"] == "있음" and info["다시 평가 필요"].startswith(reason)
-    assert info["놓친 불량"] == info["과검출"] == info["재검"] == "다시 평가 필요"
+    assert info["놓친 불량"] == info["과검출"] == info["사람이 확인할 사진"] == "다시 평가 필요"
     assert record["놓친 불량"] == "다시 평가 필요" and record["다시 평가 필요"] == info["다시 평가 필요"]
     assert report[-1].name == "이전 평가 기록 · 현재 검사 성능 아님"   # The original scores, with their date.
     then = dict(report[-1].rows)

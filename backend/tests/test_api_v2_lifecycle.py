@@ -312,7 +312,10 @@ def test_stale_field_settings_preserve_first_edit(server):
     assert stale.json()["code"] == "field_settings_changed"
     assert api.get(path).json() == first
     # The page asks for a reason before a lower share is saved. It is kept with the change and is no setting.
-    lowered = api.put(path, json=dict(first, fieldPendingHours=12, fieldAuditPercent=5, reason=" 표본을 볼 사람이 부족함 "))
+    # A lower share has to name the state that was read.
+    lower = dict(first, fieldPendingHours=12, fieldAuditPercent=5, reason=" 표본을 볼 사람이 부족함 ")
+    assert api.put(path, json=lower).json()["code"] == "field_settings_changed" and api.get(path).json() == first
+    lowered = api.put(path, json=dict(lower, expected=first))
     assert lowered.status_code == 200 and "reason" not in lowered.json()
     changed = store.read_state(project_of(app, project))["accessHistory"][-1]   # the page of the rights needs a team server
     assert (changed["reason"], changed["current"]["fieldAuditPercent"]) == ("표본을 볼 사람이 부족함", 5)

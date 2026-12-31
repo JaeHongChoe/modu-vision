@@ -77,7 +77,12 @@ export interface RunControls {
   checkingRemoval: boolean;
   checkingDecision?: string;
   /** 삭제한 프로젝트. 이름은 승인 카드가 보여 준 그대로이며, 카드를 받지 못했으면 없다. */
-  removal: { name: string | null; complete: boolean | null; correctionMessage?: string } | null;
+  removal: {
+    name: string | null;
+    complete: boolean | null;
+    correctionMessage?: string;
+    receipt?: unknown;
+  } | null;
 }
 
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
@@ -113,7 +118,7 @@ export function useAssistantRun(project: string | undefined, connection?: string
     id: string;
     project: string;
     requestId: string;
-    before: string;
+    before: unknown;
   } | null>(null);
   const returningHome = useRef(false);
   const [changedRun, setChangedRun] = useState<string | null>(null);
@@ -180,7 +185,7 @@ export function useAssistantRun(project: string | undefined, connection?: string
   }, []);
 
   const finishRemoval = useCallback(
-    (id: string, target: string, complete: boolean | null, correctionMessage?: string) => {
+    (id: string, target: string, complete: boolean | null, receipt: unknown) => {
       for (const key of [target, 'start']) if (readStored(key) === id) writeStored(key, null);
       for (const key of [
         'project',
@@ -207,7 +212,12 @@ export function useAssistantRun(project: string | undefined, connection?: string
       setAttached(null);
       setLost(false);
       setUnavailable(false);
-      setRemoval({ name, complete, correctionMessage });
+      setRemoval({
+        name,
+        complete,
+        receipt,
+        correctionMessage: removalStatement(receipt, complete === null ? 'lost' : 'result'),
+      });
       if (projectRef.current === target) {
         returningHome.current = true;
         navigateRef.current('/', { replace: true });
@@ -285,7 +295,7 @@ export function useAssistantRun(project: string | undefined, connection?: string
             const step = timeline.items.findLast(
               (i) => i.kind === 'step' && i.tool === 'delete_project',
             );
-            const message = removalStatement(step?.kind === 'step' ? step.result : null);
+            const message = step?.kind === 'step' ? step.result : null;
             finishRemoval(attachedId, attempt.project, complete, message);
             return;
           }
@@ -456,7 +466,7 @@ export function useAssistantRun(project: string | undefined, connection?: string
           id,
           project: removing,
           requestId,
-          before: removalStatement(item.target.removal, 'lost'),
+          before: item.target.removal,
         };
         setCheckingRemoval(id);
       }
@@ -468,7 +478,7 @@ export function useAssistantRun(project: string | undefined, connection?: string
           receipt.project === removing &&
           typeof receipt.complete === 'boolean'
         )
-          finishRemoval(id, removing, receipt.complete, removalStatement(receipt));
+          finishRemoval(id, removing, receipt.complete, receipt);
         return null;
       } catch (error) {
         if (checkConnection(error, id)) {

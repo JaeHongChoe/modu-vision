@@ -225,3 +225,62 @@ def test_the_work_after_the_hold_is_the_work_that_the_product_counts(rejected, p
     for wrong in {0: [1], 100: [rejected - 1]}.get(percent, []) if rejected else []:
         right["evaluation"].update(rejectSample=wrong)
         assert customer_api.workload_says(left, right, None, calibrated) is None
+
+
+FORECAST = MODEL + "/routing-forecast"
+
+
+def of_the_work(monkeypatch, before, after, card=None):
+    """What the rules of the added fields say against. The published answers are ``before``, by their path."""
+    monkeypatch.setattr(customer_api, "step", "compare", raising=False)
+    monkeypatch.setattr(customer_api, "published", before.get)
+    left = before[FORECAST]
+    right = dict(left, evaluation=dict(left["evaluation"], **after), modelUse=card)
+    group = customer_api.grouped("/api/v2" + FORECAST)
+    return {place for place in customer_api.unnamed(group, "/api/v2" + FORECAST, left, right) if place.startswith(".evaluation.")}
+
+
+def test_the_passes_of_the_published_version_are_the_held_passes(monkeypatch):
+    before = {FORECAST: LINE["before"][FORECAST]}
+    assert (before[FORECAST]["evaluation"]["passed"], before[FORECAST]["evaluation"]["review"]) == (34, 0)
+    assert of_the_work(monkeypatch, before, dict(modelReview=0, heldPasses=34)) == set()
+    for wrong in (dict(modelReview=34, heldPasses=0), dict(modelReview=1, heldPasses=33), dict(modelReview=0, heldPasses=33),
+                  dict(modelReview=False, heldPasses=34), dict(modelReview=None, heldPasses=34), dict(modelReview=None, heldPasses=None)):
+        assert of_the_work(monkeypatch, before, wrong), wrong
+
+
+@pytest.fixture
+def one_sum():
+    """A model that the published version held: three good photos and a defect called good, one unsure, one reject."""
+    photos = [dict(defective=False, predicted="OK", score=score) for score in (.9, .8, .7)] + [
+        dict(defective=True, predicted="OK", score=.95), dict(defective=False, predicted="NG", score=.5), dict(defective=True, predicted="NG", score=.9)]
+    chart = dict(preview=dict(normalLabels=["OK"], photos=photos, currentDefectThreshold=.6, sweep=[]))
+    counts = product_counts(photos)
+    policy = dict(reason="no_training_pass_cutoff", effectiveThreshold=1., counts=counts)
+    evaluation = dict(split="val", photos=6, passed=0, rejected=1, review=5)
+    return {MODEL + "/evaluation-charts": chart, MODEL + "/results": dict(validationPolicy=policy),
+            FORECAST: dict(held=True, evaluation=evaluation)}
+
+
+def product_counts(photos):
+    from backend.api.v2 import verdict
+    return verdict.validation_counts([("defect" if one["defective"] else "OK", one["predicted"], one["score"]) for one in photos],
+                                     ["OK"], 1., .6, True)
+
+
+def test_one_sum_of_the_published_version_is_divided_by_its_own_photos(monkeypatch, one_sum):
+    assert of_the_work(monkeypatch, one_sum, dict(modelReview=1, heldPasses=4)) == set()
+    for own in (0, 2, 5):
+        assert of_the_work(monkeypatch, one_sum, dict(modelReview=own, heldPasses=5 - own)), own
+    assert of_the_work(monkeypatch, one_sum, dict(modelReview=None, heldPasses=None))
+
+
+def test_one_sum_of_a_test_is_divided_as_the_card_of_the_same_answer(monkeypatch, one_sum):
+    one_sum[FORECAST]["evaluation"]["split"] = "test"
+    card = dict(split="test", cells=dict(goodPassed=3, goodReview=1, goodRejected=0, defectPassed=1, defectReview=0, defectRejected=1))
+    assert of_the_work(monkeypatch, one_sum, dict(modelReview=1, heldPasses=4), card) == set()
+    assert of_the_work(monkeypatch, one_sum, dict(modelReview=2, heldPasses=3), card)
+    # Nothing tells the parts: they are still no other sum than the published one, or not told at all.
+    assert of_the_work(monkeypatch, one_sum, dict(modelReview=2, heldPasses=3)) == set()
+    assert of_the_work(monkeypatch, one_sum, dict(modelReview=None, heldPasses=None)) == set()
+    assert of_the_work(monkeypatch, one_sum, dict(modelReview=2, heldPasses=4))

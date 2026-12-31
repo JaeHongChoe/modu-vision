@@ -4,10 +4,13 @@ import { Link } from 'react-router-dom';
 import { ApiError, useApi, useInspectionFolders, type Project } from '../../api';
 import type { PassCopyIssue, PassCopyIssues } from '../../api/generated';
 import { useOperationDay } from '../../api/operationDay';
+import { useCopyLists, usePassFolderCopies } from '../../api/withdrawalHooks';
+import { copyKey, copyTotal, type Copy, type CopySummary } from '../../api/withdrawalWarnings';
 import { Button } from '../../components/Button';
 import { useToast } from '../../components/Toast';
 import { formatShortId } from '../../domain/format';
 import { operationStamp } from '../../domain/operationTime';
+import { withdrawal } from '../../messages';
 import { field } from '../../messages.field';
 import { overview } from '../../messages.operation';
 import { outputFolderLabel } from '../inspection/folderNames';
@@ -31,67 +34,100 @@ const STATE: Record<PassCopyIssue['state'], string> = {
 const byHand = (item: PassCopyIssue) =>
   item.state === 'released' ||
   item.state === 'unconfirmed' ||
-  (item.state === 'found' && item.place === '합격');
-/** 사본이 지금 어디에 있고 어디에 있어야 하는지 */
+  (item.state === 'found' && item.inPassFolder === true);
+/**
+ * 사본이 지금 어디에 있고 어디에 있어야 하는지. 서버가 합격 폴더에 남아 있을 수 있다고 센 행에는 다른 폴더를 적지 않는다. 자리를
+ * 모르거나 이전 서버가 다른 폴더를 적었으면 알 수 없다고 한다.
+ */
 const whereabouts = (item: PassCopyIssue) =>
-  item.state === 'foreign' || item.state === 'unlisted'
-    ? null
-    : item.state === 'found' || item.state === 'replaced'
-      ? item.place === '합격'
-        ? M.foundInPlace
-        : item.place
-          ? M.foundMoved(item.place)
-          : M.foundGone
-      : item.state === 'elsewhere' && item.place
-        ? M.elsewhereWay(item.place)
-        : item.target
-          ? M.way(item.place, item.target)
-          : null;
+  item.inPassFolder && item.place !== '합격'
+    ? M.placeUnknown(item.target)
+    : item.state === 'foreign' || item.state === 'unlisted'
+      ? null
+      : item.state === 'found' || item.state === 'replaced'
+        ? item.place === '합격'
+          ? M.foundInPlace
+          : item.place
+            ? M.foundMoved(item.place)
+            : M.foundGone
+        : item.state === 'elsewhere' && item.place
+          ? M.elsewhereWay(item.place)
+          : item.target
+            ? M.way(item.place, item.target)
+            : null;
+const stateLabel = (item: Copy) =>
+  item.state === 'missing'
+    ? item.passFolderMissing === true
+      ? M.stateMissingFolder
+      : item.passFolderMissing === false
+        ? M.stateMissing
+        : M.stateMissingUnknown
+    : item.folderChanged
+      ? M.stateFolderChanged
+      : STATE[item.state];
+
+function missingText({ missing, passFolderMissing: absent }: CopySummary) {
+  if (absent == null || absent < 0 || absent > missing) return M.missingUnknown(missing);
+  return [absent && M.missingFolder(absent), missing > absent && M.missing(missing - absent)]
+    .filter(Boolean)
+    .join(' ');
+}
+
 /**
  * 제목은 사람이 가장 먼저 처리해야 할 일을 말한다. 합격을 거둔 부품이 넘어갔을 수 있는 것, 합격 기록 없이 합격 폴더에
  * 있던 것, 사본의 이름으로 합격 폴더에 있던 다른 파일, 기록에 없는 합격 사본, 합격 사본이 만들어졌는지 모르는 것, 합격
  * 사본이 다른 폴더에 있는 것, 서버가 다시 옮기는 것, 아직 비교하지 못한 것의 순서다.
  */
-export const passCopyTitle = (issues: PassCopyIssues) =>
-  issues.missing || issues.released || issues.unconfirmed
-    ? M.title
-    : issues.found
-      ? M.titleFound
-      : issues.replaced
-        ? M.titleReplaced
-        : issues.foreign || issues.unlisted
-          ? M.titleUnlisted
-          : issues.unclear
-            ? M.titleUnclear
-            : issues.elsewhere
-              ? M.titleElsewhere
-              : issues.noted
-                ? M.titleNoted
-                : issues.waiting
-                  ? M.titleWaiting
-                  : issues.settingsUnreadSince
-                    ? M.titleUnread
-                    : issues.notCompared
-                      ? M.titleNotCompared
-                      : M.titleWaiting;
-export const passCopyCount = (issues: PassCopyIssues) =>
-  issues.missing +
-  issues.waiting +
-  (issues.released ?? 0) +
-  (issues.unconfirmed ?? 0) +
-  (issues.unclear ?? 0) +
-  (issues.found ?? 0) +
-  (issues.elsewhere ?? 0) +
-  (issues.foreign ?? 0) +
-  (issues.replaced ?? 0) +
-  (issues.unlisted ?? 0) +
-  (issues.noted ?? 0);
+export function passCopyTitle(issues: CopySummary) {
+  if (issues.missing && issues.passFolderMissing == null) return M.titleMissingUnknown;
+  if (issues.missing && issues.passFolderMissing) return M.titleMissingFolder;
+  if (issues.missing || issues.released || issues.unconfirmed) return M.title;
+  if (issues.found) return M.titleFound;
+  if (issues.replaced) return M.titleReplaced;
+  if (issues.foreign || issues.unlisted) return M.titleUnlisted;
+  if (issues.unclear) return M.titleUnclear;
+  if (issues.elsewhere) return M.titleElsewhere;
+  if (issues.noted) return M.titleNoted;
+  if (issues.waiting) return M.titleWaiting;
+  if (issues.settingsUnreadSince) return M.titleUnread;
+  if (issues.notCompared) return M.titleNotCompared;
+  return M.titleWaiting;
+}
+export const passCopyCount = copyTotal;
+
+/**
+ * 합격 폴더에 남아 있을 수 있는 사본의 수. 화면 위의 틀이 그 수를 제목에 적으면 되풀이하지 않는다. 제목에 적지 않는 때에는 알림을
+ * 접어도 보이도록 NoticeGroup이 접힌 줄 아래에 둔다. 답이 말한 수라도 그대로 적어도 되는지는 틀과 같은 곳에 묻고, 수를 받지
+ * 못해도 말없이 지나가지 않는다.
+ */
+export function usePassFolderLine(projectId: string, issues: PassCopyIssues | null | undefined) {
+  const { copies, inTitle, limit } = usePassFolderCopies(useApi(), projectId);
+  if (inTitle || !issues?.inPassFolder) return null;
+  if (copies) return M.inPassFolder(copies);
+  return limit
+    ? limit === 'more'
+      ? withdrawal.firstList
+      : withdrawal.everyList
+    : withdrawal.counting;
+}
 
 /** 판정별 복사로 만든 파일. 복사할 때마다 합격 폴더가 따로 있어 어느 폴더인지 함께 보여야 한다. */
 const ofExport = (item: PassCopyIssue) => !!item.file?.includes('/');
-/** 사진 한 장의 사본이 다시 만들어지고 다시 거둬질 수 있고, 한 사본에 확인할 일이 둘일 수 있다 */
-const keyOf = (item: PassCopyIssue) =>
-  `${item.run}-${item.photoId}-${item.publication ?? ''}-${item.finding ?? ''}`;
+
+/** 확인 양식이 그 행을 부르는 말. 서버가 만든 사본이 아니거나 그렇다고 할 수 없는 행은 사본이라고 하지 않는다. */
+const isCopy = (item: PassCopyIssue) =>
+  !(['foreign', 'replaced', 'unlisted', 'noted'] as PassCopyIssue['state'][]).includes(item.state);
+const nameOf = (item: PassCopyIssue) => item.name ?? M.unnamed;
+const thing = (item: PassCopyIssue) => {
+  const file = item.file ?? nameOf(item);
+  if (isCopy(item)) return M.thing.copy(nameOf(item));
+  if (item.state === 'unlisted') return M.thing.unlisted(file);
+  if (item.state === 'noted' && item.reason === 'stage_left') return M.thing.stage(file);
+  if (item.state === 'noted' && item.other) return M.thing.beside(file, item.other);
+  return M.thing.file(file);
+};
+export const acknowledgeText = (items: PassCopyIssue[]) =>
+  items.every(isCopy) ? M.target(items.map(nameOf), items.length) : M.targetFiles(items.map(thing));
 
 /**
  * 합격을 거둔 사진의 사본 가운데 합격 폴더에서 찾지 못한 것과, 현재 판정의 폴더로 아직 옮기지 못한 사본.
@@ -122,28 +158,11 @@ export function PassCopyNotice({
     field.send.selection(formatShortId(item.run), String(item.photoId));
   const noteId = useId();
   const canAcknowledge = project.access?.actions.includes('manage') ?? true;
-  // 서버의 목록이 바뀌면 이어 읽은 쪽을 버리고 처음부터 다시 본다.
-  const [read, setRead] = useState<{
-    of: PassCopyIssues;
-    items: PassCopyIssue[];
-    next: number | null;
-  } | null>(null);
-  const later = read?.of === issues ? read : null;
-  const items = [...issues.items, ...(later?.items ?? [])];
-  const next = later ? later.next : (issues.next ?? null);
+  // 이어 읽은 목록은 합격 취소의 경고와 같은 곳에 적힌다. 그 답이 첫 목록과 맞지 않으면 첫 목록을 새로 읽는 일도 그곳이 정한다.
+  const { items, next, rest, stale } = useCopyLists(api, project.id, issues);
+  const line = usePassFolderLine(project.id, issues);
   const nextPage = useMutation({
     mutationFn: (offset: number) => api.listPassCopies(project.id, offset),
-    onSuccess: (page) => {
-      const known = new Set(items.map(keyOf));
-      setRead({
-        of: issues,
-        items: [
-          ...(later?.items ?? []),
-          ...(page?.items ?? []).filter((item) => !known.has(keyOf(item))),
-        ],
-        next: page?.next ?? null,
-      });
-    },
   });
   const missing = items.filter((item) => item.state === 'missing');
   const [target, setTarget] = useState<PassCopyIssue[] | null>(null);
@@ -198,26 +217,35 @@ export function PassCopyNotice({
   const unlisted = issues.unlisted ?? 0;
   const forPerson = passCopyCount(issues) - issues.waiting;
   const notCompared = issues.notCompared;
-  const shown = forPerson + issues.waiting;
   const unread = issues.settingsUnreadSince;
   const title = passCopyTitle(issues);
   return (
-    <div className="warn" role="group" aria-label={title}>
-      {!hideTitle && <b>{title}</b>}
-      {(issues.inPassFolder ?? 0) > 0 && <p>{M.inPassFolder(issues.inPassFolder ?? 0)}</p>}
+    <div className="warn pass-copies" role="group" aria-label={title}>
+      {!hideTitle && (
+        <>
+          <b>{title}</b>
+          {line && <p className="op-notice-lead">{line}</p>}
+        </>
+      )}
       {unread && <p>{M.unread(operationStamp(unread, clock?.timeZone ?? 'UTC'))}</p>}
-      {released > 0 && <p>{M.released(released)}</p>}
-      {unsure > 0 && <p>{M.unconfirmed(unsure)}</p>}
-      {issues.missing > 0 && <p>{M.missing(issues.missing)}</p>}
-      {found > 0 && <p>{M.found(found)}</p>}
-      {replaced > 0 && <p>{M.replaced(replaced)}</p>}
-      {!!issues.noted && <p>{M.noted(issues.noted)}</p>}
-      {unlisted > 0 && <p>{M.unlisted(unlisted)}</p>}
-      {foreign > 0 && <p>{M.foreign(foreign)}</p>}
-      {unclear > 0 && <p>{M.unclear(unclear)}</p>}
-      {elsewhere > 0 && <p>{M.elsewhere(elsewhere)}</p>}
-      {issues.waiting > 0 && <p>{M.waiting(issues.waiting)}</p>}
-      {notCompared && (
+      {stale ? (
+        <p role="status">{M.checkingBody}</p>
+      ) : (
+        <>
+          {released > 0 && <p>{M.released(released)}</p>}
+          {unsure > 0 && <p>{M.unconfirmed(unsure)}</p>}
+          {issues.missing > 0 && <p>{missingText(issues)}</p>}
+          {found > 0 && <p>{M.found(found)}</p>}
+          {replaced > 0 && <p>{M.replaced(replaced)}</p>}
+          {!!issues.noted && <p>{M.noted(issues.noted)}</p>}
+          {unlisted > 0 && <p>{M.unlisted(unlisted)}</p>}
+          {foreign > 0 && <p>{M.foreign(foreign)}</p>}
+          {unclear > 0 && <p>{M.unclear(unclear)}</p>}
+          {elsewhere > 0 && <p>{M.elsewhere(elsewhere)}</p>}
+          {issues.waiting > 0 && <p>{M.waiting(issues.waiting)}</p>}
+        </>
+      )}
+      {!stale && notCompared && (
         <>
           <p>{M.notCompared(operationStamp(notCompared.since, clock?.timeZone ?? 'UTC'))}</p>
           <ul aria-label={M.notComparedLabel}>
@@ -230,17 +258,21 @@ export function PassCopyNotice({
           </ul>
         </>
       )}
-      {(issues.folderChanged ?? 0) > 0 && <p>{M.folderChanged(issues.folderChanged ?? 0)}</p>}
-      {(issues.moved ?? 0) > 0 && <p className="small">{M.moved(issues.moved ?? 0)}</p>}
-      {(issues.acknowledged ?? 0) > 0 && (
-        <p className="small">{M.acknowledged(issues.acknowledged ?? 0)}</p>
+      {!stale && (
+        <>
+          {(issues.folderChanged ?? 0) > 0 && <p>{M.folderChanged(issues.folderChanged ?? 0)}</p>}
+          {(issues.moved ?? 0) > 0 && <p className="small">{M.moved(issues.moved ?? 0)}</p>}
+          {(issues.acknowledged ?? 0) > 0 && (
+            <p className="small">{M.acknowledged(issues.acknowledged ?? 0)}</p>
+          )}
+        </>
       )}
       <p className="small">{clock ? overview.today.zone(clock.timeZone, clock.legacy) : 'UTC'}</p>
       <ul aria-label={M.listLabel} hidden={items.length === 0}>
         {items.map((item) => (
           // 한 사진의 사본이 여럿일 수 있다 (실시간 검사의 사본과 판정별 복사)
-          <li key={keyOf(item)}>
-            <strong>{item.folderChanged ? M.stateFolderChanged : STATE[item.state]}</strong>
+          <li key={copyKey(item)}>
+            <strong>{stateLabel(item)}</strong>
             {' · '}
             {item.run
               ? M.item(item.name, folder(item), operationStamp(item.at, clock?.timeZone ?? 'UTC'))
@@ -300,11 +332,13 @@ export function PassCopyNotice({
           </li>
         ))}
       </ul>
-      {shown > items.length && <p className="small">{M.more(shown - items.length)}</p>}
-      {next !== null && !target && (
-        <Button size="sm" disabled={nextPage.isPending} onClick={() => nextPage.mutate(next)}>
-          {M.next}
-        </Button>
+      {rest > 0 && <p className="small">{M.more(rest)}</p>}
+      {next !== null && (
+        <div className="op-notice-next">
+          <Button size="sm" disabled={nextPage.isPending} onClick={() => nextPage.mutate(next)}>
+            {M.next}
+          </Button>
+        </div>
       )}
       {nextPage.isError && (
         <p role="alert" className="form-error">
@@ -316,19 +350,16 @@ export function PassCopyNotice({
       )}
       {canAcknowledge && missing.length > 1 && !target && (
         <Button size="sm" onClick={() => open(missing)}>
-          {M.acknowledgeShown(missing.length)}
+          {missing.every((item) => item.passFolderMissing === false)
+            ? M.acknowledgeShown(missing.length)
+            : M.acknowledgeUnlocated(missing.length)}
         </Button>
       )}
       {target && (
         <form onSubmit={submit} aria-label={M.formLabel} noValidate>
-          <p className="small">
-            {M.target(
-              target.map((item) => item.name ?? (item.run ? M.unnamed : (item.file ?? M.unnamed))),
-              target.length,
-            )}
-          </p>
+          <p className="small">{acknowledgeText(target)}</p>
           {target.map((item) => (
-            <p className="small" key={keyOf(item)}>
+            <p className="small" key={copyKey(item)}>
               {item.run && `${number(item)} · `}
               {folder(item)}
             </p>

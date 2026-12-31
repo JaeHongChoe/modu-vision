@@ -629,6 +629,8 @@ def test_a_long_reading_beside_a_decision_takes_no_project_from_a_page_unsaid(ma
     threads = [threading.Thread(target=reads), threading.Thread(target=decides)]
     threads[0].start()
     assert reading.wait(5)
+    row = f"inspection/{case.run.rsplit('/', 1)[1]}-1"   # as 오늘 names it
+    decides_at, kept = time.time(), None
     threads[1].start()
     time.sleep(.7)
     began = time.monotonic()
@@ -644,14 +646,25 @@ def test_a_long_reading_beside_a_decision_takes_no_project_from_a_page_unsaid(ma
                         "search": (case.base + "/decision-search", dict(verdict="재검"))}[page]
         answer = case.api.get(path, params=params)
         code, body, name = answer.status_code, answer.json(), case.project["id"]
+        if page == "today" and name in (body.get("readAt") or {}):
+            kept = datetime.fromisoformat(body["readAt"][name]).timestamp()   # when its figures were read
+            assert 0 <= time.time() - kept < 15 and name not in body["unavailable"], body
         said = {"home": lambda: [p["projectId"] for p in (*body["items"], *body["uncounted"], *body["stoppedProjects"])],
-                "today": lambda: [name] if case.run in str(body["items"]) else list(body["unavailable"])}.get(page, lambda: [name])
+                "today": lambda: [name] if row in str(body["items"]) else list(body["unavailable"])}.get(page, lambda: [name])
         named = code == 503 or name in said()
     took = time.monotonic() - began
     for thread in threads:
         thread.join(40)
     print("BESIDE", page, code, f"{took:.1f} s", "decision", answers, "project there", named, str(body)[:600])
     assert answers == [200]
+    if kept and kept >= decides_at and not named:
+        # Its figures were read after the decision, which took the row away. Then the figures of now have no such row either.
+        print("READ", f"{kept - decides_at:.1f} s after the decision was asked for")
+        end = time.monotonic() + 30
+        while name in ((now := case.api.get(path, params=params).raise_for_status().json()).get("readAt") or {}) or now["unavailable"]:
+            assert time.monotonic() < end, now
+            time.sleep(.2)
+        named = row not in str(now["items"])
     assert named, body
 
 
@@ -916,7 +929,6 @@ def test_the_warning_takes_no_photo_from_a_list_a_count_or_the_search(make, inde
     assert "modelStops" not in queue(case) and "modelStops" not in queue(case, summary=True)
 
 
-@finding("LR13")
 def test_a_deleted_inspection_does_not_hide_the_warning_of_the_others(make):
     """One photo speaks for all that were judged alike. The one that is asked lies in a deleted inspection: four others still wait."""
     case = make()
@@ -935,7 +947,6 @@ def test_a_deleted_inspection_does_not_hide_the_warning_of_the_others(make):
     compare(warned(case), UNCONFIRMED)
 
 
-@finding("LR14")
 def test_the_warning_is_given_for_records_of_an_earlier_version(make):
     """Before a record kept its basis the inspection kept it. The page of the photo reads it there and names the files."""
     case = make()
@@ -948,7 +959,6 @@ def test_the_warning_is_given_for_records_of_an_earlier_version(make):
     compare(warned(case), UNCONFIRMED)
 
 
-@finding("LR15")
 def test_no_warning_asks_for_photos_when_none_waits(make):
     """"Check the photos one by one": the files of all of them are gone, and the list is empty."""
     case = make()
@@ -959,7 +969,6 @@ def test_no_warning_asks_for_photos_when_none_waits(make):
     compare(warned(case), None)
 
 
-@finding("LR16")
 def test_the_files_of_the_model_are_not_read_while_the_ledger_is_held(make):
     """After a start the first question reads every file of the model. Nobody can store a decision meanwhile."""
     import sqlite3
@@ -986,7 +995,7 @@ def test_the_files_of_the_model_are_not_read_while_the_ledger_is_held(make):
     compare(any(held), False)
 
 
-@pytest.mark.parametrize("size", ["small", pytest.param("large", marks=finding("LR17"))])
+@pytest.mark.parametrize("size", ["small", "large"])
 def test_a_preparation_that_fails_is_not_called_a_preparation(plant, monkeypatch, size):  # noqa: F811
     """The index cannot be written: a full disk, a file without the right to write. The loop of the server fails at each try, and
     waiting ends nothing. A short ledger is tried by the request itself, which meets the fault. Of a longer one only the loop knows."""
@@ -1028,7 +1037,6 @@ def test_a_preparation_that_fails_is_not_called_a_preparation(plant, monkeypatch
 
 # ------------------------------------------------------------------ the repairs of LR8 and LR9
 
-@finding("LR18")
 def test_the_project_list_waits_for_no_page_of_today_that_counts(plant, monkeypatch):  # noqa: F811
     """The same as beside the first page. 오늘 asks for all projects too, waits for the ledger that is filled on a thread of the
     server, and has no room of its own: 45 of them keep the list from starting."""
@@ -1052,7 +1060,6 @@ def test_the_project_list_waits_for_no_page_of_today_that_counts(plant, monkeypa
     compare(took < 2, True)
 
 
-@finding("LR18")
 def test_a_closed_page_of_today_ends_at_the_next_project(plant, monkeypatch):  # noqa: F811
     """Its client leaves while the first project is read. Nobody waits for the others."""
     for number in range(5):

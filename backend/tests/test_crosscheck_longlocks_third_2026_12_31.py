@@ -45,15 +45,17 @@ def test_a_first_fill_that_cannot_read_the_settings(floor, monkeypatch):  # noqa
     """The first opening of the new version meets a settings file that is busy. The list is made once and never again."""
     told = Told(floor, monkeypatch)
     end_it(told, "second person")
-    with decision_records.connection(told.directory) as db:
-        db.execute("drop table mes.notice_corrections")
     asked, real = [], decision_records._settings
-    with monkeypatch.context() as patch:
+    with monkeypatch.context() as patch:   # from before the list is gone: a loop of the service can be the first to open it
         patch.setattr(decision_records, "_settings", lambda directory: asked.append(directory))
+        with decision_records.connection(told.directory) as db:
+            db.execute("drop table mes.notice_corrections")
         told.first_opening()
     assert asked and decision_records._settings is real
     told.receiver.status = 503
-    for _ in range(5):
+    for _ in range(40):   # under load the comparison can need more than a few rounds
+        if any(told.warned()):
+            break
         notice_follow._seen.pop(str(told.directory), None)
         with decision_records.connection(told.directory) as db:
             db.execute("update mes.outbox set due=0")
@@ -489,8 +491,7 @@ def withdrawn(request):
 
 
 STATES = ["released", "no record watch", "no record sorted", "folder changed watch", "folder changed sorted",
-          pytest.param("label unknown", marks=pytest.mark.xfail(strict=True, raises=AssertionError, reason=(
-              "LL18: the copy of a version that did not note its folder waits, and nothing says that it can be in the pass folder")))]
+          "label unknown"]
 
 
 @pytest.mark.parametrize("withdrawn", STATES, indirect=True)

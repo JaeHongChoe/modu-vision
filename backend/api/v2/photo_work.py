@@ -489,7 +489,7 @@ def excluded_photos(project_id: str, request: Request, cursor: Optional[str] = N
     items = []
     for pid, at, by, raw in rows[:limit]:
         photo = json.loads(raw)
-        items.append(dict(id=pid, revision=photo.get("revision", 0), name=photo.get("name") or photo["file"], label=photo.get("label"), excludedAt=at,
+        items.append(dict(id=pid, revision=photo.get("revision", 0), name=photo["file"], label=photo.get("label"), excludedAt=at,
                           excludedBy=format_person(by) if by else None,
                           inputIssue=photo.get("inputIssue") or stored_issue(excluded_dir(project) / stored_name(pid, photo)),
                           thumbnailUrl=f"/api/v2/projects/{project['id']}/photos/excluded/{pid}/thumbnail",

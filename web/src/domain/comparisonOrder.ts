@@ -1,5 +1,6 @@
 import type { CandidateValidation, ComparedPhoto } from '../api/training';
 import { training as M } from '../messages';
+import { ownReviews } from './reviewCount';
 
 /**
  * 모델 비교표의 줄 순서와 표시. 학습이 회차를 고르는 규칙(backend/engine/training_rounds.py)과 같다.
@@ -14,13 +15,21 @@ type Row = CandidateValidation;
 const firstOf = (sorting: boolean) =>
   sorting ? (m: Row) => m.wrong ?? Infinity : (m: Row) => m.missed ?? Infinity;
 const rejects = (m: Row) => m.falseRejects ?? Infinity;
-/**
- * 마지막 기준: 모델이 확신하지 못해 재검으로 보낸 사진. `review`에는 이 버전이 보류한 합격 후보가 들어 있어
- * 많이 합격시키는 모델일수록 크다. 그 수로는 순서를 정하지 않는다 (R739). 재지 않은 수는 무한대로 두어 맨 뒤에 놓는다 (V3).
- */
-export const unsure = (m: Row): number =>
-  m.modelReview ?? m.recordedReview ?? (m.review as number | null) ?? Infinity;
+/** 모델이 확신하지 못한 사진. 전체만 준 모델은 이 수를 재지 않은 것이다: 전체로 대신하지 않는다 (V50). */
+const own = (m: Row): number => ownReviews(m) ?? Infinity;
+/** 사람이 확인할 사진 전체. 보류한 합격 후보가 들어 있어 많이 합격시키는 모델일수록 크다. */
+const work = (m: Row): number => (m.review as number | null) ?? Infinity;
 export const by = (a: number, b: number) => (a === b ? 0 : a - b);
+/**
+ * 마지막 기준: 모델이 확신하지 못한 사진이 적은 모델이 앞이다. 전체로는 순서를 정하지 않는다 (R739). 재지 않은 모델은 잰 모델
+ * 뒤에 두고, 그런 모델끼리만 전체로 견준다. 아무 수도 없으면 맨 뒤다 (V3).
+ */
+export const byUnsure = (a: Row, b: Row): number =>
+  by(own(a), own(b)) || (own(a) === Infinity ? by(work(a), work(b)) : 0);
+const ownKnown = (rows: readonly Row[]) => rows.every((m) => own(m) !== Infinity);
+/** 전체만 견줄 수 있는 모델들인가: 재검을 나눈 모델이 하나도 없고 전체는 모두 있다 */
+const workOnly = (rows: readonly Row[]) =>
+  rows.every((m) => own(m) === Infinity && work(m) !== Infinity);
 
 /**
  * 양품을 모두 불량으로 본 모델과 그 양품 수. 양품 수를 모르거나 판정하지 못한 사진이 있는 모델은 넣지 않는다.
@@ -69,18 +78,20 @@ export function orderComparison<T extends Row>(
   const last = (m: Row) => Number(everyGood.has(m.modelId));
   return [...models].sort(
     (a, b) =>
-      last(a) - last(b) ||
-      by(first(a), first(b)) ||
-      by(rejects(a), rejects(b)) ||
-      by(unsure(a), unsure(b)),
+      last(a) - last(b) || by(first(a), first(b)) || by(rejects(a), rejects(b)) || byUnsure(a, b),
   );
 }
 
 export interface FewestMark {
   /** 첫 기준이 혼자 가장 적은가, 다른 모델과 같은가 */
   first: 'alone' | 'tied';
-  /** 동률 중 첫 줄을 가른 수: 동률인 다른 모든 모델보다 적을 때만 */
-  tieBreak?: 'rejects' | 'review';
+  /**
+   * 동률 중 첫 줄을 가른 수: 동률인 다른 모든 모델보다 적을 때만. review는 재검, work는 재검을 나눈 모델이 없을 때의
+   * 사람이 확인할 사진 전체다.
+   */
+  tieBreak?: 'rejects' | 'review' | 'work';
+  /** 동률 중 재검을 재지 않은 모델이 있어 가장 적다고 말할 수 없다. 앞에 둔 까닭일 뿐이므로 화면에 적지 않는다 (V50) */
+  partial?: true;
 }
 
 /**
@@ -111,17 +122,21 @@ export function fewestMarks<T extends Row>(
     if (others.every((m) => rejects(top) < rejects(m)))
       marks.set(top.modelId, { first: 'tied', tieBreak: 'rejects' });
     else if (
-      tied.every((m) => unsure(m) !== Infinity) &&
-      others.every((m) => unsure(top) < unsure(m))
+      tied.every((m) => own(m) !== Infinity || work(m) !== Infinity) &&
+      others.every((m) => byUnsure(top, m) < 0)
     )
-      marks.set(top.modelId, { first: 'tied', tieBreak: 'review' });
+      marks.set(top.modelId, {
+        first: 'tied',
+        tieBreak: workOnly(tied) ? 'work' : 'review',
+        ...(!workOnly(tied) && !ownKnown(tied) ? { partial: true as const } : {}),
+      });
   }
   return marks;
 }
 
 /**
  * 순위를 매길 수 있는 비교의 결론 한 문장: 놓친 불량(종류 분류는 오분류)이 어느 쪽이 적은지, 그리고 모델이 확신하지
- * 못한 사진이 어느 쪽이 적은지. 서버가 센 장수만 옮기고 새로 계산하지 않는다. 양품을 모두 불량으로 본 모델은 낫다고 하지 않는다.
+ * 못한 사진이 어느 쪽이 적은지. 한쪽만 재검을 쟀으면 그렇다고 말하고 둘 다 가진 수만 견준다. 서버가 센 장수만 옮기고 새로 계산하지 않는다. 양품을 모두 불량으로 본 모델은 낫다고 하지 않는다.
  * 그 모델도 표에 있으므로, 빼고 견주었으면 어느 모델을 뺐는지 먼저 말하고 문장마다 견준 범위를 적는다.
  * 첫 기준을 재지 않은 모델이 있으면 순위를 말하지 않는다.
  */
@@ -137,10 +152,10 @@ export function comparisonConclusion(
   const first = firstOf(sorting);
   if (usable.length > 1 && usable.some((m) => first(m) === Infinity))
     return M.conclusionUnmeasured(sorting);
-  const least = (pick: (m: Row) => number) => {
-    const n = Math.min(...usable.map(pick));
-    const at = usable.filter((m) => pick(m) === n);
-    return { n, model: at.length === 1 && usable.length > 1 ? name(at[0]!.modelId) : null };
+  const least = (pick: (m: Row) => number, among: readonly Row[] = usable) => {
+    const n = Math.min(...among.map(pick));
+    const at = among.filter((m) => pick(m) === n);
+    return { n, model: at.length === 1 && among.length > 1 ? name(at[0]!.modelId) : null };
   };
   const miss = least(first);
   const left = rows.filter((m) => everyGood.has(m.modelId)).map((m) => name(m.modelId));
@@ -156,15 +171,27 @@ export function comparisonConclusion(
               ? M.conclusionSame(miss.n, defects, sorting, compared)
               : M.conclusionShared(miss.n, defects, sorting, compared),
         ];
-  // 재검을 재지 않은 모델이 있으면 어느 쪽이 적은지 말하지 않는다.
-  if (!sorting && usable.length > 1 && usable.every((m) => unsure(m) !== Infinity)) {
-    const work = least(unsure);
-    // 보류한 합격 후보가 따로 있으면 이 수는 사람이 확인할 사진 전체가 아니다.
-    const all = usable.every((m) => unsure(m) === m.review);
-    if (work.model)
-      parts.push(M.conclusionWork(work.model, work.n, usable.map(unsure), compared, all));
-    else if (usable.every((m) => unsure(m) === work.n))
-      parts.push(M.conclusionSameWork(work.n, compared, all));
+  // 어느 수도 없는 모델이 있으면 사람이 확인할 양은 말하지 않는다.
+  if (
+    !sorting &&
+    usable.length > 1 &&
+    usable.every((m) => own(m) !== Infinity || work(m) !== Infinity)
+  ) {
+    // 둘 다 가진 수만 견준다 (V50). 재검을 나누지 않은 모델이 섞였으면 나눈 모델끼리 재검을, 그럴 수 없으면 모두의 전체를.
+    const split = usable.filter((m) => own(m) !== Infinity);
+    const mixed = split.length > 0 && split.length < usable.length;
+    const parted = !mixed || split.length > 1;
+    const among = mixed && parted ? split : usable;
+    const pick = split.length > 0 && parted ? own : work;
+    const range = mixed && parted ? split.length : compared;
+    if (mixed) parts.push(parted ? M.conclusionPartOnly(split.length) : M.conclusionWholeOnly);
+    if (among.every((m) => pick(m) !== Infinity)) {
+      const { n, model } = least(pick, among);
+      // 보류한 합격 후보가 따로 있으면 재검은 사람이 확인할 사진 전체가 아니다.
+      const whole = among.every((m) => pick(m) === m.review);
+      if (model) parts.push(M.conclusionWork(model, n, among.map(pick), range, whole));
+      else if (among.every((m) => pick(m) === n)) parts.push(M.conclusionSameWork(n, range, whole));
+    }
   }
   return parts.join(' ');
 }

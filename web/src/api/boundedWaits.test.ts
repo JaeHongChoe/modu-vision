@@ -54,6 +54,8 @@ const lost = () => new ApiError('unreachable', '연결 끊김');
 const never = () => new Promise<never>(() => undefined);
 const almost = () => vi.advanceTimersByTimeAsync(REREAD_LIMIT_MS - 1);
 const soon = () => vi.advanceTimersByTimeAsync(1);
+/** 보내기가 한도에 끝난 뒤의 읽기는 남은 시간(0)만 기다린다. 가짜 시계는 그것을 다음 1ms에 부른다. */
+const resendOver = () => vi.advanceTimersByTimeAsync(2);
 
 /** 지금까지의 결과를 볼 수 있는 약속 */
 function watch<T>(work: Promise<T>) {
@@ -277,6 +279,167 @@ describe('마스크 저장의 답을 잃은 뒤의 읽기', () => {
     answer(stored);
     await vi.advanceTimersByTimeAsync(0);
     expect(first.late).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ['획', attempt],
+    ['불량 없음', { ...attempt, edit: { ...attempt.edit, reviewed: true, strokes: [] } }],
+    ['되돌리기', { ...attempt, drawing: undefined }],
+  ] as const)(
+    '%s의 답을 잃고 다시 보낸 저장도 정한 시간에 끝나고, 늦게 저장되었다고 답하면 그때 알린다',
+    async (name, given) => {
+      const sent = given as typeof attempt;
+      const first = await unread('목록', sent);
+      const put: ((saved: object) => void)[] = [];
+      h.api.saveMask = () => new Promise((done) => put.push(done));
+      h.api.getDataset = never;
+      for (const n of [1, 2]) {
+        const again = watch(first.save.mutateAsync(sent));
+        await almost();
+        expect(again.ended).toBe(false);
+        await resendOver();
+        expect(again.error).toMatchObject({ code: 'mask_unknown' });
+        expect(put).toHaveLength(n);
+      }
+      expect(first.save.awaiting('a')).toBe(true);
+      const saved = { mask: { revision: 2 }, readiness: {} };
+      put[0]!(saved);
+      await vi.advanceTimersByTimeAsync(0);
+      if (name === '되돌리기') expect(first.late).not.toHaveBeenCalled();
+      else expect(first.late.mock.calls).toEqual([[sent, saved]]);
+    },
+  );
+
+  /** 획마다 한 픽셀. 서버의 마스크는 지금까지 저장한 획의 수다. */
+  const drawn = (n: number): MaskAttempt => ({
+    photoId: 'a',
+    edit: { ...attempt.edit, strokes: many.slice(0, n) },
+    drawing: { raster: raster(n), classes: many.map((_, i) => `종류 ${i}`) },
+  });
+  const many = [{}, {}, {}] as MaskAttempt['edit']['strokes'];
+  const holding = (n: number, revision: number) => {
+    const { classes } = drawn(n).drawing!;
+    const mask = { revision, reviewed: false, classes, maskUrl: '', width: 1, height: 1 };
+    h.api.getDataset = async () => ({ ...stored, masks: { a: mask } });
+    png.read.mockResolvedValue(raster(n));
+  };
+  const full = new ApiError('disk_nearly_full', '공간 부족');
+  /** 첫 획의 답과 그 뒤의 읽기를 잃었다. */
+  async function lostFirst() {
+    h.api = { saveMask: () => Promise.reject(lost()), getDataset: () => Promise.reject(lost()) };
+    const save = maskHook('p', vi.fn());
+    qc.setQueryData(keys.dataset('p'), { kind: 'segmentation', masks: {} });
+    await expect(save.mutateAsync(drawn(1))).rejects.toMatchObject({ code: 'mask_unknown' });
+    h.api.saveMask = () => Promise.reject(full);
+    return save;
+  }
+
+  it('다시 보낸 저장만 거절되고 읽지 못했으면 앞의 저장은 모른다고 말한다', async () => {
+    const save = await lostFirst();
+    await expect(save.mutateAsync(drawn(1))).rejects.toMatchObject({
+      code: 'mask_refused_unknown',
+      message: segmentation.refusedUnknown('공간 부족'),
+    });
+    expect(await save.settle('a')).toBeNull();
+    holding(1, 2);
+    expect(await save.settle('a')).toMatchObject({
+      is: 'stored',
+      found: { mask: { revision: 2 } },
+    });
+  });
+
+  it('다시 보낸 저장이 거절된 뒤 읽어 앞의 저장이 있으면 저장된 것이고, 없으면 거절된 까닭만 말한다', async () => {
+    const save = await lostFirst();
+    holding(0, 1);
+    await expect(save.mutateAsync(drawn(1))).rejects.toBe(full);
+    expect(await save.settle('a')).toEqual({ is: 'absent' });
+    holding(1, 2);
+    expect(await save.mutateAsync(drawn(1))).toMatchObject({ mask: { revision: 2 } });
+  });
+
+  it('앞의 획은 저장되었고 이어 그린 획만 거절되었으면 저장된 것과 함께 알린다', async () => {
+    const save = await lostFirst();
+    holding(1, 2);
+    await expect(save.mutateAsync(drawn(2))).rejects.toMatchObject({
+      code: 'mask_stored_before',
+      message: segmentation.storedThenRefused('공간 부족'),
+      attempt: drawn(1),
+      found: { mask: { revision: 2 } },
+    });
+  });
+
+  it('이어 붙인 저장의 답도 잃으면 그 전체를 기억해 다음 획을 다른 사람의 충돌로 보지 않는다', async () => {
+    const save = await lostFirst();
+    const puts: [number, number][] = [];
+    const answers = [
+      () => Promise.reject(new ApiError('revision_conflict', '')),
+      () => Promise.reject(lost()),
+      () => Promise.reject(new ApiError('revision_conflict', '')),
+      async () => ({ mask: { revision: 4 }, readiness: {} }),
+    ];
+    h.api.saveMask = (_: string, __: string, body: MaskAttempt['edit']) => {
+      puts.push([body.revision, body.strokes.length]);
+      return answers.shift()!();
+    };
+    holding(1, 2);
+    await expect(save.mutateAsync(drawn(2))).rejects.toMatchObject({ code: 'mask_unknown' });
+    holding(2, 3);
+    expect(await save.mutateAsync(drawn(3))).toMatchObject({ mask: { revision: 4 } });
+    expect(puts).toEqual([
+      [1, 2],
+      [2, 1],
+      [1, 3],
+      [3, 1],
+    ]);
+  });
+
+  it('답을 잃은 되돌리기도 서버의 마스크가 그 단계 그대로이면 저장된 것이다', async () => {
+    const step = { ...drawn(1), edit: { ...drawn(1).edit, strokes: [], pngBase64: 'png' } };
+    h.api = { saveMask: () => Promise.reject(lost()) };
+    holding(1, 2);
+    const save = maskHook('p', vi.fn());
+    expect(await save.mutateAsync(step)).toMatchObject({ mask: { revision: 2 } });
+    holding(2, 2);
+    await expect(save.mutateAsync(step)).rejects.toMatchObject({ code: 'revision_conflict' });
+  });
+
+  it('되돌리기 위에 그린 획은 답을 잃은 되돌리기에 저절로 이어 붙이지 않는다', async () => {
+    const step = { ...drawn(1), edit: { ...drawn(1).edit, strokes: [], pngBase64: 'png' } };
+    h.api = { saveMask: () => Promise.reject(lost()), getDataset: () => Promise.reject(lost()) };
+    const save = maskHook('p', vi.fn());
+    await expect(save.mutateAsync(step)).rejects.toMatchObject({ code: 'mask_unknown' });
+    const put = vi.fn(() => Promise.reject(new ApiError('revision_conflict', '')));
+    h.api.saveMask = put;
+    holding(1, 2);
+    await expect(save.mutateAsync(drawn(2))).rejects.toMatchObject({
+      code: 'mask_stored_before',
+      message: segmentation.storedBefore,
+    });
+    expect(put).toHaveBeenCalledTimes(1);
+  });
+
+  it('다시 저장의 보내기와 그 뒤의 읽기는 합쳐 한 번의 한도다', async () => {
+    const first = await unread('목록');
+    h.api.saveMask = () =>
+      new Promise((_, no) => setTimeout(() => no(lost()), REREAD_LIMIT_MS - 2000));
+    h.api.getDataset = never;
+    const again = watch(first.save.mutateAsync(attempt));
+    await almost();
+    expect(again.ended).toBe(false);
+    await resendOver();
+    expect(again.error).toMatchObject({ code: 'mask_unknown' });
+  });
+
+  it('다른 사진을 저장해도 답을 잃은 사진의 저장은 처음 보낸 것이 되지 않는다', async () => {
+    const first = await unread('목록');
+    h.api.saveMask = async () => ({ mask: { revision: 1 }, readiness: {} });
+    await first.save.mutateAsync({ ...attempt, photoId: 'b' });
+    h.api.saveMask = never;
+    h.api.getDataset = never;
+    const again = watch(first.save.mutateAsync(attempt));
+    await almost();
+    await resendOver();
+    expect(again.error).toMatchObject({ code: 'mask_unknown' });
   });
 
   it('되돌리기처럼 획이 없는 저장은 다시 저장이 아니라 다시 불러오기를 권한다', async () => {

@@ -23,7 +23,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from backend.assistant.catalogue import policy
 from backend.assistant.route_policy import EXCLUSIONS
-from . import access, detection, label_names, label_quality, later_results, legacy_inputs, missed_evidence, model_manifests, photo_pages, review_claims, routes, store, stored_results
+from . import access, detection, label_names, label_quality, later_results, legacy_inputs, missed_evidence, model_manifests, photo_pages, review_claims, routes, shared_cards, store, stored_results
 from .errors import ApiV2Error, not_found
 from .paging import Limit, Offset
 
@@ -834,6 +834,7 @@ def withdraw_label_request(project_id: str, request_id: str, request: Request, b
 def queue_items(requests, photo, actor):
     """Open requests on this photo (its entry in ``by_photo``), for everyone except the person who asked."""
     for identifier, record in requests:
+        shared_cards.personal()
         if not outdated(record, photo) and review_claims.may_confirm(record["requestedBy"], actor):
             yield dict(id=f"correction/{identifier}", kind="correction", flaggedBy=record["requestedBy"],
                        reason=record["reason"], at=record["requestedAt"], revision=photo.get("revision", 0),

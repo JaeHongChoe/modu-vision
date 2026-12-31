@@ -14,7 +14,7 @@ import httpx
 from fastapi import HTTPException
 
 from backend import release_gate
-from backend.api.v2 import (approval_revision, line_keys, model_version, pass_holds, pass_releases, photo_approval, photo_tags,
+from backend.api.v2 import (approval_revision, line_keys, live_copies, model_version, pass_holds, pass_releases, photo_approval, photo_tags,
                             prelabel, project_removal, read_form)
 from backend.api.v2.access import ACTION_DENIAL, CREATE_DENIAL, CREATING_ROUTES, PATCH_MANAGED_FIELDS
 from backend.api.v2.decision_reasons import MESSAGES, NEVER_OPENS, NEVER_OPENS_BEFORE
@@ -641,6 +641,14 @@ class Runtime:
                 out[k] = v
             elif k in ("input","output","classes") and isinstance(v,list):
                 out[k]=[self.alias(r,label) for label in v if isinstance(label,str)]
+            elif k == "passCopyWarning" and isinstance(v, str):
+                # Only the server's fixed sentences. A file name, a path or a free-form note stays here.
+                if v in (live_copies.WITHDRAW_WARNING, live_copies.MISSING_WARNING, live_copies.REMOVE_WARNING):
+                    out[k] = v
+            elif k == "passCopyIssues" and isinstance(v, dict):
+                out[k] = {name: v[name] for name in ("inPassFolder", "warnsPhoto") if type(v.get(name)) is int}
+            elif k in ("inPassFolder", "warnsPhoto") and type(v) in (int, bool):
+                out[k] = v
             elif k == "secondChecks" and isinstance(v, dict):
                 # Without it a finished first round reads like a finished inspection.
                 out[k] = {name: v[name] for name in ("pending", "agreed", "disagreed", "unmatched")
@@ -878,6 +886,7 @@ class Runtime:
                 "derived",
                 "review",
                 "modelReview",
+                "recordedReview",
                 "heldPasses",
                 "falseRejects",
                 "wrong",
@@ -1246,7 +1255,7 @@ class Runtime:
                 reject(412, KEY_CHANGED)
             if name == "delete_project" and response.status_code in (409, 412):
                 problem = response.json()
-                if problem.get("code") == "corrections_pending":
+                if problem.get("code") in ("corrections_pending", "correction_send_failed"):
                     reject(409, problem["message"])
                 if problem.get("code") in ("project_removal_changed", "revision_changed") and problem.get("details"):
                     reject(412, project_removal.CHANGED + " " + project_removal.statement_text(problem["details"]))
@@ -1777,7 +1786,9 @@ class Runtime:
             review = await asyncio.to_thread(r["check_deletion"], name, target)
             shown = r.get("reviewed_removal", review)
             if not project_removal.accepts_statements(shown.counts(), review.counts()):
-                reject(412, project_removal.CHANGED + " " + project_removal.statement_text(review.counts()))
+                before = {key for key, _ in shown.corrections.revisions}
+                change = project_removal.additions(before, review.corrections)
+                reject(412, project_removal.CHANGED + change + " " + project_removal.statement_text(review.counts()))
             if (not shown.accepts(review) or review.name != target.get("projectName")
                     or review.project_id != r["project"]):
                 reject(412, project_removal.CHANGED)

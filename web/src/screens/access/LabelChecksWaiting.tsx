@@ -1,4 +1,4 @@
-import { useQuery } from '@tanstack/react-query';
+import { useWaitingQuery } from '../../api/cacheWrite';
 import { useApi } from '../../api';
 import { checksWaiting as M } from '../../messages.secondlabel';
 
@@ -15,7 +15,8 @@ export function LabelChecksWaiting({
 }) {
   const api = useApi().labelQuality;
   const known = on !== undefined;
-  const waiting = useQuery({
+  // 화면을 열기 전에 시작한 읽기의 수는 0도 다른 수도 지금의 수가 아니다. 새 답이 올 때까지 세는 중이다 (V48).
+  const waiting = useWaitingQuery({
     queryKey: ['access', id, 'label-checks-waiting', on],
     queryFn: () => api!.checksWaiting!(id),
     enabled: Boolean(open && known && api?.checksWaiting),

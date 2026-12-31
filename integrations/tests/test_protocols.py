@@ -1,5 +1,5 @@
 import asyncio
-from contextlib import asynccontextmanager, suppress
+from contextlib import ExitStack, asynccontextmanager, suppress
 from dataclasses import replace
 import logging
 import socket
@@ -14,7 +14,8 @@ from pymodbus.server import ModbusTcpServer
 import gateway
 from gateway import Config, serve
 from line_platform import COMMAND_WORDS, STATUS_WORDS
-from linesim import MemoryPlc, PlcLink, SERVER_ROLE, free_port
+from bound_listeners import listener
+from linesim import MemoryPlc, PlcLink, SERVER_ROLE
 from modu_line import Decision
 from protocols import transport, NAMESPACE
 from test_review_mqtt_code_2026_12_19 import passed
@@ -59,10 +60,11 @@ def test_stop_during_translated_write_cancellation_leaves_link_not_ready(mode, t
 
     async def run():
         plc = None if mode in SERVER_ROLE else await MemoryPlc(mode).start()
+        stack = ExitStack()
         try:
-            host, port = plc.gateway_endpoint() if plc else (socket.gethostbyname("localhost"), free_port())
+            host, port = plc.gateway_endpoint() if plc else ("127.0.0.1", stack.enter_context(listener()))
             config = Config(mode, host, port, "https://localhost/infer", spool=str(tmp_path),
-                            io_port=free_port(socket.SOCK_DGRAM))
+                            io_port=stack.enter_context(listener(socket.SOCK_DGRAM)))
             task = asyncio.create_task(gateway.run(config, stop))
             done, _ = await asyncio.wait({task}, timeout=10)
             assert done, "gateway did not stop"
@@ -75,6 +77,7 @@ def test_stop_during_translated_write_cancellation_leaves_link_not_ready(mode, t
                 await plc.stop()
             for adapter in enip_io._RUNNING.values():
                 await adapter.stop()
+            stack.close()
 
     asyncio.run(run())
 
@@ -123,11 +126,6 @@ async def simulation(cfg):
 
 @pytest.mark.parametrize("mode", ["modbus-server", "modbus-client", "opcua-server"])
 def test_wire_faults(mode, tmp_path):
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        port = s.getsockname()[1]
-    cfg = Config(mode, "127.0.0.1", port, "http://localhost/infer", str(tmp_path / "{trigger}.jpg"),
-                 deadline=1, watchdog=.6, poll=.02)   # 1 s: a machine that stands for a moment costs no part
     calls = []
     def inspect(part):
         seq = part.seq
@@ -137,7 +135,9 @@ def test_wire_faults(mode, tmp_path):
         if seq == 3:
             raise OSError()
         return replace(passed(seq), decision_id="ab" * 16)
-    async def run():
+    async def run(port):
+        cfg = Config(mode, "127.0.0.1", port, "http://localhost/infer", str(tmp_path / "{trigger}.jpg"),
+                     deadline=1, watchdog=.6, poll=.02)   # 1 s: a machine that stands for a moment costs no part
         async with simulation(cfg) as (link, write, read, disconnect):
             task = asyncio.create_task(serve(link, cfg, inspect))
             ladder = PlcLink()
@@ -196,7 +196,10 @@ def test_wire_faults(mode, tmp_path):
                 for running in (plc, task):
                     running.cancel()
                 await asyncio.gather(plc, task, return_exceptions=True)
-    asyncio.run(run())
+    async def exercise():
+        with listener() as port:
+            await run(port)
+    asyncio.run(exercise())
 
 
 def test_a_plc_session_that_timed_out_leaves_one_line_in_the_log(tmp_path):
@@ -215,7 +218,7 @@ def test_a_plc_session_that_timed_out_leaves_one_line_in_the_log(tmp_path):
     shown.addFilter(gateway._ProtocolErrorsOnOneLine())
     root = logging.getLogger()
 
-    async def run():
+    async def run(port):
         async with transport("opcua-server", "127.0.0.1", port):
             plc = UaClient(f"opc.tcp://127.0.0.1:{port}/modu/")
             plc.session_timeout = 500
@@ -233,11 +236,13 @@ def test_a_plc_session_that_timed_out_leaves_one_line_in_the_log(tmp_path):
             plc.uaclient.protocol.transport.abort()
             await asyncio.sleep(.3)
             await asyncio.gather(*closing, return_exceptions=True)
-    port = free_port()
+    async def exercise():
+        with listener() as port:
+            await run(port)
     root.addHandler(raw)      # first: the filter takes the traceback out of the record
     root.addHandler(shown)
     try:
-        asyncio.run(run())
+        asyncio.run(exercise())
     finally:
         root.removeHandler(raw)
         root.removeHandler(shown)

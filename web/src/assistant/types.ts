@@ -203,6 +203,8 @@ export interface RemovalReceipt {
   undecided?: number | null;
   undeliveredCorrections?: number | null;
   correctionMessage?: string;
+  correctionIds?: string[];
+  unverifiedDecisionIds?: string[];
   project: string;
   complete: boolean;
 }

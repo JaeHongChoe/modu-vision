@@ -1,10 +1,28 @@
 import { describe, expect, it } from 'vitest';
-import { place, shownAt, WithdrawalBook } from './withdrawal';
+import { frameSentences, place, shownAt, WithdrawalBook, type Copies } from './withdrawal';
 
 const COPY = { passCopyWarning: '사본' };
 const NOTICE = { correctionWarning: '통보' };
 const photo = place.photo('p', 'r', 3);
 const run = place.run('p', 'r');
+/** 모두 실은 답: 합격 폴더에 남은 사본의 사진과, 사람이 볼 다른 종류의 사본의 사진 */
+const whole = (inPass: string[], others: string[] = []): Copies => ({
+  lists: null,
+  count: inPass.length,
+  clear: true,
+  passSettled: true,
+  warned: inPass.length + others.length,
+  warns: [...inPass, ...others],
+  warnsSettled: true,
+});
+/** 합격 폴더의 사본이 다음 쪽에도 있는 답 */
+const partial = (count: number, inPass: string[] = []): Copies => ({
+  ...whole(inPass),
+  count,
+  warned: count,
+  passSettled: false,
+  warnsSettled: false,
+});
 
 function book() {
   const kept = new WithdrawalBook();
@@ -17,7 +35,7 @@ function book() {
         [[scope, answer]],
         known,
         [],
-        'passCopyWarning' in answer ? null : [],
+        'passCopyWarning' in answer ? null : whole([]),
       ),
   };
 }
@@ -45,7 +63,7 @@ describe('합격 취소 경고', () => {
     read(photo, {});
     read(run, {});
     expect(said(run)).toEqual(['사본']);
-    kept.read(kept.begin(), [['p', COPY]], true, [], [photo]);
+    kept.read(kept.begin(), [['p', COPY]], true, [], whole([photo]));
     expect(said(run)).toEqual(['사본']);
     read('p', {});
     expect(said(run)).toEqual([]);
@@ -142,10 +160,10 @@ describe('합격 취소 경고', () => {
     for (const at of [gone, stays, photo, place.run('p', 'gone'), run])
       kept.read(kept.begin(), [[at, { ...COPY, ...NOTICE }]]);
     kept.acted(photo, COPY);
-    kept.read(early, [['p', { ...COPY, ...NOTICE }]], true, list, [stays]);
+    kept.read(early, [['p', { ...COPY, ...NOTICE }]], true, list, whole([stays]));
     expect(said(gone)).toEqual(['사본', '통보']);
     // 앞의 답이 다시 확인한 경고가 아니므로 그 뒤에 보낸 읽기가 거둔다.
-    kept.read(kept.begin(), [['p', { ...COPY, ...NOTICE }]], true, list, [stays]);
+    kept.read(kept.begin(), [['p', { ...COPY, ...NOTICE }]], true, list, whole([stays]));
     expect(said(gone)).toEqual(['통보']);
     expect(said(place.run('p', 'gone'))).toEqual(['통보']);
     expect(said(stays)).toEqual(['사본', '통보']);
@@ -157,45 +175,51 @@ describe('합격 취소 경고', () => {
   it('방금 취소한 사진의 표시는 그 뒤의 빠짐없는 목록에 없을 때만 거두고, 프로젝트의 경고는 남는다', () => {
     const other = place.photo('p', 'other', 1);
     const elsewhere = [[other, COPY]] as const;
-    const after = (known: boolean, listed: string[] | null) => {
+    const after = (known: boolean, listed: Copies) => {
       const { kept, said } = book();
       const early = kept.begin();
       kept.acted(photo, COPY);
-      kept.read(early, [['p', COPY]], true, elsewhere, [other]);
+      kept.read(early, [['p', COPY]], true, elsewhere, whole([other]));
       expect(said(photo)).toEqual(['사본']);
       kept.read(kept.begin(), [['p', COPY]], known, elsewhere, listed);
       expect(said('p')).toEqual(['사본']);
       return said(photo).length > 0;
     };
-    expect(after(true, [other])).toBe(false);
-    expect(after(true, [other, photo])).toBe(true);
+    expect(after(true, whole([other]))).toBe(false);
+    expect(after(true, whole([other, photo]))).toBe(true);
     // 다음 쪽이 있는 답과 알 수 없다고 한 답은 빠짐없다고 해도 거두지 않는다.
-    expect(after(true, null)).toBe(true);
-    expect(after(false, [other])).toBe(true);
+    expect(after(true, partial(2, [other]))).toBe(true);
+    expect(after(false, whole([other]))).toBe(true);
   });
 
   it('프로젝트의 경고가 없는 답이라도 목록에 그 사진이 있거나 목록이 끝나지 않았으면 쓰기의 사본 표시는 남는다', () => {
     const { kept, said } = book();
     kept.acted(photo, { ...COPY, ...NOTICE });
-    kept.read(kept.begin(), [['p', {}]], true, [], [photo]);
+    kept.read(kept.begin(), [['p', {}]], true, [], whole([], [photo]));
     expect(said(photo)).toEqual(['사본']);
-    kept.read(kept.begin(), [['p', {}]], true, [], null);
+    kept.read(kept.begin(), [['p', {}]], true, [], {
+      ...whole([]),
+      warnsSettled: false,
+      warned: 1,
+    });
     expect(said(photo)).toEqual(['사본']);
-    kept.read(kept.begin(), [['p', {}]], true, [], []);
+    kept.read(kept.begin(), [['p', {}]], true, [], whole([]));
     expect(said(photo)).toEqual([]);
-    // 사진 목록에서 읽은 표시는 그 종류의 경고가 없는 답이 거둔다.
+    // 사진 목록에서 읽은 표시도 같다. 합격 폴더의 수에 들지 않아도 서버가 경고를 띄운다고 한 사본이 붙든다.
     kept.read(kept.begin(), [[photo, COPY]]);
-    kept.read(kept.begin(), [['p', {}]], true, [], [photo]);
+    kept.read(kept.begin(), [['p', {}]], true, [], whole([], [photo]));
+    expect(said(photo)).toEqual(['사본']);
+    kept.read(kept.begin(), [['p', {}]], true, [], whole([]));
     expect(said(photo)).toEqual([]);
   });
 
   it('검사 전체를 취소한 표시는 목록에 그 검사의 사진이 있으면 남고, 없으면 거둔다', () => {
     const { kept, said, read } = book();
     kept.acted(run, COPY);
-    kept.read(kept.begin(), [['p', COPY]], true, [[photo, COPY]], [photo]);
+    kept.read(kept.begin(), [['p', COPY]], true, [[photo, COPY]], whole([photo]));
     expect(said(run)).toEqual(['사본']);
     kept.acted(place.line('p', 'd'), COPY);
-    kept.read(kept.begin(), [['p', COPY]], true, [], [place.photo('p', 'other', 1)]);
+    kept.read(kept.begin(), [['p', COPY]], true, [], whole([place.photo('p', 'other', 1)]));
     expect(said(run)).toEqual([]);
     // 라인 사진은 목록과 맞출 수 없어 경고가 없는 답만 거둔다.
     expect(said(place.lines('p'))).toEqual(['사본']);
@@ -212,6 +236,45 @@ describe('합격 취소 경고', () => {
     expect(only()).toBeNull();
   });
 
+  it('범위를 읽은 답의 문장이 그 안을 대표하고, 그 뒤의 쓰기가 다른 말을 하면 다음 답까지 함께 적는다', () => {
+    const { kept, said, read } = book();
+    const text = (passCopyWarning: string) => ({ passCopyWarning });
+    // 사진의 문장이 두 답 사이에 바뀌면 나중 것만 남는다.
+    read(photo, text('옮기는 중'));
+    read(photo, text('꺼내야 함'));
+    expect(said(photo)).toEqual(['꺼내야 함']);
+    // 프로젝트를 읽은 답이 아직 없으면 안에 있는 서로 다른 문장을 모두 적는다.
+    read(place.photo('p', 'r', 4), text('옮기는 중'));
+    expect(said('p')).toEqual(['꺼내야 함', '옮기는 중']);
+    read('p', text('꺼내야 함'));
+    expect(said('p')).toEqual(['꺼내야 함']);
+    // 뒤에 읽은 사진의 문장은 프로젝트의 문장에 더하지 않는다.
+    read(place.photo('p', 'r', 4), text('없었음'));
+    expect(said('p')).toEqual(['꺼내야 함']);
+    // 쓰기의 문장은 다음 답이 오기 전까지 함께 보인다.
+    kept.acted(photo, text('없었음'));
+    expect([said(photo), said('p')]).toEqual([
+      ['꺼내야 함', '없었음'],
+      ['꺼내야 함', '없었음'],
+    ]);
+    // 쓰기보다 먼저 물은 답은 쓰기의 문장을 바꾸지 않는다.
+    const early = kept.begin();
+    kept.acted(photo, text('없었음'));
+    kept.read(early, [[photo, text('꺼내야 함')]]);
+    expect(kept.snapshot().find((one) => one.from === 'act')!.text).toBe('없었음');
+    read(photo, text('꺼내야 함'));
+    expect(said(photo)).toEqual(['꺼내야 함']);
+    // 프로젝트의 답이 말한 문장은 그 사진의 답이 말한 문장을 바꾸지 않는다.
+    kept.read(
+      kept.begin(),
+      [['p', text('프로젝트의 말')]],
+      true,
+      [[photo, text('프로젝트의 말')]],
+      whole([photo]),
+    );
+    expect([said(photo), said('p')]).toEqual([['꺼내야 함'], ['프로젝트의 말']]);
+  });
+
   it('같은 경고를 다시 읽으면 화면을 다시 그리지 않는다', () => {
     const { kept, read } = book();
     read(run, COPY);
@@ -220,14 +283,17 @@ describe('합격 취소 경고', () => {
     expect(kept.snapshot()).toBe(before);
   });
 
-  it('수와 목록이 맞지 않는 답은 쓰기의 것이든 읽은 것이든 사본의 표시를 거두지 않고 통보는 거둔다', () => {
+  it('수와 목록이 맞지 않는 답은 쓰기의 것이든 읽은 것이든 사본과 통보의 표시를 모두 거두지 않는다', () => {
     const { kept, said } = book();
     const other = place.photo('p', 'r', 4);
     kept.acted(photo, { ...COPY, ...NOTICE });
     kept.read(kept.begin(), [[other, { ...COPY, ...NOTICE }]]);
-    kept.read(kept.begin(), [['p', {}]], true, [], null, { count: 0, clear: false });
-    expect([said(photo), said(other)]).toEqual([['사본'], ['사본']]);
-    kept.read(kept.begin(), [['p', {}]], true, [], [], { count: 0, clear: true });
+    kept.read(kept.begin(), [['p', {}]], true, [], { ...whole([]), clear: false });
+    expect([said(photo), said(other)]).toEqual([
+      ['사본', '통보'],
+      ['사본', '통보'],
+    ]);
+    kept.read(kept.begin(), [['p', {}]], true, [], whole([]));
     expect(said('p')).toEqual([]);
   });
 
@@ -240,10 +306,11 @@ describe('합격 취소 경고', () => {
         [['p', COPY]],
         true,
         named.map((at) => [at, COPY] as const),
-        named,
         {
-          count,
-          clear: true,
+          ...partial(count),
+          warns: named,
+          passSettled: count === named.length,
+          warnsSettled: count === named.length,
         },
       );
     kept.read(kept.begin(), [[run, COPY]]);
@@ -279,7 +346,7 @@ describe('합격 취소 경고', () => {
   it('사본의 수만 달라져도 화면을 다시 그린다', () => {
     const { kept } = book();
     const status = (count: number) =>
-      kept.read(kept.begin(), [['p', COPY]], true, [], null, { count, clear: true });
+      kept.read(kept.begin(), [['p', COPY]], true, [], partial(count));
     status(1);
     const before = kept.snapshot();
     status(1);
@@ -287,4 +354,23 @@ describe('합격 취소 경고', () => {
     status(2);
     expect(kept.snapshot()).not.toBe(before);
   });
+});
+
+it('WP16 틀에는 쓰기 원문을 먼저 두고, 이전 안내는 쓰기 뒤에 물은 온전한 답만 대신한다', () => {
+  const book = new WithdrawalBook();
+  const old = { passCopyWarning: '이전 안내' };
+  const photo = place.photo('p', 'r', 1);
+  book.read(book.begin(), [['p', old]]);
+  const early = book.begin();
+  book.acted(photo, { passCopyWarning: '쓰기 안내' });
+  book.read(early, [['p', old]]);
+  book.read(book.begin(), [[photo, { passCopyWarning: '사진 안내' }]]);
+  book.read(book.begin(), [['p', old]], false);
+  book.read(book.begin(), [['p', old]], true, [], { ...whole([photo]), clear: false });
+  expect(frameSentences(book.snapshot(), 'p')).toEqual([
+    { text: '쓰기 안내', earlier: false },
+    { text: '이전 안내', earlier: true },
+  ]);
+  book.read(book.begin(), [['p', old]], true, [], whole([photo]));
+  expect(frameSentences(book.snapshot(), 'p')).toEqual([{ text: '이전 안내', earlier: false }]);
 });

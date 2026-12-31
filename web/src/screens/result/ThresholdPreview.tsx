@@ -22,7 +22,7 @@ import { useToast } from '../../components/Toast';
 import {
   canFoldPreview,
   canReset,
-  countOutcomes,
+  defectThresholdAt,
   countsCalledGood,
   histogramLanes,
   judgedNormal,
@@ -32,6 +32,7 @@ import {
   modelOutcome,
   nearestThreshold,
   outcomeCells,
+  previewWork,
   pointAt,
   saveBlock,
   selectableThresholds,
@@ -271,8 +272,19 @@ function PreviewBody({
   // 놓친 불량은 서버가 센 수만 쓴다. 서버가 세지 않았으면 모르는 것이지 0장이 아니다.
   const opened_ = modelCounts(p, t);
   const called = countsCalledGood(p);
-  const held_ = point?.held ?? countOutcomes(p, t, true);
-  const heldBase = now?.held ?? countOutcomes(p, p.currentThreshold, true);
+  const work = previewWork(p, t);
+  const workBase = previewWork(p, p.currentThreshold);
+  // 불합격을 모델이 바로 기록하는 기준 (V51)
+  const reject = defectThresholdAt(p, t);
+  const recorded = M.recorded(
+    p.automaticRejectHeld
+      ? null
+      : p.task === 'classification' && reject !== t
+        ? M.rejectName(cutoff(reject))
+        : M.control.label,
+    p.task === 'detection',
+    called,
+  );
   const base = modelCounts(p, p.currentThreshold);
   const cells = useMemo(() => outcomeCells(p, t, false), [p, t]);
   // 사진 묶음이 서버가 센 수와 다르면 그 사진을 놓친 불량이라고 보이지 않는다. 수는 서버의 것 그대로다.
@@ -450,10 +462,10 @@ function PreviewBody({
       : {
           // 자동 합격을 열지 않는 버전: 합격 후보도 사람이 확인하는 실제 장수
           key: 'review',
-          label: M.tiles.review,
-          n: held_.review,
-          was: heldBase.review,
-          sub: M.tileReviewAll(held_.total),
+          label: M.tiles.work,
+          n: work.review ?? null,
+          was: workBase.review ?? null,
+          sub: M.tileReviewAll(work, opened_.total),
           photos: [
             ...cells.defect.pass,
             ...cells.defect.review,
@@ -515,10 +527,14 @@ function PreviewBody({
       </div>
       {(p.previousRegion || p.automaticPassHeld || !automaticPass || shown.limited > 0) && (
         <div className="tp-notices">
-          {p.previousRegion && <p className="tp-notice is-held">{M.previousNote}</p>}
+          {p.previousRegion && (
+            <p className="tp-notice is-held">
+              {M.previousNote} {recorded}
+            </p>
+          )}
           {(p.automaticPassHeld || !automaticPass) && !p.previousRegion && (
             <p className="tp-notice is-held">
-              {(automaticPass ? M.heldNote : M.lockNote)(held_.review, held_.total)}
+              {(automaticPass ? M.heldNote : M.lockNote)(work, opened_.total, recorded)}
             </p>
           )}
           {shown.limited > 0 && (
@@ -903,7 +919,9 @@ function PreviewBody({
                     photoCount(saved.rejected, saved.limited),
                     photoCount(shown.rejected, shown.limited),
                   ],
-                  automaticPass ? [base.review, opened_.review] : [heldBase.review, held_.review],
+                  automaticPass
+                    ? [{ modelReview: base.review }, { modelReview: opened_.review }]
+                    : [workBase, work],
                   automaticPass,
                 )}
             {test && (

@@ -35,7 +35,15 @@ const answer = {
   lineKeys: [],
   failedAlerts: [],
   passCopyWarning: COPY,
-  passCopyIssues: { missing: 0, waiting: 2, inPassFolder: 2, total: 2, items: [], next: null },
+  passCopyIssues: {
+    missing: 0,
+    waiting: 2,
+    inPassFolder: 2,
+    warnsPhoto: 2,
+    total: 2,
+    items: [],
+    next: 2,
+  },
 };
 const project = {
   id: 'p',

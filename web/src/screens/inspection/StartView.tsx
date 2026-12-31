@@ -1,3 +1,4 @@
+import { refusalCode } from '../../api/useOnePress';
 import { sbStart } from '../../messages.sbStart';
 import { watchHistory } from '../../messages.inspect';
 import { recordWarning } from '../../api/errors';
@@ -125,7 +126,7 @@ export function StartView({ project, onBack }: { project: Project; onBack: () =>
     !storage &&
     !locked &&
     (kind === 'folder'
-      ? chosen !== '' && !source.hold && !folders.isError && startError?.code !== 'not_found'
+      ? chosen !== '' && !source.hold && !folders.isError && refusalCode(startError) !== 'not_found'
       : files.length > 0 && !overLimit);
 
   const begin = () => {
@@ -134,7 +135,7 @@ export function StartView({ project, onBack }: { project: Project; onBack: () =>
       kind === 'folder' ? { kind, folder: chosen, folderMark: mark } : { kind: 'upload', files },
       {
         onError: (error) => {
-          if (error instanceof ApiError && error.code === 'folder_changed') changed();
+          if (refusalCode(error) === 'folder_changed') changed();
         },
         onSuccess: (run) => navigate(`/p/${project.id}/operate/inspect/${run.id}`),
       },
@@ -423,6 +424,17 @@ export function StartView({ project, onBack }: { project: Project; onBack: () =>
               {startError?.code === 'outcome_unknown' && (
                 <p role="alert" className="small warn-text">
                   {startError.message}
+                  {refusalCode(startError) === 'inspection_policy_changed' && model.name && (
+                    <> {M.currentInspectionModel(model.name, model.choice.trial)}</>
+                  )}
+                  {kind === 'folder' && refusalCode(startError) === 'not_found' && (
+                    <Button
+                      size="sm"
+                      onClick={() => void folders.refetch().then(() => start.reset())}
+                    >
+                      {M.reloadFolders}
+                    </Button>
+                  )}
                 </p>
               )}
               <InputFolderAnswer folder={source} />

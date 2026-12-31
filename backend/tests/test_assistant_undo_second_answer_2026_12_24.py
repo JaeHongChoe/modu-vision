@@ -42,8 +42,10 @@ class Second:
         decide(self.client, self.run, self.summary, self.photo, answer, shown, visibleMs=900).raise_for_status()
 
     def settings(self, percent, hidden):
-        self.client.put(self.base + "/review/settings", json=dict(
-            secondCheckPercent=percent, secondCheckBlind=hidden)).raise_for_status()
+        path = self.base + "/review/settings"
+        seen = dict(secondCheckPercent=self.client.get(path).json()["secondCheckPercent"])   # an off beside another setting
+        self.client.put(path, json=dict(                                                     # has to say what was read
+            secondCheckPercent=percent, secondCheckBlind=hidden, expected=seen)).raise_for_status()
 
     def sign_in(self, name):
         headers, self.client.cookies = self.people[name]

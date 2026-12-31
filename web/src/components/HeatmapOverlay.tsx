@@ -1,4 +1,5 @@
-import { useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
+import { useQueryClient, type QueryClient } from '@tanstack/react-query';
+import { useQuery } from '../api/cacheWrite';
 import { useState, type ReactNode } from 'react';
 import { useApi } from '../api';
 import type { AnomalyPrediction } from '../api/anomaly';

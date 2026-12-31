@@ -42,7 +42,8 @@ DRIFT_REASONS = (DRIFT_HOLD, *drift_watch.UNWATCHED)
 REJECTED_STREAM = "rejected"
 # Reasons that send a photo the model itself passed to a person (for records that do not keep ``modelWouldPass``).
 HELD_REASONS = {"automatic_pass_suspended", "automatic_pass_override_revoked", "unverified_empty_detection",
-                "pass_candidate_held", "inspection_region_changed", "inspection_region_hidden", "line_pass_not_released"}
+                "pass_candidate_held", "inspection_region_changed", "inspection_region_hidden", "line_pass_not_released",
+                "learning_check_failed"}
 # Reasons that describe the pass authority itself; any other hold reason is replaced by the photo's own reason.
 MISS_STOPS = ("confirmed_pass_miss", "unmeasured_pass_miss")
 MODEL_STOPS = (*MISS_STOPS, "overdue_audit")
@@ -350,6 +351,8 @@ def stop_reason(records, target, at):
         # Apply this to the operating rule and all earlier rules of the same model.
         since = source.get("pendingSince")
         if deadline is not None and (at >= deadline or (since is not None and since > at + CLOCK_SLACK)):
+            if at < deadline:
+                shared_cards.until(since - CLOCK_SLACK)   # from then on the clock agrees with the draw
             return "overdue_audit"
         if deadline is not None:
             shared_cards.until(deadline)   # a page that is kept says no longer than this that the sample is in time

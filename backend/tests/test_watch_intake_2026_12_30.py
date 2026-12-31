@@ -13,10 +13,11 @@ import threading
 import time
 from types import SimpleNamespace
 
+import httpx
 from PIL import Image
 import pytest
 
-from backend.api.v2 import (decision_records, home_summary, inspection, routes, store, watch, watch_intake, watch_journal,
+from backend.api.v2 import (carried, decision_records, home_summary, inspection, routes, store, watch, watch_intake, watch_journal,
                             watch_looks, watch_progress)
 from backend.tests.test_operating_model import _project, mark_designated
 
@@ -30,8 +31,16 @@ def picture(number):
 
 
 def until(reached, seconds=40):
+    """``reached`` until it holds. A status answers 503 while its record file is in use, or while the records are being
+    compared: that is not yet."""
+    def asked():
+        try:
+            return reached()
+        except httpx.HTTPStatusError as exc:
+            if exc.response.json().get("code") not in ("record_file_in_use", carried.CHECK_RUNNING):
+                raise AssertionError(exc.response.text) from exc
     end = time.monotonic() + seconds
-    while not (found := reached()):
+    while not (found := asked()):
         assert time.monotonic() < end, "it did not happen in time"
         time.sleep(.02)
     return found

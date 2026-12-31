@@ -182,10 +182,10 @@ export function settingsChange({ tool, target }: ApprovalItem): string[] | null 
           ),
     ) ||
     (expected !== undefined &&
-      (tool !== 'field_settings' ||
+      ((tool !== 'field_settings' && tool !== 'review_settings') ||
         !record(expected) ||
-        !sameKeys(expected, Object.keys(a)) ||
-        Object.keys(a).some((k) => a[k] !== expected[k]))) ||
+        (tool === 'field_settings' && !sameKeys(expected, Object.keys(a))) ||
+        Object.keys(expected).some((k) => a[k] !== expected[k]))) ||
     reset !== undefined
   )
     return null;

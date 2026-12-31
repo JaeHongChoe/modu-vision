@@ -136,7 +136,11 @@ describe('위치 찾기 점검', () => {
   });
 
   it('박스가 충분하고 모두 봤다면 경고가 없다', () => {
-    expect(detectionWarnings(detectionDataset(12, 12, 3))).toEqual([]);
+    const ds = detectionDataset(12, 12, 3);
+    expect(detectionWarnings(ds)).toEqual([]);
+    expect(detectionWarnings({ ...ds, duplicateCount: 2 })).toMatchObject([
+      { title: '중복 사진 2쌍' },
+    ]);
   });
 });
 

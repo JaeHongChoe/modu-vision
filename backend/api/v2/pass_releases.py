@@ -112,7 +112,13 @@ def checked(project, db, act, **about):
     ``about``: what it is about (``released``)."""
     if asked():
         answer(released(project, db, act, **about))
-    return act()
+    result = act()
+    if own := about.get("own"):
+        # A decision on a photo, a region or a line record has its own notice.
+        # Trial writes above never reach this point.
+        from . import notice_follow
+        notice_follow.decided(db, own)
+    return result
 
 
 def unsure():

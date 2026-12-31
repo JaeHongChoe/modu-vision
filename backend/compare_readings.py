@@ -12,7 +12,7 @@ import sys
 from tempfile import TemporaryDirectory
 
 from backend.kept_line_photos import kept_photo
-from backend.upgrade_comparison import DAMAGED, CheckNotDone, ask
+from backend.upgrade_comparison import DAMAGED, CheckNotDone, ask, in_process
 
 
 PREDICTION_FIELDS = (
@@ -151,7 +151,6 @@ def main():
         if ocr.is_dir():
             os.environ["MODU_OCR_WEIGHTS"] = str(ocr)
 
-        from fastapi.testclient import TestClient
         from backend.api.routes_training import training_job_manager
         from backend.engine.local_training_worker import recover_local_jobs
         from backend.main import create_app
@@ -166,7 +165,7 @@ def main():
         # Register the selected completed model's restored journal without
         # starting the app's input workers or webhook dispatcher.
         recover_local_jobs(training_job_manager, job_id=args.model)
-        client = TestClient(app, headers={"X-Vision-Token": app.state.api_token})
+        client = in_process(app, raises=True, **{"X-Vision-Token": app.state.api_token})
 
         def predict(name, image):
             response, body = ask(client, "POST", args.project, f"/models/{args.model}/predict", files={"file": (name, image)})

@@ -26,6 +26,7 @@ from urllib.parse import parse_qs, urlsplit
 
 import line_platform
 from line_platform import COMMAND_WORDS, STATUS_WORDS
+from bound_listeners import listener
 
 INTEGRATIONS = Path(__file__).resolve().parents[1]
 GATEWAY = INTEGRATIONS / "gateway" / "gateway.py"
@@ -213,7 +214,7 @@ class InferenceStub:
         self.recheck = None
         self.status = None
         self.lock = threading.Lock()
-        self.port = free_port()
+        self.port = 0
         self.server = None
         self.thread = None
 
@@ -327,6 +328,7 @@ class InferenceStub:
                 self.wfile.write(payload)
 
         self.server = ThreadingHTTPServer(("127.0.0.1", self.port), Handler)
+        self.port = self.server.server_port
         if self.tls:
             self.server.socket = self.tls.wrap_socket(self.server.socket, server_side=True)
         self.server.daemon_threads = True
@@ -379,6 +381,7 @@ class FaultProxy:
 
     def __init__(self, target_port):
         self.target_port = target_port
+        self.trace = None
         self.hold = {"up": False, "down": False}
         self.split = False
         self.duplicate = {"up": 0, "down": 0}
@@ -425,6 +428,8 @@ class FaultProxy:
             writer.transport.abort()
             return
         self.links.update((writer, target_writer))
+        if self.trace:
+            self.trace.connected(writer, target_writer)
         up = asyncio.create_task(self._pump("up", reader, target_writer))
         down = asyncio.create_task(self._pump("down", target_reader, writer))
         await asyncio.wait({up, down}, return_when=asyncio.FIRST_COMPLETED)
@@ -498,10 +503,14 @@ class FaultProxy:
             self.counts["split"] += 1
             for i in range(len(chunk)):
                 writer.write(chunk[i:i + 1])
+                if self.trace:
+                    self.trace.forward(direction, writer, chunk[i:i + 1])
                 await writer.drain()
                 await asyncio.sleep(0)
         else:
             writer.write(chunk)
+            if self.trace:
+                self.trace.forward(direction, writer, chunk)
             await writer.drain()
 
 
@@ -662,13 +671,23 @@ class PlcEnd:
 
     mode = None
     proxy = None
+    listeners = None
+
+    def server_port(self, kind=socket.SOCK_STREAM):
+        if self.listeners is None:  # the gateway runs in a separate process
+            return free_port(kind)
+        return self.listeners.enter_context(listener(kind))
 
     async def start(self):
         raise NotImplementedError
 
     async def stop(self):
-        if self.proxy is not None:
-            await self.proxy.stop()
+        try:
+            if self.proxy is not None:
+                await self.proxy.stop()
+        finally:
+            if self.listeners is not None:
+                self.listeners.close()
 
     def gateway_endpoint(self):
         """Host and port in the gateway config."""
@@ -684,7 +703,7 @@ class MemoryPlc(PlcEnd):
     def __init__(self, mode):
         self.mode = mode
         self.server = None
-        self.port = free_port()
+        self.port = 0
 
     async def start(self):
         if self.mode == "modbus-client":
@@ -694,9 +713,11 @@ class MemoryPlc(PlcEnd):
             self.server = ModbusTcpServer(ModbusServerContext(devices={1: self.device}, single=False),
                                           address=("127.0.0.1", self.port))
             await self.server.serve_forever(background=True)
+            self.port = self.server.transport.sockets[0].getsockname()[1]
         else:
             from families import FamilyServer
             self.server = await FamilyServer(self.mode, port=self.port).start()
+            self.port = self.server.port
         self.proxy = await FaultProxy(self.port).start()
         return self
 
@@ -743,11 +764,11 @@ class ClientPlc(PlcEnd):
     def __init__(self, mode, security=None):
         self.mode = mode
         self.security = security  # {"certificate", "key", "server_certificate", "password"} for signed OPC UA
-        self.gateway_port = free_port()
         self.client = None
         self.node_command = self.node_status = None
 
     async def start(self):
+        self.gateway_port = self.server_port()
         self.proxy = await FaultProxy(self.gateway_port).start()
         return self
 
@@ -840,13 +861,13 @@ class ScannerPlc(PlcEnd):
 
     def __init__(self, mode):
         self.mode = mode
-        self.gateway_port = free_port()
-        self.gateway_io_port = free_port(socket.SOCK_DGRAM)
         self.scanner = None
         self.reopen = False
         self.command = (0,) * COMMAND_WORDS
 
     async def start(self):
+        self.gateway_port = self.server_port()
+        self.gateway_io_port = self.server_port(socket.SOCK_DGRAM)
         tcp = await FaultProxy(self.gateway_port).start()
         udp = await UdpFaultProxy(("127.0.0.1", self.gateway_io_port)).start()
         self.proxy = IoFaults(tcp, udp, self)
@@ -905,10 +926,13 @@ class ScannerPlc(PlcEnd):
         return list(self.scanner.status)
 
 
-def plc_end(mode, security=None):
-    if mode == "ethernet-ip-io":
-        return ScannerPlc(mode)
-    return ClientPlc(mode, security) if mode in SERVER_ROLE else MemoryPlc(mode)
+def plc_end(mode, security=None, *, in_process=False):
+    if mode not in SERVER_ROLE:
+        return MemoryPlc(mode)
+    end = ScannerPlc(mode) if mode == "ethernet-ip-io" else ClientPlc(mode, security)
+    if in_process:
+        end.listeners = contextlib.ExitStack()
+    return end
 
 
 # --------------------------------------------------------------------------- camera
@@ -1035,11 +1059,14 @@ class GatewayProcess:
         self.clock_file = clock_file
         self.process = None
         self.starts = 0
+        self.trace = None
 
     def start(self, commissioning=None):
         """``commissioning`` starts the gateway in commissioning mode, as the service start does."""
         env = dict(os.environ)
         env.pop("MODU_LINE_COMMISSIONING", None)
+        if self.trace:
+            env["MODU_TEST_MODBUS_TRACE"] = str(self.trace.path.resolve())
         if commissioning:
             env["MODU_LINE_COMMISSIONING"] = commissioning
         paths = [str(INTEGRATIONS / "python"), str(INTEGRATIONS / "gateway")]
@@ -1119,6 +1146,7 @@ class Ladder:
         self.lock = asyncio.Lock()
         self.task = None
         self.latencies = []
+        self.trace = None
 
     async def __aenter__(self):
         self.stopping = False
@@ -1146,16 +1174,24 @@ class Ladder:
                          self.received, self.program)
                 if words != self.shown:
                     self.shown, self.mark = words, self.mark % 65535 + 1
+                if self.trace:
+                    self.trace.record("write", (words[0], self.beat, words[3]))
                 await self.end.write(words[0], self.beat, *words[1:4], self.mark, self.mark, *words[4:])
+                if self.trace:
+                    self.trace.record("confirmed")
                 return True
-            except Exception:
+            except Exception as error:
+                if self.trace:
+                    self.trace.record(f"write-failed/{type(error).__name__}")
                 self.comm_errors += 1
                 return False
 
     async def status(self):
         try:
             words = await self.end.read()
-        except Exception:
+        except Exception as error:
+            if self.trace:
+                self.trace.record(f"read-failed/{type(error).__name__}")
             self.comm_errors += 1
             await asyncio.sleep(.02)
             return None
@@ -1217,6 +1253,9 @@ class Ladder:
 
     async def cycle(self, seq, *, idle_timeout=5.0, hold=True, note=None):
         """One standard part: idle confirmation, raise, wait, consume once, lower."""
+        if self.trace:
+            trace_start = time.monotonic_ns()
+            self.trace.record("idle")
         ready = await self.idle(idle_timeout)
         raised_at = time.monotonic()
         await self.trigger(seq)
@@ -1228,6 +1267,9 @@ class Ladder:
         await self.lower()
         entry = {"seq": seq, "output": output, "decision": decision, "raised": raised_at,
                  "finished": finished, "ready": ready, "note": note, "words": words}
+        if self.trace:
+            self.trace.record("lowered")
+            entry["trace"] = (trace_start, time.monotonic_ns())
         self.outputs.append(entry)
         if output != "recheck":
             self.latencies.append(finished - raised_at)
@@ -1297,8 +1339,12 @@ class Line:
                     "status_file": str(self.workdir / "status.json") if self.status_file else None,
                     **getattr(self.end, "gateway_settings", dict)(), **self.extra_settings}
         self.gateway = GatewayProcess(self.workdir / "gateway", settings, clock_file=self.clock_file,
-                                      program=self.program).start()
+                                      program=self.program)
         self.ladder = Ladder(self.end, part_deadline=self.deadline + 1.0, gateway_watchdog=max(.6, self.watchdog * 1.5))
+        if self.mode == "modbus-server" and self.program == PROVEN:
+            from modbus_trace import Exchanges
+            self.end.proxy.trace = self.gateway.trace = self.ladder.trace = Exchanges(self.workdir)
+        self.gateway.start()
         await self.ladder.__aenter__()
         return self
 
@@ -1328,9 +1374,11 @@ class Line:
         """What an assertion about an entry prints. One text: pytest shortens the parts of any other value. It is asked for
         only when the assertion failed: ``blamed`` then has the parts it was about."""
         self.blamed = entries
+        trace = getattr(self.ladder, "trace", None)
         return "\n".join(["", *(f"entry {entry!r}" for entry in entries),
                           f"PLC side: {self.ladder.comm_errors} failed exchanges, now {time.monotonic():.3f}",
-                          "gateway:", *self.gateway.lines()[-60:]])
+                          "gateway:", *self.gateway.lines()[-60:],
+                          *(trace.story(entries) if trace else [])])
 
     async def warm(self, timeout=20):
         """Wait until the line has settled into idle once (gateway imports, connections)."""

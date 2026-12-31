@@ -1,8 +1,8 @@
 import { editorKeysBlocked } from '../../domain/reviewKeys';
 import { useChangedSuggestions } from '../../components/useChangedSuggestions';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { storeWrite } from '../../api/cacheWrite';
+import { useQueryClient } from '@tanstack/react-query';
+import { beginRequest, storeWrite, useQuery } from '../../api/cacheWrite';
 import { ApiError, keys, useApi, type Dataset, type Photo } from '../../api';
 import type {
   DraftJob,
@@ -197,11 +197,12 @@ export function useLabelDrafts(host: DraftHost) {
     if (!api || !job || job.state !== 'running') return;
     const t = window.setTimeout(async () => {
       try {
+        const since = beginRequest();
         const next = await api.job(projectId, job.id);
         setJob(next);
         if (next.state !== 'running') {
           if (next.kind === 'examples' && next.examples)
-            storeWrite(cache, keys.draftExamples(projectId), next.examples);
+            storeWrite(cache, keys.draftExamples(projectId), next.examples, { since });
           if (next.state === 'failed') setMessage(next.error ?? M.found(0));
           else if (next.state === 'stopped') setMessage(M.stopped);
           else if (next.kind === 'similar') setMessage(M.foundMany(next.made, next.total));

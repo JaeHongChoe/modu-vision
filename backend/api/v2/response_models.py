@@ -134,6 +134,8 @@ class ProjectResponse(Extensible):
     validationPolicy: dict | None = None
     automaticPassState: Literal["unknown", "held"] | None = None
     modelCount: int | None = None
+    # In the list: when all of this was read, if that is not now, because the files of the project are busy (``shared_cards``).
+    readAt: str | None = None
 
 
 class ProjectListResponse(BaseModel):
@@ -808,6 +810,8 @@ class ScratchChoice(BaseModel):
 
 class CatalogueModel(Extensible):
     fromNothing: ScratchChoice | None = None
+    patienceWithWeights: int | None = None
+    """Detection: the default patience of a start from a pretrained file or an earlier model. From nothing it is the rounds."""
     parameterScope: Literal["training", "recipe"] | None = None
     exclusiveMinimums: list[str] | None = None
     parameterLengths: dict[str, int] | None = None

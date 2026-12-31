@@ -1,14 +1,11 @@
 import { countWaiting } from '../../domain/waitingCount';
-import {
-  PREPARATION_WAIT,
-  PreparingRecords,
-  preparingRecords,
-  waitForRecords,
-} from './recordPreparation';
+import { isOver, useKeptBounds } from '../../api/keptFigures';
+import { PreparingRecords, notInTime, preparingRecords } from './recordPreparation';
+import { todayQuery } from '../../api/todayQuery';
 import { usePersonName } from '../TeamSession';
 import { useState } from 'react';
-import { useQueries, useQueryClient } from '@tanstack/react-query';
-import { useWaitingQuery } from '../../api/cacheWrite';
+import { useQueryClient } from '@tanstack/react-query';
+import { useQueries, useWaitingQuery } from '../../api/cacheWrite';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import {
   useApi,
@@ -26,7 +23,7 @@ import { Segmented } from '../../components/Segmented';
 import { Pill } from '../../components/Tag';
 import { useToast } from '../../components/Toast';
 import { common, inspection } from '../../messages';
-import { formatShortId, formatTimeOfDay } from '../../domain/format';
+import { formatSecondOfDay, formatShortId, formatTimeOfDay } from '../../domain/format';
 import { claim as C, queue as M, modelHold as S } from '../../messages.access';
 import { operation as O } from '../../messages.operation';
 import { home as H } from '../../messages.home';
@@ -213,7 +210,13 @@ export interface QueueRows {
   modelStops?: { project: ProjectSummary; stop: ModelStop }[];
   preparingProjects?: ProjectSummary[];
   fileWarnings?: ProjectSummary[];
+  /** 검사가 파일을 쓰고 있어 조금 전에 읽은 항목을 표시하는 프로젝트 */
+  earlier?: { project: ProjectSummary; time: string }[];
+  /** 조금 전에 읽은 항목의 기한이 지나 표시하지 않는 프로젝트 */
+  overdue?: ProjectSummary[];
   preparing?: boolean;
+  /** 기다리는 까닭이 기록 정리가 아니라 모자란 시간이다 */
+  late?: boolean;
   pending: boolean;
 }
 
@@ -228,32 +231,31 @@ export function useQueueRows(projects: ProjectSummary[]): QueueRows {
   const api = useApi().projectAccess;
   const targets = api ? projects.filter((p) => p.access?.actions.includes('review')) : [];
   const ids = targets.map((p) => p.id);
-  const query = useWaitingQuery({
-    ...waitForRecords,
-    queryKey: ['review-queue', 'today', ids],
-    queryFn: () => api!.today(ids),
-    enabled: ids.length > 0,
-    staleTime: 0,
-    refetchInterval: ({ state }) =>
-      ids.some((id) => state.data?.unavailable[id] === 'records_preparing')
-        ? PREPARATION_WAIT
-        : 30_000,
-    networkMode: 'always',
-  });
+  const query = useWaitingQuery(todayQuery(api, ids));
   // 다른 화면에서 마친 확인을 다시 누르지 않도록 새 조회가 끝나야 목록을 엽니다.
   const preparing = preparingRecords(query.failureReason);
   const pending = ids.length > 0 && query.isPending;
   const data = !pending && !preparing && query.isSuccess ? query.data : undefined;
+  const times = data ? ids.map((id) => data.readAt?.[id]) : [];
+  useKeptBounds(times, query.dataUpdatedAt);
+  const past = new Set(ids.filter((_, i) => isOver(times[i], query.dataUpdatedAt)));
+  const overdue: ProjectSummary[] = [];
   const rows: QueueRows['rows'] = [];
   const missing: QueueRows['missing'] = [];
   const modelStops: NonNullable<QueueRows['modelStops']> = [];
   const preparingProjects: ProjectSummary[] = [];
   const fileWarnings: ProjectSummary[] = [];
+  const earlier: NonNullable<QueueRows['earlier']> = [];
   const named = new Map(targets.map((p) => [p.id, p]));
   if (data) {
     for (const stop of data.modelStops ?? []) {
       const project = named.get(stop.projectId);
-      if (project && Array.isArray(data.groups[project.id]) && !data.unavailable[project.id])
+      if (
+        project &&
+        Array.isArray(data.groups[project.id]) &&
+        !data.unavailable[project.id] &&
+        !past.has(project.id)
+      )
         modelStops.push({ project, stop });
     }
   }
@@ -270,9 +272,13 @@ export function useQueueRows(projects: ProjectSummary[]): QueueRows {
           noPhoto: error === 'review_origin_missing',
           checking: error === 'upgrade_check_running',
         });
+      } else if (past.has(project.id)) {
+        overdue.push(project);
       } else {
         if (data?.modelWarnings?.[project.id] === 'model_files_unconfirmed')
           fileWarnings.push(project);
+        const time = formatSecondOfDay(data?.readAt?.[project.id]);
+        if (time) earlier.push({ project, time });
         for (const item of items) rows.push({ project, item });
       }
     }
@@ -283,14 +289,20 @@ export function useQueueRows(projects: ProjectSummary[]): QueueRows {
     total: ids.length,
     preparingProjects,
     fileWarnings,
-    loaded: pending || preparing ? 0 : ids.length - missing.length - preparingProjects.length,
+    earlier,
+    overdue,
+    late: notInTime(query.failureReason),
+    loaded:
+      pending || preparing
+        ? 0
+        : ids.length - missing.length - preparingProjects.length - overdue.length,
     retry: () => void query.refetch(),
     rows,
     failed: missing.length > 0,
     missing,
     leftOut: targets.flatMap((project) => {
       const out = data?.leftOut?.[project.id];
-      return out ? [{ project, ...out }] : [];
+      return out && !past.has(project.id) ? [{ project, ...out }] : [];
     }),
     pending,
   };
@@ -490,6 +502,17 @@ export function TodayQueue({ covered = false, ...props }: TodayQueueProps) {
           · {S.fileWarning}
         </p>
       ))}
+      {/* 몇 초마다 바뀌는 시각이므로 화면 낭독기가 매번 읽는 상태 알림으로 두지 않는다. */}
+      {props.queue.earlier?.map(({ project, time }) => (
+        <p key={project.id} className="small muted" data-read-at={project.id}>
+          <bdi>{project.name}</bdi> · {H.readAtWhy(time)}
+        </p>
+      ))}
+      {props.queue.overdue?.map((project) => (
+        <p key={project.id} className="small muted">
+          <bdi>{project.name}</bdi> · {formatShortId(project.id)} · {M.overdue}
+        </p>
+      ))}
       {props.queue.modelStops?.map(({ project, stop }) => (
         <ModelHoldLine key={project.id + '/' + stop.reason} name={project.name} stop={stop} />
       ))}
@@ -515,7 +538,7 @@ function PhotoQueues({
   const orphan = (shown: readonly string[]) =>
     failure && !shown.includes(failure.block) && <FormError>{failure.message}</FormError>;
   if (!rows.length) {
-    if (queue.preparing) return <PreparingRecords />;
+    if (queue.preparing) return <PreparingRecords late={queue.late} />;
     if (!failed && !pending) return orphan([]);
     const excluded = new Set([
       ...queue.missing.map(({ project }) => project.id),
@@ -542,6 +565,7 @@ function PhotoQueues({
             <p className="small muted">
               {M.totalsOnly} {H.review.count(total)}
               {trial > 0 && ` · ${O.trial.count(trial)}`}
+              <ReadAt entries={known} />
             </p>
           )}
         </div>
@@ -556,7 +580,7 @@ function PhotoQueues({
   const labelList = askedQuestion(state) ? key : 'labels';
   return (
     <>
-      {queue.preparing && <PreparingRecords />}
+      {queue.preparing && <PreparingRecords late={queue.late} />}
       {orphan(
         [
           review.length > 0 && 'home-review',
@@ -609,6 +633,17 @@ function PhotoQueues({
       )}
     </>
   );
+}
+
+/** 장수 옆에 적는 읽은 시각. 여러 곳의 합이면 가장 먼저 읽은 때이고, 모두 지금의 수이면 없다. */
+export function ReadAt({ entries }: { entries: readonly ReviewEntry[] }) {
+  const time = formatSecondOfDay(
+    entries
+      .map((entry) => entry.readAt)
+      .filter((at) => !!at)
+      .sort()[0],
+  );
+  return time ? <> · {H.readAt(time)}</> : null;
 }
 
 function QueueNotice({ queue }: { queue: QueueRows }) {

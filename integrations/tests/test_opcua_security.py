@@ -7,6 +7,7 @@ checked against a control that differs in one thing only, so the refusal has tha
 None of these certificates leave the test directory, and none are committed.
 """
 import asyncio
+from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 import socket
 
@@ -18,11 +19,19 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 from cryptography.x509.oid import NameOID
 import pytest
 
+from bound_listeners import listener
 from gateway import Config
 from linesim import Line, audit
 from protocols import COMMAND_WORDS, NAMESPACE, transport
 
 PASSWORD = "plant-secret"
+
+
+@asynccontextmanager
+async def serving(**options):
+    with listener() as port:
+        async with transport("opcua-server", "127.0.0.1", port, **options) as link:
+            yield port, link
 
 
 def _port():
@@ -105,9 +114,8 @@ def test_only_a_trusted_current_certificate_with_the_password_gets_a_session(cer
     trust = [str(certs[name][1]) for name in ("trusted", "expired", "future")]
 
     async def body():
-        port = _port()
-        async with transport("opcua-server", "127.0.0.1", port, certificate=str(certs["server"][1]),
-                             private_key=str(certs["server"][0]), trusted_clients=trust) as link:
+        async with serving(certificate=str(certs["server"][1]),
+                           private_key=str(certs["server"][0]), trusted_clients=trust) as (port, link):
             # Control: the trusted, current certificate with the right password reads and writes.
             client = await _session(port, certs)
             try:
@@ -153,10 +161,9 @@ def test_an_unsecured_channel_gets_no_session_even_with_the_right_password(certs
     monkeypatch.setenv("MODU_LINE_PLC_PASSWORD", PASSWORD)
 
     async def body():
-        port = _port()
-        url = f"opc.tcp://127.0.0.1:{port}/modu/"
-        async with transport("opcua-server", "127.0.0.1", port, certificate=str(certs["server"][1]),
-                             private_key=str(certs["server"][0]), trusted_clients=[str(certs["trusted"][1])]) as link:
+        async with serving(certificate=str(certs["server"][1]),
+                           private_key=str(certs["server"][0]), trusted_clients=[str(certs["trusted"][1])]) as (port, link):
+            url = f"opc.tcp://127.0.0.1:{port}/modu/"
             client = Client(url, timeout=3)
             await client.connect_socket()
             try:
@@ -200,9 +207,8 @@ def test_an_empty_trust_list_accepts_no_client(certs, monkeypatch):
     monkeypatch.setenv("MODU_LINE_PLC_PASSWORD", PASSWORD)
 
     async def body():
-        port = _port()
-        async with transport("opcua-server", "127.0.0.1", port, certificate=str(certs["server"][1]),
-                             private_key=str(certs["server"][0]), trusted_clients=[]):
+        async with serving(certificate=str(certs["server"][1]),
+                           private_key=str(certs["server"][0]), trusted_clients=[]) as (port, _):
             return await _refusal(port, certs)
 
     assert _status(asyncio.run(body())) == ua.StatusCodes.BadSecurityChecksFailed
@@ -213,7 +219,7 @@ def test_signed_mode_does_not_start_without_a_password(certs, monkeypatch):
 
     async def body():
         async with transport("opcua-server", "127.0.0.1", _port(), certificate=str(certs["server"][1]),
-                             private_key=str(certs["server"][0]), trusted_clients=[str(certs["trusted"][1])]):
+                           private_key=str(certs["server"][0]), trusted_clients=[str(certs["trusted"][1])]):
             pass
 
     with pytest.raises(ValueError, match="MODU_LINE_PLC_PASSWORD"):

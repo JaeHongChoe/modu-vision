@@ -46,7 +46,7 @@ function WebhookCard({ projectId, projectName }: WebhookProps) {
   const [confirm, setConfirm] = useState<{
     url: string | null;
     pending: number;
-    failed: number;
+    failed: number | null;
     queueRevision?: string;
   } | null>(null);
   const revision = state.data?.revision;
@@ -65,7 +65,7 @@ function WebhookCard({ projectId, projectName }: WebhookProps) {
       setConfirm({
         url: target,
         pending: state.data.pendingCount,
-        failed: state.data.failedCount ?? 0,
+        failed: state.data.failedCount === null ? null : (state.data.failedCount ?? 0),
         queueRevision: state.data.queueRevision,
       });
   };
@@ -150,7 +150,7 @@ function WebhookCard({ projectId, projectName }: WebhookProps) {
           className="stack"
           onSubmit={(e) => {
             e.preventDefault();
-            if (blocked || !url.trim()) return;
+            if (blocked || !url.trim() || state.data?.failedCount === null) return;
             if (!state.data) return;
             if (
               state.data.enabled ||
@@ -198,7 +198,12 @@ function WebhookCard({ projectId, projectName }: WebhookProps) {
             )}
           </div>
           <div className="row">
-            <Button type="submit" size="sm" variant="primary" disabled={!url.trim() || blocked}>
+            <Button
+              type="submit"
+              size="sm"
+              variant="primary"
+              disabled={!url.trim() || blocked || state.data?.failedCount === null}
+            >
               {saving && !saved ? L.webhook.saving : L.webhook.save}
             </Button>
             <Button
@@ -291,6 +296,12 @@ function WebhookCard({ projectId, projectName }: WebhookProps) {
             <dt>{L.webhook.pending}</dt>
             <dd>{L.webhook.pendingCount(state.data.pendingCount)}</dd>
           </dl>
+          {state.data.failedCount === null && (
+            <p className="small warn-text">
+              운영 알림 전송 실패 건수를 확인하지 못해 수신 주소를 저장할 수 없습니다.
+              {state.data.enabled && ' 통보는 해제할 수 있습니다.'}
+            </p>
+          )}
           {(state.data.failedCount ?? 0) > 0 && (
             <p className="small warn-text">{L.webhook.failures(state.data.failedCount ?? 0)}</p>
           )}
@@ -370,13 +381,15 @@ function WebhookCard({ projectId, projectName }: WebhookProps) {
               ? confirm.url === null
                 ? L.webhook.confirmEndNote(projectName, confirm.pending)
                 : L.webhook.confirmReentryNote(projectName, confirm.pending, confirm.url)
-              : L.webhook.confirmNote(
-                  projectName,
-                  confirm.pending,
-                  confirm.failed,
-                  state.data?.url ?? null,
-                  confirm.url,
-                )
+              : confirm.failed === null
+                ? `‘${projectName}’ 프로젝트의 통보를 해제합니다. 전송 대기는 ${confirm.pending}건입니다. 운영 알림 전송 실패 건수는 확인하지 못했습니다. 전송 대기 중인 판정 통보는 새 주소로 보내지 않습니다.`
+                : L.webhook.confirmNote(
+                    projectName,
+                    confirm.pending,
+                    confirm.failed,
+                    state.data?.url ?? null,
+                    confirm.url,
+                  )
         }
         keepLabel={L.webhook.keep}
         confirmLabel={

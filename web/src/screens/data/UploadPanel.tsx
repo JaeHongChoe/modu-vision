@@ -3,7 +3,7 @@ import { Button } from '../../components/Button';
 import { ProgressBar } from '../../components/ProgressBar';
 import { RichText } from '../../components/RichText';
 import { formatBytes } from '../../domain/format';
-import { upload as M } from '../../messages';
+import { board as B, upload as M } from '../../messages';
 import { recorded as recordedMiss } from '../../messages.labelRequests';
 import { photoWork as W } from '../../messages.photowork';
 import type { Uploader } from './useUpload';
@@ -27,7 +27,17 @@ export function UploadPanel({
   const quota = allowance ? <AllowanceLine kind="uploads" /> : null;
   const { state, choice } = uploader;
   if (choice) {
-    const { old, destination, saved, remaining, checking, uncertain, photos: n } = choice;
+    const {
+      old,
+      destination,
+      saved,
+      remaining,
+      checking,
+      uncertain,
+      incomparable,
+      slow,
+      photos: n,
+    } = choice;
     return (
       <div className="upload warn" role="alert">
         <p>
@@ -36,25 +46,34 @@ export function UploadPanel({
         {saved.map(([dest, count]) => (
           <p key={dest}>{M.savedUnder(dest, count)}</p>
         ))}
-        {checking ? (
-          <p>{M.checkEarlier}</p>
-        ) : (
-          <>
-            {uncertain && <p>{M.stillUnknown}</p>}
-            {remaining > 0 && <p>{M.remaining(old, remaining)}</p>}
-            {!n && <p>{M.allStored}</p>}
-            <div className="acts">
-              {remaining > 0 && (
-                <Button size="sm" onClick={uploader.resume}>
-                  {M.previousDrop(old)}
+        {checking && <p>{M.checkEarlier}</p>}
+        {!checking && uncertain && <p>{M.stillUnknown}</p>}
+        {!uncertain && (slow || incomparable) && saved.length > 0 && <p>{M.duplicateRisk}</p>}
+        {!checking && remaining > 0 && <p>{M.remaining(old, remaining)}</p>}
+        {!checking && !n && <p>{M.allStored}</p>}
+        <div className="acts">
+          {remaining > 0 && (
+            <Button size="sm" variant="primary" onClick={uploader.resume}>
+              {M.previousDrop(old)}
+            </Button>
+          )}
+          {!checking && (
+            <>
+              {n > 0 && (incomparable || slow) && (
+                <Button size="sm" onClick={uploader.dismiss}>
+                  {M.dismiss}
                 </Button>
               )}
-              <Button size="sm" variant="primary" onClick={uploader.replace}>
+              <Button
+                size="sm"
+                variant={remaining > 0 ? undefined : 'primary'}
+                onClick={uploader.replace}
+              >
                 {n ? M.newDrop(destination, n) : M.dismiss}
               </Button>
-            </div>
-          </>
-        )}
+            </>
+          )}
+        </div>
       </div>
     );
   }
@@ -112,18 +131,35 @@ export function UploadPanel({
       {M.dismiss}
     </Button>
   );
+  const readList = (
+    <Button
+      size="sm"
+      variant={result.refused ? 'primary' : undefined}
+      disabled={uploader.reading}
+      onClick={uploader.readList}
+    >
+      {uploader.reading ? B.readingList : B.readList}
+    </Button>
+  );
   return (
     <div
       className={failed.length ? 'upload warn' : 'upload warn info'}
       role={failed.length ? 'alert' : 'status'}
     >
+      {result.refused !== undefined && (
+        <p>
+          <b>{M.continueRefused(result.refused)}</b> {failed.length > 0 && M.earlierUnknown}
+        </p>
+      )}
       {result.cancelled && (
         <p>
           <b>{M.cancelledTitle}</b>{' '}
           {state.count === 'checking'
             ? M.cancelChecking
             : state.count === 'unknown'
-              ? M.cancelUnknown
+              ? result.added > 0
+                ? M.cancelPartly(result.added)
+                : M.cancelUnknown
               : M.cancelledBody(result.added)}
         </p>
       )}
@@ -134,7 +170,9 @@ export function UploadPanel({
       {failed.length > 0 && (
         <>
           {/* 결과 한 줄 바로 아래에 다시 보내기. 파일마다의 이유는 접어 두고 펼쳐서 본다. */}
-          {result.interrupted && <p>{M.interrupted}</p>}
+          {result.interrupted && result.refused === undefined && (
+            <p>{result.retryOriginal ? M.interruptedUnknown : M.interrupted}</p>
+          )}
           <p>
             <b>
               {result.retryOriginal
@@ -143,7 +181,13 @@ export function UploadPanel({
             </b>
           </p>
           <div className="acts">
-            <Button size="sm" variant="primary" onClick={uploader.retryFailed}>
+            {/* 답을 잃은 전송이 거절된 뒤에는 다시 보내기보다 확인이 먼저다. */}
+            {result.refused !== undefined && readList}
+            <Button
+              size="sm"
+              variant={result.refused === undefined ? 'primary' : undefined}
+              onClick={uploader.retryFailed}
+            >
               {result.retryOriginal ? M.checkAndRetry : M.retryFailed(failed.length)}
             </Button>
             {close}
@@ -190,7 +234,12 @@ export function UploadPanel({
           />
         </details>
       )}
-      {!failed.length && <div className="acts">{close}</div>}
+      {!failed.length && (
+        <div className="acts">
+          {state.count === 'unknown' && readList}
+          {close}
+        </div>
+      )}
     </div>
   );
 }

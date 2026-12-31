@@ -65,6 +65,7 @@ export function fakeRoutingForecast(
   // 저장 평가 예시는 맞힌 위치를 불합격으로 보내고 나머지는 모두 확인합니다.
   const rejected = saved ? saved.defects - saved.missedLocations : binary.rejected;
   const review = saved ? photos - rejected : binary.reviewList.length;
+  const own = !held ? review : saved ? null : binary.own;
   const passed = photos - review - rejected;
   const reviewDefects = saved?.missedLocations ?? binary.reviewList.filter(([, bad]) => bad).length;
   const samplePercent = (held ? rejected : passed + rejected) * percent;
@@ -104,6 +105,7 @@ export function fakeRoutingForecast(
       passed,
       rejected,
       review,
+      ...(own !== null && { modelReview: own, heldPasses: review - own }),
       reviewDefects,
       reviewGood: review - reviewDefects,
       rejectSample: Math.round(sample * 10) / 10,

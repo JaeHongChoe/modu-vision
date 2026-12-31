@@ -844,6 +844,14 @@ def _record_line(project, item, key=None, *, group=None, data=None, part_id=None
                 if "fieldAssignment" in item:
                     item["fieldAssignment"]["automaticPass"] = False
                 keep_for_review = True
+        if ((item["verdict"] == "합격" or item["reasons"] in [[reason] for reason in pass_invariant.LACKS_EVIDENCE]) and not item.get("decisionSourceRun")
+                and state.get("activeModelId") == item["modelId"]
+                and pass_stops.learning_unchecked(project, item["modelId"])):
+            # As ``inspection.hold_pass``: the reason that evidence cannot end goes first.
+            item.update(verdict="재검", reasons=[pass_stops.LEARNING_UNCHECKED])
+            if "fieldAssignment" in item:
+                item["fieldAssignment"]["automaticPass"] = False
+            keep_for_review = True
         if inspection.carry.deleted_source(state.get("archivedInspections"), item.get("decisionSourceRun"),
                                            item.get("regionDecisions") or ()):
             item.update(verdict="재검", reasons=["changed_evidence"], decisionSourceRun=None, carriedDecision=None,
@@ -864,7 +872,7 @@ def _record_line(project, item, key=None, *, group=None, data=None, part_id=None
         first = next(iter(item["reasons"]), None)
         if (drift_reason or region_hidden) and (
                 item["verdict"] == "합격" or first in (inspection_region.HIDDEN_REASON, *field_evidence.DRIFT_REASONS)
-                or first in ("pass_candidate_held", inspection_region.CHANGED_REASON) and (
+                or first in ("pass_candidate_held", inspection_region.CHANGED_REASON, pass_stops.LEARNING_UNCHECKED) and (
                     region_hidden or drift_held
                     or drift_watch.held_by_watch((item.get("policy") or {}).get("passCriterion")))):
             item.update(verdict="재검", reasons=[inspection_region.HIDDEN_REASON if region_hidden else drift_reason],
@@ -1020,6 +1028,12 @@ def _infer(project_id, model_id, request, file, timeoutSeconds, idempotency_key,
         # A commissioning request is never a production request: no request key is reserved or replayed.
         idempotency_key = None
     with store.project_lock(project):
+        # Removal may have finished while this request waited. Do not try
+        # to create a fresh ledger for a project that no longer exists.
+        try:
+            Path(project["project_dir"]).stat()
+        except FileNotFoundError:
+            raise ApiV2Error(404, "not_found", "프로젝트를 찾을 수 없습니다.") from None
         try:
             state, unread = _settings(project), False
         except SettingsUnreadable:

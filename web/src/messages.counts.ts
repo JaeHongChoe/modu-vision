@@ -1,10 +1,12 @@
 /**
  * 재검 장수의 범위 표시와 "자동 합격까지"(조건별 남은 양, 예상 시점, 허용 뒤 사람이 확인할 양)의 문구.
- * 용어는 messages.ts의 용어집을 따른다: 처음 재검, 확인 대기, 평가 사진의 재검(보류 적용 / 자동 합격 허용 가정).
+ * 용어는 messages.ts의 용어집을 따른다: 처음 재검, 확인 대기. 평가 사진의 수는 domain/reviewCount의 세 이름으로 말한다.
  * 예상값에는 `예상`과 근거를 함께 쓴다. 절감이나 시점을 약속하는 문장은 쓰지 않는다.
  */
+import { learningUnchecked } from './messages.designated';
 import { evaluationName } from './messages.calibration';
 import { num } from './domain/num';
+import { reviewText } from './domain/reviewCount';
 
 const one = (n: number) => n.toLocaleString('ko-KR', { maximumFractionDigits: 1 });
 
@@ -72,6 +74,7 @@ export const progress = {
   waiting: (left: string) => `${left} · 앞선 확인 대기`,
   reason: {
     model_not_designated: '결과를 확인한 뒤 운영 모델로 지정하십시오.',
+    learning_check_failed: learningUnchecked,
     patch_model:
       '이 모델 유형은 자동 합격을 지원하지 않습니다. 합격 후보를 모두 사람이 확인합니다.',
     learned_enhancement:
@@ -145,7 +148,7 @@ export const progress = {
     noGain: (photos: number, passed: number, sample: number) =>
       `허용 후 사람이 확인할 양(예상): 지금 판정 기준에서는 줄지 않습니다. 평가 사진 ${num(photos)}장 중 합격 후보가 ${num(passed)}장${sample > 0 ? `이고, 표본으로 확인할 사진 약 ${one(sample)}장이 더해지기 때문입니다.` : '이기 때문입니다.'}`,
     basis: (split: string | null | undefined, photos: number, review: number, sample: number) =>
-      `${evaluationName(split)} 사진 ${num(photos)}장에 현재 판정 기준을 적용한 예상입니다. 재검 ${num(review)}장과 표본 확인 약 ${one(sample)}장을 더했습니다(${countScope.assumed}).`,
+      `${evaluationName(split)} 사진 ${num(photos)}장에 현재 판정 기준을 적용한 예상입니다. ${reviewText({ modelReview: review })}과 표본 확인 약 ${one(sample)}장을 더했습니다(${countScope.assumed}).`,
     caution:
       '현장의 불량 비율이나 사진 조건이 평가 사진과 다르면 달라집니다. 확인할 양이 줄어든다고 보장하지 않습니다.',
     unavailable: {

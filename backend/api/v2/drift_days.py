@@ -275,7 +275,7 @@ class Days:
         # person is asked and no answer or hold from elsewhere can speak about it.
         self.ask_people = (review_claims.checking(self.checks) or "reviewResults" in self.checks
                            or bool(self.checks.get(review_claims.HELD_PASSES)))
-        self.modes, self.closed = {}, {}
+        self.modes, self.closed, self.unsigned = {}, {}, {}
         self.ready = (db.execute("select 1 from mes.sqlite_master where name='drift_fill'").fetchone()
                       and db.execute("select done from mes.drift_fill where revision=?", (REVISION,)).fetchone() == (1,)
                       and db.execute("select 1 from mes.decisions limit 1").fetchone()
@@ -288,7 +288,16 @@ class Days:
         if basis not in self.closed:
             model, intake = json.loads(basis)
             self.closed[basis] = self.held.photo(identifier, model, intake is not None, intake)
-        return self.closed[basis]
+        return self.closed[basis] or self._came_unsigned(identifier, json.loads(basis)[1])
+
+    def _came_unsigned(self, identifier, intake):
+        """All photos of an inspection came in one way (``pass_stops._signal``): one of its records is read."""
+        run = identifier.rpartition("-")[0]
+        if run not in self.unsigned:
+            body = self.db.execute("select body from mes.decisions where id=?", (identifier,)).fetchone()
+            judged = (record_recovery.readable(body[0]) or {}).get("passBasis") if body else None
+            self.unsigned[run] = self.held.watch.signal(identifier, judged, intake)
+        return self.unsigned[run]
 
     def _sorting(self, run):
         if run not in self.modes:

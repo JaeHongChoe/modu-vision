@@ -16,6 +16,7 @@ import pytest
 import doctor
 import gateway
 import line_platform
+from bound_listeners import bound_socket, hand_over
 from linesim import PlcLink, free_port
 from modu_line import Decision
 import mqtt_output
@@ -32,8 +33,8 @@ def outside(tmp_path):
     return state
 
 
-def settings(tmp_path):
-    return dict(host=socket.gethostbyname("localhost"), username="fixture", topic="test/result", port=free_port(),
+def settings(tmp_path, port=None):
+    return dict(host=socket.gethostbyname("localhost"), username="fixture", topic="test/result", port=port or free_port(),
                 outbox=str(outside(tmp_path) / "outbox.sqlite"))
 
 
@@ -61,7 +62,9 @@ def broker(tmp_path, monkeypatch):
     from amqtt.mqtt.puback import PubackPacket
     from test_doctor import _authority, _leaf
 
-    config = settings(tmp_path)
+    # Before the broker starts, connections must fail, but nobody else may take its address.
+    sock = bound_socket()
+    config = settings(tmp_path, sock.getsockname()[1])
     ca = _authority(tmp_path, "authority")
     cert, key = _leaf(tmp_path, "broker", ca)
     config["ca"] = str(tmp_path / "authority.pem")
@@ -101,8 +104,14 @@ def broker(tmp_path, monkeypatch):
 
     @asynccontextmanager
     async def running():
+        nonlocal sock
+        if sock.fileno() == -1:  # a new commissioning after an earlier shutdown
+            sock = bound_socket()
+            config["port"] = sock.getsockname()[1]
+            listener["bind"] = f'{config["host"]}:{config["port"]}'
         server = Broker({"listeners": {"default": listener}, "plugins": {}})
-        await server.start()
+        with hand_over(sock):
+            await server.start()
         try:
             yield
         finally:
@@ -111,7 +120,10 @@ def broker(tmp_path, monkeypatch):
             await server.shutdown()
 
     state.running = running
-    return state
+    try:
+        yield state
+    finally:
+        sock.close()
 
 
 def test_broker_down_and_restart_fifo(broker):

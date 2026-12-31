@@ -60,7 +60,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from backend.assistant.catalogue import policy
 from backend.assistant.route_policy import EXCLUSIONS
-from . import (access, decision_records, evaluation_jobs, field_evidence, field_links, inspection_region, restored_state,
+from . import (access, at_rest, decision_records, evaluation_jobs, field_evidence, field_links, inspection_region, restored_state,
                review_counts, routes, sheet_changes, sheet_workspace, store, unnumbered_parts)
 from .errors import ApiV2Error, not_found
 from .evaluation_records import (OPEN, REVIEW, criterion_of, instant, judged, mark_risks, numbered, read_records,
@@ -956,18 +956,6 @@ def _ledger_stamp(directory, quick):
         return read(db)
 
 
-def _file_stamp(path):
-    def read(file):
-        try:
-            at = file.stat()
-        except OSError:
-            return None
-        if at.st_size or not file.name.endswith("-wal"):  # a read alone can leave an empty log
-            return at.st_ino, at.st_size, at.st_mtime_ns, at.st_ctime_ns
-
-    return read(path), read(path.with_name(path.name + "-wal"))
-
-
 def _stamp(project, *, quick=False):
     """What the figures are computed from, as the files say it: the ledger, the settings, the stored pixels, the receipt
     of a restore, and the day. Also whether all of it is older than one tick of the file system."""
@@ -979,8 +967,8 @@ def _stamp(project, *, quick=False):
     files = [directory / "catalog.sqlite", directory / PIXELS,
              store.state_file(project), directory.parent / "project.json",
              directory.resolve().parents[2] / "backups" / RESTORE_STATUS]
-    files = tuple(map(_file_stamp, files))
-    newest = max((mark[2] for pair in files for mark in pair if mark), default=0) / 1e9
+    files = tuple(at_rest.store_mark(file) or () for file in files)
+    newest = max((mark[3] for pair in files for mark in pair if isinstance(mark, tuple)), default=0) / 1e9
     zone = server_zone()
     return _Stamp(str(zone), datetime.now(zone).date(), ledger, *files), newest + TICK < time.time()
 

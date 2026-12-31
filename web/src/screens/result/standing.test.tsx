@@ -3,9 +3,10 @@ import { join, resolve } from 'node:path';
 import { QueryClient, QueryClientProvider, type UseQueryResult } from '@tanstack/react-query';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { MemoryRouter } from 'react-router-dom';
-import { expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { ApiProvider, type Api, type ModelList, type ModelListItem, type Project } from '../../api';
 import { routingForecastKey } from '../../api/routingForecast';
+import { ModelStanding } from '../../components/ModelStanding';
 import { denseReading, type DenseReading } from '../../domain/denseReading';
 import { decisionLimits, inspectionBlock, pretrainedForbids } from '../../domain/nextStep';
 import { decisionVerdict } from '../../domain/resultDecision';
@@ -15,6 +16,7 @@ import { ModelsPanel } from '../train/ModelsPanel';
 import { ApplyBar } from './ApplyBar';
 import { DecisionStrip } from './DecisionStrip';
 import { DenseReadingView } from './DenseReading';
+import { ModelNote } from './ModelNote';
 import { OperatingState } from './OperatingState';
 
 // 조건을 둘씩 겹쳐 실제 화면을 그린다. 순서는 금지, 보류, 사용 범위의 제한, 주의다 (V1, V16).
@@ -25,11 +27,12 @@ const passes = (html: string) =>
   /class="[^"]*(?:\bis-ok\b|\bpill ok\b)/.test(html) || plain(html).includes('평가 통과');
 const plain = (html: string) => html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
 
-function draw(client: QueryClient, page: JSX.Element) {
+function draw(client: QueryClient, page: JSX.Element, more: object = {}) {
   const api = {
     capabilities: { inspection: true },
     evaluations: {},
     site: {},
+    ...more,
   } as unknown as Api;
   return renderToStaticMarkup(
     <MemoryRouter>
@@ -311,7 +314,9 @@ it('모델 목록의 상태도 같은 순서로 하나를 고른다', () => {
       .slice(1)
       .map((part) => plain('<i ' + part.split('</span>')[0]!).trim());
     const said = one.standing === two.standing ? [one.says, two.says] : [top.says];
-    expect(said, `${one.says} + ${two.says}: ${pills.join()}`).toContain(pills[0]);
+    // 지금의 상태를 묻지 않는 줄은 저장한 평가의 판단이라고 적는다 (V46)
+    const told = pills[0]?.replace(/^저장한 평가 · /, '');
+    expect(said, `${one.says} + ${two.says}: ${pills.join()}`).toContain(told);
     expect(pills).toHaveLength(1);
     expect(passes(html), `${one.says} + ${two.says}`).toBe(false);
   }
@@ -406,6 +411,301 @@ it.each([
   );
   expect(html).toContain('운영 중 · ');
   expect(passes(html)).toBe(false);
+});
+
+/**
+ * 상태의 표 (V44). 한 줄이 한 상태이고, 낱말과 색은 여기에 글자로 적는다: 자리들이 서로 같은지가 아니라 이 표와 같은지를
+ * 본다. 운영 모델로 보이는 자리는 '운영 중'과 할 일을, 모델을 말하는 자리(첫 카드, 운영 중이 아닌 목록의 줄)는 그 상태를
+ * 말한다. never의 말은 어느 자리에도 없어야 한다.
+ */
+type Shown = readonly [word: string, tone: 'ok' | 'warn' | 'bad' | 'none'];
+interface State {
+  name: string;
+  operating: Shown;
+  model: Shown;
+  never: string[];
+  item?: object;
+  project?: object;
+  /** 예상량의 답. 'failed'와 'loading'은 읽지 못했거나 읽는 중 */
+  holds?: object | 'failed' | 'loading';
+}
+const GREEN = '평가 통과';
+const states: State[] = [
+  {
+    name: '걸리는 것 없음',
+    operating: ['운영 중', 'ok'],
+    model: [GREEN, 'ok'],
+    never: ['확인 필요', '교체 필요', '부적합'],
+  },
+  {
+    name: '서버의 금지',
+    item: { modelUse: { ...judged, code: 'not_usable', name: '검사 부적합', sentence: BAN } },
+    operating: ['운영 중 · 교체 필요', 'bad'],
+    model: ['검사 부적합', 'bad'],
+    never: [GREEN],
+  },
+  {
+    name: '검사 거절',
+    item: { modelUse: null, inspectionRefusal: { reason: 'few_located', message: BAN } },
+    operating: ['운영 중 · 교체 필요', 'bad'],
+    model: ['검사 부적합', 'bad'],
+    never: [GREEN],
+  },
+  {
+    name: '정하지 않은 양품 이름표를 프로젝트만 안다',
+    project: { normalLabelRequired: true },
+    operating: ['운영 중 · 확인 필요', 'warn'],
+    model: ['확인 필요', 'warn'],
+    never: [GREEN],
+  },
+  {
+    name: '바뀐 양품 이름표를 예상량만 안다',
+    holds: { holdReason: 'normal_label_changed' },
+    operating: ['운영 중 · 확인 필요', 'warn'],
+    model: ['확인 필요', 'warn'],
+    never: [GREEN],
+  },
+  {
+    name: '가린 영역',
+    holds: { regionHold: 'inspection_region_hidden' },
+    operating: ['운영 중 · 확인 필요', 'warn'],
+    model: ['확인 필요', 'warn'],
+    never: [GREEN],
+  },
+  {
+    name: '다시 평가를 예상량만 안다',
+    holds: { evaluationOrientation: { status: 'inputs', canReevaluate: true } },
+    operating: ['운영 중 · 다시 평가 필요', 'warn'],
+    model: ['다시 평가 필요', 'warn'],
+    never: [GREEN],
+  },
+  {
+    name: '사전 학습 없는 모델',
+    item: { pretrainedWeights: { used: false, reason: 'disabled' } },
+    operating: ['운영 중 · 교체 필요', 'warn'],
+    model: ['운영 모델 지정 불가', 'warn'],
+    never: [GREEN],
+  },
+  {
+    name: '예상량이 새로 안 놓친 불량',
+    holds: { modelUse: { ...judged, code: 'misses', name: '놓침 있음', missed: 4 } },
+    operating: ['운영 중', 'ok'],
+    model: ['놓침 있음', 'warn'],
+    never: [GREEN, '교체 필요'],
+  },
+  {
+    name: '확인하지 못한 학습',
+    item: { learningCheckFailed: true },
+    operating: ['운영 중', 'ok'],
+    model: ['학습 확인 필요', 'warn'],
+    never: [GREEN],
+  },
+  {
+    name: '예상량을 읽지 못함',
+    holds: 'failed',
+    operating: ['운영 중', 'none'],
+    model: ['확인 중', 'warn'],
+    never: [GREEN],
+  },
+  {
+    name: '예상량을 읽는 중',
+    holds: 'loading',
+    operating: ['운영 중', 'none'],
+    model: ['확인 중', 'warn'],
+    never: [GREEN],
+  },
+  {
+    name: '읽지 못한 보류 옆의 이미 아는 금지',
+    holds: 'failed',
+    item: { modelUse: { ...judged, code: 'not_usable', name: '검사 부적합', sentence: BAN } },
+    operating: ['운영 중 · 교체 필요', 'bad'],
+    model: ['검사 부적합', 'bad'],
+    never: [GREEN],
+  },
+  {
+    name: '보류가 겹친 금지',
+    project: { normalLabelRequired: true },
+    item: { modelUse: { ...judged, code: 'not_usable', name: '검사 부적합', sentence: BAN } },
+    operating: ['운영 중 · 교체 필요', 'bad'],
+    model: ['검사 부적합', 'bad'],
+    never: [GREEN],
+  },
+  {
+    name: '파일이 바뀌어 멈춘 운영 모델',
+    project: { modelFilesChangedAt: 1 },
+    operating: ['자동 판정 중지', 'bad'],
+    // 멈춘 운영 모델의 카드는 표시 없이 까닭을 말한다
+    model: ['', 'bad'],
+    never: [GREEN, '운영 중'],
+  },
+];
+
+const shownPill = (html: string): Shown => {
+  const found = /<span class="pill([^"]*)"[^>]*>(.*?)<\/span>/.exec(html);
+  if (!found) return ['', 'none'];
+  const tone = found[1]!.trim();
+  return [plain(found[2]!).trim(), (tone || 'none') as Shown[1]];
+};
+
+/** 한 상태를 상태가 나오는 모든 자리에 그린다 */
+function places(state: State) {
+  const item = listedItem({ modelUse: judged }, state.item ?? {});
+  const page = (activeModelId: string | null) => {
+    const project = {
+      id: 'p',
+      task: 'detection',
+      classificationMode: 'inspection',
+      latestModelId: 'm',
+      activeModelId,
+      access: { role: 'manager', actions: ['read', 'operate'], canDesignate: true },
+      ...state.project,
+    } as unknown as Project;
+    const client = cache();
+    client.setQueryData(['project', 'p'], project);
+    client.setQueryData(['models', 'p'], { items: [item], activeModelId });
+    client.setQueryData(['designations', 'p'], { items: [], activeModelId });
+    const key = routingForecastKey('p', 'm');
+    if (state.holds === 'failed')
+      client
+        .getQueryCache()
+        .build(client, { queryKey: key })
+        .setState({ status: 'error', error: new Error('읽지 못함'), fetchStatus: 'idle' });
+    else if (state.holds !== 'loading') {
+      // 서버는 저장한 목록의 판단과 같은 판단을 보낸다. 보류하면 판단을 보내지 않는다.
+      const held = !!state.holds && !('modelUse' in state.holds);
+      const use = (item as { modelUse?: object | null }).modelUse ?? null;
+      const answer = { modelId: 'm', held: true, modelUse: held ? null : use, ...state.holds };
+      client.setQueryData(key, answer);
+    }
+    const models = {
+      data: { items: [item], activeModelId },
+      isSuccess: true,
+    } as unknown as UseQueryResult<ModelList>;
+    return { project, client, models };
+  };
+  const api = { routingForecast: () => new Promise(() => {}) };
+  const { project, client, models } = page('m');
+  const count = { missed: 0, falseRejects: 0, review: 0, wrong: null, total: 8 };
+  const row = { ...count, msPerPhoto: null, sizeBytes: 1 };
+  const list = (at: ReturnType<typeof page>) =>
+    draw(
+      at.client,
+      <ModelsPanel project={at.project} models={at.models} catalogue={undefined} />,
+      api,
+    );
+  const card = (at: ReturnType<typeof page>) =>
+    draw(
+      at.client,
+      <DecisionStrip project={at.project} verdict="ready" missed={{ missed: 0, defects: 20 }} />,
+      api,
+    );
+  const table = (html: string) => html.split('<tbody>')[1]!;
+  const operating = {
+    제목: draw(client, <OperatingState project={project} modelId="m" item={item} />, api),
+    '모델 안내': draw(client, <ModelNote project={project} part="name" />, api)
+      .split('role="status"')
+      .at(-1)!,
+    '목록의 줄': table(list({ project, client, models })),
+    비교표: table(
+      draw(
+        client,
+        <ComparisonView
+          project={project}
+          comparison={{
+            split: 'test',
+            splitDigest: 'd',
+            usedForSelection: false,
+            usedForPassPolicy: false,
+            total: 8,
+            photoIdsHash: 'same',
+            rankingAllowed: false,
+            models: [
+              { modelId: 'm', ...row },
+              { modelId: 'n', ...row },
+            ],
+          }}
+          items={[item]}
+          catalogue={undefined}
+          activeModelId="m"
+          onDesignate={() => {}}
+          onReady={() => {}}
+          onClose={() => {}}
+        />,
+        api,
+      ),
+    ),
+  };
+  // 멈춤은 지정한 모델에만 있다
+  const stopped = !!state.project && 'modelFilesChangedAt' in state.project;
+  const model = {
+    카드: card(page('m')),
+    ...(!stopped && {
+      '지정 전의 카드': card(page(null)),
+      '지정 전 목록의 줄': table(list(page(null))),
+    }),
+  };
+  return { operating, model };
+}
+
+describe('한 상태는 모든 자리에서 같은 말과 같은 색이다 (V44)', () => {
+  it.each(states)('$name', (state) => {
+    const { operating, model } = places(state);
+    const seen: Record<string, Shown> = {};
+    const wanted: Record<string, Shown> = {};
+    for (const [place, html] of Object.entries(operating)) {
+      seen[place] = shownPill(html);
+      wanted[place] = state.operating;
+    }
+    for (const [place, html] of Object.entries(model)) {
+      const [word, tone] = shownPill(html);
+      const box = /class="use-card usebar is-(\w+)"/.exec(html)?.[1] as Shown[1] | undefined;
+      seen[place] = [word, box ?? tone];
+      wanted[place] = state.model;
+      // 카드의 표시와 카드의 색은 같은 색이다
+      if (box && word) expect(tone, place).toBe(box);
+    }
+    expect(seen).toEqual(wanted);
+    for (const [place, html] of Object.entries({ ...operating, ...model }))
+      for (const word of state.never) expect(plain(html), `${place}: ${word}`).not.toContain(word);
+  });
+});
+
+it.each([
+  ['아무도 묻지 않은 후보', undefined, ['저장한 평가 · 평가 통과', 'none']],
+  [
+    '결과 화면이 가림 보류를 읽은 후보',
+    { regionHold: 'inspection_region_hidden' },
+    ['확인 필요', 'warn'],
+  ],
+  [
+    '결과 화면이 걸리는 것 없음을 읽은 후보',
+    { modelUse: judged },
+    ['저장한 평가 · 평가 통과', 'none'],
+  ],
+])('다른 모델이 운영 중인 프로젝트의 후보 줄은 초록이 아니다 (V46): %s', (_, answer, wanted) => {
+  const asked = vi.fn(() => new Promise(() => {}));
+  const client = cache();
+  if (answer)
+    client.setQueryData(routingForecastKey('p', 'm'), { modelId: 'm', held: true, ...answer });
+  const project = {
+    id: 'p',
+    task: 'detection',
+    activeModelId: 'other',
+    latestModelId: 'm',
+  } as unknown as Project;
+  const html = draw(
+    client,
+    <ModelStanding
+      project={project}
+      modelId="m"
+      item={listedItem({ modelUse: judged }) as never}
+      operating={false}
+    />,
+    { routingForecast: asked },
+  );
+  expect(shownPill(html)).toEqual(wanted);
+  // 후보마다 서버에 묻지 않는다
+  expect(asked).not.toHaveBeenCalled();
 });
 
 /** 상태의 낱말과 합격의 초록은 domain/modelStanding에서만 나온다. */

@@ -53,22 +53,20 @@ const sources = (dir = ''): string[] =>
 const SENTENCE = /(?:재검|사람이 확인할 사진|보류한 합격 후보|전체의) \$\{/g;
 
 /**
- * 평가 사진의 장수가 아닌 `재검 N장`: 검사에서 확인을 기다리는 사진, 판정 기준을 고르는 미리 보기, 하루 확인량 예상.
+ * 평가 사진의 장수가 아닌 `재검 N장`: 검사에서 확인을 기다리는 사진, 판정 기준을 고르는 미리 보기.
+ * 예상량의 문구(messages.routing.ts)는 여기에 없다: 그 장수도 reviewText가 말한다 (V37).
  * 평가 결과의 장수를 말하는 문구는 여기에 더하지 않고 reviewText를 쓴다.
  */
 const OTHER_MEANING: Record<string, number> = {
-  'assistant/fake.ts': 1,
   'messages.access.ts': 1,
   'messages.adminSetup.ts': 2,
   'messages.assistantLocal.ts': 1,
-  'messages.counts.ts': 1,
-  'messages.evalcharts.ts': 3,
+  'messages.evalcharts.ts': 1,
   'messages.home.ts': 2,
   'messages.inspect.ts': 2,
   'messages.lineOriginals.ts': 1,
   'messages.operation.ts': 8,
   'messages.review.ts': 2,
-  'messages.routing.ts': 2,
   'messages.sfRun.ts': 1,
   'messages.trends.ts': 2,
   'messages.ts': 6,

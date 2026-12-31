@@ -1,3 +1,4 @@
+import { reviewText } from '../domain/reviewCount';
 import { particle } from '../domain/josa';
 import { ApiError, type Api } from '../api/types';
 import type {
@@ -141,7 +142,7 @@ async function projectSummary(data: ProjectData, id: string) {
     if (e) {
       const split = e.split === 'test' ? '시험' : '검증';
       lines.push(
-        `현재 기준으로 ${split} 사진 ${e.photos}장 중 재검 ${e.review}장, 불합격 ${e.rejected}장, 자동 합격 ${e.passed}장입니다.`,
+        `현재 기준으로 ${split} 사진 ${e.photos}장 중 ${reviewText(e)}, 불합격 ${e.rejected}장, 자동 합격 ${e.passed}장입니다.`,
       );
     }
   }

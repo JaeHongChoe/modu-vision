@@ -323,6 +323,16 @@ def test_a_line_break_in_a_name_makes_no_second_line(site, monkeypatch):  # noqa
     _, notes, _ = give_back(made)
     file = f"{RUN}-1-a\nb.jpg"
     assert (made.out / live.REVIEW / file).is_file()
-    clean = file.replace("\n", "?")
+    clean = file.replace("\n", "�")
     assert names(made) == [f"sample\t{made.out}/{live.PASS}/{clean}\t{live.REVIEW}/{clean}"]
     assert f"- {made.out}/{live.PASS}/{clean} → {live.REVIEW}/{clean}" in "\n".join(notes)
+
+
+def test_an_unread_ledger_has_one_name_in_every_return_list():
+    folder = "가\n\t나"
+    shown = "projects/가��나/v2/line-decisions.sqlite"
+    entry = dict(kind=undo.PASS_FOLDERS, id=folder, projectName=folder, why="손상", read=0, count=None,
+                 folders=[], listUnread=None)
+    assert f"- 가��나 · {shown} · 손상" in undo.loss_text([entry])
+    assert f"- 가��나 · {shown} · 손상" in undo.again_text([entry]).splitlines()
+    assert f"- {shown} · 손상" in undo._damaged_text({folder: entry}, "backup")

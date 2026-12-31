@@ -245,10 +245,11 @@ def test_rv3_5_a_watch_copy_of_a_photo_rejected_during_the_backup_leaves_the_pas
         pid, base, _ = goodbad(app, api, "RV3-5 복원 뒤 합격 사본")
         must(allow_exception(api, base).status_code == 200)
         started = api.post(base + "/models/model/inspections/watch",
-                           json={"folder": "cam", "quietSeconds": 0.1, "copyTo": "sorted"})
+                           json={"folder": "cam", "quietSeconds": 0.1, "publication": "rename", "copyTo": "sorted"})
         must(started.status_code == 202, started.text)
         run = base + "/inspections/" + started.json()["id"]
-        (inbox / "part.png").write_bytes(shade(200))
+        (tmp_path / "part.png").write_bytes(shade(200))
+        (tmp_path / "part.png").rename(inbox / "part.png")   # without a completion signal nothing passes by itself
         until(lambda: api.get(run).json()["processed"] == 1)
         until(lambda: len(pass_files()) == 1)
         assert not explanations

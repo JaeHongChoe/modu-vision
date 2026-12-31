@@ -18,7 +18,7 @@ import type {
   ReviewPacePage,
   ReviewQueueView,
   ReviewSettingsView,
-  backend__api__v2__review_queue__Settings as CheckSettings,
+  SettingsChange as CheckSettingsChange,
 } from './generated';
 import type { QueryClient } from '@tanstack/react-query';
 import { permission, settings } from '../messages.access';
@@ -140,6 +140,8 @@ export type TodayReview = Pick<ReviewQueueView, 'modelStops' | 'modelWarnings'> 
   unavailable: NonNullable<ReviewQueueView['unavailable']>;
   /** 지금 읽을 수 없어 목록과 건수에 넣지 못한 검사와 사진 */
   leftOut?: NonNullable<ReviewQueueView['leftOut']>;
+  /** 검사가 파일을 쓰고 있어 조금 전에 읽은 항목을 받은 프로젝트와 그 시각 */
+  readAt?: NonNullable<ReviewQueueView['readAt']>;
 };
 
 export type Disagreement = {
@@ -199,7 +201,7 @@ export type RaisePreview = {
 
 export interface ProjectAccessApi {
   /** 오늘 화면의 모든 프로젝트에서 확인할 수량과 먼저 열 사진을 한 번에 읽습니다. */
-  today(ids: readonly string[]): Promise<TodayReview>;
+  today(ids: readonly string[], signal?: AbortSignal): Promise<TodayReview>;
   flag(id: string, body: Flag): Promise<unknown>;
   members(id: string): Promise<Snapshot>;
   passCopyHistory?(id: string): Promise<PassCopyRecord[]>;
@@ -207,7 +209,8 @@ export interface ProjectAccessApi {
   change(id: string, change: AccessChange, revision: Snapshot['revision']): Promise<unknown>;
   transferOwnership?(id: string, userId: string, revision: Snapshot['revision']): Promise<unknown>;
   connections(id: string): Promise<[KeyList, WebhookState]>;
-  secondCheck(id: string, settings: CheckSettings): Promise<unknown>;
+  /** 이름을 적은 설정만 바꾼다. expected는 바꾸기 전에 읽은 값이고, 그 뒤에 바뀌었으면 서버가 거절한다. */
+  secondCheck(id: string, settings: CheckSettingsChange): Promise<unknown>;
   /** 지금 적용된 두 사람 확인 설정 (담당자·관리자) */
   checkSettings?(id: string): Promise<ReviewSettingsView>;
   /** 비율을 percent로 바꾸면 이미 내린 판정 중 몇 건에 미치는지 (담당자·관리자) */
@@ -379,7 +382,7 @@ export function projectAccessHttp(http: Http): ProjectAccessApi {
       http.get<ReviewPacePage>(
         base(id) + '/review-pace?' + new URLSearchParams({ start, end }).toString(),
       ),
-    async today(ids) {
+    async today(ids, signal) {
       const first = ids[0];
       if (!first) return { groups: {}, unavailable: {} };
       const result = await http.get<
@@ -387,14 +390,16 @@ export function projectAccessHttp(http: Http): ProjectAccessApi {
           otherProjects?: Record<string, QueueItem[]>;
           unavailable?: TodayReview['unavailable'];
           leftOut?: TodayReview['leftOut'];
+          readAt?: TodayReview['readAt'];
         }
-      >(base(first) + '/review?summary=true&includeOtherProjects=true');
+      >(base(first) + '/review?summary=true&includeOtherProjects=true', signal);
       return {
         groups: { ...result.otherProjects, [first]: result.items },
         unavailable: result.unavailable ?? {},
         modelStops: result.modelStops,
         modelWarnings: result.modelWarnings,
         leftOut: result.leftOut ?? {},
+        readAt: result.readAt ?? {},
       };
     },
     queue: (id, options) => {

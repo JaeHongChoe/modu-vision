@@ -122,6 +122,8 @@ def bounds(task, model=None):
         learningRate=[0.000001, 0.1],
         augmentation=["none", "standard", "strong"],
     )
+    if task == "detection":
+        result["patience"] = result["epochs"]  # from nothing the default is the number of rounds (getitune_fit)
     if task in ("segmentation", "detection"):
         result.update(tileSize=[0, 256, 512, 640, 768, 1024], tileOverlap=[0, 384])
     result.update(classWeights=[0.01, 100.0])
@@ -365,6 +367,11 @@ def training_catalogue(project_id: str, request: Request, speed: Literal["fast",
             values["splitRatios"] = list(splits.default_ratios(total))
         values["pretrained"] = model == "rfdetr_nano_obb" or anomaly or model in PATCH_MODELS or starts_from_file(model)
         values["warmStart"] = None
+        if task == "detection" and "patience" in values and model not in PATCH_MODELS:
+            # getitune_fit.default_patience: a detector from nothing runs all its rounds, one from weights waits 10.
+            entry["patienceWithWeights"] = values["patience"]
+            if not values["pretrained"]:
+                values["patience"] = values["epochs"]
         if model in PATCH_MODELS or task == "segmentation":
             entry["synthesis"] = Synthesis.model_json_schema()
         entry["defaults"] = values

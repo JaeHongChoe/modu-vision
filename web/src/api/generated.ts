@@ -309,6 +309,7 @@ export type AssistantRemoval = {
   secondChecks: number | null;
   undecided: number | null;
   undeliveredCorrections: number | null;
+  unverifiedDecisionIds?: Array<string>;
   correctionIds: Array<string>;
   correctionMessage: string;
 };
@@ -644,6 +645,7 @@ export type CarriedDecision = {
 
 export type CatalogueModel = {
   fromNothing?: ScratchChoice | null;
+  patienceWithWeights?: number | null;
   parameterScope?: "training" | "recipe" | null;
   exclusiveMinimums?: Array<string> | null;
   parameterLengths?: {
@@ -1355,6 +1357,7 @@ export type DiskReport = {
   totalBytes: number;
   freeBytes: number;
   minimumFreeBytes: number;
+  unavailableProjects?: number;
 };
 
 export type DisplacedPhoto = {
@@ -2309,6 +2312,7 @@ export type HomeProject = {
   watchBehind?: WatchBehind | null;
   awaitingReviewCount: number;
   trialReviewCount?: number;
+  readAt?: string | null;
   waitsToStore?: boolean | null;
   ledgerLoss?: LedgerLoss | null;
   copyFolderHold?: "unconfirmed" | "missing" | "other" | null;
@@ -4262,6 +4266,8 @@ export type PassCopyIssue = {
   file?: string | null;
   path?: string | null;
   folderChanged?: boolean;
+  passFolderMissing?: boolean;
+  warnsPhoto: boolean;
   inPassFolder?: boolean;
   place?: string | null;
   target?: string | null;
@@ -4283,6 +4289,8 @@ export type PassCopyIssues = {
   unlisted?: number;
   noted?: number;
   folderChanged?: number;
+  passFolderMissing?: number;
+  warnsPhoto: number;
   inPassFolder?: number;
   moved?: number;
   acknowledged?: number;
@@ -5010,9 +5018,10 @@ export type ProjectDeleted = {
 };
 
 export type ProjectHolds = {
-  unidentified: number;
-  fileNames: number;
-  pictures: number;
+  unidentified: number | null;
+  fileNames: number | null;
+  pictures: number | null;
+  correctionSet?: string | null;
   secondChecks?: number | null;
   undecided?: number | null;
 };
@@ -5071,6 +5080,7 @@ export type ProjectResponse = {
   validationPolicy?: { [key: string]: unknown } | null;
   automaticPassState?: "unknown" | "held" | null;
   modelCount?: number | null;
+  readAt?: string | null;
   [key: string]: unknown;
 };
 
@@ -5439,7 +5449,10 @@ export type RemovalSummary = {
   secondChecks?: number | null;
   operating?: boolean | null;
   undeliveredCorrections?: number | null;
+  unverifiedDecisionIds?: Array<string>;
   correctionIds?: Array<string>;
+  allCorrectionIds?: Array<string>;
+  correctionSet?: string | null;
   correctionMessage?: string;
 };
 
@@ -5791,6 +5804,9 @@ export type ReviewQueueView = {
   unavailable?: {
     [key: string]: "review_origin_missing" | "upgrade_check_running" | "records_preparing" | "unavailable";
   };
+  readAt?: {
+    [key: string]: string;
+  } | null;
   leftOut?: {
     [key: string]: LeftOut;
   };
@@ -5837,6 +5853,8 @@ export type RoutedCounts = {
   passed: number;
   rejected: number;
   review: number;
+  modelReview?: number | null;
+  heldPasses?: number | null;
   reviewDefects: number;
   reviewGood: number;
   reviewUnknown?: number;
@@ -5968,9 +5986,9 @@ export type ServerDiskReport = {
   totalBytes: number;
   freeBytes: number;
   minimumFreeBytes: number;
+  unavailableProjects?: number;
   afterUpgrade?: string | null;
   backup: BackupStatus;
-  unavailableProjects?: number;
 };
 
 export type ServerQueue = {
@@ -5989,10 +6007,32 @@ export type SessionReuse = {
   checkedAt?: string | null;
 };
 
+export type Settings_Input = {
+  key?: string | null;
+  model?: "gpt-4.1-mini" | "gpt-4.1";
+  provider?: "openai" | "local";
+  local_url?: string | null;
+  local_model?: string | null;
+  local_key?: string | null;
+  reuse_local_key?: boolean;
+  local_ca?: string | null;
+  allow_filenames?: boolean;
+  steps?: number;
+  tokens?: number;
+  seconds?: number;
+};
+
 export type Settings_Output = {
   secondCheckPercent: number;
   secondCheckBlind?: boolean | null;
   partCheckAllowed?: boolean | null;
+};
+
+export type SettingsChange = {
+  secondCheckPercent?: number | null;
+  secondCheckBlind?: boolean | null;
+  partCheckAllowed?: boolean | null;
+  expected?: SettingsRead | null;
 };
 
 export type SettingsForecast = {
@@ -6004,6 +6044,12 @@ export type SettingsForecast = {
   testCounts?: {
     [key: string]: number;
   } | null;
+};
+
+export type SettingsRead = {
+  secondCheckPercent?: number | null;
+  secondCheckBlind?: boolean | null;
+  partCheckAllowed?: boolean | null;
 };
 
 export type Settlement = {
@@ -6960,7 +7006,7 @@ export type UpgradeReport = {
   release: string;
   at: string;
   result: "passed" | "blocked" | "overridden";
-  outcome?: "opened" | "returned" | "kept" | "return_failed" | "returned_by_person" | null;
+  outcome?: "stopped" | "opened" | "returned" | "kept" | "return_failed" | "returned_by_person" | null;
   models: Array<UpgradeModelCheck>;
   findings: Array<UpgradeFinding>;
   findingsTotal: number;
@@ -7276,7 +7322,7 @@ export type WebhookState = {
   url: string | null;
   reentryRequired?: boolean;
   pendingCount: number;
-  failedCount?: number;
+  failedCount?: number | null;
   attempts: Array<DeliveryAttempt>;
 };
 
@@ -7340,12 +7386,6 @@ export type backend__api__v2__response_models__FieldEvidence = {
   lastChange: string | null;
 };
 
-export type backend__api__v2__review_queue__Settings = {
-  secondCheckPercent: number;
-  secondCheckBlind?: boolean | null;
-  partCheckAllowed?: boolean | null;
-};
-
 export type backend__api__v2__routing_forecast__FieldEvidence = {
   confirmed: number;
   missed: number;
@@ -7365,21 +7405,6 @@ export type backend__assistant__api__Decision = {
   requestId: string;
   approve: boolean;
   visibleMs?: number | null;
-};
-
-export type backend__assistant__api__Settings = {
-  key?: string | null;
-  model?: "gpt-4.1-mini" | "gpt-4.1";
-  provider?: "openai" | "local";
-  local_url?: string | null;
-  local_model?: string | null;
-  local_key?: string | null;
-  reuse_local_key?: boolean;
-  local_ca?: string | null;
-  allow_filenames?: boolean;
-  steps?: number;
-  tokens?: number;
-  seconds?: number;
 };
 
 export interface Operations {
@@ -7459,7 +7484,7 @@ export interface Operations {
     };
   };
   "PUT /api/v2/assistant/settings": {
-    body: backend__assistant__api__Settings;
+    body: Settings_Input;
     responses: {
       "200": AssistantSettingsResponse;
       "422": AssistantLocalFailure;
@@ -10619,7 +10644,7 @@ export interface Operations {
     path: {
       project_id: string;
     };
-    body: backend__api__v2__review_queue__Settings;
+    body: SettingsChange;
     responses: {
       "200": Settings_Output;
       "422": HTTPValidationError;

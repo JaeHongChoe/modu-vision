@@ -8,7 +8,7 @@ from contextlib import closing, contextmanager
 from contextvars import ContextVar
 from pathlib import Path
 
-from . import record_wait
+from . import at_rest, record_wait, shared_cards
 from . import duplicate_labels, legacy_inputs, read_form, review_claims, store
 
 PIXELS = "json_extract(body,'$.pixelSha256')"
@@ -216,14 +216,6 @@ def card(project):
         reader.close()
 
 
-def _stamp(path):
-    try:
-        st = path.stat()
-    except OSError:
-        return None
-    return st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns
-
-
 @contextmanager
 def connection(project):
     if read_form.active():
@@ -235,7 +227,7 @@ def connection(project):
     reader = _card.get()
     if reader and (reader.project is not project or reader.owner != threading.get_ident()):
         reader = None
-    stamp = _stamp(path) if reader else None
+    stamp = at_rest.store_mark(path) if reader else None
     timeout = record_wait.seconds(directory, WAIT_SECONDS)
     reuse = reader and reader.db is not None and stamp and stamp == reader.stamp
     if reuse:
@@ -493,6 +485,7 @@ def metadata(db):
     state.directory = getattr(db, "directory", None) or (Path(file).parent if file else None)
     review_claims.reconcile_label_claims(db, state)
     state.setdefault("teamDefaultRole", DEFAULT_ROLE)
+    shared_cards.settings_read(state.directory, state)
     counts = json.loads(counts)
     # Derived on every read. The revision trigger drops it on settings-only writes.
     state["photoLabels"] = store.photo_labels(counts)

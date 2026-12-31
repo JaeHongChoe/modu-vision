@@ -5,6 +5,7 @@ does not replace their histories or implement the S1-06 upload/object store.
 """
 from __future__ import annotations
 
+from backend.data_names import PROJECT_ID as _ID
 from backend.engine.global_store_paths import resolve_store_path, store_admission
 from contextvars import ContextVar
 from contextlib import contextmanager
@@ -20,7 +21,6 @@ from urllib.parse import parse_qs
 from fastapi import HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-_ID = r'^[A-Za-z0-9_.:-]{1,128}$'
 
 
 class ProjectContext(BaseModel):

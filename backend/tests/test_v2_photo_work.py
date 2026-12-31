@@ -242,6 +242,23 @@ def test_exclusion_refusals_change_nothing(server, project):
     assert api.get(base(project) + "/photo-organize/people").json()["code"] == "team_required"
 
 
+def test_excluded_copy_keeps_the_name_seen_in_the_editor(server):
+    from backend.tests.test_api_v2 import png
+
+    _, api = server
+    pid = create(api, "중복 사진", "detection")
+    path = base(pid)
+    for _ in range(2):
+        ticket = api.post(path + "/imports", files=[("files", ("part.png", png(), "image/png"))]).json()
+        assert wait(api, pid, ticket["id"])["state"] == "done"
+    copy = next(row for row in photos(api, pid)["items"] if row.get("duplicateOf"))
+    assert copy["name"] == "part-2.png"
+    selection = {"ids": [copy["id"]], "revisions": {copy["id"]: copy["revision"]}}
+    api.post(path + "/photos/exclude", json=selection).raise_for_status()
+    [excluded] = api.get(path + "/photos/excluded").json()["items"]
+    assert (excluded["id"], excluded["name"]) == (copy["id"], copy["name"])
+
+
 @pytest.mark.parametrize("logged", [True, False], ids=["logged", "before the log"])
 def test_detection_states_and_restore_with_a_removed_class(server, logged):
     from backend.api.v2 import store

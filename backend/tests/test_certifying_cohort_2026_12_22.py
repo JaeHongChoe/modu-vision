@@ -9,7 +9,8 @@ from backend.engine import checkpoint_paths
 from backend.engine.getitune_detection import Detector
 from backend.tests.evaluation_record import measured_files
 from backend.tests.stored_answers import classified, found_or_lost
-from backend.tests.test_getitune_journey import daemon  # noqa: F401
+from backend.tests.test_getitune_journey import daemon, unlearned_is_kept  # noqa: F401
+from backend.tests.training_end import require_done
 
 
 def steps(defects):
@@ -306,8 +307,11 @@ def test_the_forecast_reads_the_same_answer():
     assert "certification" in routing_forecast.StoredEvidence.model_fields
 
 
-def test_a_one_button_detection_training_stores_what_it_measured_on_its_test_photos(daemon):
+def test_a_one_button_detection_training_stores_what_it_measured_on_its_test_photos(unlearned_is_kept, daemon):  # noqa: F811
     """One real, tiny training: 32 reviewed photos get a test part and the stored evaluation uses it.
+
+    The one button takes no settings, and its default teaches a detector nothing on plain photos: the case is about what
+    is stored after the training, so the check of what was learned is left out (``unlearned_is_kept``).
 
     On the CPU by default. MODU_V2_DETECTION_GPU_SMOKE=1 takes the one free GPU named in CUDA_VISIBLE_DEVICES."""
     import io
@@ -335,7 +339,7 @@ def test_a_one_button_detection_training_stores_what_it_measured_on_its_test_pho
     started = api.post(base + "/training", json={"speed": "fast", "confirmations": ["pretrained_required"]})
     assert started.status_code == 202, started.text
     job = wait(api, pid, started.json()["id"], timeout=300, while_moving=True)
-    assert job["state"] == "done", job
+    require_done(job)
     used = {p["id"]: p["split"] for p in api.get(base + "/photos", params=dict(limit=60)).json()["items"]}
     test = {photo for photo, side in used.items() if side == "test"}
     assert len(test) >= 4 and set(used.values()) == {"train", "val", "test"}

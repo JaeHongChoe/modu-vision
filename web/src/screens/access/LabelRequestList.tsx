@@ -1,4 +1,4 @@
-import { useQuery } from '@tanstack/react-query';
+import { useQuery } from '../../api/cacheWrite';
 import { useState } from 'react';
 import { useApi, useProject } from '../../api';
 import { REQUEST_PAGE } from '../../api/labelRequests';

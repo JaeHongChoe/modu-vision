@@ -5,6 +5,9 @@ import type { InspectionPage } from '../src/api/generated';
 import type { InspectionRun } from '../src/api/inspection';
 import { emptyInspectionFolder, partImage, writeInspectionPhotos } from './images';
 import { api, call, fixture, trainFast, until, upload } from './site-helpers';
+import { reportTraining, watchTraining } from './training-evidence';
+
+test.afterEach(reportTraining);
 
 // 첫날의 길을 실제 서버로 확인한다 (docs/rebuild/first-day-simplicity-2026-12-22.md).
 
@@ -112,6 +115,7 @@ test('첫 모델의 결과에서 바로 시작한 폴더 검사는 비운영 검
     })),
   );
   await api(`/projects/${id}`, { normalLabel: '양품' }, 'PATCH');
+  const read = watchTraining(page, id);
   await trainFast(id);
 
   await page.goto(`/p/${id}/operate`);
@@ -127,13 +131,13 @@ test('첫 모델의 결과에서 바로 시작한 폴더 검사는 비운영 검
   const runId = new URL(page.url()).pathname.split('/').pop()!;
   const run = await until(
     '첫 폴더 검사',
-    () => api<InspectionRun>(`/projects/${id}/inspections/${runId}`),
+    () => read<InspectionRun>(`/projects/${id}/inspections/${runId}`),
     (r) => !['accepted', 'running'].includes(r.state),
     300_000,
   );
   expect(['completed', 'needs_review']).toContain(run.state);
   expect(run.trial).toBe(true);
-  const rows = await api<InspectionPage>(`/projects/${id}/inspections/${runId}/rows?limit=100`);
+  const rows = await read<InspectionPage>(`/projects/${id}/inspections/${runId}/rows?limit=100`);
   expect(rows.items.length).toBe(8);
   expect(rows.items.filter((row) => row.verdict === 'OK')).toEqual([]);
   await page.reload();

@@ -27,7 +27,6 @@ import json
 import os
 from pathlib import Path
 import signal
-import socket
 import statistics
 import subprocess
 import sys
@@ -38,6 +37,7 @@ import numpy as np
 from PIL import Image
 import pytest
 
+from bound_listeners import start_external
 from collector import Collector, Spool
 from gateway import Inspector, Part, Refused, SpoolFrames
 from linesim import FaultProxy
@@ -53,43 +53,29 @@ SETTLE = .3
 PUBLISHER = Path(__file__).with_name("rtsp_publisher.py")
 
 
-def free_port():
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        return s.getsockname()[1]
-
-
-def wait_port(port, seconds=10):
-    end = time.monotonic() + seconds
-    while time.monotonic() < end:
-        try:
-            socket.create_connection(("127.0.0.1", port), .2).close()
-            return
-        except OSError:
-            time.sleep(.05)
-    raise AssertionError(f"nothing listening on {port}")
-
-
 class RtspServer:
     """MediaMTX on loopback: RTSP over TCP only, no API, metrics, HLS, WebRTC, RTMP, SRT or playback."""
 
     def __init__(self, folder):
         self.folder = Path(folder)
-        self.port = free_port()
+        self.port = None
         self.process = None
         self.config = self.folder / "mediamtx.yml"
+
+    def launch(self, port, log):
         self.config.write_text(
             "logLevel: warn\nlogDestinations: [stdout]\nreadTimeout: 10s\nwriteTimeout: 10s\n"
             "api: false\nmetrics: false\npprof: false\nplayback: false\n"
             "rtsp: true\nrtspTransports: [tcp]\nrtspEncryption: \"no\"\n"
-            f"rtspAddress: 127.0.0.1:{self.port}\n"
+            f"rtspAddress: 127.0.0.1:{port}\n"
             "rtmp: false\nhls: false\nwebrtc: false\nsrt: false\nmoq: false\n"
             "paths:\n  cam:\n    source: publisher\n", encoding="utf-8")
 
+        return subprocess.Popen([MEDIAMTX, str(self.config)], cwd=self.folder, stdout=log, stderr=log)
+
     def start(self):
-        log = (self.folder / "mediamtx.log").open("ab")
-        self.process = subprocess.Popen([MEDIAMTX, str(self.config)], cwd=self.folder, stdout=log, stderr=log)
-        wait_port(self.port)
+        # A deliberate restart must keep the address already used by the publisher.
+        self.process, self.port = start_external(self.launch, self.folder / "mediamtx.log", fixed=self.port)
 
     def kill(self):
         if self.process and self.process.poll() is None:

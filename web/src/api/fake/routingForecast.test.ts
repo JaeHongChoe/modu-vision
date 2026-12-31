@@ -108,7 +108,9 @@ describe('사람이 확인할 양', () => {
     for (const count of [0, 7]) {
       const run = { ...f, evaluation: { ...f.evaluation!, rejected: 79, rejectSample: count } };
       const html = text(renderToStaticMarkup(view(run, false)));
-      expect(html).toContain(`불합격 79장 재검 34장 불합격 중 확인 표본 약 ${count}장`);
+      expect(html).toContain(
+        `불합격 79장 사람이 확인할 사진 34장(재검 3 + 보류한 합격 후보 31) 불합격 중 확인 표본 약 ${count}장`,
+      );
       expect(html).toContain('표본 확인에 적용하는 비율은 5%입니다.');
       expect(html).not.toContain('표본 설정은');
       expect(html).toContain('실제 비율은 다를 수 있습니다');

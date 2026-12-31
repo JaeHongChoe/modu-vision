@@ -272,6 +272,7 @@ def other_files(project, model_id, entry=None):
 
 def retested(project, state, model_id, latest):
     """Use the same decision and denominators as the original model card."""
+    from .review_counts import own_review
     scores = latest["metrics"]
     flagged, rejected = count(scores.get("flaggedGood")), count(scores.get("falseRejects"))
     if scores.get("goods") is None and scores.get("defects") is None:
@@ -294,8 +295,8 @@ def retested(project, state, model_id, latest):
     return answer(dict(total=scores.get("total"), good=scores.get("goods"), defects=scores.get("defects"),
                        missed=scores.get("missed"), rejected=rejected, reviewGood=review_good,
                        # What the model itself was not sure of, without the passes that this release holds.
-                       review=next((scores[key] for key in ("modelReview", "recordedReview") if scores.get(key) is not None),
-                                   scores.get("review"))),
+                       # An evaluation that does not tell them has no such number: its total is no 재검.
+                       review=own_review(scores)),
                   no_line=no_line, split="test",
                   helps=_helps(project, validation) if project["task"] == "classification" else None)
 

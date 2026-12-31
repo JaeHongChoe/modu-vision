@@ -179,7 +179,7 @@ def write_zero(project, pipe):
     try:
         # C5 (R6-4): the store refuses a save made from a read older than the raise. Adjusted by the worker: the
         # reviewer's child expected its stale save to go through; now the refusal itself is asserted.
-        review_queue.review_settings(project["id"], request, review_queue.Settings(secondCheckPercent=0))
+        review_queue.review_settings(project["id"], request, review_queue.SettingsChange(secondCheckPercent=0))
     except store.ApiV2Error as error:
         assert (error.status, error.code) == (409, "project_changed"), error.code
     else:

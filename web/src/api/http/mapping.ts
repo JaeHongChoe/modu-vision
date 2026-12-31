@@ -234,6 +234,7 @@ export function summaryFromServer(
     cover,
     ...(p.sample ? { sample: true } : {}),
     ...(p.lastTraining ? { lastTraining: p.lastTraining } : {}),
+    ...(p.readAt ? { readAt: p.readAt } : {}),
   };
 }
 
@@ -253,6 +254,7 @@ export function annotatedPhoto(p: ServerPhoto & { width: number; height: number 
     ...(p.inputIssue ? { inputIssue: p.inputIssue } : {}),
     id: p.id,
     file: p.name,
+    ...(p.duplicateOf ? { duplicateOf: p.duplicateOf } : {}),
     url: p.thumbnailUrl,
     original: { url: p.originalUrl ?? preview, width: p.width, height: p.height },
     ...(!p.originalUrl ? { preview } : {}),

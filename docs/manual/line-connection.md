@@ -762,6 +762,7 @@ opcua_trust = "/home/LINE_USER/.config/modu-line/opcua/trusted"
 | `pass_rule_changed`, `normal_label_changed`, `inspection_region_changed` | 판정한 뒤 판정 기준, 양품 이름표, 검사 영역이 바뀌었습니다. 원래대로 되돌린 경우도 같습니다. |
 | `model_not_designated`, `redesignation_confirmation_required` | 운영 모델이 바뀌었거나 다시 지정되었습니다. |
 | `model_files_changed`, `model_files_unconfirmed` | 운영 모델의 파일이 바뀌었거나, 어떤 파일로 판정했는지 확인할 수 없습니다. 모델 파일을 기록하지 않던 이전 버전의 합격도 여기에 해당합니다. |
+| `learning_check_failed` | 운영 모델이 학습을 마칠 때 성과를 자동으로 확인하지 못했습니다. 다시 학습한 모델을 지정하기 전에는 모델의 합격으로 답하지 않습니다. |
 | `drift_hold` | 사진이 도착한 뒤 변화 감지로 자동 합격을 보류한 적이 있습니다. 보류를 이미 해제한 경우도 같습니다. |
 | `drift_collecting`, `drift_no_reference`, `drift_calculation_failed` | 변화 감지가 이 라인의 사진 200장을 아직 확인하지 못했거나, 비교 기준이 없거나, 최근 사진을 확인하지 못하고 있습니다. |
 | `pass_candidate_held`와 현장 근거의 사유 | 저장 평가나 현장 확인 결과가 자동 합격 기준을 더 이상 충족하지 않습니다. |
@@ -770,6 +771,7 @@ opcua_trust = "/home/LINE_USER/.config/modu-line/opcua/trusted"
 | `record_unmatched` | 판정 기록을 확인할 수 없어 합격으로 두지 않습니다. 해석할 수 없는 항목이 있거나, 검사 이력과 내용이 다르거나, 두 사람 확인을 대조할 수 없는 경우입니다. 사람이 다시 판정해야 합니다. |
 | `unlinked_reject` | 어느 사진의 것인지 확인할 수 없는 불합격 기록이 프로젝트에 있습니다. 운영 현황에서 해당 기록과 해결 방법을 확인하십시오. |
 | `timeout` | 부품의 남은 시간이 지났습니다. |
+| `no_completion_signal` | 사진 파일의 저장이 끝났는지 확인할 수 없습니다. 모델은 합격으로 보았지만 사람이 부품과 사진을 확인해야 합니다. 들어오는 방식을 `기본`으로 둔 실시간 검사의 사진에 붙는 사유이며, 라인 연결로 직접 보낸 사진에는 붙지 않습니다. |
 | `line_pass_not_released` | 이번 버전의 라인 연동은 합격을 내보내지 않습니다. 이번 버전에서는 다른 사유보다 먼저 적용됩니다. |
 
 **사진이 부품의 것인지 확인되지 않은 기록(`capture`가 있는 기록)은 사람이 합격으로 확정해도 합격이 되지 않습니다.** 사진을 본 사람은 그 사진이 기록에 적힌 부품의 것인지 알 수 없기 때문입니다. 누가 언제 양품으로 보았는지는 의견으로 남고, 판정은 목록, 건수, 내려받기, 알림, 사본, 라인 응답에서 모두 재검(`capture_unproven`)입니다. 사람이 불합격으로 확정하면 어디에서나 불합격입니다. 현장에서 부품을 직접 다시 확인하십시오.

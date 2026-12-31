@@ -142,7 +142,11 @@ def test_bounded_decision_list_and_stale_approval(reviewers, monkeypatch, extra)
         assert key in seen["correctionMessage"]
     if extra + 1 > n:
         assert f"외 {extra + 1 - n}건" in seen["correctionMessage"]
-    assert fields(seen) == fields(confirm(case, seen).raise_for_status().json()["removed"]) == fields(recorded(case))
+    expected = fields(seen)
+    if extra + 1 > n:
+        expected["correctionIds"] = sorted(f"{case.root.name}-{i}" for i in range(1, extra + 2))
+        assert seen["allCorrectionIds"] == expected["correctionIds"]
+    assert expected == fields(confirm(case, seen).raise_for_status().json()["removed"]) == fields(recorded(case))
 
 
 @pytest.fixture
@@ -173,7 +177,8 @@ def test_unknown_across_receipt_upgrade(controlled_index, session, reviewers, mo
             db.execute("drop table notice_corrections")
         decision_records.forget(directory)
     seen = seen_before(case)
-    assert seen["undeliveredCorrections"] is None and seen["correctionIds"] == [case.id]
+    assert seen["undeliveredCorrections"] is None and seen["correctionIds"] == []
+    assert seen["unverifiedDecisionIds"] == [case.id]
     assert seen["secondChecks"] is None and seen["undecided"] is None
     if route == "assistant":
         rid, _, card = pending(session, "delete_project", dict(project_id=case.project["id"]))

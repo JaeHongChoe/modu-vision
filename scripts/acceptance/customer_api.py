@@ -888,7 +888,8 @@ UPDATED = {
     # Earlier acceleration approvals do not activate a runtime. The page reports session reuse instead.
     MODEL + "/acceleration": ".applied- .usage- .lastFallback-",
     SERVER + "/inspection-folders": ".orderRevision",  # now includes folder permissions
-    PROJECT + "/training/catalogue": ".models[].defaults.epochs .models[].typicalUse",
+    PROJECT + "/training/catalogue": (".models[].defaults.epochs .models[].typicalUse "
+                                      ".models[].defaults.patience .models[].ranges.patience[]"),  # catalogue_says
     PROJECT + "/training/estimate": ".basis .estimatedSeconds .trainingDevice",  # next training, new default recipe
     # An additional alert for a 30-day certificate or for a receiver excluded from the backup.
     SERVER + "/admin-summary": ".alerts.projectsWithIssues",
@@ -1474,7 +1475,28 @@ def excepted(place, allowed):
     return place in allowed or not place.endswith(("+", "-", ".length")) and any(place.startswith((one + ".", one + "[")) for one in allowed)
 
 
+# When figures were read that are not of this moment (``shared_cards.Page.figures``). A project whose files are busy at the
+# moment of a question has it, and at the next question it has none: whether it is there says nothing of the data. Its own
+# rule in ``ADDED`` reads what it holds, in the answer after the update and in the one after a restore.
+READ_AT = {"/api/v2/home": "items", "/api/v2/projects": "items", PROJECT + "/review": None}
+
+
+def without_read_at(group, body):
+    """The answer without these times, for the comparison of two answers of this release."""
+    group = group.partition("?")[0]
+    if group not in READ_AT:
+        return body
+    try:
+        answer = json.loads(body)
+        for row in answer.get(READ_AT[group], []) if READ_AT[group] else [answer]:
+            row.pop("readAt", None)
+    except (ValueError, UnicodeError, AttributeError, TypeError):   # no answer of this route: it is compared as it is
+        return body
+    return json.dumps(answer).encode()
+
+
 def unlike_the_update(group, url, updated, restored):
+    updated, restored = without_read_at(group, updated), without_read_at(group, restored)
     if group in (PROJECT + "/operations-status", PROJECT + "/decision-webhook", SERVER + "/admin-summary", SERVER + "/backups"):
         updated, restored = between(url, updated, restored)
     if group in DAILY:
@@ -1633,6 +1655,18 @@ def revised(now, was, *_):
     return type(now) is int and now > (was if type(was) is int else 0)
 
 
+def carries_the_mark(model):
+    """Could the learning of this model not be checked (finished_model.require_learned)? Asked of the data folder itself, and not of
+    an answer of the server. Only the photos of such a model may wait for ``pass_stops.LEARNING_UNCHECKED``."""
+    mark = product("pass_stops").finished_model.CHECK_FAILED
+    return bool(model) and any(Path(os.environ["MV_DATA"]).glob(f"projects/*/models/{model}/{mark}"))
+
+
+def rightly_unchecked(code, model):
+    """A reason is the one of an unchecked model only where the model is one. Every other reason has its own rule."""
+    return code != product("pass_stops").LEARNING_UNCHECKED or carries_the_mark(model() if callable(model) else model)
+
+
 def same_reasons(now, was, kept, sent):
     """The same reasons in the same order, each with the fields it had. Only the sentence can be another one."""
     before = [dict(code=code) for code in sent.get("reasons") or ()] if was is ABSENT else was
@@ -1644,7 +1678,8 @@ def held_reasons(now, was, kept, sent):
     """Why a pass is held, by codes that the product has a sentence for. None of them is why it had passed."""
     reasons = product("decision_reasons")
     return (isinstance(now, list) and bool(now) and all(map(text, now)) and "OK" not in now and not {*now} & {*(kept.get("reasons") or ())}
-            and all(product("pass_stops").shown(one)["message"] != reasons.reason_message("") for one in now))
+            and all(product("pass_stops").shown(one)["message"] != reasons.reason_message("") for one in now)
+            and all(rightly_unchecked(one, kept.get("modelId")) for one in now))
 
 
 def held_details(now, was, kept, sent):
@@ -2608,12 +2643,36 @@ def workload_says(left, right, policy, calibration):
     return says
 
 
+def detection_network(catalogue, model):
+    return catalogue.get("task") == "detection" and model["model"] not in product("training_options").PATCH_MODELS
+
+
+def patience_with_weights(value, was, now, url):
+    """The published waiting time of a detector, also when this release offers a start from nothing first."""
+    old = was["defaults"].get("patience")
+    return same(value, old if detection_network(now[-1], was) and number(old) else None)
+
+
 def catalogue_says(left, right):
-    """The recipes of this release where weights are installed: the feature classifier is the default for any number of
-    names, and a network that can start from an installed file is offered that way first."""
+    """A detector from nothing waits all its rounds. Where weights are installed the feature classifier is the default
+    for any number of names, and a network that can start from an installed file is offered that way first."""
     # The share of a part without photos: 0 in the published program, 0.0 since splits.default_ratios. The same number.
     says = {("models", i, "defaults", "splitRatios", part): 0. for i, model in enumerate(left["models"])
             for part, share in enumerate(model["defaults"].get("splitRatios") or ()) if type(share) is int and share == 0}
+    for i, model in enumerate(left["models"]):
+        # training_options.bounds and training_catalogue. The rotated RF-DETR has no patience setting.
+        detector = detection_network(left, model)
+        if "patience" in model.get("ranges", {}):
+            says["models", i, "ranges", "patience"] = (at(right, ("models", i, "ranges", "epochs"))
+                                                       if detector else model["ranges"]["patience"])
+        if "patience" in model["defaults"]:
+            old = model["defaults"]["patience"]
+            # ADDED reads a new field only when it is present.
+            weighted = ("models", i, "patienceWithWeights")
+            if detector and number(old) and at(right, weighted) is ABSENT:
+                says[weighted] = old
+            scratch = detector and at(right, ("models", i, "defaults", "pretrained")) is False
+            says["models", i, "defaults", "patience"] = at(right, ("models", i, "defaults", "epochs")) if scratch else old
     if not any(model["model"] == "frozen_resnet18" and model["engineAvailable"] for model in left["models"]):
         return says
     says["default",] = "frozen_resnet18"
@@ -3105,7 +3164,7 @@ def copies_told(value, was, now, url):
     if step != "compare" or model_of(now, url)[0] != journeyed():
         return value is None
     return holds(**dict.fromkeys(("missing", "waiting", "released", "unconfirmed", "unclear", "found", "elsewhere", "foreign", "replaced",
-                                  "noted", "folderChanged", "inPassFolder", "moved", "acknowledged"), zero),
+                                  "noted", "folderChanged", "inPassFolder", "warnsPhoto", "passFolderMissing", "moved", "acknowledged"), zero),
                  unlisted=exactly(1), settingsUnreadSince=none, notCompared=none, next=none, items=each(UNLISTED))(
         value, was, now, url) and [one["file"] for one in value["items"]] == [
         json.loads((root / "copy").read_text(encoding="utf-8"))[1] + "/합격"]
@@ -3223,7 +3282,7 @@ def lacks_receiver(value, was, now, url):
 RECEIVER_REENTRY = "판정 통보 수신 주소가 복원되지 않았습니다. 주소와 서명 암호를 다시 등록해 주십시오."   # operations_status
 UNCONFIRMED = ("이전 버전에서 등록한 판정별 복사 폴더입니다. 공유 폴더가 연결되어 있는지 확인한 뒤 '복사 폴더 확인'을 누르십시오. "
                "확인하기 전에는 이 폴더에 사본을 새로 넣지 않습니다.")   # inspection_folders.MARK_ISSUES
-UNLISTED = holds(state=exactly("unlisted"), run=exactly(""), publication=exactly(""), photoId=zero, folderChanged=exactly(False),
+UNLISTED = holds(state=exactly("unlisted"), inPassFolder=exactly(False), warnsPhoto=exactly(False), run=exactly(""), publication=exactly(""), photoId=zero, folderChanged=exactly(False),
                  finding=count, **dict.fromkeys(("at", "file", "folder", "place"), text),
                  **dict.fromkeys(("cause", "name", "other", "path", "reason", "target"), none))
 COUNTS = holds(**dict.fromkeys(("total", "good", "defects", "missed", "rejected", "review", "reviewGood", "reviewDefect"), count))
@@ -3306,6 +3365,40 @@ def an_evaluation(value, was, now, url):
     return value in [one["id"] for one in listed] if listed else value is None
 
 
+def work_parts(url, now):
+    """(re-checks, held passes) of the evaluation photos that a forecast counts, None where nothing here tells them.
+
+    The published version told the two apart only while it passed photos: ``passed`` are the passes that wait now, and its
+    ``review`` were the re-checks. Of a model that it held it gave one sum. The validation photos of its own chart are then
+    counted again without the hold. Of a test it did not keep how sure the model was of a right call, so there the parts are
+    those of the card in the same answer (``usable`` holds it to the published calls, ``cards_agree`` to the results)."""
+    project, model = model_of(now, url)
+    before = published(f"/projects/{project}/models/{model}/routing-forecast") or {}
+    was, evaluation, card = before.get("evaluation") or {}, now[0], now[-1].get("modelUse") or {}
+    if before.get("held") is False:
+        return was["review"], was["passed"]
+    counts, cells = own_counts(project, model), card.get("cells")
+    if evaluation.get("split") == "val" and counts and counts["total"] == evaluation["photos"]:
+        return counts["review"], was["review"] + was["passed"] - counts["review"]
+    if cells and card.get("split") == evaluation.get("split") and sum(cells.values()) == evaluation["photos"]:
+        return cells["goodReview"] + cells["defectReview"], cells["goodPassed"] + cells["defectPassed"]
+    return None
+
+
+def work_part(key):
+    """``modelReview`` or ``heldPasses`` of the forecast: together they are every photo that the published version passed or
+    sent to a person, and each is the part that ``work_parts`` finds. Both or neither, and neither only where nothing tells them."""
+    names = "modelReview", "heldPasses"
+
+    def rule(value, was, now, url):
+        told, parts = [now[0].get(name) for name in names], work_parts(url, now)
+        if told == [None, None]:
+            return parts is None
+        return (all(count(one) for one in told) and same(value, now[0][key]) and sum(told) == was["review"] + was["passed"]
+                and parts in (None, tuple(told)))
+    return rule
+
+
 def at_present(value, was, now, url):
     """results: what the threshold in force gives. Nobody sets one on this journey, so these are the measured counts."""
     # ``now`` has the published words again where ``release_says`` asked for its own: whether a line is missing is told by that.
@@ -3349,7 +3442,8 @@ BACKUP = {".alertAfterSeconds": UNKNOWN_COUNT, ".intervalSeconds": UNKNOWN_COUNT
           ".files": holds(count=count, bytes=count, keptCount=count, keptBytes=count, nextFits=either(none, flag),
                           upgradesToRemove=quiet, withoutRecord=quiet, damaged=quiet)}
 NOTED = either(none, holds(status=exactly("noted"), canReevaluate=flag, evaluatedAt=either(none, moment), notedAt=moment, reevaluatedAt=none))
-CATALOGUE = {".models[].fromNothing": none, ".models[].passLineNotice": none, ".searchRefusal": none}
+CATALOGUE = {".models[].fromNothing": none, ".models[].passLineNotice": none, ".models[].patienceWithWeights": none,
+             ".searchRefusal": none}
 ADDED = {
     CAPABILITIES: {".automaticPass": holds(offered=exactly(False), message=exactly(PASS_CLOSED)),
                    ".line": holds(offered=exactly(False), message=exactly(LINE_CLOSED)),
@@ -3357,16 +3451,19 @@ ADDED = {
     HOME: {".places": listed_once("items"), ".stoppedProjects": quiet, ".uncounted": quiet,
            **dict.fromkeys((".items[]" + name for name in (".automaticPassUnknown", ".copyFolderHold", ".currentEvaluation", ".ledgerLoss",
                                                            ".trainingHold", ".waitsToStore", ".watchBehind")), quiet),
+           ".items[].readAt": either(none, moment),   # figures of a moment ago, while the files of the project are busy
            **within(".items[].passCriterion", {**CRITERION, ".exceptionAvailable": none, ".exceptionNotice": none})},
-    "/api/v2/projects": {".stoppedProjects": quiet, **within(".items[]", PROJECT_VIEW)},
+    "/api/v2/projects": {".stoppedProjects": quiet, ".items[].readAt": moment, **within(".items[]", PROJECT_VIEW)},
     PROJECT: {".defaultReviewThreshold": like("reviewThreshold"), **PROJECT_VIEW},
     PROJECT + "/review/settings": {".partCheckAllowed": exactly(True), ".secondCheckBlind": exactly(True), **within(".validationPolicy", VALIDATION)},
+    # On Today, by project: only there, and only while a project is busy.
+    PROJECT + "/review": {".readAt": lambda value, *_: isinstance(value, dict) and bool(value) and all(map(moment, value.values()))},
     PROJECT + "/decisions": {**within(".items[]", DECISION), **within(".items[]", DECISION_FILE)},
     PROJECT + "/decision-search": {**within(".items[]", DECISION), **within(".items[]", DECISION_FILE)},
     PROJECT + "/decision-summary": {".humanPasses": human_passes, ".quick": zero, ".uncounted": zero, ".uncountedRecords": quiet,
                                     ".unreadable": quiet, ".unreadableFailed": quiet, ".unreadableLines": quiet},
     PROJECT + "/decision-webhook": {".reentryRequired": lacks_receiver},
-    PROJECT + "/disk-usage": {".bytes.linePhotos": zero},
+    PROJECT + "/disk-usage": {".bytes.linePhotos": zero, ".unavailableProjects": zero},
     PROJECT + "/drift": {".generatedAt": moment, ".since": either(none, lambda value, was, *_: value <= str(max(today()))),
                          ".timeZone": lambda value, *_: value == (os.environ.get("MV_TIMEZONE") or "UTC"),
                          ".days[].otherModels": either(none, of_other_models), ".days[].unreadableRecords": zero, ".days[].reviewJudged": flag},
@@ -3383,7 +3480,7 @@ ADDED = {
     RUN + "/results.csv": within(".items[]", {".당시 판정": quiet, ".지금 합격으로 내보내지 않는 이유": quiet, ".검토 시각(UTC)": like("검토 시각")}),
     RUN + "/photos/*/view": {".photoContent": original_of, ".region": none},
     PROJECT + "/models": within(".items[]", {
-        ".inspectionRefusal": none, ".learningCheckFailed": exactly(False), ".recordedMissesLeftOut": either(none, zero), ".modelUse": usable,
+        ".inspectionRefusal": none, ".learningCheckFailed": lambda value, was, *_: value is carries_the_mark(was["id"]), ".recordedMissesLeftOut": either(none, zero), ".modelUse": usable,
         ".metrics.val.misclassifiedDefects": called_good("val"), ".metrics.val.missed": counted_again("missed"), ".metrics.val.wrong": among("total"),
         ".metrics.test.misclassifiedDefects": called_good("test"), ".metrics.test.wrong": among("total"),
         ".metrics.test.earlierMissed": like("missed")}),
@@ -3407,6 +3504,7 @@ ADDED = {
         ".settingsForecast": at_present},
     MODEL + "/routing-forecast": {
         ".settingsRevision": settings_named, ".evaluationId": an_evaluation,
+        ".evaluation.modelReview": work_part("modelReview"), ".evaluation.heldPasses": work_part("heldPasses"),
         ".evaluation.reviewUnknown": zero, ".evaluationOrientation": none, ".trainingOrientation": none, ".modelUse": usable, ".remedy": none,
         ".notShown": exactly(NOT_SHOWN), ".stored.certification": stored_certificate, ".stored.leftOut": none, ".stored.units": none,
         ".stored.misclassifiedDefects": stored_miscalls,
@@ -3433,6 +3531,7 @@ ADDED = {
     PROJECT + "/report-jobs/*": {".issuedAt": either(none, moment)},
     PROJECT + "/training/catalogue": {
         ".searchRefusal": none, ".models[].passLineNotice": either(none, text),
+        ".models[].patienceWithWeights": patience_with_weights,
         ".models[].fromNothing": either(none, holds(**dict.fromkeys(("batchSize", "labels", "minimumSteps", "photos", "rounds"), count))),
         ".models[].defaults.splitRatios": split_shares, ".models[].ranges.splitRatios": exactly([0, 1])},
     PROJECT + "/training/estimate": {
@@ -4223,7 +4322,8 @@ def another_photo(earlier, row, url, rules=None):
             inner[place[-1]] = value
     stop = row.get("handoutStop")
     named_again = step == "continue" and alone(earlier) and isinstance(stop, dict) and stop.keys() == {"code", "message"} and all(
-        map(text, stop.values())) and (stop["code"] != STOP["code"] or same(stop, STOP)) and [row.get("reasonCode"), row.get("reasonMessage")] == [stop["code"], stop["message"]]
+        map(text, stop.values())) and (stop["code"] != STOP["code"] or same(stop, STOP)) and [row.get("reasonCode"), row.get("reasonMessage")] == [stop["code"], stop["message"]] and rightly_unchecked(
+        stop["code"], lambda: get(url.removeprefix("/api/v2").removesuffix("/photos"))["modelId"])
     rules = PHOTO_ROW if rules is None else rules
     whole = "reasonCode" in earlier   # an answer that gives reasons says all of ``due``
     for key in earlier.keys() | row.keys() | (due.keys() if whole else set()):
@@ -4318,6 +4418,22 @@ def records(save):
     result(f"projects={len(evidence['projects'])} rows={len(rows)} model, decisions and CSV match")
 
 
+def decide_meanwhile():
+    """A person rejects a photo that waits for a person, while an upgrade that was cut short is on record (R808). From here on
+    ``records`` holds the installation against the state with this verdict; everything else has to be as it was frozen."""
+    records(False)
+    run, _ = json.loads((root / "copy").read_text(encoding="utf-8"))
+    row = [row for row in get(run + "/photos")["items"] if not row["decision"]][-1]
+    decide(run, row, "NG", get(run))
+    # The return has something to lose only when the two places that people read say it (K118).
+    page = next((one["decision"] for one in get(run + "/photos")["items"] if one["id"] == row["id"]), None)
+    sheet = next((line.get("현재 판정") for line in listed("results.csv", get(run + "/results.csv"))["items"] if line.get("번호") == str(row["id"])), None)
+    if (page, sheet) != ("NG", "불합격"):
+        fail(f"the reject of photo {row['id']} is not what is read before the return: page {page}, CSV {sheet}")
+    records(True)
+    result("a verdict recorded between the cut upgrade and its return")
+
+
 def small():
     with contextlib.redirect_stdout(io.StringIO()):
         base, model = api.run("goodbad")
@@ -4370,6 +4486,6 @@ if __name__ == "__main__":
         attempt(action, lambda: {
             "small": small, "check-small": check_small, "work": work, "again": lambda: work(True), "admin": admin, "login": lambda: result("administrator signed in"),
             "save": lambda: snapshot(args[0], True), "compare": lambda: snapshot(args[0], False),
-            "notices": lambda: keep_notices(*args), "freeze": lambda: records(True), "records": lambda: records(False),
+            "notices": lambda: keep_notices(*args), "freeze": lambda: records(True), "records": lambda: records(False), "meanwhile": decide_meanwhile,
             "last": lambda: (inspect_last(), every_photo("last")), "hook": lambda: hook((root / "base").read_text(encoding="utf-8")),
         }[action]())

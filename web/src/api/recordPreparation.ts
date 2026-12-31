@@ -1,7 +1,12 @@
 import { ApiError } from './types';
 
+/** 서버가 제한된 시간 안에 화면 전체의 답을 만들지 못했다. 기록의 상태에 대해서는 아무것도 말하지 않는다. */
+export const notInTime = (error: unknown) =>
+  error instanceof ApiError && error.code === 'page_not_in_time';
+
+/** 기다리면 답이 온다: 기록을 정리하는 중이거나 이번에 시간이 모자랐다 */
 export const preparingRecords = (error: unknown) =>
-  error instanceof ApiError && error.code === 'records_preparing';
+  (error instanceof ApiError && error.code === 'records_preparing') || notInTime(error);
 
 export const PREPARATION_WAIT = 5_000;
 

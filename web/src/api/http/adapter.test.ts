@@ -504,6 +504,27 @@ describe('HTTP 어댑터: 프로젝트 관리와 양품 이름표', () => {
       ['DELETE', '/projects/p1', undefined],
     ]);
   });
+  it('삭제 승인에는 확인한 전체 판정의 식별값과 예시만 보낸다', async () => {
+    const s = fakeServer(() => ({ name: '나사', removed: { photos: 0, models: 1 } }));
+    const api = createHttpApi({ fetch: s.fetchImpl });
+    const ids = Array.from({ length: 200 }, (_, i) => `inspection-${i + 1}`);
+    const correctionSet = 'a'.repeat(64);
+    await api.deleteProject('p1', {
+      name: '나사',
+      photos: 0,
+      models: 1,
+      excluded: 0,
+      holds: { pictures: 1, fileNames: 0, unidentified: 0, correctionSet },
+      undeliveredCorrections: null,
+      correctionSet,
+      correctionIds: ids.slice(0, 5),
+      allCorrectionIds: ids,
+    });
+    const params = new URLSearchParams(s.calls.at(-1)?.url.split('?')[1]);
+    expect(JSON.parse(params.get('expectedHolds')!).correctionSet).toBe(correctionSet);
+    expect(JSON.parse(params.get('expectedCorrectionIds')!)).toEqual(ids.slice(0, 5));
+    expect(params.toString()).not.toContain('inspection-200');
+  });
   it('삭제 응답에서 전송하지 못한 정정 건수를 읽는다', async () => {
     const s = fakeServer(() => ({
       name: '나사',
@@ -840,7 +861,7 @@ describe('HTTP 어댑터: 묶음 업로드', () => {
     expect(result.interrupted).toBeFalsy();
   });
 
-  it('끊긴 묶음의 접수 내역이 답하지 않으면 정한 시간 뒤에 다시 보내고 끝난다', async () => {
+  it('끊긴 묶음의 접수 내역이 답하지 않으면 정한 시간 뒤에 저장되었는지 모른다고 끝난다', async () => {
     vi.useFakeTimers();
     try {
       const s = fakeServer((key) => {
@@ -855,18 +876,219 @@ describe('HTTP 어댑터: 묶음 업로드', () => {
       const api = createHttpApi({ fetch: hanging, pollMs: 1 });
       let result: object | undefined;
       void api.importPhotos('p1', { files: [file('a.png')] }).then((r) => (result = r));
-      await vi.advanceTimersByTimeAsync(3 * REREAD_LIMIT_MS - 1);
+      await vi.advanceTimersByTimeAsync(REREAD_LIMIT_MS - 1);
       expect(result).toBeUndefined();
       await vi.advanceTimersByTimeAsync(100);
       expect(result).toMatchObject({ added: 0, interrupted: true, retryOriginal: true });
-      // 같은 번호로 보내므로 앞의 것이 들어갔어도 사진이 두 번 들어가지 않는다.
-      const sent = s.calls.filter(isUpload).map((c) => c.headers?.['Idempotency-Key']);
-      expect(sent).toHaveLength(3);
-      expect(new Set(sent).size).toBe(1);
+      expect(s.calls.filter(isUpload)).toHaveLength(1);
     } finally {
       vi.useRealTimers();
     }
   });
+
+  /** 첫 전송의 답을 잃은 뒤 같은 번호로 이어서 보낸다. step에서 서버가 답하지 않는다. */
+  async function continued(step: '사진 수' | '예약' | '전송' | '작업 조회', alive = false) {
+    let again = false;
+    const s = fakeServer((key) => {
+      if (key.includes('/imports/reserve')) return { id: again ? 'r2' : 'r1' };
+      if (key.includes('/imports?')) {
+        if (!again) throw new TypeError('network');
+        return { ...job(0), id: 'r2', state: 'running' };
+      }
+      if (key.includes('/jobs/r2') && alive)
+        return { id: 'r2', state: 'running', stage: 'indexing' };
+      if (key.includes('/jobs/')) throw new TypeError('network');
+      return emptyPage;
+    });
+    const at = { 사진_수: '/photos', 예약: '/reserve', 전송: '/imports?', 작업_조회: '/jobs/' };
+    const held = at[step.replace(' ', '_') as keyof typeof at];
+    const hanging = ((input: RequestInfo | URL, init?: RequestInit) =>
+      again && String(input).includes(held)
+        ? new Promise<Response>(() => undefined)
+        : s.fetchImpl(input, init)) as typeof fetch;
+    const api = createHttpApi({ fetch: hanging, pollMs: 1 });
+    const input = { files: [file('a.png')], idempotencyKey: 'drop' };
+    let first: object | undefined;
+    void api.importPhotos('p1', input).then((r) => (first = r));
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(first).toMatchObject({ added: 0, interrupted: true, retryOriginal: true });
+    again = true;
+    const end: { result?: object; error?: ApiError } = {};
+    void api.importPhotos('p1', input).then(
+      (r) => (end.result = r),
+      (e: ApiError) => (end.error = e),
+    );
+    return end;
+  }
+
+  it.each(['사진 수', '예약', '전송', '작업 조회'] as const)(
+    '이어서 보낸 묶음도 %s의 답이 없으면 정한 시간 뒤에 저장되었는지 모른다고 끝난다',
+    async (step) => {
+      vi.useFakeTimers();
+      try {
+        const at = await continued(step);
+        await vi.advanceTimersByTimeAsync(REREAD_LIMIT_MS - 1);
+        expect(at).toEqual({});
+        await vi.advanceTimersByTimeAsync(10);
+        if (step === '사진 수') expect(at.error).toMatchObject({ code: 'unreachable' });
+        else expect(at.result).toMatchObject({ added: 0, interrupted: true, retryOriginal: true });
+      } finally {
+        vi.useRealTimers();
+      }
+    },
+  );
+
+  it.each([undefined, 'failed', 'done'] as const)(
+    '이어서 보내는 예약이 거절되어도 앞의 전송은 그 작업을 읽어서만 정한다 (읽은 상태: %s)',
+    async (state) => {
+      let again = false;
+      const s = fakeServer((key) => {
+        if (key.includes('/imports/reserve')) return { id: 'r1' };
+        if (key.includes('/jobs/r1') && again && state)
+          return { ...job(1), id: 'r1', state, receivedPaths: ['a.png'] };
+        if (key.includes('/imports?') || key.includes('/jobs/')) throw new TypeError('network');
+        return emptyPage;
+      });
+      const full = { code: 'disk_nearly_full', message: '공간 부족' };
+      const refusing = (async (input: RequestInfo | URL, init?: RequestInit) =>
+        again && String(input).includes('/reserve')
+          ? Response.json(full, { status: 507 })
+          : s.fetchImpl(input, init)) as typeof fetch;
+      const api = createHttpApi({ fetch: refusing, pollMs: 1 });
+      const receipts: unknown[] = [];
+      const input = {
+        files: [file('a.png')],
+        idempotencyKey: 'drop',
+        onReceipt: (_: number, value: unknown) => void receipts.push(value),
+      };
+      expect(await api.importPhotos('p1', input)).toMatchObject({ retryOriginal: true });
+      const sent = s.calls.filter(isUpload).length;
+      again = true;
+      const next = api.importPhotos('p1', input);
+      if (state === 'failed') {
+        await expect(next).rejects.toMatchObject({ code: 'disk_nearly_full' });
+        expect(receipts.at(-1)).toEqual([]);
+      } else {
+        const result = await next;
+        const unknown = state === undefined;
+        expect(result.added).toBe(unknown ? 0 : 1);
+        expect(result.retryOriginal ?? false).toBe(unknown);
+        expect(!!result.refused).toBe(unknown);
+      }
+      expect(s.calls.filter(isUpload)).toHaveLength(sent);
+    },
+  );
+
+  it('이어서 보낸 묶음을 서버가 처리하고 있다고 답하는 동안은 한도를 넘겨도 끊지 않는다', async () => {
+    vi.useFakeTimers();
+    try {
+      const at = await continued('전송', true);
+      await vi.advanceTimersByTimeAsync(5 * REREAD_LIMIT_MS);
+      expect(at).toEqual({});
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('취소한 묶음의 작업 조회가 아직 답하지 않아도, 이어서 보낸 것은 정한 시간 뒤에 끝난다', async () => {
+    vi.useFakeTimers();
+    try {
+      let sent = 0;
+      const s = fakeServer((k) => {
+        if (k.includes('/imports/reserve')) return { ...job(0), id: `r${sent}`, state: 'queued' };
+        return k.includes('/imports?') ? { ...job(0), id: 'r0', state: 'running' } : emptyPage;
+      });
+      const hanging = ((input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (url.includes('/imports?')) sent++;
+        return url.includes('/jobs/') || (url.includes('/imports?') && sent > 1)
+          ? new Promise<Response>(() => undefined)
+          : s.fetchImpl(input, init);
+      }) as typeof fetch;
+      const api = createHttpApi({ fetch: hanging, pollMs: 1 });
+      const input = { files: [file('a.png')], idempotencyKey: 'drop' };
+      const ctrl = new AbortController();
+      void api.importPhotos('p1', { ...input, signal: ctrl.signal });
+      await vi.advanceTimersByTimeAsync(100);
+      ctrl.abort();
+      let result: object | undefined;
+      void api.importPhotos('p1', input).then((r) => (result = r));
+      await vi.advanceTimersByTimeAsync(REREAD_LIMIT_MS - 1);
+      expect(result).toBeUndefined();
+      await vi.advanceTimersByTimeAsync(10);
+      expect(sent).toBe(2);
+      expect(result).toMatchObject({ added: 0, interrupted: true, retryOriginal: true });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it.each([
+    ['접수 내역을 읽지 못하면 저장된 장수를 모른다고 한다', false],
+    ['작업이 중지되었다고 답하면 0장이라고 한다', true],
+  ] as const)('취소한 묶음의 %s', async (_, answers) => {
+    const ctrl = new AbortController();
+    const s = fakeServer((k) => {
+      if (k.includes('/imports/reserve')) return { ...job(0), id: 'r1', state: 'queued' };
+      if (k.endsWith('/cancel')) return {};
+      if (k.includes('/imports?')) {
+        ctrl.abort();
+        return { ...job(0), id: 'r1', state: 'running' };
+      }
+      if (k.includes('/jobs/')) {
+        if (!answers) throw new TypeError('network');
+        return { ...job(0), id: 'r1', state: 'stopped' };
+      }
+      return emptyPage;
+    });
+    const receipts: unknown[] = [];
+    const result = await createHttpApi({ fetch: s.fetchImpl, pollMs: 1 }).importPhotos('p1', {
+      files: [file('a.png')],
+      signal: ctrl.signal,
+      onReceipt: (b, receipt) => receipts.push([b, typeof receipt]),
+    });
+    expect(result).toMatchObject({ added: 0, cancelled: true });
+    expect(result.uncounted ?? false).toBe(!answers);
+    // 모르는 묶음은 나중에 다시 물을 수 있게 남긴다.
+    expect(receipts).toEqual(answers ? [] : [[0, 'function']]);
+  });
+
+  it('사진이 들어간 뒤의 사진 수를 읽지 못해도 가져오기를 실패했다고 하지 않는다', async () => {
+    let stored = false;
+    const s = fakeServer((k) => {
+      if (k.includes('/imports/reserve')) return { id: 'j9' };
+      if (k.startsWith('POST')) {
+        stored = true;
+        return job(1);
+      }
+      if (k.includes('/jobs/')) return job(1);
+      if (stored) throw new TypeError('network');
+      return emptyPage;
+    });
+    const api = createHttpApi({ fetch: s.fetchImpl, pollMs: 1 });
+    expect(await api.importPhotos('p1', { files: [file('a.png')] })).toMatchObject({
+      added: 1,
+      unlabeled: 0,
+      cancelled: false,
+    });
+  });
+
+  it.each(['movePhotos', 'removePhotos'] as const)(
+    '%s: 저장된 뒤의 목록이 끊겨도 변경은 저장되었다고 말한다',
+    async (action) => {
+      const api = createHttpApi({
+        fetch: (async (_: unknown, init?: RequestInit) => {
+          if (init?.method === 'POST') return new Response('{}', { status: 200 });
+          throw new TypeError('network');
+        }) as typeof fetch,
+      });
+      const change =
+        action === 'movePhotos'
+          ? api.movePhotos('p1', ['a', 'b'], 'l:양품')
+          : api.removePhotos('p1', ['a', 'b'], { a: 1, b: 1 });
+      await expect(change).rejects.toMatchObject({ code: 'photo_list_unread' });
+    },
+  );
 
   it.each(['movePhotos', 'removePhotos'] as const)(
     '%s: 저장된 뒤의 목록이 답하지 않으면 변경은 저장되었고 목록만 읽지 못했다고 말한다',
@@ -1083,4 +1305,40 @@ it('잘못 분류한 사진을 볼 때 사진 판 번호가 없으면 수정 요
     api.resolveWrongPhoto('p', 'f', 'relabel', { label: '흠', revision: Number.NaN }),
   ).rejects.toMatchObject({ code: 'revision_required' });
   expect(s.calls).toHaveLength(0);
+});
+
+it('SV22 영역 제안의 재전송이 거절되면 현황을 읽고 같은 번호로 다시 누를 때까지 기다린다', async () => {
+  vi.useFakeTimers();
+  try {
+    let sends = 0;
+    const { calls, fetchImpl } = fakeServer(() => {
+      if (++sends === 1) throw new TypeError('끊김');
+      if (sends <= 3)
+        return Response.json(
+          { code: 'refused', message: '제안을 만들 수 없습니다.' },
+          { status: 409 },
+        );
+      return { id: 'answer' };
+    });
+    const refreshViews = vi.fn(async () => {});
+    const api = createHttpApi({ fetch: fetchImpl, refreshViews });
+    const start = () => api.smart!.prompt('p', 'a', { positive: [[1, 1]] });
+    const unknown = {
+      code: 'outcome_unknown',
+      message: expect.stringMatching(/제안을 만들 수 없습니다.*확인하지 못했습니다/),
+    };
+    const first = expect(start()).rejects.toMatchObject(unknown);
+    await vi.advanceTimersByTimeAsync(1000);
+    await first;
+    expect(sends).toBe(2);
+    await expect(start()).rejects.toMatchObject(unknown);
+    expect(refreshViews).toHaveBeenCalledTimes(2);
+    expect(refreshViews).toHaveBeenCalledWith('/projects/p/photos/a/smart-proposal');
+    expect(await start()).toMatchObject({ id: 'answer' });
+    const keys = calls.map((c) => new Headers(c.headers).get('Idempotency-Key'));
+    expect(keys[0]).toBeTruthy();
+    expect(new Set(keys).size).toBe(1);
+  } finally {
+    vi.useRealTimers();
+  }
 });

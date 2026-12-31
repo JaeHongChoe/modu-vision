@@ -274,7 +274,7 @@ print("independent reader sees warning:", bool(s["incomplete"]))
 
 
 @pytest.mark.parametrize("mode", ["crash", "readonly", "slow_exit", "last_write_failed"])
-def test_restart(tmp_path, mode):
+def test_restart(tmp_path, mode, recorder):
     code = """
 import os, sys, time
 from pathlib import Path
@@ -306,6 +306,9 @@ else:
     proc = subprocess.run([sys.executable, "-c", code, str(tmp_path / T.FILE), mode], timeout=15)
     if proc.returncode != (42 if mode == "crash" else 0):
         pytest.fail("unexpected subprocess termination")
+    # Finish the new recorder's first open before asking for the restart reason.
+    # A read while that transaction is pending can only promise "writing".
+    recorder._store(tmp_path / T.FILE)
     assert "stopped" in reasons(T.read(tmp_path / "projects", "p", 0))
 
 

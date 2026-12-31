@@ -526,16 +526,22 @@ def test_a_rename_into_the_pass_folder_that_takes_too_long_asks_again(floor, mon
         monkeypatch.setattr(live_copies, "_output", output)
     else:
         monkeypatch.setattr(live_copies, "_rename", renamed)
-    floor.say(part, "OK")
-    assert entered.wait(10)
-    until(lambda: floor.issues() is not None and live_copies._stuck, 10)
-    if word != "OK":
-        floor.say(part, word)
-    live_copies.settle(floor.project, wait=5)
-    assert floor.on_its_way(part)
-    if expected != REVIEW:
-        assert floor.issues() == (0, 1, [("waiting", REVIEW, expected)])
-    answers.set()
+    try:
+        floor.say(part, "OK")
+        assert entered.wait(10)
+        until(lambda: floor.issues() is not None and live_copies._stuck, 10)
+        if word != "OK":
+            floor.say(part, word)
+        live_copies.settle(floor.project, wait=5)
+        assert floor.on_its_way(part)
+        if expected != REVIEW:
+            # On withdrawal the review receipt cannot rule out a file already in pass.
+            place = None if expected == REJECT else REVIEW
+            assert floor.issues() == (0, 1, [("waiting", place, expected)])
+            if expected == REJECT:
+                assert floor.api.get(part.run).raise_for_status().json()["passCopyWarning"] == live_copies.WITHDRAW_WARNING
+    finally:
+        answers.set()
     until(lambda: floor.files(part.run) == [(part.pid, expected)] and floor.issues() is None, 20)
     floor.check(part, expected)
 

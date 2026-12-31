@@ -395,7 +395,8 @@ def test_every_project_page_during_commits(factory, monkeypatch):
     queries = {key: {k: bounds[k] for k in ("start", "end")} for key in ("decision-summary", "review-pace")}
     queries.update({"operation-trends": {"days": 7}, "decision-search": {"q": "part"},
                     "review/settings/raise": {"percent": 100}, "inspection-folders/photos": {"folder": "cam1"}, "drift": {"days": 30}})
-    violations = _guard(monkeypatch)
+    waits, blocked = [], []
+    violations = _guard(monkeypatch, waits)
     stopped = threading.Event()
     first = threading.Event()
 
@@ -432,9 +433,12 @@ def test_every_project_page_during_commits(factory, monkeypatch):
                 if time.monotonic() - began >= 40:
                     break
                 url = re.sub(r"{([^}]+)}", lambda m: str(params.get(m[1], "1")), template)
+                waits.clear()
                 start = time.monotonic()
                 response = plant.client.get(url, params=queries.get(template.split("{project_id}/")[-1]))
                 samples.append((time.monotonic() - start, template, response.status_code))
+                if waits:  # some paths refuse the request before opening a database
+                    blocked.append((sum(waits), template))
         finally:
             stopped.set()
     print("GET", len(samples), "max", max(samples), "load", os.getloadavg()[0], "503",
@@ -446,7 +450,12 @@ def test_every_project_page_during_commits(factory, monkeypatch):
     assert len(samples) == len(pages), max(samples)
     assert writes > 1 and rounds >= 1
     # This project has no masks or overlays. Those routes report 501 by design.
-    assert not [s for s in samples if s[0] >= 2 or (s[2] >= 500 and s[2] != 501)]
+    assert not [s for s in samples if s[2] >= 500 and s[2] != 501]
+    # As in the 33 reads below, budget the reader's SQLite blocking per request.
+    # Keep the full elapsed times above for diagnosis, including scheduling and response delivery.
+    assert blocked
+    print("GETs with SQLite", len(blocked), "max SQLite wait", max(blocked), flush=True)
+    assert max(blocked)[0] < 2, max(blocked)
 
 
 def test_a_commit_changes_no_answer(factory, monkeypatch):

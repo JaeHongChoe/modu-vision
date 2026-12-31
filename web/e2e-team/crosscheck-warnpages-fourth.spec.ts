@@ -119,6 +119,8 @@ const issue = {
   target: '재검',
   state: 'waiting',
   folderChanged: false,
+  inPassFolder: true,
+  warnsPhoto: true,
 };
 const image = partImage(201, true);
 
@@ -144,7 +146,7 @@ test('W23 합격 취소와 함께 온 게시 미확인 사본을 다른 검사�
   await page.route(api(p) + '/operations-status', async (route) => {
     await first.wait;
     // 게시 도중 멈춘 계획은 대기 중이지만 합격 취소가 아니다.
-    const planned = { ...issue, run: id, target: null };
+    const planned = { ...issue, run: id, target: null, inPassFolder: false, warnsPhoto: false };
     await route.fulfill({
       json: {
         ...status,
@@ -153,6 +155,7 @@ test('W23 합격 취소와 함께 온 게시 미확인 사본을 다른 검사�
           missing: 0,
           waiting: 2,
           inPassFolder: 1,
+          warnsPhoto: 1,
           items: [issue, planned],
           next: null,
         },
@@ -225,6 +228,7 @@ test('W25 한 답에 사본 경고가 두 사진에 있으면 프로젝트 전�
           missing: 0,
           waiting: items.length,
           inPassFolder: items.length,
+          warnsPhoto: items.length,
           items,
           next: null,
         },
@@ -330,4 +334,31 @@ test('W22 화면을 옮기지 않아도 61초 걸리는 조회 한 번과 30초 
   later.release();
   await expect(page.getByText(COPY)).toHaveCount(1);
   expect(early).toBe(true);
+});
+
+test('WP21 현황 조회가 실패해도 검사 목록이 알린 경고는 틀과 그 검사 행에만 보인다', async ({
+  page,
+}) => {
+  const p = await project(page);
+  await page.route(api(p) + '/inspections?*', (route) =>
+    route.fulfill({
+      json: {
+        items: [
+          { ...run, passCopyWarning: COPY },
+          { ...run, id: 'a'.repeat(32) },
+        ],
+        unreadable: [],
+        nextCursor: null,
+      },
+    }),
+  );
+  await page.route(api(p) + '/operations-status', (route) => route.abort('failed'));
+  await page.goto(path(p) + 'inspect');
+  await expect(page.getByText(W.readFailed)).toBeVisible();
+  await expect(page.locator('.project-warnings')).toContainText(COPY);
+  const table = page.locator('.inspector-runs');
+  await expect(table.getByText(W.mark)).toHaveCount(1);
+  await expect(
+    table.locator('tr').filter({ has: page.locator('a[href$="/' + id + '"]') }),
+  ).toContainText(W.mark);
 });

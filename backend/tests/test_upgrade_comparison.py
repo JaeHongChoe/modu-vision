@@ -911,3 +911,50 @@ def test_project_conflict_is_not_an_approvable_settings_error(judged, tmp_path):
     resolved = card()
     assert not resolved["projectConflict"] and resolved["reports"][0]["approvalUnavailable"]
     assert [target["projectId"] for target in resolved["references"]] == [pid]
+
+
+def test_every_upgrade_ending_names_its_outcome_on_its_own_report(tmp_path):
+    from backend.api.v2.upgrade_comparisons import _report
+
+    receipt = tmp_path / "report-id"
+    args = ("--report-id", receipt)
+    for end in ("stopped", "returned", "opened", "kept", "return_failed", "returned_by_person"):
+        assert tool(tmp_path, "missing", NEXT, "capture_failed", *args) == comparison.BLOCKED
+        identifier = receipt.read_text()
+        if end not in ("stopped", "returned_by_person"):
+            # Another report of the same release must not take this outcome.
+            _, other = report(tmp_path, finding())
+            assert tool(tmp_path, "note", NEXT, end, *args) == 0
+            assert comparison.load(tmp_path, other["id"]) == other
+        elif end == "returned_by_person":
+            assert tool(tmp_path, "note", NEXT, end) == 0
+        recorded = comparison.load(tmp_path, identifier)
+        assert recorded["outcome"] == _report(tmp_path, recorded).outcome == end
+
+
+def test_names_on_one_line_do_not_change_the_project_or_the_model(tmp_path, monkeypatch, capsys):
+    from backend.api.v2 import upgrade_comparisons
+    from backend.tests.test_crosscheck_upgrade_merge_2026_12_28 import _comparison_project, _fake_answers
+
+    data, photos = _comparison_project(tmp_path, count=1)
+    _fake_answers(monkeypatch, {photos[0]["name"]: answer("NG")})
+    folder = data / "projects/p1"
+    manifest = folder / "project.json"
+    raw = "가\r\n\x1b\t\x85\u2028\u2029나"
+    visible = "가" + "�" * 7 + "나"
+    manifest.write_text(json.dumps(dict(id="p1", name=raw, task="classification")), encoding="utf-8")
+    with closing(sqlite3.connect(folder / "v2/catalog.sqlite")) as db, db:
+        db.execute("create table jobs(id text primary key, body text)")
+        db.execute("insert into jobs values('m1',?)", (json.dumps(dict(displayName=raw)),))
+        db.commit()
+        assert comparison.finish(data, NEXT, comparison.compare(data, comparison.capture(data, NEXT))) == 0
+        assert json.loads(db.execute("select body from jobs").fetchone()[0])["displayName"] == raw
+    facts = comparison.recent(data)[0]
+    assert facts["models"][0]["name"] == facts["models"][0]["modelName"] == visible
+    assert upgrade_comparisons._report(data, facts).models[0].projectName == visible
+    assert visible in capsys.readouterr().out and json.loads(manifest.read_text(encoding="utf-8"))["name"] == raw
+    copy = folder.with_name("사본" + raw)
+    copy.mkdir()
+    (copy / "project.json").write_bytes(manifest.read_bytes())
+    assert check(data) == comparison.NOT_APPROVABLE
+    assert "사본" + visible in capsys.readouterr().out and "사본" + visible in comparison.recent(data)[0]["duplicateProjects"]

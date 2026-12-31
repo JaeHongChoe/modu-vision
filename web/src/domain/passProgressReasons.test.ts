@@ -48,6 +48,7 @@ const conditions: [PassCondition['key'], string][] = [
   ['drift', 'drift_calculation_failed'],
   ['drift', 'drift_collecting'],
   ['other', 'stored_evaluation_required'],
+  ['other', 'learning_check_failed'],
 ];
 
 it.each([

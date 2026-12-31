@@ -5,11 +5,12 @@ waiting for the ledger. The looks into the folder must not wait for that: they w
 secured photo from here into ``run.sqlite`` and deletes its row afterwards; ``key`` stands in both, so a service that
 ends between the two makes no second record of the photo (``watch._already_taken``)."""
 from contextlib import closing
+import re
 import sqlite3
 import uuid
 
 from backend.engine.sqlite_wal import use_wal
-from . import read_form, record_wait
+from . import read_form, record_wait, stored_values
 
 FILE = "intake.sqlite"
 MOVED = ("arrivals", "watch_superseded", "arrival_seen", "watch_marker_count")
@@ -94,7 +95,7 @@ def _agree(root, db, run, watch):
         name, seen = watch.handed_over(row["name"]), row["due"] if row["seen"] is None else row["seen"]
         if row["signature"] and name == row["name"]:
             # The number of a ticket says what an earlier reading knew. One of an earlier version has none.
-            key = row["key"] if row["key"].startswith("t") else watch._ticket(db)
+            key = row["key"] if _numbered(row["key"]) else watch._ticket(db)
             db.execute("""update arrivals set done=0,ticket=?,key=null,seen=?,due=?,attempts=0,previous_digest=null,spool=null,
                           digest=null,linked=null,cause=null,returned=null,unread=null,absent=null,keeping=null,whole=null,
                           ends=null,unknown=null where name=?""", (key, seen, seen, name))
@@ -120,9 +121,14 @@ def _agree(root, db, run, watch):
             + db.execute("select count(*) from arrivals where done!=1").fetchone()[0])
     db.execute("update intake set seen=? where seen!=?", (seen, seen))
     own = {row[0] for row in db.execute("select ticket from arrivals where ticket is not null")}
-    given = max((int(key[1:13]) for key in known | waiting | own if key.startswith("t")), default=0)
-    db.execute("update intake set given=? where given<?", (given, given))   # a photo of the inspection keeps its number
+    given = max((int(key[1:13]) for key in known | waiting | own if _numbered(key)), default=0)
+    db.execute("update intake set given=? where given<? or typeof(given)!='integer'", (given, given))   # a photo of the inspection keeps its number
     db.commit()
+
+
+def _numbered(key):
+    """Is this a ticket of ``watch._ticket``? An earlier version gave its photos other keys."""
+    return isinstance(key, str) and re.match("t[0-9]{12}-", key) is not None
 
 
 def set_paused(root, paused):
@@ -158,7 +164,8 @@ def snapshot(root):
         seen, given, unknown = db.execute(
             f"select seen,{'given' if named else 0},{'unknown' if asks else 'null'} from intake").fetchone()
         noted = db.execute("select 1 from sqlite_master where name='watch_kept'").fetchone()
-        found = dict(seen=seen, given=given, unknown=unknown,
+        given = stored_values.count(given)   # what came after a number that nobody can read is not known either
+        found = dict(seen=None if given is None else stored_values.count(seen), given=given or 0, unknown=stored_values.count(unknown),
                     kept=db.execute("select count(*) from watch_kept").fetchone()[0] if noted else None, marker=watch.waiting_for_marker(db),
                     # (ticket, has it a copy, first seen, was its marker taken back)
                     waiting=[tuple(row) for row in db.execute(

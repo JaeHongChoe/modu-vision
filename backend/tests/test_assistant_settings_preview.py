@@ -67,6 +67,8 @@ def check_settings_approval(session, monkeypatch, tool, when, *, change_mask=Fal
             revision = current()["revision"]
             body = dict(data, revision=revision)
             data = dict(data, revision=revision + 1)
+        elif tool == "field_settings":
+            body = dict(data, expected=current())  # going back to a smaller share is refused without the state that was read
         client.put(base + path, json=body).raise_for_status()
         assert current() == data
         return data

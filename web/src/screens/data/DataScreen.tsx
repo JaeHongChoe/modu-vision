@@ -13,7 +13,16 @@ import { usePageToast } from '../../components/Toast';
 import { isEmptyDataset } from '../../domain/dataset';
 import { TASKS, setupTask } from '../../domain/tasks';
 import { usePageTitle } from '../../usePageTitle';
-import { anomaly as A, common, data as M, segmentation as S, upload as U } from '../../messages';
+import { labelEdit as L } from '../../messages.labeledit';
+import { EditorDuplicates, RemainingCopies } from './EditorDuplicates';
+import {
+  anomaly as A,
+  board,
+  common,
+  data as M,
+  segmentation as S,
+  upload as U,
+} from '../../messages';
 import { useNormalLabel } from './useNormalLabel';
 import { ClassificationBoard } from './ClassificationBoard';
 import { DataSkeleton } from './DataSkeleton';
@@ -58,7 +67,7 @@ import {
 } from '../../domain/importRoles';
 import { emptyDetection as ED } from '../../messages.editor';
 
-type Tool = 'import' | 'export' | 'synthetic' | 'snapshots' | 'infoCsv' | 'excluded';
+type Tool = 'duplicates' | 'import' | 'export' | 'synthetic' | 'snapshots' | 'infoCsv' | 'excluded';
 
 /** 2. 사진과 이름표. 문자 읽기는 영역과 규칙을 정하는 화면이 따로 있다. */
 export function DataScreen() {
@@ -182,6 +191,8 @@ function GenericDataScreen() {
     name: string | null;
   } | null>(null);
   const roles = pending?.roles ?? { good: 0, defect: 0, other: 0 };
+  const [copyId, setCopyId] = useState<string>();
+  const [compared, setCompared] = useState<string[]>();
   const [tool, setTool] = useState<Tool | null>(null);
   /** 방금 가져온 이름표에서 사진 가장자리에서 자른 도형 수 (보드 첫 줄에 한 번 더 보인다) */
   const [clipped, setClipped] = useState(0);
@@ -274,6 +285,10 @@ function GenericDataScreen() {
   const { task } = project.data;
   const ds = dataset.data;
   const info = TASKS[task];
+  const reviewCopy = (id?: string) => {
+    setCopyId(id);
+    setTool('duplicates');
+  };
 
   const openImport = () => {
     setPickError(null);
@@ -553,6 +568,16 @@ function GenericDataScreen() {
           {(ds.kind === 'detection' || ds.kind === 'segmentation') && (
             <div ref={setFileSlot} className="editor-file-slot" role="status" />
           )}
+          {ds.kind !== 'classification' && !!ds.duplicateCount && work && (
+            <Button
+              className="editor-duplicates"
+              size="sm"
+              disabled={work.busy || org.editorHeld || uploader.busy}
+              onClick={() => reviewCopy()}
+            >
+              {L.review(ds.duplicateCount)}
+            </Button>
+          )}
           <ThumbSizeControl hidden={!showBoard} />
           {organizing && (
             <Button
@@ -571,6 +596,14 @@ function GenericDataScreen() {
         </div>
         {!leadBelow && leadLine}
       </div>
+      {compared && (
+        <RemainingCopies
+          projectId={projectId}
+          ids={compared}
+          openExcluded={() => setTool('excluded')}
+          close={() => setCompared(undefined)}
+        />
+      )}
       {ds.inputIssues && (
         <FormatNotice
           issues={ds.inputIssues}
@@ -774,15 +807,17 @@ function GenericDataScreen() {
           }
         }}
         title={
-          tool === 'snapshots'
-            ? O.snapshot.title
-            : tool === 'excluded'
-              ? W.excluded.title
-              : tool === 'infoCsv'
-                ? O.csv.title
-                : tool
-                  ? D.drawerTitle[tool]
-                  : ''
+          tool === 'duplicates'
+            ? board.checkDuplicates
+            : tool === 'snapshots'
+              ? O.snapshot.title
+              : tool === 'excluded'
+                ? W.excluded.title
+                : tool === 'infoCsv'
+                  ? O.csv.title
+                  : tool
+                    ? D.drawerTitle[tool]
+                    : ''
         }
         closeLabel={D.close}
         wide
@@ -822,6 +857,30 @@ function GenericDataScreen() {
           />
         )}
         {tool === 'infoCsv' && <InfoCsvPanel projectId={projectId} onDone={() => setTool(null)} />}
+        {tool === 'duplicates' && work && (
+          <EditorDuplicates
+            projectId={projectId}
+            selected={copyId}
+            work={work}
+            held={org.editorHeld || uploader.busy}
+            exclude={(photo, ids) => {
+              setTool(null);
+              work.exclude(
+                [photo.id],
+                { [photo.id]: photo.revision },
+                () => {
+                  setCompared(ids);
+                  if (requested === photo.id)
+                    void navigate(location, {
+                      replace: true,
+                      state: { ...opening, photoId: undefined },
+                    });
+                },
+                () => setCompared(ids),
+              );
+            }}
+          />
+        )}
         {tool === 'excluded' && <ExcludedPanel projectId={projectId} project={project.data} />}
       </Drawer>
       {workDialogs}
@@ -868,6 +927,7 @@ function GenericDataScreen() {
                 canEdit: org.canEdit,
                 clear: org.clear,
                 editInfo: setInfoTarget,
+                reviewCopy,
                 ...(org.loadBin ? { loadBin: org.loadBin } : {}),
                 ...(org.binIds ? { binIds: org.binIds } : {}),
                 loadingBins: org.loadingBins,

@@ -39,6 +39,7 @@ def compare(tmp_path, monkeypatch):
     before = tmp_path / "before"
     before.mkdir()
     (tmp_path / "base").write_text(P)
+    monkeypatch.setenv("MV_DATA", str(tmp_path / "data"))   # the marks of the models are asked of the folder itself
     for name, value in dict(events=[], sorted={}).items():
         (before / name).write_bytes(blob(value))
     for key, value in dict(root=tmp_path, verify_passes=lambda copies: None, service=lambda: None,

@@ -557,6 +557,7 @@ test('W21 다른 검사에만 사본이 남았다는 전체 답 뒤에는 이 �
               missing: 0,
               waiting: 1,
               inPassFolder: 1,
+              warnsPhoto: 1,
               next: null,
               items: [
                 {
@@ -566,6 +567,8 @@ test('W21 다른 검사에만 사본이 남았다는 전체 답 뒤에는 이 �
                   place: '합격',
                   target: '재검',
                   folderChanged: false,
+                  inPassFolder: true,
+                  warnsPhoto: true,
                 },
               ],
             },

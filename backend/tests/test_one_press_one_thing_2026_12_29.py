@@ -194,6 +194,7 @@ def test_restart_after_evaluation_publish(submit, monkeypatch):
     recovered = submit("evaluations", key, restart=True)
     assert not {"requestDigest", "inputDigest"}.intersection(recovered)
     assert recovered["id"] == result["id"] and recovered["idempotentReplay"]
+    assert recovered["metrics"] == result["metrics"]   # a repeated press is answered with the same numbers (R820)
 
 
 def test_snapshot_replay_and_conflict(submit):

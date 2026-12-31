@@ -78,7 +78,7 @@ const chart = render(
 );
 
 it('같은 미리 보기에서 실제 재검은 한 장이고 시험 기록은 미측정이다', () => {
-  expect(chart).toContain('aria-label="재검 1장');
+  expect(chart).toContain('aria-label="사람이 확인할 사진 1장');
   expect(chart).toContain('따로 둔 시험 사진의 판정 기록이 없어 놓친 불량은 미측정');
 });
 

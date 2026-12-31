@@ -1040,7 +1040,7 @@ def test_a_criterion_draft_is_good_only_for_the_rule_it_was_made_under(server, f
     before = dict(reviewThreshold=.6, missRateTarget=.05, targetReviewShare=.1, **setting)[field]
 
     def edit(value):
-        result = (api.put(field_path, json=dict(setting, **{field: value})) if field in setting
+        result = (api.put(field_path, json=dict(setting, **{field: value}, expected=api.get(field_path).json())) if field in setting
                   else api.patch(base, json={field: value}))
         result.raise_for_status()
 

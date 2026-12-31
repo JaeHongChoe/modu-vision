@@ -99,17 +99,23 @@ def request_settings(name, body):
         expected = values.pop("expected", None)
         if expected is not None:
             target["expectedSettings"] = _checked(schema, expected, complete=True)
-    if name == "review_settings" and None in (values.get("secondCheckBlind", True), values.get("partCheckAllowed", True)):
-        raise HTTPException(422, UNAVAILABLE)
-    target["requestedSettings"] = _checked(schema, values)
     if name == "review_settings":
         from backend.api.v2.errors import ApiV2Error
-        from backend.api.v2.review_queue import require_check_value
+        from backend.api.v2.review_queue import SettingsRead, require_check_value
 
+        # Only what is named changes, and what the caller says it read has to stand (``preview_settings``).
+        expected = values.pop("expected", None)
+        if None in values.values() or isinstance(expected, dict) and None in expected.values():
+            raise HTTPException(422, UNAVAILABLE)
+        if expected is not None:
+            target["expectedSettings"] = _checked(SettingsRead, expected)
+        target["requestedSettings"] = _checked(SettingsRead, values)
         try:
-            require_check_value(target["requestedSettings"].get("secondCheckPercent"))
+            require_check_value(target["requestedSettings"].get("secondCheckPercent", 0))
         except ApiV2Error as exc:  # as the route: off or every pass, before a card is shown
             raise HTTPException(exc.status, exc.message) from None
+        return target
+    target["requestedSettings"] = _checked(schema, values)
     if name == "drift_thresholds":
         if "revision" not in values or len(values) < 2:
             raise HTTPException(422, UNAVAILABLE)
@@ -169,8 +175,9 @@ def _sample_scope(task, variant):
 
 async def preview_settings(run, base, name, target, project):
     previous = await current(run, base, name)
-    if target.get("expectedSettings", previous) != previous:
-        raise HTTPException(412, changed(name, target["expectedSettings"], previous))
+    expected = target.get("expectedSettings", {})
+    if any(previous[key] != value for key, value in expected.items()):
+        raise HTTPException(412, changed(name, expected, previous))
     preview = {"previousSettings": previous, "nextSettings": {**previous, **target["requestedSettings"]}}
     if name == "drift_thresholds":
         requested = target["requestedSettings"]

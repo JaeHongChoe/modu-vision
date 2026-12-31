@@ -36,17 +36,20 @@ def free_port():
 @pytest.fixture
 def stub(tmp_path):
     log = tmp_path / "stub.jsonl"
-    port = free_port()
-    server = serve(port, KEY, str(log))
+    # Let the listener choose the port and own it until teardown. A probe would release it.
+    server = serve(0, KEY, str(log))
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
 
     def rows():
         return [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
 
-    yield f"http://127.0.0.1:{port}/v1", rows
-    server.shutdown()
-    server.server_close()
+    try:
+        yield f"http://127.0.0.1:{server.server_port}/v1", rows
+    finally:
+        server.shutdown()
+        thread.join()
+        server.server_close()
 
 
 @pytest.fixture
@@ -566,9 +569,10 @@ def test_https_with_the_site_certificate_authority(session, tmp_path, no_externa
     subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1", "-subj", "/CN=site-llm",
                     "-addext", "subjectAltName=IP:127.0.0.1", "-keyout", str(key), "-out", str(cert)],
                    check=True, capture_output=True)
-    port = free_port()
-    server = serve(port, KEY, None, str(cert), str(key))
-    threading.Thread(target=server.serve_forever, daemon=True).start()
+    server = serve(0, KEY, None, str(cert), str(key))
+    port = server.server_port
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
     try:
         url = f"https://127.0.0.1:{port}/v1"
         assert configure(c, url).status_code == 200
@@ -596,6 +600,7 @@ def test_https_with_the_site_certificate_authority(session, tmp_path, no_externa
         assert r.status_code == 422 and r.json()["code"] == "assistant_local_url"
     finally:
         server.shutdown()
+        thread.join()
         server.server_close()
 
 

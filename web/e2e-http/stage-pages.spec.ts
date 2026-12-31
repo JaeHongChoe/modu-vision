@@ -1,7 +1,16 @@
 import { expect, test, type Page } from '@playwright/test';
 import { png } from './images';
 import { OPENED, OPENED_PREFIX } from './opened';
-import { api, backend, fixture, seedDetection, token, trainFast, until } from './site-helpers';
+import {
+  api,
+  backend,
+  fixture,
+  seedDetection,
+  token,
+  SHORT_DETECTOR,
+  trainFast,
+  until,
+} from './site-helpers';
 
 /**
  * 진짜 백엔드의 검토 화면이 사진 보기의 값을 쓰는 방식 (여는 안내, 합격 앞의 안내, 확정 기록의 seen).
@@ -171,7 +180,7 @@ test.beforeAll(async () => {
   // 이 학습은 4코어 CPU에서 757초가 걸린 적이 있다. trainFast가 진행 중인 학습을 기다리는 2,400초보다 먼저 끊지 않는다.
   test.setTimeout(2_700_000);
   project = (await seedDetection('e2e 사진을 본 만큼', 40, 28)).id;
-  model = await trainFast(project);
+  model = await trainFast(project, SHORT_DETECTOR);
 });
 
 test('여는 안내: 가장 작은 불량의 크기와 사진 크기에 따라 한 번 말하고 표시를 남긴다', async ({

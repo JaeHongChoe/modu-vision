@@ -121,6 +121,13 @@ def forget(case, sent=PASS):
     that also changes what this version ships holds ``the_only_sender`` from here until it has read the numbers."""
     with the_only_sender(case):
         with decision_records.connection(case.receiver.directory) as db:
+            # line_pass seeds 97 catches with field evidence alone. Give those
+            # synthetic rejects the verdicts the published writer stored, or
+            # the first opening must ask the receiver about 97 unknown records.
+            db.execute("""update mes.decisions set body=json_set(body,'$.source','run',
+                          '$.modelVerdict','NG','$.verdict','불합격')
+                          where id glob '![0-9][0-9][0-9]' and json_extract(body,'$.runId')='run'
+                          and json_extract(body,'$.humanVerdict')='NG' and json_type(body,'$.source') is null""")
             db.execute("delete from mes.outbox")
             for name, in db.execute("select name from mes.sqlite_master where type='trigger' and name like 'notice_%'").fetchall():
                 db.execute(f"drop trigger mes.{name}")

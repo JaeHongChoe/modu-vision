@@ -41,6 +41,7 @@ MESSAGES = {
     "model_not_designated": "현재 운영 모델과 다른 모델이어서 판정하지 않았습니다.",
     "model_not_ready": "학습이 끝나지 않았거나 학습 결과 파일이 없는 모델이어서 판정하지 않았습니다.",
     "model_files_changed": model_binding.NOTICE,
+    "learning_check_failed": "이 모델은 학습 성과를 자동으로 확인하지 못했습니다. 합격 후보는 사람이 확인합니다. 다시 학습하십시오.",
     "model_files_unconfirmed": "운영 모델의 파일이 이 사진을 판정한 파일과 같은지 확인되지 않아 사람이 판정을 확인합니다.",
     # Failures and review reasons recorded while judging an individual photo.
     "model_deleted": "모델의 저장 파일이 삭제되어 판정하지 못했습니다. 학습을 마친 다른 모델을 선택하십시오.",

@@ -7,18 +7,57 @@ import os
 import re
 import sqlite3
 import stat
+import threading
+from collections import OrderedDict
 from contextlib import ExitStack, closing, contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import approval_revision, decision_records, drift_gate, ledger_mark, photo_pages, shown, store
+from . import approval_revision, at_rest, decision_records, drift_gate, ledger_mark, photo_pages, shown, store
 from .errors import ApiV2Error, storage_full
 
 _log = logging.getLogger(__name__)
 CHANGED = "확인한 뒤 프로젝트나 검사·결정 기록 또는 전송 대기가 바뀌어 삭제하지 않았습니다. 최신 내용을 확인한 뒤 다시 요청하십시오."
 UNAVAILABLE = "삭제할 자료의 범위를 확인할 수 없습니다. 프로젝트와 결정 기록을 확인하고 관리자에게 문의하십시오."
+
+
+# A digest alone cannot tell how many names were added. Keep recent sets
+# only for the refusal sentence, never as authority to delete. After a restart
+# the page can still compare its own complete list with the new dialog.
+_recent_names = OrderedDict()
+_names_lock = threading.Lock()
+
+
+def remember_names(project, shown):
+    if identity := shown.get("correctionSet"):
+        keys = frozenset(shown.get("allCorrectionIds") or shown["correctionIds"]).union(shown.get("unverifiedDecisionIds", ()))
+        with _names_lock:
+            _recent_names[project["id"], identity] = keys
+            while len(_recent_names) > 64 or sum(map(len, _recent_names.values())) > 100_000:
+                _recent_names.popitem(last=False)
+
+
+def additions(before, current):
+    keys = {key for key, _ in current.revisions}
+    if before is not None and (added := len(keys - before)):
+        return f" 확인 창을 연 뒤 확인할 판정이 {added:,}건 추가되었습니다. 이 프로젝트의 검사를 잠시 중지하고 삭제 확인 창을 다시 여십시오."
+    return ""
+
+
+def page_change(project, expected_holds, current):
+    try:
+        holds = json.loads(expected_holds) if expected_holds else {}
+        identity = holds.get("correctionSet") if isinstance(holds, dict) else None
+        with _names_lock:
+            before = _recent_names.get((project["id"], identity)) if identity else set()
+    except (ValueError, TypeError, RecursionError):
+        before = None
+    message = additions(before, current)
+    if not message and before is None:
+        message = " 이 프로젝트의 검사를 잠시 중지하고 삭제 확인 창을 다시 여십시오."
+    return "삭제할 자료가 바뀌었습니다." + (message or " 수량을 다시 확인하십시오.")
 
 
 def accepts_count(shown, current):
@@ -27,18 +66,15 @@ def accepts_count(shown, current):
         current == shown or current is not None and current <= (shown or 0))
 
 
-def accepts_statements(shown, current):
-    if not all(accepts_count(shown[key], current[key]) for key in ("undeliveredCorrections", "secondChecks", "undecided")):
-        return False
-    before, now = shown["correctionIds"], current["correctionIds"]
-    if not isinstance(before, list) or not all(isinstance(key, str) for key in before):
-        return False
-    # Acknowledgements can shorten the list, including one with an unknown total.
-    # They never authorize a newly named decision.
-    if current["undeliveredCorrections"] is not None and current["undeliveredCorrections"] == shown["undeliveredCorrections"]:
-        return before == now
-    return all(key in before for key in now)
+def accepts_counts(shown, current):
+    return all(accepts_count(shown[key], current[key]) for key in ("undeliveredCorrections", "secondChecks", "undecided"))
 
+
+def accepts_statements(shown, current):
+    if not accepts_counts(shown, current):
+        return False
+    return (shown["correctionIds"] == current["correctionIds"]
+            and shown.get("correctionSet") == current.get("correctionSet"))
 
 
 def statement_text(values):
@@ -52,7 +88,10 @@ def statement_text(values):
 
 def statements(corrections, work):
     waiting, undecided = work or (None, None)
-    return dict(secondChecks=waiting, undecided=undecided, **corrections.fields())
+    result = dict(secondChecks=waiting, undecided=undecided, **corrections.fields(preview=True))
+    if corrections.revisions:
+        result["correctionSet"] = corrections.identity
+    return result
 
 
 @dataclass(frozen=True)
@@ -105,48 +144,114 @@ class Review:
 RECORD = "deleted-projects.jsonl"   # beside the projects, so it stays when one of them is deleted
 
 
+def _batches(db, columns, joins=""):
+    """Release each SQLite cursor before decoding rows. Do not pin a writer
+    behind a preview or chase a growing line beyond the original last id."""
+    last = db.execute("select max(id) from mes.decisions").fetchone()[0]
+    after = None
+    while last is not None:
+        lower = "" if after is None else "d.id > ? and "
+        rows = db.execute(f"select d.id,{columns} from mes.decisions d {joins} "
+                          f"where {lower}d.id <= ? order by d.id limit 256",
+                          (last,) if after is None else (after, last)).fetchall()
+        if not rows:
+            break
+        yield rows
+        after = rows[-1][0]
+        if after == last:
+            break
+
+
 def _open_work(project, db):
     """``(decisions waiting for a second person, rechecks nobody has decided)`` that go with the project. A stored pass
     that is none now (``pass_stops``) is a re-check here as in every list. ``db`` has the decision ledger attached."""
     from . import carried, inspection, pass_stops, read_form, stored_values
-    # A migration preview uses JSON null for unreadable text. Do not count it as no work.
-    if carried.comparison_failed(project) or db.execute(
-            "select 1 from mes.decisions where json_type(body) is not 'object' limit 1").fetchone():
+    if carried.comparison_failed(project):
         return None, None
     directory, state = store.v2_dir(project), store.metadata(project)[0]
-    waiting, undecided = db.execute(f"""
-        select count(case when json_extract(body,'$.lineSecondCheck.state')='pending' then 1 end),
-               count(case when {stored_values.verdict_sql()}='재검'
-                     and coalesce(json_extract(body,'$.lineSecondCheck.state'),'')!='pending' then 1 end)
-        from mes.decisions where json_extract(body,'$.source')='api'""").fetchone()
+    waiting = undecided = 0
     gone, stops, modes = inspection.deleted_run_ids(state), pass_stops.Stops(project, state, db), {}
-    # What nobody has to answer any more, a reject that is not a person's, is not read.
-    # Unlike a daily tally, deletion settles even the actions that have not reached
-    # the ledger yet. Project those stops without scheduling a repair from the preview.
-    with read_form.reading(), stops.originals():
-        for did, body in db.execute(f"""
-                select id, cast(body as blob) from mes.decisions where json_extract(body,'$.source')!='api'
-                and ({stored_values.verdict_sql()}!='불합격' or json_extract(body,'$.humanVerdict') is not null)
-                union all select id, cast(body as blob) from mes.decisions where json_extract(body,'$.source')='api'
-                and {stored_values.verdict_sql()}='합격' order by id"""):
-            row = json.loads(body)
-            row["verdict"] = stored_values.verdict(row.get("verdict"))
-            line = row["source"] == "api"
-            if not line and did.rpartition("-")[0] in gone:
-                continue
-            decision_records.restore_sorting(row, directory, modes, check_inspection=stops.ask_inspection)
-            if row.get("verdict") == "재검":
-                undecided += 1
-            elif (not line and row.get("humanVerdict") and not decision_records.unmatched(row, state)
-                  and decision_records.awaits_second(row, state)):
-                waiting += 1   # what its own record does not support waits for a new decision, not for a second person
-            elif row.get("verdict") == "합격" and not row.get("sorting") and (
-                    decision_records.pass_held(row, state) is not None or stops.reason(row)):
-                undecided += 1
+    # Read the body once for both counters. A migration preview uses JSON
+    # null for unreadable text. Do not count it as no work.
+    with read_form.reading():
+        for batch in _batches(db, "cast(d.body as blob)"):
+            with stops.originals():
+                for did, body in batch:
+                    row = json.loads(body)
+                    if not isinstance(row, dict):
+                        return None, None
+                    row["verdict"] = stored_values.verdict(row.get("verdict"))
+                    line = row.get("source") == "api"
+                    if line:
+                        check = row.get("lineSecondCheck")
+                        if isinstance(check, dict) and check.get("state") == "pending":
+                            waiting += 1
+                        elif row["verdict"] == "재검":
+                            undecided += 1
+                        if row["verdict"] != "합격":
+                            continue
+                    elif row["verdict"] == "불합격" and row.get("humanVerdict") is None:
+                        continue
+                    if not line and did.rpartition("-")[0] in gone:
+                        continue
+                    decision_records.restore_sorting(row, directory, modes, check_inspection=stops.ask_inspection)
+                    if row.get("verdict") == "재검":
+                        undecided += 1
+                    elif (not line and row.get("humanVerdict") and not decision_records.unmatched(row, state)
+                          and decision_records.awaits_second(row, state)):
+                        waiting += 1   # what its own record does not support waits for a new decision, not for a second person
+                    elif row.get("verdict") == "합격" and not row.get("sorting") and (
+                            decision_records.pass_held(row, state) is not None or stops.reason(row)):
+                        undecided += 1
     return waiting, undecided
 
 
+_work = ContextVar("removal_work", default=None)
+
+
+@contextmanager
+def counting_work(project):
+    """Share only the work counts, only within this locked approval. Observe
+    commits by settlement without holding a SQLite read transaction open."""
+    path = store.v2_dir(project) / decision_records.FILE
+    with ExitStack() as stack:
+        watch = None
+        if path.is_file():
+            try:
+                watch = stack.enter_context(closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)))
+            except sqlite3.Error:
+                pass
+        token = _work.set((path, watch, {}))
+        try:
+            yield
+        finally:
+            _work.reset(token)
+
+
+def _generation(project, path, watch):
+    try:
+        info = path.stat()
+        return (info.st_dev, info.st_ino, info.st_mtime_ns, info.st_size,
+                watch.execute("pragma data_version").fetchone()[0], _runs(path.parent))
+    except (OSError, ValueError, sqlite3.Error):
+        return None
+
+
 def open_work(project, db=None):
+    scope = _work.get()
+    if not scope or scope[1] is None or scope[0].parent != store.v2_dir(project):
+        return _count_work(project, db)
+    path, watch, cache = scope
+    before = _generation(project, path, watch)
+    if before is not None and before in cache:
+        return cache[before]
+    result = _count_work(project, db)
+    if before is not None and result and None not in result and before == _generation(project, path, watch):
+        cache[before] = result
+    return result
+
+
+def _count_work(project, db=None):
     """Use the same test of the records on both routes, including a missing ledger."""
     directory = store.v2_dir(project)
     try:
@@ -213,6 +318,7 @@ def write_record(root, project, actor, removed, work, holds=None, request=None):
                            unreadableParts=removed.get("unreadableParts", []),
                            undeliveredCorrections=removed.get("undeliveredCorrections"),
                            correctionIds=removed.get("correctionIds", []), correctionMessage=removed.get("correctionMessage", ""),
+                           **({"unverifiedDecisionIds": removed["unverifiedDecisionIds"]} if removed.get("unverifiedDecisionIds") else {}),
                            **({"request": request} if request else {})),
                       ensure_ascii=False)
     try:
@@ -281,7 +387,7 @@ def _runs(directory):
                 continue
             if not stat.S_ISREG(info.st_mode):
                 raise ValueError
-            rows.append((entry.name, info.st_dev, info.st_ino, info.st_mtime_ns))
+            rows.append((entry.name, at_rest.store_mark(Path(entry.path) / "run.sqlite")))
     return tuple(sorted(rows))
 
 
@@ -381,18 +487,18 @@ def _decision_rows(db, corrections, recovered, project):
     """Bind an unknown receipt to the bytes kept by record_recovery.set_aside.
     Fingerprint a rebuilt row separately, so the next edit remains visible."""
     if corrections.count is not None:
-        yield from db.execute("select id, at, cast(body as blob) from mes.decisions order by id")
+        for batch in _batches(db, "d.at, cast(d.body as blob)"):
+            yield from batch
         return
-    for did, at, body, prior, original, run, pid in db.execute("""
-            select d.id,d.at,cast(d.body as blob),x.at,cast(x.body as blob),x.run,x.pid
-            from mes.decisions d left join mes.notice_pass_due p on p.id=d.id
-            left join mes.damaged_decisions x on x.id=p.id and x.run is not null and x.restored is not null
-            order by d.id"""):
-        if original is not None and _from_inspection(project, run, pid, at, body):
-            recovered.add(hashlib.sha256(json.dumps((did, at, body), default=repr).encode()).digest())
-            yield did, prior, original
-        else:
-            yield did, at, body
+    for batch in _batches(db, "d.at,cast(d.body as blob),x.at,cast(x.body as blob),x.run,x.pid",
+                          """left join mes.notice_pass_due p on p.id=d.id
+                             left join mes.damaged_decisions x on x.id=p.id and x.run is not null and x.restored is not null"""):
+        for did, at, body, prior, original, run, pid in batch:
+            if original is not None and _from_inspection(project, run, pid, at, body):
+                recovered.add(hashlib.sha256(json.dumps((did, at, body), default=repr).encode()).digest())
+                yield did, prior, original
+            else:
+                yield did, at, body
 
 
 @contextmanager
@@ -410,7 +516,8 @@ def _read(project, *, preview):
     with ExitStack() as stack:
         try:
             db = stack.enter_context(decision_records.preview_connection(directory, removal=True))
-            db.execute("begin")
+            if not preview:
+                db.execute("begin")
             corrections = decision_records.corrections_on_removal(project, state, db=db)
             if corrections.receiver is None:
                 raise ValueError("ledger unavailable")
@@ -447,7 +554,7 @@ def _read(project, *, preview):
 
 
 def preview(project):
-    """Caller has checked manage permission and holds the same project lock as deletion."""
+    """The caller checks manage permission. Approval repeats this read under the project lock."""
     try:
         with _read(project, preview=True) as review:
             return review
@@ -506,6 +613,10 @@ def summary(project, state, corrections=None, *, review=None):
     work = (review.second_checks, review.undecided) if review else open_work(project) or (None, None)
     holds = ending_holds(project, state)
     # Older pages echo the complete holds object, even when they do not yet name the work counts.
+    if corrections.revisions:
+        if holds is None:
+            holds = dict(unidentified=None, fileNames=None, pictures=None)
+        holds["correctionSet"] = corrections.identity
     if holds is not None:
         holds.update(secondChecks=work[0], undecided=work[1])
     return dict(name=name, photos=len(state["photos"]), excluded=excluded, models=models,
@@ -515,6 +626,8 @@ def summary(project, state, corrections=None, *, review=None):
 def check_summary(shown, expected_holds, expected_corrections, expected_ids):
     """Compare the numbers from the dialog, including an explicit null for an unreadable count."""
     expected = dict(shown)
+    if expected_corrections is not None or expected_ids is not None or expected_holds is not None:
+        expected.pop("correctionSet", None)
     try:
         if expected_corrections is not None:
             expected["undeliveredCorrections"] = json.loads(expected_corrections)
@@ -523,13 +636,15 @@ def check_summary(shown, expected_holds, expected_corrections, expected_ids):
         if expected_holds is not None:
             holds = json.loads(expected_holds)
             if isinstance(holds, dict):
+                if token := holds.pop("correctionSet", None):
+                    expected["correctionSet"] = token
                 for key in ("secondChecks", "undecided"):
                     if key in holds:
                         expected[key] = holds.pop(key)
                 holds = holds or None
             actual = shown["holds"]
             if actual:
-                actual = {key: value for key, value in actual.items() if key not in ("secondChecks", "undecided")}
+                actual = {key: value for key, value in actual.items() if key not in ("secondChecks", "undecided", "correctionSet")}
             if holds != actual:
                 return False
     except (ValueError, RecursionError):
