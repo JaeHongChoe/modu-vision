@@ -103,6 +103,8 @@ const basisRead = {
   // 자리마다 따로 읽지 않게 한다: 간격 안에 읽은 답은 새로 연 자리도 함께 쓴다.
   staleTime: BASIS_READ_MS,
   refetchOnWindowFocus: 'always',
+  // 값은 presentOf가 읽으므로 조회 도구는 이 화면이 답을 쓰는지 모른다. 답이 바뀌면 다시 그리라고 적어 둔다.
+  notifyOnChangeProps: ['data', 'isError', 'error'] as ('data' | 'isError' | 'error')[],
 } as const;
 
 /** 이 창이 마지막으로 결과를 읽은 근거. 다른 창이 바꾼 것을 알게 되면 그 결과와 모델 목록도 다시 읽는다. */

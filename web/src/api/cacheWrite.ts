@@ -298,6 +298,7 @@ function correct<R extends object>(result: R, { early, nothing }: ReturnType<typ
     ...result,
     isFetchedAfterMount: false,
     ...(nothing && {
+      keptNothing: true,
       data: undefined,
       isSuccess: false,
       status: 'pending',
@@ -306,6 +307,11 @@ function correct<R extends object>(result: R, { early, nothing }: ReturnType<typ
     }),
   };
 }
+/**
+ * 열기 전의 빈 답이라 읽는 중으로 바로잡은 결과인가. 한 목록을 여러 조회로 나누어 읽는 곳에서는 빈 부분 하나가 "없다"는 말이
+ * 아니다: 다른 부분의 줄은 그대로 보이고, 모두 비었을 때만 새 답을 기다린다.
+ */
+export const keptNothing = (result: object) => 'keptNothing' in result;
 const enabled = (result: { isEnabled?: boolean }) => result.isEnabled !== false;
 
 /** 이 자리를 연 뒤의 답만 연 뒤의 답으로 보이고, 열기 전의 요청을 함께 기다렸으면 그 답 뒤에 한 번 더 읽는다. */

@@ -50,7 +50,7 @@ def test_deleted_model_report_starts_with_unsigned_summary_page(server):  # noqa
     # The headline missed count is the model's recorded one (the same number every screen shows), even when
     # operating verdicts cannot be measured; those are never written as zero.
     assert re.search(r'k-label">놓친 불량</p><p class="k-value">1장', page)
-    assert re.search(r'k-label">평가 재검률</p><p class="k-value">미측정', page)
+    assert re.search(r'k-label">사람이 확인할 사진</p><p class="k-value">미측정', page)
     assert "운영 모델이 아닙니다" in page and "보류" in page
     assert 'k-label">평가 사진</p><p class="k-value">4장' in page
     assert "삭제한 모델" in page and "모델 삭제 시각" in page
@@ -447,7 +447,7 @@ def test_anomaly_report_separates_test_overcalls_from_rejected_good_photos(named
         assert "사람이 확인할 사진 2장(재검 1 + 보류한 합격 후보 1) / 평가 3장 · 현장 표본 확인 전" in doc
         assert "정답별 운영 판정 구성 · 표본 확인 전" in doc
         assert "운영 판정 (표본 확인 전)" in doc
-        assert "현장에서 표본으로 확인하는 합격·불합격 후보는 재검 수에 포함하지 않습니다." in doc
+        assert "현장에서 표본으로 확인하는 합격·불합격 후보는 사람이 확인할 사진에 포함하지 않습니다." in doc
         assert doc.count(str(high)) >= 3  # cover, detailed rules and a photo at the upper edge
 
 

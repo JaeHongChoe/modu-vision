@@ -106,9 +106,9 @@ export function useConfirmGate(photo: string | null, dwellMs?: number | null, re
   const [early, setEarly] = useState(false);
   /** 다 그려진 사진의 일부가 화면 밖에 있거나 다른 창에 가려져 합격을 받지 않는다 (안내 한 줄) */
   const [covered, setCovered] = useState(false);
-  /** 방금 기록한 자리에서 다른 단추를 눌러 받지 않았다: 누른 포인터의 종류 (안내 한 줄, PlaceNote) */
   /** 너무 일러 받지 않은 누름의 수. 안내가 이미 떠 있어도 누름마다 다시 말할 수 있게 센다. */
   const [earlyPresses, setEarlyPresses] = useState(0);
+  /** 방금 기록한 자리에서 다른 단추를 눌러 받지 않았다: 누른 포인터의 종류 (안내 한 줄, PlaceNote) */
   const [refused, setRefused] = useState<'mouse' | 'touch' | null>(null);
   /** 0.4초(정한 시간)를 채워 합격을 받을 수 있는 사진. 합격 단추는 이때부터 켜진다. */
   const [ready, setReady] = useState<string | null>(null);
