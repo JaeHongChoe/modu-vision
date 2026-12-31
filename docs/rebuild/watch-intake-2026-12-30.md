@@ -236,3 +236,44 @@ Z20과 Z24, 그리고 Z3~Z14는 이렇게 하나씩 빼 보지 않았습니다. 
 **돌리지 않은 것.** 백엔드 전체 묶음(`run_backend_tests.sh`)과 호스팅 백엔드 시험은 돌리지 않았습니다.
 
 규칙 C, D, E는 모두 `watch.py`를 바꾸므로 커밋 하나(`01ca647590`)에 함께 있습니다.
+
+# 네 번째 수정 R806, R807 · 2026년 12월 31일
+합친 코드 `7eaebbeef7` 위의 작업입니다. 제품 수정은 `d1dd272aad`, 시험은 `test_damaged_values_in_a_watch_2026_12_31.py`입니다.
+
+## R806: 읽을 수 없는 저장값 하나는 쪽도 회차도 끝내지 않는다
+원인은 `photo_tiles._recorded_digests`가 저장된 `reason`을 그대로 `inspection.failed`에 넘긴 것입니다. 이제 저장값은 `stored_values`로 읽습니다(`text`, `sha256`, `count`, `moment`를 더했고, `photoDigest`는 사진 기록의 검사 항목이 되었습니다). 읽을 수 없는 값은 합격의 근거가 되지 않습니다.
+
+**이 작업의 세 차례 수정이 더한 줄 가운데 저장값을 쓰는 곳**
+
+| 곳 | 쓰던 값 | 잘못된 값일 때 전 → 지금 |
+|---|---|---|
+| `photo_tiles._recorded_digests` | `reason`, `processingError`, `photoDigest`, `snapshots.digest` | 결과 쪽 500 → 해시가 없는 까닭이 되지 못함. 해시가 아닌 값은 "어느 파일도 그 사진이 아님"(409) |
+| 같은 함수의 `recordsPhotoDigests` | 검사 설정의 표시 | 0, 빈 글이면 "남기지 않는 판"으로 읽음 → 없거나 `false`일 때만 그렇게 읽음 |
+| `photo_tiles.display_item` | 기억해 둔 결과 전체 | 처음 읽을 때와 달리 값을 고르지 않음 → 같은 방법으로 읽음 |
+| `live_copies._digests` | 두 해시 | 해시가 아닌 값과 대조해 복사본을 못 알아봄 → 저장된 파일의 해시로 알아봄 |
+| `decision_records.derive` | `photoHash`, `photoDigest` | 그대로 새 기록에 씀 → 글이 아니면 쓰지 않음 |
+| `inspection.copy_watch_results` | `photoDigest` | **감시가 멈춤** → 그 사진만 복사하지 않고 감시는 계속함(서버 기록에 남음). 파일이 정말 바뀐 사진은 규칙 A대로 멈춰 알림 |
+| `inspection.sorted_copy` | 같음 | "파일이 바뀌었다"고 말함 → `notCopied`와 폴더 이름에 읽을 수 없는 기록으로 나옴 |
+| `inspection.record_stopped`, `work` | `receivedAt` | 계산에서 끝남 → 시각이 없는 사진으로 읽음 |
+| `watch.without_signal`, `pass_stops._signal` | `publication`, `withoutSignal` | 모르는 방식을 **완료 신호가 있는 것으로 읽음** → 신호가 없는 것으로 읽어 합격하지 않음 |
+| `watch.waiting_counts`, `replaced_photos`, `watch_progress.finished`, `longest`, `reported` | 처음 본 시각, 기다린 길이 | 상태 쪽이 끝남 → 나이에서만 빠지고 장수에는 남음 |
+| `watch_journal.snapshot` | `seen`, `given`, `unknown` | 상태 쪽이 끝남 → "세지 않음"(null), 다음 시작에서 다시 셈 |
+| `watch_journal._agree` | 표(`ticket`, `key`)의 번호 | 감시가 시작하지 못함 → 번호가 아닌 것은 이전 버전의 이름으로 읽음 |
+| 접수 줄을 읽는 `watch`의 비교 전부(`_gone_before_secured`, `_another_photo`, `_cannot_tell`, `_take_up`, `_scan`) | `signature`, `keeping`, `due`, `seen`, `unread`, `attempts`, `done` | 폴더 확인이 끝남 → 시작할 때 `watch._readable`이 그 값만 비움. 사진은 장수에 남고, 파일은 바이트로 다시 대조하며, 이름을 잃은 사본은 사람이 볼 것으로 남음 |
+| `watch.replaced_photos`, `clean_spool`, `_needless_after` | 결과의 `reason`, `keptFile` | JSON이 아닌 결과에서 끝남 → 말하지 않은 것으로 읽음 |
+
+**사례.** 값의 종류(목록, 숫자, null, 모르는 단어)마다, 여섯 항목(`reason`, `processingError`, `verdict`, `name`, `photoDigest`, `receivedAt`)을 결과 쪽, 감시 회차, 복사 회차에서 봅니다. 접수 줄의 잘못된 값 33가지는 두 방식(`settled`, `rename`)과 두 상태(기다림, 끝남)에서 봅니다. 복사 회차에서 감시가 멈추던 것은 이 사례가 찾았습니다.
+
+**그대로 둔 것 두 가지**
+- `reason`의 모르는 단어는 제품 전체에서 읽을 수 있는 글로 봅니다(`stored_values.photo`). 그런 단어가 있는 `OK` 기록은 이전처럼 합격입니다. 이 작업에서 바꾸지 않았습니다. 판단이 필요하면 알려 주십시오.
+- 접수 줄의 값은 감시가 시작할 때 살핍니다. 돌고 있는 감시의 접수 파일이 그 사이에 손상된 경우는 다음 시작까지 다루지 않습니다.
+
+## R807: `no_completion_signal`의 자리
+재검이며 합격이 아닙니다. 모델은 이 사진을 판정했고 합격 후보로 보았으므로, 사람이 확인해야 하는 이웃(`model_files_unconfirmed`, `pass_candidate_held`)과 같이 세고 잽니다.
+- `backend/line_timing.py`의 `JUDGED_REASONS`(시험은 그대로), `backend/upgrade_comparison.py`의 `TOLD`
+- 라인 게이트웨이: `integrations/gateway/commission.py`의 `REASONS`
+- 설명서: `line-connection.md` 6.4의 사유 표, `administrator.md`의 사유 코드 설명
+- 이미 있던 곳: `decision_reasons.MESSAGES`, `pass_stops.REASONS`(한 기록), 웹의 `messages.ts`
+- 넣지 않은 곳: `held_now.MODEL_PAGE`(모델 하나를 고치면 풀리는 사유만), 웹의 `heldReason.SAID`(문장을 숨기는 목록이라 넣으면 까닭이 보이지 않음)
+
+이 사유는 `기본`으로 받은 실시간 검사의 사진에만 붙습니다. 라인 요청에는 붙지 않는다고 설명서에 적었습니다.
