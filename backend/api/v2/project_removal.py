@@ -28,9 +28,17 @@ def accepts_count(shown, current):
 
 
 def accepts_statements(shown, current):
-    return (all(accepts_count(shown[key], current[key]) for key in ("undeliveredCorrections", "secondChecks", "undecided"))
-            and (shown["undeliveredCorrections"] != current["undeliveredCorrections"]
-                 or shown["correctionIds"] == current["correctionIds"]))
+    if not all(accepts_count(shown[key], current[key]) for key in ("undeliveredCorrections", "secondChecks", "undecided")):
+        return False
+    before, now = shown["correctionIds"], current["correctionIds"]
+    if not isinstance(before, list) or not all(isinstance(key, str) for key in before):
+        return False
+    # Acknowledgements can shorten the list, including one with an unknown total.
+    # They never authorize a newly named decision.
+    if current["undeliveredCorrections"] is not None and current["undeliveredCorrections"] == shown["undeliveredCorrections"]:
+        return before == now
+    return all(key in before for key in now)
+
 
 
 def statement_text(values):
@@ -83,29 +91,23 @@ class Review:
                        second_checks=current.second_checks, undecided=current.undecided) == current
 
     def counts(self):
+        loss = statements(self.corrections, (self.second_checks, self.undecided))
+        if not self.webhook and not loss["correctionMessage"]:
+            loss["correctionMessage"] = "통보·메일 전송 대기 건수와 실패 건수를 확인할 수 없습니다."
         return dict(photos=self.photos, excluded=self.excluded, models=self.models, snapshots=self.snapshots,
                     inspections=len(self.runs), decisions=self.decisions,
                     trainingOriginals=self.trainingOriginals,
                     pending=self.webhook[0] + self.mail[0] if self.webhook else None,
                     failed=self.webhook[1] + self.mail[1] if self.webhook else None,
-                    **statements(self.corrections, (self.second_checks, self.undecided)))
+                    **loss)
 
 
 RECORD = "deleted-projects.jsonl"   # beside the projects, so it stays when one of them is deleted
 
 
-def _withdrawn_at_removal(row, unreadable_actions):
-    """The last comparison will withdraw this pass. An unreadable run falls back to its whole ledger."""
-    if row.get("source") not in ("run", "watch"):
-        return False
-    run, _, pid = row["decisionId"].rpartition("-")
-    unreadable = unreadable_actions.get(run)
-    return unreadable is None or int(pid) in unreadable
-
-
 def _open_work(project, db):
-    """Count second checks and undecided re-checks in the attached ledger, including the actions
-    that deletion itself will settle. An external edit to a score follows the ordinary count rule."""
+    """``(decisions waiting for a second person, rechecks nobody has decided)`` that go with the project. A stored pass
+    that is none now (``pass_stops``) is a re-check here as in every list. ``db`` has the decision ledger attached."""
     from . import carried, inspection, pass_stops, read_form, stored_values
     # A migration preview uses JSON null for unreadable text. Do not count it as no work.
     if carried.comparison_failed(project) or db.execute(
@@ -119,29 +121,27 @@ def _open_work(project, db):
         from mes.decisions where json_extract(body,'$.source')='api'""").fetchone()
     gone, stops, modes = inspection.deleted_run_ids(state), pass_stops.Stops(project, state, db), {}
     # What nobody has to answer any more, a reject that is not a person's, is not read.
-    # Like other counts, follow the ledger without re-reading photo results. Only the
-    # histories that deletion settles need an advance look, on the run-mode connection.
-    unreadable_actions = {}
-    with read_form.reading():
+    # Unlike a daily tally, deletion settles even the actions that have not reached
+    # the ledger yet. Project those stops without scheduling a repair from the preview.
+    with read_form.reading(), stops.originals():
         for did, body in db.execute(f"""
                 select id, cast(body as blob) from mes.decisions where json_extract(body,'$.source')!='api'
                 and ({stored_values.verdict_sql()}!='불합격' or json_extract(body,'$.humanVerdict') is not null)
                 union all select id, cast(body as blob) from mes.decisions where json_extract(body,'$.source')='api'
-                and {stored_values.verdict_sql()}='합격'"""):
+                and {stored_values.verdict_sql()}='합격' order by id"""):
             row = json.loads(body)
             row["verdict"] = stored_values.verdict(row.get("verdict"))
             line = row["source"] == "api"
             if not line and did.rpartition("-")[0] in gone:
                 continue
-            decision_records.restore_sorting(row, directory, modes, unreadable_actions=unreadable_actions)
+            decision_records.restore_sorting(row, directory, modes, check_inspection=stops.ask_inspection)
             if row.get("verdict") == "재검":
                 undecided += 1
             elif (not line and row.get("humanVerdict") and not decision_records.unmatched(row, state)
                   and decision_records.awaits_second(row, state)):
                 waiting += 1   # what its own record does not support waits for a new decision, not for a second person
             elif row.get("verdict") == "합격" and not row.get("sorting") and (
-                    decision_records.pass_held(row, state) is not None or stops.reason(row, counting=True)
-                    or _withdrawn_at_removal(row, unreadable_actions)):
+                    decision_records.pass_held(row, state) is not None or stops.reason(row)):
                 undecided += 1
     return waiting, undecided
 

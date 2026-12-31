@@ -3,6 +3,7 @@ import type { EvaluationFilesNotice, InputChange } from './api/types';
 import { formatDateTime } from './domain/format';
 import { num } from './domain/num';
 import type { ReindexCounts } from './domain/reindex';
+import { reviewText, type ReviewCounts } from './domain/reviewCount';
 /**
  * 학습 자료 기록(모델마다 학습할 때 고정한 사진·이름표·분할), 현재 기준으로 다시 평가, 모델 비교의 상태,
  * 학습 접수 뒤 자료 준비, 원본 확인 실패, 기존 사진 원본 옮기기의 문구.
@@ -183,7 +184,7 @@ export const record = {
     // 양품 이름표가 없는 종류 분류에는 놓친 불량이 없다. 정답 수를 말한다.
     (m.defects == null && m.goods == null && m.wrong != null
       ? `정답 ${num(evaluated - m.wrong)} / ${counted(evaluated)}`
-      : `놓친 불량 ${counted(m.missed)} · 재검 ${counted(m.review)}`),
+      : `놓친 불량 ${counted(m.missed)} · ${reviewText(m)}`),
   previousEvaluation: (at?: string | null) =>
     `이전 평가 기록 · ${at ? formatDateTime(at) : '평가 시각 미기록'} · 현재 검사 성능 아님`,
   earlierRecord: '이전 평가 기록 · 현재 검사 성능 아님',
@@ -279,14 +280,15 @@ export const record = {
   unscored: '채점하지 못한 사진이 있습니다. 원본과 모델을 확인한 뒤 다시 평가하십시오.',
   unknown: '평가 결과를 확인할 수 없습니다.',
   noneLeft: '평가할 사진이 남지 않았습니다',
-  resultCorrect: (correct: number, total: number) => `정답 ${num(correct)} / ${num(total)}장`,
+  resultCorrect: (correct: number, total: number | null) =>
+    total === null ? `정답 ${num(correct)}장` : `정답 ${num(correct)} / ${num(total)}장`,
   resultInspection: (
     missed?: number | null,
     rejects?: number | null,
-    review?: number | null,
+    review: ReviewCounts = {},
     reason?: 'normal_label_changed' | 'no_defects',
   ) =>
-    `놓친 불량 ${counted(missed)} · 과검출 ${counted(rejects)} · 재검 ${counted(review)}` +
+    `놓친 불량 ${counted(missed)} · 과검출 ${counted(rejects)} · ${reviewText(review)}` +
     (reason === 'normal_label_changed'
       ? ' · 평가 당시의 양품 이름표가 모델의 학습 기록과 일치하지 않습니다. 현재 양품 이름표로 다시 학습하십시오.'
       : reason === 'no_defects'

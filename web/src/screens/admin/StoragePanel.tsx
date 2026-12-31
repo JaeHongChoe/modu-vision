@@ -240,7 +240,13 @@ function ProjectStorage({
           onRetry={() => void disk.refetch()}
         />
       ) : (
-        disk.data && <DiskCard report={disk.data} retry={() => void disk.refetch()} />
+        disk.data && (
+          <DiskCard
+            report={disk.data}
+            unavailable={disk.data.unavailableProjects}
+            retry={() => void disk.refetch()}
+          />
+        )
       )}
       <OriginalsCard
         projectId={projectId}

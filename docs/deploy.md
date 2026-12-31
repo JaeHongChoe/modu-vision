@@ -11,6 +11,7 @@ Ubuntu 22.04 x86_64 서버의 전용 계정으로 설치하고 팀에 HTTPS 접�
 - Ubuntu 22.04 x86_64의 전용 일반 계정과 Git, OpenSSL, curl, tar, flock, awk, sha256sum, systemd 사용자 서비스 관리자를 준비하십시오. 관리자에게 제공받은 저장소 URL과 배포 커밋을 확인하십시오.
 - [uv 설치 안내](https://docs.astral.sh/uv/getting-started/installation/)의 사용자 설치 절차를 따라 설치하고 `uv --version`을 실행하십시오. 설치기는 uv로 Python 3.13을 준비합니다.
 - [Node.js 다운로드](https://nodejs.org/en/download)에서 Linux x64용 24.x와 함께 제공되는 npm을 계정에 설치하고 `node --version` 및 `npm --version`을 실행하십시오. 설치와 업그레이드를 실행하는 셸에서 두 도구와 uv가 모두 PATH에 있어야 합니다.
+- 데이터 폴더는 파일 시각을 2초 이하의 단위로 기록하는 파일 시스템에 두어야 합니다.
 - 설치 중에는 잠금 파일의 패키지와 웹 의존성을 내려받을 네트워크가 필요합니다. 기본 CPU 학습은 설치 후 인터넷 연결과 사전 학습 파일을 요구하지 않습니다.
 - 체크아웃 뒤 서비스 계정에서 `deploy/check-prerequisites`를 실행하십시오. 운영체제, 계정, 위 도구와 버전, 체크아웃과 데이터 폴더의 여유 공간(50 GiB 이상), systemd 사용자 서비스 관리자와 linger, GPU, 패키지 저장소 연결을 확인하고 고칠 항목을 `실패`로 보입니다. 아무것도 내려받거나 바꾸지 않습니다.
 
@@ -489,7 +490,11 @@ systemctl --user start modu-team
 
 서버와 백업은 같은 데이터 디렉터리의 잠금을 사용합니다. 멈춘 서버는 종료를 마친 뒤에 잠금을 놓으므로, 서버를 멈춘 직후에 시작한 백업은 "팀 서버가 종료되는 중이면 끝날 때까지 기다립니다"를 출력하고 최대 30초(`MV_BACKUP_LOCK_WAIT`, 0~600초) 기다립니다. 그 안에 잠금이 풀리지 않으면(서버가 실행 중이거나 다른 백업·복원이 실행 중이면) 기본 백업은 오류로 종료합니다. 이때는 `deploy/teamctl status`로 서비스가 완전히 멈춘 것을 확인한 뒤 다시 실행하십시오. 정지와 재시작을 맡기려면 `MV_TEAM_UNIT`에 그 데이터와 연결된 사용자 유닛을 지정하고 `deploy/backup --stop-service "$archive"`를 실행하십시오. 기본 유닛은 `modu-team.service`입니다. 압축이 끝날 때까지 서비스가 중지되며, 원래 실행 중이던 서비스는 백업이 실패하거나 `Ctrl+C`와 종료 신호로 중단되어도 다시 시작합니다. 백업 명령이 강제 종료(`SIGKILL`, 메모리 부족)되거나 서버 전원이 꺼지면 다시 시작하지 않으므로 `deploy/teamctl status`로 확인하고 멈춰 있으면 `deploy/teamctl start`로 시작하십시오. 이 정지 구간 동안 설치 데이터 및 SQLite를 함께 읽습니다. 중지 시 취소된 작업은 마지막으로 저장된 상태까지만 포함됩니다. 아카이브를 모두 쓴 뒤에 최종 파일 이름으로 게시하고 `$MV_DATA/backups/last-success.json`에 완료 시각을 기록합니다. 관리자 화면의 저장 공간에 그 시각과 서비스 계정의 백업 타이머 상태를 표시합니다. 다른 애플리케이션, 구형 서버, 수동 스크립트에서 같은 데이터에 쓰는 작업도 사전에 끝내십시오. 직접 실행한 백업이 강제로 종료되면(SIGKILL) 서비스가 중지된 채 남을 수 있습니다. 이때는 `deploy/teamctl start`로 시작하십시오. 이 정지 구간 동안 설치 데이터 및 SQLite를 함께 읽습니다. 중지 시 취소된 작업은 마지막으로 저장된 상태까지만 포함됩니다. 아카이브를 모두 쓴 뒤에 최종 파일 이름으로 게시하고 `$MV_DATA/backups/last-success.json`에 완료 시각을 기록합니다. 관리자 화면의 저장 공간에 그 시각과 서비스 계정의 백업 타이머 상태를 표시합니다. 다른 애플리케이션, 구형 서버, 수동 스크립트에서 같은 데이터에 쓰는 작업도 사전에 끝내십시오.
 
-데이터 폴더를 복사하거나 다시 놓을 때는 먼저 `systemctl --user stop modu-team-backup.timer`로 예약을 멈추십시오. 이미 시작한 백업은 끝날 때 서비스를 다시 시작합니다. `systemctl --user status modu-team-backup.service`에서 백업이 끝나 비활성 상태인지 확인한 뒤 `deploy/teamctl stop`으로 서비스를 중지하십시오. 중지 명령이 성공한 뒤에만 첫 파일을 복사하십시오. 마지막 파일까지 원본과 대조한 다음 `deploy/teamctl start`로 서비스를 시작하고 `systemctl --user start modu-team-backup.timer`로 예약을 다시 켜십시오.
+데이터 폴더를 복사하거나 다시 놓을 때는 먼저 `systemctl --user stop modu-team-backup.timer`로 예약을 멈추십시오. `systemctl --user status modu-team-backup.service`에서 예약 백업이 끝나 비활성 상태인지 확인하고, 직접 시작한 백업도 실행한 터미널에서 끝났는지 확인한 뒤 `deploy/teamctl stop`으로 서비스를 중지하십시오. 중지 명령이 성공한 뒤에만 첫 파일을 복사하십시오. 마지막 파일까지 원본과 대조한 다음 `deploy/teamctl start`로 서비스를 시작하고 `systemctl --user start modu-team-backup.timer`로 예약을 다시 켜십시오.
+
+백업 때문에 `deploy/teamctl stop`이 거절되면 다음 안내를 따르십시오.
+
+> 백업이 진행 중입니다. 예약 백업이거나 deploy/backup --stop-service로 직접 시작한 백업일 수 있습니다. 백업이 끝나면 서비스가 다시 시작됩니다. 예약 백업은 systemctl --user status modu-team-backup.service로, 직접 시작한 백업은 실행한 터미널에서 종료 여부를 확인하십시오. 백업이 끝날 때까지 기다린 뒤 deploy/teamctl stop을 다시 실행하십시오.
 
 기록된 데이터 위치와 현재 위치가 다르면 백업이 중단됩니다. 복사한 폴더를 새 위치에서 사용할 때만 원본을 따로 보관하고 서비스를 중지한 상태에서 `MV_DATA`에 새 데이터 폴더를 지정하십시오. 설치 폴더에서 `.team-backend/bin/python -m backend.team_restore migrate "$MV_DATA"`를 실행한 뒤 다시 백업하십시오. 화면에서 허용한 서버 경로는 이때 `승인 대기`가 되며, 관리자가 **관리 → 서버 폴더**에서 비밀번호로 다시 승인해야 합니다. 백업 파일을 직접 풀어 쓴 데이터도 같습니다. 원래 폴더를 백업하려면 `MV_DATA`를 원래 위치로 바로잡으십시오.
 

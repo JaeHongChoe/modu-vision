@@ -1,5 +1,6 @@
 import { useSaveMutation } from './saveMutation';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { storeWrite } from './cacheWrite';
 import { useApi } from './context';
 import { useSiteApi } from './siteHooks';
 import type { GPUInventory, GPUSettings, QueueReservation } from './gpu';
@@ -50,9 +51,8 @@ export function useSetGpuSettings() {
   return useSaveMutation({
     mutationFn: ({ settings, previous }: { settings: GPUSettings; previous: GPUSettings }) =>
       site.setGpuSettings(settings, previous),
-    onSuccess: async (settings) => {
-      await qc.cancelQueries({ queryKey: gpuKey });
-      qc.setQueryData<GPUInventory>(gpuKey, (old) =>
+    onSuccess: (settings) => {
+      storeWrite<GPUInventory>(qc, gpuKey, (old) =>
         old ? { ...old, settings: { ...old.settings, ...settings } } : old,
       );
       void qc.invalidateQueries({ queryKey: gpuKey });

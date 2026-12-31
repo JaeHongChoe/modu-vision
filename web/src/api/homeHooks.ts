@@ -98,6 +98,8 @@ export interface HomeState {
   passReasons: Map<string, string>;
   /** 결과를 지금 저장할 수 없어 기다리는 검사가 있는 프로젝트 */
   waiting: Set<string>;
+  /** 검사가 파일을 쓰고 있어 조금 전에 읽은 내용을 받은 프로젝트와 그 시각 */
+  readAt: Map<string, string>;
   /** 프로젝트별 마지막 현장 알림 (요약의 latestFieldNotice)과 그 프로젝트를 관리하는가 */
   notices: { projectId: string; notice: FieldNotice; manager: boolean }[];
   /** 설정된 GPU를 쓸 수 없어 학습을 시작할 수 없다 (서버 요약이 있을 때만) */
@@ -277,6 +279,7 @@ export function useHome(projects: ProjectSummary[] | undefined): HomeState {
   const copyHolds: HomeState['copyHolds'] = [];
   const notices: HomeState['notices'] = [];
   const waiting: HomeState['waiting'] = new Set();
+  const readAt: HomeState['readAt'] = new Map();
   if (!fallback) {
     // 재시도 중에는 이전 장수를 쓰지 않는다. 이 화면에서 받은 미집계 표시는 새 답까지 남긴다.
     // 쪽 사이에서 앞의 프로젝트가 사라지면 경계의 한 곳은 어느 쪽에도 오지 않는다.
@@ -316,6 +319,7 @@ export function useHome(projects: ProjectSummary[] | undefined): HomeState {
         .join(' · ');
       if (passBasis) passReasons.set(item.projectId, passBasis);
       if (item.waitsToStore) waiting.add(item.projectId);
+      if (item.readAt) readAt.set(item.projectId, item.readAt);
       if (item.passAuthority) passAuthority.set(item.projectId, item.passAuthority);
       if (item.automaticPassUnknown) held.set(item.projectId, null);
       else if (typeof item.automaticPassHeld === 'boolean')
@@ -361,6 +365,7 @@ export function useHome(projects: ProjectSummary[] | undefined): HomeState {
       passAuthority,
       passReasons,
       waiting,
+      readAt,
       notices,
       trainingDevice: current?.trainingDevice ?? null,
       storageWarning: current?.storageWarning,
@@ -401,6 +406,7 @@ export function useHome(projects: ProjectSummary[] | undefined): HomeState {
     passAuthority,
     passReasons,
     waiting,
+    readAt,
     notices,
     trainingDevice: null,
     summarized: false,

@@ -17,6 +17,7 @@
 | 11. R781 · `calibration.spec.ts:259` | The first round dropped the whole policy while the model files were read | Product, caused by R755 | Only an allowance is unknown. Every hold and stop on record is told at once | Server cases 3 of 3, whole file 58 of 58. The page held back and not held back, before and after the merge: 4 of 4 |
 | 12. `test_a_stop_is_said_where_people_look` | The same lines as R781 | Product, caused by R755 | The same repair. The case is as it was | 12 of 12 before the merge, 12 of 12 after it, once each with the files held back |
 | 13. `test_decision_summary` · ten pages | 10,000 records were written past the index and no server runs in the case. A request helps for 4 s at most, then answers 503 | Case. The product is right | It waits until the records are read, then one request has to answer | 26 of 26 in the file, 1 of 1 with the help of a request cut to .3 s, where the old case failed |
+| 14. R790 · `test_a_repaired_project_costs_a_look_at_one_file` | The case moved the project folder while the server's notice loop was writing the ledger | Case. The project answers again by itself after about 5 s | The folder is exchanged only while no thread has a database in it open | Joint head: 2 of 20 runs red. Repaired: 20 of 20 |
 
 ## 1. One number and no message each, and finding B
 
@@ -225,6 +226,29 @@ On the hosted machine the whole case took 5.97 s including those 4 s. The record
 
 The case now asks once and accepts the answer or exactly this 503. It then does what the running server does behind the pages, until the records are read. After that a single request has to give the exact figures.
 
+## 14. R790 · the folder that is exchanged under a running server
+
+Measured on the development server, load 25 to 36, on the joint head a0a14abe4e and on this branch with that head merged.
+
+**Cause.** `put_back` waits for the inspection workers only. The server's rounds write in the folder as well. In 40 exchanges with a record of who has files open, 3 failed. In all 3 the notice loop (`InspectionWebhook`) was in the middle of a write when the folder was moved, so the ledger's open journal was copied along. The new reader began to roll it back, and the old connection, which knows its journal only by the path, deleted it there. SQLite then says "disk I/O error" (`SQLITE_IOERR_DELETE_NOENT`), the comparison breaks off, and the request gets 503 `upgrade_check_failed`.
+
+Made on purpose, with a writer that ends 0 to 57 ms after the exchange: the old case met the 503 at up to 16 of 20 moments, the repaired one at none of 20.
+
+**Is it a product fault? No: the project does not stay at 503.**
+
+- *A later request ends it.* In all 3 failed exchanges the same request was answered 5.15 to 5.28 s after the exchange. In the runs made on purpose the project came back every time. A failed comparison is made again 5 s later at the earliest (`carried.RETRY_SECONDS`).
+- *Nobody has to ask.* The follow-up loop makes the comparison again. The new case `test_a_comparison_that_broke_off_once_is_made_again_without_a_request` breaks one comparison off, gets the 503, sends nothing more, and waits until the project is compared. The second comparison began about 6 s after the first.
+- *A restart is not needed.* None was made in any of these runs.
+- By reading only: after two failures in a row the project counts as not started, and the same loop starts it again. The manual says what else follows from two failures in a row: its passes become a re-check and receivers are corrected. That was not seen in any run.
+
+The new case passes before and after the repair, because the product was right. It is red when the step of the loop that compares again is taken out. With only one of its two conditions removed (`_failed`) it stays green, because the project is also noted in `_behind`.
+
+**Repair.** Only the case file. `put_back` moves the folder when no thread has a database below it open, looks again after the move, and moves it back and waits if one was opened in between. The claim of the case is unchanged. `carried.py` and every other product file are untouched.
+
+**Rate.** The whole file, 20 times, four at a time: joint head 18 green and 2 red (always this case), this branch 20 green (9 cases each, 180 passed). The two red runs in a row that were reported are more than this rate suggests. The line and the log are the same, but I did not have those runs. I did not look for the join that matters: 12 green runs on the older heads do not differ reliably from 2 red of 20.
+
+**What stays true for a customer.** A folder that is exchanged while the server runs can meet the same moment, and a copy taken during a write contains that write's open journal. If the old connection deletes this journal before it is rolled back, the copy can keep half a write. That was not seen here and is by reading only. Nothing of the kind can happen while the service is stopped, and the manual asks for that when a backup is taken.
+
 ## What a reader should try
 
 - **A:** a job that fails, not only one that ends well, between the look and the lock. Two pages that ask for different models at that moment. A prediction asked while the evaluation is being cancelled.
@@ -260,3 +284,15 @@ Six of the nine had already failed in an earlier hosted run of another state (`e
 **The failed http case is a fault of the case and depends on what ran before it.** `web/e2e-http/data-write-conflicts.spec.ts:105`, "삭제 확인 중 바뀐 프로젝트 이름과 수량을 다시 보여 준다". The start page shows five projects, those in operation first. In that part of the run `calibration.spec.ts` had left many of them, and the new project was behind "프로젝트 모두 보기 (22개)". On the development server it passed 15 of 15 alone and 3 of 3 with its whole file, and failed 1 of 1 after `calibration.spec.ts`, where the page showed exactly this. Not repaired, because it is not one of the cases of this task. Proposed: the case types the name into "이름으로 찾기" when that field is there.
 
 **Not run:** the hosted Windows jobs (cases 5 and 8, finding E), the whole backend suite, and the http and team specs outside the two lists. No screen changed, so there are no captures.
+
+### After R790
+
+The joint head a0a14abe4e is merged into this branch. On top of it only the file of case 14 changed (`872722b3cc`).
+
+| Check | Where, on which commit | Passed | Failed | Expected failures | Skipped |
+|---|---|---|---|---|---|
+| 220 backend files, those above and the one of case 14 | Hosted, `872722b3cc`, in two runs | 10,789 | 7 | 122 | 32 |
+
+The first run left 17 files out, because two names in my list had run together, and the second run made up for them (380 passed, 5 expected failures, 2 skipped).
+
+The seven are seven of the nine above. The two of the project removal are green since the merge. Not repeated on the merged head: the withheld files, line, web, http and team.

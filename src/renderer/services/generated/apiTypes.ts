@@ -1485,6 +1485,7 @@ export type DiskReport = {
   totalBytes: number;
   freeBytes: number;
   minimumFreeBytes: number;
+  unavailableProjects?: number;
 };
 
 export type DismissRequest = {
@@ -2602,6 +2603,7 @@ export type HomeProject = {
   watchBehind?: WatchBehind | null;
   awaitingReviewCount: number;
   trialReviewCount?: number;
+  readAt?: string | null;
   waitsToStore?: boolean | null;
   ledgerLoss?: LedgerLoss | null;
   copyFolderHold?: "unconfirmed" | "missing" | "other" | null;
@@ -2742,6 +2744,7 @@ export type InspectionCopy = {
   };
   regionHeld?: number;
   restoredHeld?: number;
+  notCopied?: Array<NotCopied>;
 };
 
 export type InspectionDevice = {
@@ -3857,6 +3860,12 @@ export type NewUser = {
   password: string;
   administrator?: boolean;
   display_name?: string | null;
+};
+
+export type NotCopied = {
+  id: number;
+  name: string;
+  message: string;
 };
 
 export type NotDelivered = {
@@ -5306,6 +5315,9 @@ export type ReviewQueueView = {
   unavailable?: {
     [key: string]: "review_origin_missing" | "upgrade_check_running" | "records_preparing" | "unavailable";
   };
+  readAt?: {
+    [key: string]: string;
+  } | null;
   leftOut?: {
     [key: string]: LeftOut;
   };
@@ -5398,6 +5410,8 @@ export type RoutingForecast = {
   fastest?: Array<"add_defects_and_retrain" | "retrain_without_misses" | "confirm_defects" | "finish_pass_candidates">;
   progress?: PassProgress | null;
   notShown?: "automatic_pass_not_offered" | null;
+  settingsRevision?: string | null;
+  evaluationId?: string | null;
 };
 
 export type RunRequest = {
@@ -5510,9 +5524,9 @@ export type ServerDiskReport = {
   totalBytes: number;
   freeBytes: number;
   minimumFreeBytes: number;
+  unavailableProjects?: number;
   afterUpgrade?: string | null;
   backup: BackupStatus;
-  unavailableProjects?: number;
 };
 
 export type ServerQueue = {

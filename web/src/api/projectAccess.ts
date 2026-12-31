@@ -140,6 +140,8 @@ export type TodayReview = Pick<ReviewQueueView, 'modelStops' | 'modelWarnings'> 
   unavailable: NonNullable<ReviewQueueView['unavailable']>;
   /** 지금 읽을 수 없어 목록과 건수에 넣지 못한 검사와 사진 */
   leftOut?: NonNullable<ReviewQueueView['leftOut']>;
+  /** 검사가 파일을 쓰고 있어 조금 전에 읽은 항목을 받은 프로젝트와 그 시각 */
+  readAt?: NonNullable<ReviewQueueView['readAt']>;
 };
 
 export type Disagreement = {
@@ -387,6 +389,7 @@ export function projectAccessHttp(http: Http): ProjectAccessApi {
           otherProjects?: Record<string, QueueItem[]>;
           unavailable?: TodayReview['unavailable'];
           leftOut?: TodayReview['leftOut'];
+          readAt?: TodayReview['readAt'];
         }
       >(base(first) + '/review?summary=true&includeOtherProjects=true', signal);
       return {
@@ -395,6 +398,7 @@ export function projectAccessHttp(http: Http): ProjectAccessApi {
         modelStops: result.modelStops,
         modelWarnings: result.modelWarnings,
         leftOut: result.leftOut ?? {},
+        readAt: result.readAt ?? {},
       };
     },
     queue: (id, options) => {

@@ -2508,6 +2508,8 @@ NOT_ASKED = {
     "field_evidence": {**JUDGED_BY, line_own: BY_A_NEW_REQUEST},
     "rejected_elsewhere": REPEATS,
     "release": {**REPEATS, line_person: LOOKED, photo_person: LOOKED},
+    "completion_signal": {**REPEATS, line_own: "a request brings its photo whole, or it is refused", line_person: LOOKED,
+                          photo_person: LOOKED},
     "line_offered": dict.fromkeys((photo_own, photo_repeated, photo_person), "it is about the line; an inspection is offered"),
 }
 

@@ -63,8 +63,8 @@ it('채점하지 못한 사진은 분류 정답 또는 놓침 0장으로 표시�
   expect(summaryOf(run)).toContain('채점하지 못한');
   expect(summaryOf({ ...run, exclusions: {} })).toBe('평가 결과를 확인할 수 없습니다.');
   expect(record.exclusionCounts(run.exclusions)).toBe('채점 실패 1장');
-  expect(record.resultInspection(0, null, 1752)).toBe(
-    '놓친 불량 0장 · 과검출 미측정 · 재검 1,752장',
+  expect(record.resultInspection(0, null, { review: 1752 })).toBe(
+    '놓친 불량 0장 · 과검출 미측정 · 사람이 확인할 사진 1,752장',
   );
   expect(summaryOf({ ...run, exclusions: {}, metrics: { total: 99, wrong: 1 } })).toBe(
     '정답 98 / 99장',
@@ -109,7 +109,7 @@ it('시험에 불량이 없으면 정답 수나 놓침 0장으로 바꾸지 않�
   });
   expect(s).toContain('놓친 불량 미측정');
   expect(s).toContain('과검출 22장');
-  expect(s).toContain('재검 22장');
+  expect(s).toContain('사람이 확인할 사진 22장');
   expect(s).not.toContain('정답');
 });
 

@@ -1,4 +1,4 @@
-import { useMutation } from '@tanstack/react-query';
+import { useMutation } from './cacheWrite';
 import { saveBlob } from '../domain/download';
 import type { DownloadedFile } from './types';
 

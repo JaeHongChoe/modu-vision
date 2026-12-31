@@ -134,6 +134,8 @@ class ProjectResponse(Extensible):
     validationPolicy: dict | None = None
     automaticPassState: Literal["unknown", "held"] | None = None
     modelCount: int | None = None
+    # In the list: when all of this was read, if that is not now, because the files of the project are busy (``shared_cards``).
+    readAt: str | None = None
 
 
 class ProjectListResponse(BaseModel):
@@ -679,6 +681,16 @@ class CorrectionTarget(BaseModel):
     predictionAvailable: bool
 
 
+class SettingsForecast(BaseModel):
+    """What a model without a pass line would do with the settings in force when this was asked. It is no part of what was
+    measured of the model: another ordinary threshold gives other counts."""
+    settingsRevision: str
+    """The same value as in the routing forecast and in the ETag of the project."""
+    ordinaryThreshold: float
+    counts: dict[str, int]
+    testCounts: dict[str, int] | None = None
+
+
 class ModelResultsResponse(Extensible):
     evaluationOrientation: EvaluationOrientation | None = None
     evaluationFiles: EvaluationFilesNotice | None = None
@@ -731,6 +743,7 @@ class ModelResultsResponse(Extensible):
     deletedAt: str | None = None
     cleanupPending: bool = False
     validationPolicy: dict | None = None
+    settingsForecast: SettingsForecast | None = None
     photos: list[ResultPhoto] | None = None
     explanationPhotos: list[ExplanationPhoto] | None = None
     mistakes: list[dict] | None = None

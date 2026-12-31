@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
+import { beginRequest, storeRead } from '../../api/cacheWrite';
 import { useApi } from '../../api/context';
 import type { Dataset, DetectionDataset, SegmentationDataset } from '../../api/types';
 import { atNumber, insertWindow, positionOf, totalPhotos } from '../../domain/datasetPages';
@@ -41,12 +42,15 @@ export function usePhotoJump(
     if (!prior || !current || !api.getDatasetMore) return;
     let cancelled = false;
     const offset = Math.max(0, Math.min(total, prior) - 250);
+    const since = beginRequest();
     void api
       .getDatasetMore(projectId, String(offset))
       .then((page) => {
         if (cancelled || !page.dataset.photos.some((p) => p.id === current)) return;
-        qc.setQueryData<Dataset>(
+        storeRead<Dataset>(
+          qc,
           ['dataset', projectId],
+          since,
           (old) => old && insertWindow(old, offset, page),
         );
       })
@@ -67,12 +71,17 @@ export function usePhotoJump(
         let p = atNumber(d, n);
         if (!p) {
           const offset = Math.max(0, n - (direction < 0 ? 500 : direction ? 1 : 25));
+          const since = beginRequest();
           const page = await api.getDatasetMore!(projectId, String(offset), direction ? 500 : 51);
           if (request !== token.current) return;
-          const merged = qc.setQueryData<Dataset>(
+          const merged = storeRead<Dataset>(
+            qc,
             ['dataset', projectId],
+            since,
             (old) => old && insertWindow(old, offset, page),
           );
+          // 읽는 동안 저장이 끝났으면 저장 전의 쪽이다. 그 쪽을 다시 읽는다.
+          if (!merged && qc.getQueryData(['dataset', projectId])) continue;
           if (merged?.kind !== 'detection' && merged?.kind !== 'segmentation') return;
           d = merged;
           p = atNumber(d, n);

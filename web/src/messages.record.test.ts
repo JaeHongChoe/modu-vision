@@ -68,7 +68,7 @@ describe('현재 기준으로 다시 평가한 수치', () => {
     expect(said({ ...counts, missed: 2 })).toEqual([
       '시험 사진 1,200장',
       '놓친 불량 2장',
-      '재검 5장',
+      '사람이 확인할 사진 5장',
     ]);
     expect(said({ ...counts, missed: null })[1]).toBe('놓친 불량 미측정');
     expect(said({ total: 1200, wrong: null, missed: null, review: 5 })[1]).toBe('놓친 불량 미측정');

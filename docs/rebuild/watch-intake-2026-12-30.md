@@ -126,3 +126,113 @@ Z20과 Z24, 그리고 Z3~Z14는 이렇게 하나씩 빼 보지 않았습니다. 
 
 - **인자를 바꾼 함수의 대역:** `secure`, `_drop`, `admit_portion`, `_admit`, `_read_secured`, `snapshot`, `scan`, `scan_folder`, `digest_now`의 대역을 찾았고, 그 파일은 모두 위에서 돌렸습니다(`crosscheck_perf_round2`, `crosscheck_watchintake`, `watch_intake`, `watch_intake_2026_12_30`, `watch_replaced_photos`, `watch_rule`). `remember_predictions`의 대역은 없습니다.
 - **본 화면:** 운영 현황과 검사 화면의 `알 수 없음`, `보관한 사본`, `멈춘 감시` 알림을 1366×768과 1920×1080에서 보았습니다.
+
+# 두 번째 검토 Z26~Z42의 수정 · 2026년 12월 31일
+독자의 기록은 `crosscheck-watchintake-2026-12-30.md`의 "두 번째 검토"입니다. Z30의 세 사례를 뺀 모든 표시를 지웠습니다.
+
+## 찾은 것마다 한 줄
+- **Z26, Z27, Z38.** 판정과 함께 나가는 사진은 `image_cache.judged_bytes` 한 함수가 내줍니다. 판정할 때 남긴 해시와 같은 바이트이거나 거절입니다. 감시의 복사, 업로드와 폴더 한 번 검사의 복사와 내보내기, 보고서의 작은 사진이 모두 씁니다. 세 검사 모두 모델에 들어간 바이트의 해시를 `inspection_evidence.record_digest`에서 남깁니다. 만들지 못한 복사는 결과의 `notCopied`에 이름과 까닭으로 나오고, 감시에서는 지금의 복사 실패처럼 감시가 멈춰 알립니다. `live_copies.py`에서는 `_digests`의 조건 하나만 바꿨습니다.
+- **Z28.** `photo_tiles._identity`: 기억한 내용은 지금의 기록 파일에만 속합니다.
+- **Z29.** `photo_tiles.recorded_digest`: 해시를 남기는 판에서 판정했는데 해시가 없으면 사진도 복사도 없습니다(409).
+- **Z30.** `기본`으로 받은 사진은 스스로 합격하지 않습니다. 조건은 `pass_stops`의 `completion_signal`, 까닭은 `no_completion_signal`(`watch.without_signal`)입니다. 감시를 시작하는 화면과 합격 안내에 한 문장씩 넣었습니다.
+- **Z31, Z36.** `watch._ensure_publications`: 두 열과 기다리는 행의 번호를 한 번에 저장합니다.
+- **Z32, Z40.** `watch_journal._agree`: 두 파일을 열 때 번호로 맞춥니다. 검사 파일이 모르는 사진은 다시 기다리거나 이름과 시각이 있는 유실이 되고, 둘 다 아는 사진은 한 번만 셉니다.
+- **Z33.** 새 이름으로 알아본 같은 파일은 처음 확인한 시각을 그대로 가집니다(`watch.py`).
+- **Z34.** 끝낸 이름에 다른 내용이 보이면 읽거나 비교하기 전에 그 관찰을 저장합니다(`arrivals.returned`).
+- **Z35.** 쓰기나 닫기 오류 뒤의 사본은 이름과 해시로 확인해 이어받거나 보관합니다(`watch_intake.secure`, `watch._keep`).
+- **Z37.** 예행은 대조할 장부가 없으면 실패합니다(`watch_rehearsal.py`).
+- **Z39.** 보관 폴더가 없는 것이 확인되면 `keptCopies`는 0입니다(`watch.clean_spool`).
+- **Z41.** 한 실행 안에서 지난 시간은 단조 시계로 잽니다(`watch._Clock`).
+- **Z42.** 기록된 기준 초과는 감시가 먼저 끝났어도 한 번 알립니다(`operations_status._watch_source`).
+- **G.** `test_watch_rule_2026_12_23.py`는 앞선 행이 바로 그 파일이고 크기가 줄지 않았는지 다시 확인합니다.
+- **자라는 파일의 첫 시각(호스팅에서 찾음).** 쓰는 쪽이 파일을 처음부터 다시 쓰면 먼저 비웁니다. 그 순간을 본 확인은 크기가 줄었다는 이유로 다른 사진으로 여겨 유실 하나를 더 세고 시각을 새로 적었습니다(`watch._gone_before_secured`). 이제 완성된 사진이 아니었다면 시각을 그대로 두고 `lostUnknown`으로 셉니다. 완성된 사진이 비워지면 전처럼 유실입니다.
+  - 조용한 시간을 기다리는 파일: 같은 일이 한 길 더 있었습니다. 확인 간격이 조용한 시간보다 길면 계속 자란 파일도 다른 사진으로 여겼습니다. 앞부분이 그대로면 이제 같은 파일입니다. 남는 한계: 확인 간격이 그렇게 길고, 바로 그 확인이 비워진 순간을 만나면 여전히 다른 사진으로 셉니다.
+  - 완료 표시를 기다리는 파일: 표시가 없던 파일에는 시각이 없습니다. 표시를 거둔 동안에도 첫 시각은 그대로입니다. 사본을 만들지 못한 사진은 표시가 다시 생기면 같은 사진인지 알 수 없으므로, 앞 사진은 자기 첫 시각과 함께 유실로 적고 새 사진의 시각을 새로 적습니다. 기존 규칙이며 바꾸지 않았습니다.
+- **알 수 없음으로 센 정상 사진(R788, 호스팅에서 찾음).** 잘못은 시험이 아니라 제품에 있었습니다. 폴더 확인이 파일의 크기를 읽은 뒤 내용을 읽기 직전에 쓰는 쪽이 이어 쓰면, 서버는 앞부분의 특징(`ends`)을 남기지 않았습니다. 다음 확인은 그 파일이 자랐다는 것을 증명하지 못해 `lostUnknown`을 1 늘렸고, 사진은 끝까지 저장된 뒤 정상으로 판정됐습니다. 이제 같은 파일이 더 커진 경우에는 그때 있던 부분의 특징을 남깁니다(`watch_intake.whole_digest`). 크기를 읽은 때와 내용을 읽은 때 사이에 더 큰 다른 사진이 같은 파일에 덮어쓰였다면 알아볼 수 없습니다. 두 확인 사이에 덮어쓴 사진과 같습니다.
+  - `lostUnknown` 1의 뜻: 다섯 사진 가운데 쓰는 도중에 확인을 만난 한 장이며, 그다음 확인에서 셌습니다. 어느 형식이었는지는 호스팅 기록에 남지 않았습니다.
+  - R784와 원인이 같지 않습니다. 둘 다 쓰는 도중의 파일을 다른 사진으로 여긴 것이지만, R784는 비워진 순간의 크기 비교(`_gone_before_secured`)이고 R788은 읽지 못한 앞부분(`whole_digest`)입니다.
+
+## 쉬는 프로젝트와 감시(`9655fc8228`과 합침)
+- `queue_alerts`는 감시가 하나라도 있으면, 끝났지만 알리지 않은 기준 초과가 있을 때도, 다음 회차에 다시 묻게 합니다. 알린 뒤에는 쉽니다. 프로젝트 파일이 바뀌지 않아도 시간만으로 지연 알림이 나갑니다.
+- 폴더를 보는 일은 감시마다 따로 도는 확인(`watch_looks`)이 하며 `at_rest`를 묻지 않습니다. 사진 도착, 완료 표시, 조용한 시간은 여기에서 알아봅니다.
+- 사례 네 개가 프로젝트 파일이 바뀌지 않는 동안을 확인합니다(`test_watch_intake_2026_12_31.py`): 사진 도착과 조용한 시간의 끝(`기본`, `완료 표시`), 거둔 완료 표시, 오래된 첫 시각의 알림.
+
+## A에서 물은 것
+- 확보한 사본은 사진을 검사에 넘긴 저장 직후, 판정하기 전에 지웁니다(`_admit_superseded`). 따라서 원본이 바뀌면 돌아갈 사본이 없고, 답은 거절입니다.
+- Z28은 함수 하나입니다. 비용은 요청마다 파일 상태 확인 두 번, 저장이 있은 뒤 첫 사진에서 검사 파일 읽기 한 번, 방금 쓴 파일에서 최대 20 ms의 기다림입니다.
+- Z29에서 두 경우를 가르는 사실: 업로드와 폴더 검사는 검사 설정의 `recordsPhotoDigests`, 감시는 `snapshots`의 `digest` 열입니다.
+
+## B: Z30의 세 사례가 확인해야 할 것
+- `test_head_and_tail_with_empty_middle`: 중간 상태가 넘어갈 수는 있으나 그 판정은 `REVIEW`와 `no_completion_signal`이고 `OK`가 아니다.
+- `test_while_middle_is_still_empty`: `part`를 판정했더라도 그 사진의 판정과 복사가 합격이 아니다.
+- `test_head_and_tail_completed_before_quiet`: 유실 수가 아니라, 완성된 파일이 판정되고 합격이 아닌 것. 유실로 한 번 더 세는 것은 이 규칙이 막지 않습니다.
+
+내 사례는 `test_watch_intake_2026_12_31.py`에 있습니다.
+
+## C: `_let_go` 없이 사본을 지우는 곳
+| 곳 | 그곳에서 증명하는 것 |
+|---|---|
+| `clean_spool` | 서버가 지은 이름이고, 해시가 같은 바이트가 다른 곳에 있거나 판정됨(`_stands`) |
+| `_keep`, `secure` | 원본이 그 이름에 그대로 있음 |
+| `_admit_superseded`와 `receive`의 만들어 낸 파일 | 모델 입력이 아니며 원본 사본이 따로 있음 |
+| `receive`에서 같은 내용으로 본 사본 | **고침.** 앞 사진의 바이트가 있거나 판정됐음을 확인한 뒤에만 지움(`_held`) |
+| `queue`, `_admit` 뒤의 사본 | **고침.** 바이트를 넘겨받았을 때만 지움 |
+| `_admit`의 번호 파일 | 바이트가 대기열이나 사본 폴더에 있음. 접수 기록 없이 부르는 길은 제품에 없음(`watch_looks.py`) |
+
+격리는 지우지 않고 옮깁니다.
+
+## D에서 물은 것
+- 예약 백업(`deploy/backup-scheduled`)은 서비스를 멈추고 복사하므로 두 파일은 같은 시점의 것입니다. 섞인 상태는 실행 중에 만드는 프로젝트 백업(`backend/engine/project_archive.py`의 `_create_archive`)에서 생깁니다. 파일을 하나씩 차례로 복사합니다.
+- 그 백업은 이름 순서라 이미 `intake.sqlite`를 `run.sqlite`보다 먼저 복사합니다. 바꾸지 않고 시험으로 고정했습니다.
+- 남는 한계: 두 복사 사이에 들어와 아직 폴더에 있는 사진은 되돌린 뒤 다시 발견되어 중복으로 셉니다.
+
+## 확인
+모든 백엔드 시험은 개발 서버에서 네 프로세스로 돌렸습니다. 부하는 다른 작업이 함께 돈 1분 평균입니다.
+
+| 무엇 | 결과 | 부하 |
+|---|---|---|
+| 합친 코드, 51개 파일(두 독자의 파일, 감시, 처리량, 저장소 검사, 네 가지 가드 등) | 2,519 통과. 실패는 아래 표의 기존 실패와, 이후 고친 시험 준비 | 28 |
+| R788 수정 뒤 51개 파일(감시, 규칙, 판정 회차, 업그레이드 등) | 2,013 통과, 실패 18회. 3회는 기존 실패 하나, 나머지는 시험 준비이며 모두 고침 | 25~31 |
+| 고친 준비와 아직 돌리지 않은 실시간 감시 39개 파일 | 2,583 통과, 실패 5(한 시험의 두 경우). 시험 준비이며 고침 | 16~25 |
+| 저장소 검사 / `test_one_verdict_at_every_exit`(혼자) / `crosscheck_existing_verdictout` | 20 통과 / 435 통과, 실패 0 / 3 통과 | 8~23 |
+| 시험용 서비스(`plant`)를 쓰는 모든 파일 | 1,941 통과, 실패 13회. 2회는 시험 준비 하나이며 고침, 나머지는 기존 실패 | 30 |
+| 마지막 수정 뒤 `older_file_loses_no_reject`, `older_inspection_file` 두 번 | 69 통과, 69 통과 | 20~30 |
+| R784 사례: 옛 조건과 0.4초 지연 / 고친 뒤 지연 있음 / 없음 | 3번 중 3번 실패 / 20번 중 20번 통과 / 20번 중 20번 통과 | 24~31 |
+| R788 사례: 옛 동작과 0.1초 지연 / 고친 뒤 지연 있음 / 없음 | 3번 중 1번 실패 / 20번 중 20번 통과 / 20번 중 20번 통과 | 24~30 |
+| 자동 합격 조건 화면(`pass-progress.spec.ts`, 진짜 서버) | 3 통과 | 20 |
+| 호스팅 웹 검사(형식, 타입, 단위 시험, 빌드) | 성공(실행 52878317361, 커밋 `247c88b6f4`). 그 뒤 웹은 바뀌지 않음 | - |
+
+"네 가지 가드"는 `test_acceptance_guards_2026_12_30`, `test_install_guards`, `test_site_time_guard`, `test_migration_guard_writer_ownership`로 이해했습니다.
+
+**20분 예행(마지막 제품 수정 `2e58baab69`, 줄 밖에서 따로 돌림, 부하 약 30).** 그 뒤의 커밋은 시험과 이 문서뿐입니다.
+
+| | 보냄 | 이름 다시 씀 | 확보 | 판정 | 유실 | 알 수 없음 | 두 번 판정 | 확보까지 중앙값 / 95% / 최대 |
+|---|---|---|---|---|---|---|---|---|
+| 감시 1 | 400 | 100 | 400 | 400 | 0 | 0 | 0 | 0.81 / 1.38 / 1.92초 |
+| 감시 2 | 400 | 100 | 400 | 400 | 0 | 0 | 0 | 0.85 / 1.62 / 1.90초 |
+
+기준 초과 0회, 가장 긴 기다림 2초입니다. 서버 기록에 오류가 하나 있습니다. `operation_trends`가 결정 장부를 열다가 `unable to open database file`을 한 번 만났습니다. 감시의 길이 아니며, 원인은 조사하지 않았습니다.
+
+**남은 실패(이 작업의 것이 아님)**
+- `test_pass_copy_place_2026_12_22.py::test_a_move_that_outlasts_its_request_is_shown_as_waiting_until_it_is_on_record`: `home-under-load-2026-12-30.md`의 기존 목록에 있습니다.
+- `test_join_copy_folders_2026_12_23.py::test_a_file_the_look_moves_replaces_no_other_file`, `test_a_stop_is_said_where_people_look…::test_a_model_whose_files_changed_is_not_shown_as_operating`: 고치지 않은 `9655fc8228`에서도 실패합니다.
+- `test_every_test_has_a_lane_2026_12_30.py::test_every_test_runs_in_some_lane`: 합치면서 들어온 `test_crosscheck_late_ninth_2026_12_31.py`가 어느 줄에도 없습니다.
+- `test_unreadable_files_2026_12_24.py::test_a_locked_inspection_file_is_no_damaged_project`: 기존 목록에 없는 이름입니다. 고치지 않은 `9655fc8228`에서 10번 중 2번, 이 작업에서 10번 중 1번 같은 확인에서 실패합니다(부하 20~30).
+- 작업에 적힌 기존 실패와 위 문서의 목록에 있는 나머지입니다.
+
+**바꾼 시험 준비.** 어느 확인도 느슨하게 하지 않았습니다.
+- 합격하는 길이 주제인 감시는 이제 `rename`으로 받고 한 번에 이름을 붙입니다(`publish`): `test_crosscheck_paths`, `copy_folders_follow`, `join_copy_folders`, `crosscheck_allowed_folders_round2`, `round3`, `restored_passes`, `weak_model_no_pass`, `older_inspection_file`, `names_of_deleted_labels`, `held_files`, `model_without_the_good_class`, `earlier_good_name_by_a_photo`, `every_shared_reason_ends_in_a_round`, `review_passcore`, `crosscheck_merge_return`, `operations_stage2`, `region_hidden`, `hold_reasons_across_paths`.
+- `older_inspection_file`, `older_file_loses_no_reject`: 새 사진이 옛 번호를 받아야 하는 네 시험은 검사 파일과 함께 접수 파일도 그때의 것으로 되돌립니다. 검사 파일만 되돌리면 접수 파일이 그 사이의 사진을 알고 있어, 그 사진들이 번호를 갖고 유실로 남습니다(Z32).
+- `one_project_stops_no_start`의 시험용 멈춤(`restarted`): 실제 멈춤은 프로세스를 끝내지만 시험에서는 사본을 옮기는 스레드(`pass-copy`)가 남습니다. 그 스레드가 저장하는 동안 시험이 `run.sqlite`를 바꿔 넣어 파일이 깨졌습니다. 이제 스레드가 쉴 때까지 기다립니다. 고치기 전 24번 중 9번, 고치지 않은 `9655fc8228`에서 16번 중 2번 깨졌고, 고친 뒤 16번 중 0번입니다.
+- `damaged_history`: 판정한 뒤 저장 파일이 바뀐 사진은 복사되지 않는 것이 맞으므로(규칙 A) `notCopied`에 있고 복사본이 없음을 확인합니다.
+- `crosscheck_perf_round3::test_stop_during_quiet_period`: 기록이 사본보다 먼저 저장되므로 사본이 생길 때까지 기다립니다.
+
+**바뀐 함수의 대역.** `copy_file`, `_digests`, `_watch_source`, `status`, `snapshot`, `secure`, `scan`을 바꿔 끼우는 시험을 찾아 돌렸습니다: `acceptance_inspection_ids`, `alert_mail`, `complete_counts`, `crosscheck_deploy`, `crosscheck_drift`(회차 포함), `crosscheck_existing_verdictout`, `crosscheck_join`(재검 포함), `crosscheck_longlocks`, `crosscheck_paths`, `crosscheck_perf_round2`, `crosscheck_resultcounts`, `crosscheck_verdict_round5`, `round6`, `crosscheck_watchintake`, `day_input_reads`, `inspection_runs`, `one_verdict`, `operations_stage2`, `region_hidden`, `release_lock_line`, `review_claude_drift`, `server_setup`, `storage_waits`, `unreadable_files`, `watch_intake`, `watch_replaced_photos`.
+
+**화면.** 감시 시작, 복사 결과, 자동 합격 조건을 1366과 1920 너비에서 보았습니다. 새 문장은 모두 잘리지 않습니다.
+
+**끝낸 것.** 내가 시작한 프로세스는 모두 끝났거나 번호로 멈췄고, 서버의 작업 폴더는 지웠습니다.
+
+**돌리지 않은 것.** 백엔드 전체 묶음(`run_backend_tests.sh`)과 호스팅 백엔드 시험은 돌리지 않았습니다.
+
+규칙 C, D, E는 모두 `watch.py`를 바꾸므로 커밋 하나(`01ca647590`)에 함께 있습니다.

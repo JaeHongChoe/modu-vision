@@ -166,6 +166,8 @@ class ReviewQueueView(BaseModel):
     otherProjects: dict[str, list[ReviewItem]] = Field(default_factory=dict)
     unavailable: dict[str, Literal["review_origin_missing", "upgrade_check_running", "records_preparing", "unavailable"]] = Field(
         default_factory=dict)
+    # In a Today summary, by project: when its items were read, if that is not now (its files are busy). Absent: all of now.
+    readAt: dict[str, str] | None = None
     # On a summary, by project: the inspections that cannot be read now, and how many photos of them wait and are in no list
     # and no number of this answer. The operation status names these inspections. Absent: none.
     leftOut: dict[str, LeftOut] = Field(default_factory=dict)
@@ -1407,28 +1409,37 @@ def _has_ledger(project):
     return os.path.lexists(store.v2_dir(project) / decision_records.FILE)
 
 
+def today_card(request, project, deadline=None):
+    """What waits in this project for whoever asks, computed now. None: they do not review here."""
+    seen = unstarted.catalogue_state(project)
+    if seen and _silent.get(str(store.v2_dir(project))) == seen and not _has_ledger(project):
+        allowed = access.allowed_actions(access.role(unstarted.roles(project), getattr(request.state, "team_actor", None)))
+        return dict(items=[], counts={}) if "review" in allowed else None
+    return _read_queue(project, request, summary=True, today=True, seen=seen, deadline=deadline)
+
+
 def _today(primary, request):
     """Keep the primary project's normal summary and add one item per other group. A page whose client left ends at the next
     project (``shared_cards.check``)."""
     from .operation_trends import FILL_SECONDS
     deadline = min(time.monotonic() + FILL_SECONDS, record_wait.began() + COMPUTE_SECONDS)
     page = shared_cards.Page(request, "today", COMPUTE_SECONDS, WAIT_SECONDS)
-    unavailable = {}
+    unavailable, read_at = {}, {}
 
-    def groups(project):
+    def groups(project, deadline=deadline):
         if project is primary:
             shared_cards.not_kept()   # its manifest could not be read once more (``listed``)
-        seen = unstarted.catalogue_state(project)
-        if seen and _silent.get(str(store.v2_dir(project))) == seen and not _has_ledger(project):
-            allowed = access.allowed_actions(access.role(unstarted.roles(project), getattr(request.state, "team_actor", None)))
-            return dict(items=[], counts={}) if "review" in allowed else None
-        return _read_queue(project, request, summary=True, today=True, seen=seen, deadline=deadline)
+        return today_card(request, project, deadline)
 
     def read(project):
         try:
             # A project whose inspections are being read again after an upgrade answers no queue either.
             carried.require_ready(project)
-            return page.ask(project, lambda: groups(project))[0]
+            found, _, at = page.figures(project, lambda again: groups(again) if again is project else groups(
+                again, time.monotonic() + FILL_SECONDS))
+            if at:
+                read_at[project["id"]] = at
+            return found
         except shared_cards.Gone:
             raise
         except shared_cards.NotInTime:
@@ -1468,7 +1479,8 @@ def _today(primary, request):
         result["modelWarnings"] = warnings
     if stops:
         result["modelStops"] = stops
-    return dict(result, otherProjects=others, unavailable=unavailable, **({"leftOut": left_out} if left_out else {}))
+    return dict(result, otherProjects=others, unavailable=unavailable, **({"readAt": read_at} if read_at else {}),
+                **({"leftOut": left_out} if left_out else {}))
 
 
 def _read_queue(project, request, *, limit=100, offset=0, includeClaimed=False, claimedOnly=False,

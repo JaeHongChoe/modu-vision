@@ -274,6 +274,8 @@ export interface ProjectSummary {
   sample?: boolean;
   /** 사람이 시작한 가장 최근 학습. 실패·중지했으면 오늘 화면이 알린다 */
   lastTraining?: TrainingRun | null;
+  /** 이 내용을 읽은 시각. 검사가 파일을 쓰고 있어 지금 읽지 못한 때만 있다 */
+  readAt?: string;
 }
 
 /** 서버에서 받은 파일과 서버가 정한 이름 */
@@ -1014,7 +1016,10 @@ export interface Reevaluation {
     wrong?: number | null;
     missed?: number | null;
     falseRejects?: number | null;
+    /** 사람이 확인할 사진 전체. 부르는 말은 domain/reviewCount가 정한다 */
     review?: number | null;
+    modelReview?: number | null;
+    recordedReview?: number | null;
   } | null;
 }
 

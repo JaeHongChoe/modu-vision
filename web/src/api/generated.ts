@@ -1355,6 +1355,7 @@ export type DiskReport = {
   totalBytes: number;
   freeBytes: number;
   minimumFreeBytes: number;
+  unavailableProjects?: number;
 };
 
 export type DisplacedPhoto = {
@@ -2309,6 +2310,7 @@ export type HomeProject = {
   watchBehind?: WatchBehind | null;
   awaitingReviewCount: number;
   trialReviewCount?: number;
+  readAt?: string | null;
   waitsToStore?: boolean | null;
   ledgerLoss?: LedgerLoss | null;
   copyFolderHold?: "unconfirmed" | "missing" | "other" | null;
@@ -2418,6 +2420,7 @@ export type InspectionCopy = {
   };
   regionHeld?: number;
   restoredHeld?: number;
+  notCopied?: Array<NotCopied>;
 };
 
 export type InspectionDevice = {
@@ -3832,6 +3835,7 @@ export type ModelResultsResponse = {
   deletedAt?: string | null;
   cleanupPending?: boolean;
   validationPolicy?: { [key: string]: unknown } | null;
+  settingsForecast?: SettingsForecast | null;
   photos?: Array<ResultPhoto> | null;
   explanationPhotos?: Array<ExplanationPhoto> | null;
   mistakes?: Array<{ [key: string]: unknown }> | null;
@@ -3927,6 +3931,12 @@ export type NewDefectReference = {
   photoId: string;
   kind: "good" | "defect" | "borderline";
   caption?: string;
+};
+
+export type NotCopied = {
+  id: number;
+  name: string;
+  message: string;
 };
 
 export type NotDelivered = {
@@ -5062,6 +5072,7 @@ export type ProjectResponse = {
   validationPolicy?: { [key: string]: unknown } | null;
   automaticPassState?: "unknown" | "held" | null;
   modelCount?: number | null;
+  readAt?: string | null;
   [key: string]: unknown;
 };
 
@@ -5782,6 +5793,9 @@ export type ReviewQueueView = {
   unavailable?: {
     [key: string]: "review_origin_missing" | "upgrade_check_running" | "records_preparing" | "unavailable";
   };
+  readAt?: {
+    [key: string]: string;
+  } | null;
   leftOut?: {
     [key: string]: LeftOut;
   };
@@ -5864,6 +5878,8 @@ export type RoutingForecast = {
   fastest?: Array<"add_defects_and_retrain" | "retrain_without_misses" | "confirm_defects" | "finish_pass_candidates">;
   progress?: PassProgress | null;
   notShown?: "automatic_pass_not_offered" | null;
+  settingsRevision?: string | null;
+  evaluationId?: string | null;
 };
 
 export type RunningWork = {
@@ -5957,9 +5973,9 @@ export type ServerDiskReport = {
   totalBytes: number;
   freeBytes: number;
   minimumFreeBytes: number;
+  unavailableProjects?: number;
   afterUpgrade?: string | null;
   backup: BackupStatus;
-  unavailableProjects?: number;
 };
 
 export type ServerQueue = {
@@ -5982,6 +5998,17 @@ export type Settings_Output = {
   secondCheckPercent: number;
   secondCheckBlind?: boolean | null;
   partCheckAllowed?: boolean | null;
+};
+
+export type SettingsForecast = {
+  settingsRevision: string;
+  ordinaryThreshold: number;
+  counts: {
+    [key: string]: number;
+  };
+  testCounts?: {
+    [key: string]: number;
+  } | null;
 };
 
 export type Settlement = {

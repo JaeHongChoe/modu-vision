@@ -63,6 +63,11 @@ export function formatTimeOfDay(iso: string | null | undefined): string | null {
   return formatStamp(iso)?.slice(11) ?? null;
 }
 
+/** 방금 읽은 값의 시각: 현장 시간대의 "10:02:31". 읽을 수 없으면 null. */
+export function formatSecondOfDay(iso: string | null | undefined): string | null {
+  return formatStampSeconds(iso)?.slice(11) ?? null;
+}
+
 /** 서버 번호(검사·모델·작업)를 화면에 줄여 보일 때의 한 형식: 앞 6자리 */
 export function formatShortId(id: string): string {
   return id.slice(0, 6);

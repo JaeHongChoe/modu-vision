@@ -31,6 +31,13 @@ its computation ends at the next project (``Gone``).
 ``WALKS`` pages go through the projects at the same time: threads that only look at files would keep each other waiting. A
 page carries the rights and the moments of all its projects and leaves by the same way.
 
+**A project whose files are busy.** An inspection that stores without a pause leaves a page few moments to read them. Such a
+project is not unreadable, so its figures of a moment ago are shown together with the time at which they were read
+(``Page.figures``). Only figures of a reading that succeeded are, for the same rights, inside of the time that the clock
+leaves them, and for no longer than ``LATEST_SECONDS``. Meanwhile readers of their own (``_read_on``) read the next ones and
+wait for the files as no page can. A file that is lost or damaged ends this at once. Nothing but the pages asks here: no
+verdict, notice or answer to a line comes from these figures.
+
 오늘 is computed the same way. Where somebody claimed an item, spoke or was asked for a second word, its rows differ from
 person to person, and the reader says so at that place (``personal``). It has a walk of its own, for which neither home nor
 the list of projects waits (``today_walk``)."""
@@ -40,7 +47,9 @@ import sqlite3
 import threading
 import time
 from collections import OrderedDict
+from contextlib import contextmanager
 from contextvars import ContextVar
+from datetime import datetime, timezone
 
 from backend.engine.job_state import ACTIVE
 
@@ -51,7 +60,12 @@ AT_ONCE = 4               # computations of different projects at the same time,
 KEEP = 8000               # answers
 CHECK_AGAIN = 60., 120.   # seconds, drawn for each answer, so that they do not all come due for one page
 WALKS = 2                 # pages that go through all projects at the same time
+GIVE_WAY = .5             # seconds after it was asked for in which a page lets those go first that have to be answered sooner
 ROUNDS = 3                # times that a page is computed when what it rests on ends while it is
+LATEST_SECONDS = 10.      # so old the figures of a project whose files are busy may be, from the beginning of their reading
+READ_SECONDS = 8.         # so long a reader of such a project tries
+BRIEFLY = .3              # so long a page waits for the files of a project of which it has such figures
+READERS = 2               # projects that are read so at the same time
 LOOK = .25                # a waiting page looks this often whether its client is still there
 
 _guard = threading.Condition()
@@ -62,6 +76,13 @@ _personal = set()         # (kind and project, rights) whose answer was one pers
 _turns = threading.BoundedSemaphore(AT_ONCE)
 _walks = threading.BoundedSemaphore(WALKS)
 today_walk = threading.BoundedSemaphore(1)
+_ahead = 0                # answers that are computed or wait now and go before the others (``one_answer``)
+_latest = OrderedDict()   # the same as ``_kept`` -> _Answer: the last reading that succeeded, whatever was written since
+_read_at = {}             # kind and project -> when (monotonic) the newest of these was read
+_busy = {}                # kind and project -> until when (monotonic) its files count as busy
+_wanted = OrderedDict()   # the same as ``_running`` -> what a reader reads next (``_read_on``)
+_readers = set()          # what they are reading now
+_reading = 0              # how many of them there are
 _answers = {}             # (application, route and part of the list, person) -> _Answer
 _number = 0
 _note = ContextVar("shared_card", default=None)
@@ -82,7 +103,7 @@ class _Note:
     """What an answer rests on beside the files: of one project, or of a page together with all its projects."""
 
     def __init__(self, keep=True):
-        self.keep, self.personal = keep, False
+        self.keep, self.personal, self.cautious = keep, False, False
         self.began, self.until, self.looks = time.time(), float("inf"), set()
         self.taken = []   # of a page: (what asks for the rights in this project, what they were)
         self.asking, self.asked = threading.Lock(), (0., None)
@@ -110,6 +131,7 @@ class _Note:
 
 
 def _rights(actor, project):
+    """What this person may do in the project, as one text: answers are shared between those who have the same."""
     from . import access, store, unstarted
 
     # ``roles`` gives the same object for as long as the settings are the same. Then they mean the same for this person.
@@ -138,6 +160,7 @@ class _Answer:
         self.number, self.rights, self.person, self.marks = number, rights, person, marks
         self.done, self.value, self.error, self.page = False, None, None, None
         self.whole = False   # nothing that it was read from was written meanwhile
+        self.at = time.monotonic()
         self.note = _Note()
         self.again = time.monotonic() + random.uniform(*CHECK_AGAIN)
 
@@ -155,6 +178,13 @@ def not_kept():
     """The answer that is computed now rests on something that no file says."""
     if note := _note.get():
         note.keep = False
+
+
+def cautious():
+    """A file was busy, so the answer that is computed now says less than is known of the project."""
+    not_kept()
+    if note := _note.get():
+        note.cautious = True
 
 
 def until(at):
@@ -178,11 +208,38 @@ def watched(directory, number, at):
         note.looks.add((look, drift_gate.vouches(*look)))
 
 
-def one_answer(request, question, wait, compute, walks=_walks):
+@contextmanager
+def _in_turn(ahead, limit):
+    """Pages that ask at the same moment share one processor. The list of projects has half the time of the other two, so for
+    ``GIVE_WAY`` these begin after it."""
+    global _ahead
+
+    with _guard:
+        if ahead:
+            _ahead += 1
+        else:
+            until = min(record_wait.began() + GIVE_WAY, limit)
+            while _ahead and (left := until - time.monotonic()) > 0 and not record_wait.gone():
+                _guard.wait(min(left, LOOK))
+    try:
+        yield
+    finally:
+        if ahead:
+            with _guard:
+                _ahead -= 1
+                _guard.notify_all()
+
+
+def one_answer(request, question, wait, compute, walks=_walks, ahead=False):
     """``compute()``, once for all requests of one person that ask the same ``question`` meanwhile. An answer that was begun
     before a request came is not given to it: what was written before the request has to be in it. So who comes while one is
     computed waits for its end, and the first of them computes for all of them. ``wait``: how long after it was asked for a
-    page waits for others at most. Then it goes on by itself."""
+    page waits for others at most. Then it goes on by itself. ``ahead``: ``_in_turn``."""
+    with _in_turn(ahead, record_wait.began() + wait):
+        return _one_answer(request, question, wait, compute, walks)
+
+
+def _one_answer(request, question, wait, compute, walks):
     global _number
 
     actor = getattr(request.state, "team_actor", None)
@@ -244,13 +301,80 @@ def one_answer(request, question, wait, compute, walks=_walks):
 
 def forget():
     with _guard:
-        _kept.clear()
+        for known in (_kept, _latest, _read_at, _busy, _wanted):
+            known.clear()
         _personal.clear()
         _meant.clear()
 
 
+def _for_now(exc):
+    """Can the next reading succeed without anybody doing anything? Not of a file that is lost, damaged or cannot be opened."""
+    return isinstance(exc, NotInTime) or record_wait.busy(exc) or isinstance(exc, ApiV2Error) and exc.code in (
+        "records_preparing", "settings_changing", "record_file_in_use")
+
+
+def _read_on():
+    """A reader: the busy projects that the pages want to show, one after the other. It ends when none is left."""
+    global _reading
+
+    while True:
+        with _guard:
+            key = next((key for key in _wanted if key not in _readers), None)
+            if key is None:
+                _reading -= 1
+                return
+            request, kind, project, read = _wanted.pop(key)
+            _readers.add(key)
+        failed = None
+        try:
+            _read_once(request, kind, project, read)
+        except BaseException as exc:   # whoever waits hears of it, and a page asks for itself then
+            failed = exc
+        with _guard:
+            _readers.discard(key)
+            if failed and not _for_now(failed):
+                _forget_latest(key[0])
+            _guard.notify_all()
+
+
+def _forget_latest(what):
+    _busy.pop(what, None)
+    _read_at.pop(what, None)
+    for key in [key for key in _latest if key[0] == what]:
+        del _latest[key]
+
+
+def _read_once(request, kind, project, read):
+    from . import evaluation_jobs, paging, store
+
+    with evaluation_jobs.as_a_page(), record_wait.patiently(store.v2_dir(project), READ_SECONDS):
+        while True:
+            page = Page(request, kind, READ_SECONDS, READ_SECONDS)
+            page.patient = True
+            again = paging.listed(project)
+            try:
+                page.ask(again, lambda again=again: read(again))
+                if page.mine is None or page.mine.whole:
+                    with _guard:
+                        _busy.pop(page._what(project), None)   # nobody writes any more
+                    return
+                if not page.mine.note.cautious:
+                    with _guard:
+                        _busy[page._what(project)] = time.monotonic() + LATEST_SECONDS / 2
+                    return
+            except Exception as exc:
+                if not _for_now(exc) or time.monotonic() >= page.computing_until:
+                    raise
+            if time.monotonic() >= page.computing_until:
+                raise NotInTime
+            time.sleep(LOOK)
+
+
 class Page:
     """What one request asks of all its projects, read once for all of them."""
+
+    patient = False   # it takes none of the ``AT_ONCE`` places: a reader of its own, no request
+    mine = None       # what was computed for it last
 
     def __init__(self, request, kind, seconds, wait):
         from backend import release_gate
@@ -282,13 +406,86 @@ class Page:
                 len(routes.unlinked_inspections(self.request, project)), listed_use.changes(project),
                 drift_watch.speaks(directory), at_rest.by_heart(directory))
 
+    def _what(self, project):
+        return json.dumps([self.kind, str(project["project_dir"])])
+
+    def figures(self, project, read):
+        """``(answer, whether it was computed for this very request, when it was read)``. The last is None for figures of this
+        moment and a time (ISO) for those of a project whose files are busy. ``read(project)`` computes them."""
+        from . import store
+
+        what, directory, now = self._what(project), store.v2_dir(project), time.monotonic
+        if (_busy.get(what, 0) > now() or self._being_read(what)) and (found := self._of_late(project, what)):
+            self._want(project, read, what)
+            return self._told(project, found)
+
+        def computed():
+            if self._of_late(project, what):   # no page waits long for figures of now when there are some of a moment ago
+                record_wait.at_most(directory, BRIEFLY)
+            return read(project)
+        try:
+            return *self.ask(project, computed), None
+        except Exception as exc:
+            if not _for_now(exc):
+                with _guard:
+                    _forget_latest(what)
+                raise
+            found = self._of_late(project, what)
+            if record_wait.busy(exc) or found and not isinstance(exc, NotInTime):
+                with _guard:
+                    _busy[what] = now() + LATEST_SECONDS / 2
+                self._want(project, read, what)
+                if not found:
+                    # Nobody read it for a while. The reader gets through where this page did not.
+                    with record_wait.before_inspections(directory), _guard:
+                        while now() < self.waiting_until and self._being_read(what):
+                            _guard.wait(LOOK)
+                            check(self)
+            if not (found := self._of_late(project, what)):
+                raise
+            return self._told(project, found)
+
+    @staticmethod
+    def _being_read(what):
+        if not _wanted and not _readers:
+            return False
+        with _guard:
+            return any(key[0] == what for key in (*_wanted, *_readers))
+
+    def _of_late(self, project, what):
+        """The last figures of it that this page may show although something was written since, or None."""
+        if time.monotonic() - _read_at.get(what, -LATEST_SECONDS) >= LATEST_SECONDS:
+            return None   # nobody has any, without asking for the rights
+        rights = self._rights(project)
+        with _guard:
+            found = [answer for person in {None, self.person} if (answer := _latest.get((what, rights, person)))
+                     and time.monotonic() - answer.at < LATEST_SECONDS and answer.note.in_time()]
+        return max(found, key=lambda answer: answer.at, default=None)
+
+    def _told(self, project, answer):
+        self._taken(project, answer)
+        return answer.value, False, datetime.fromtimestamp(answer.note.began, timezone.utc).isoformat()
+
+    def _want(self, project, read, what):
+        global _reading
+
+        place = what, self._rights(project)
+        with _guard:
+            key = *place, self.person if place in _personal else None
+            if key in _wanted or key in _readers:
+                return
+            _wanted[key] = self.request, self.kind, project, read
+            if _reading < READERS:
+                _reading += 1
+                threading.Thread(target=_read_on, daemon=True, name="busy-projects").start()
+
     def ask(self, project, compute):
         """``(answer, whether it was computed for this very request)``."""
         global _number
 
         from . import store
 
-        what, directory = json.dumps([self.kind, str(project["project_dir"])]), store.v2_dir(project)
+        what, directory = self._what(project), store.v2_dir(project)
         # A list has read the manifest of the project already, and says what the files were before that.
         before = getattr(project, "before", None) or at_rest.before_reading(directory)
         files, offered = before[1], None
@@ -343,12 +540,12 @@ class Page:
         """The answer for whoever asks here, whatever happens meanwhile. Others get it by ``_leaves`` alone."""
         from . import store
 
-        note = mine.note
+        note, self.mine = mine.note, mine
         token = _note.set(note)
         turn = False
         try:
             with record_wait.before_inspections(store.v2_dir(project)):
-                while not (turn := _turns.acquire(timeout=LOOK)):
+                while not self.patient and not (turn := _turns.acquire(timeout=LOOK)):
                     check(self)
                     if time.monotonic() >= self.computing_until:
                         raise NotInTime
@@ -364,6 +561,7 @@ class Page:
                 note.keep = False
             mine.whole = not isinstance(mine.error, (NotInTime, Gone)) and self._unwritten(project, mine, before)
             what, rights, _ = key
+            read = mine.error is None and mine.value is not None and not note.cautious and self._same_rights(project, before)
             with _guard:
                 (_personal.add if note.personal else _personal.discard)((what, rights))
                 place = what, rights, self.person if note.personal else None
@@ -372,10 +570,23 @@ class Page:
                     _kept[place] = mine
                     while len(_kept) > KEEP:
                         _kept.popitem(last=False)
+                if read:
+                    _latest.pop(place, None)
+                    _latest[place], _read_at[what] = mine, max(mine.at, _read_at.get(what, 0))
+                    while len(_latest) > KEEP:
+                        _latest.popitem(last=False)
                 mine.done = True
                 if _running.get(key) is mine:
                     del _running[key]
                 _guard.notify_all()
+
+    def _same_rights(self, project, before):
+        """Were the settings that say who may do what the same from before the first reading until now, beyond a doubt?"""
+        from . import store
+
+        at, files = before
+        file, settings = f"{store.v2_dir(project)}/catalog.sqlite", files[0][1]
+        return bool(settings) and at_rest.settled(settings, at) and at_rest.store_mark(file) == settings
 
     def _unwritten(self, project, mine, before):
         """Is everything that was read as it was before the first reading, and can its state tell (``at_rest.settled``)?"""

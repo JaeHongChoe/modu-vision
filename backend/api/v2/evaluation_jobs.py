@@ -431,6 +431,21 @@ class PageRequests:
 
 
 @contextmanager
+def as_a_page():
+    """For a thread of its own that reads what the pages show: it changes nothing and leaves an evaluation to a job, as they do."""
+    from backend.api import read_requests
+
+    from . import label_names
+    reading, token = read_requests._reading.set(True), _page.set(_Page())
+    try:
+        with label_names.one_reading():
+            yield
+    finally:
+        _page.reset(token)
+        read_requests._reading.reset(reading)
+
+
+@contextmanager
 def only_looking():
     """For a reader that shows the state of a project beside other things, in the answer to a change as well. It gets
     ``NotKnownYet`` for an evaluation that failed, too, with the error in ``failed``."""

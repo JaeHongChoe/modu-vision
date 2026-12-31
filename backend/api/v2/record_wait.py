@@ -93,6 +93,26 @@ def reading(scope):
         _current.reset(token)
 
 
+def at_most(directory, usual):
+    """The page that is answered now waits for the files of this project no longer than this from here on."""
+    budget = _current.get()
+    if budget and budget[0] is not None:
+        until = monotonic() + usual
+        budget[1][str(directory)] = min(budget[1].get(str(directory), until), until)
+
+
+@contextmanager
+def patiently(directory, within):
+    """For a reader that no page waits for (``shared_cards._read_on``): all of this time belongs to this one project."""
+    page, end = _Reading(), monotonic() + within
+    page.patient = True
+    token = _current.set((end, {str(directory): end}, page))
+    try:
+        yield
+    finally:
+        _current.reset(token)
+
+
 def background():
     _current.set(None)
 
@@ -117,7 +137,7 @@ def current():
 
 def remember(directory, exc):
     """On the next page try the real file immediately. Never cache a failure or an access decision."""
-    if _current.get() is not None and busy(exc):
+    if (budget := _current.get()) is not None and not budget[2].patient and busy(exc):
         now = monotonic()
         with _lock:
             for key in list(_recent):
@@ -135,7 +155,7 @@ def seconds(directory, usual):
     if end is None:
         return min(usual, READ_SECONDS)
     with _lock:
-        if _recent.get(key, 0) > now:
+        if _recent.get(key, 0) > now and not budget[2].patient:
             return 0
     until = projects.setdefault(key, min(end, now + PROJECT_SECONDS))
     return max(0, min(usual, until - now))
@@ -164,9 +184,9 @@ def before_inspections(directory):
 
 def later(path):
     """A GET could only give the cautious answer. Remember the first busy file, not the answers."""
-    from .shared_cards import not_kept
+    from .shared_cards import cautious
 
-    not_kept()
+    cautious()
     budget = _current.get()
     if budget and budget[2].file is None:
         budget[2].file = path
@@ -185,6 +205,7 @@ def fill_until(deadline):
 
 class _Reading:
     file = None
+    patient = False   # ``patiently``
     fill_by = None
     room = None
 

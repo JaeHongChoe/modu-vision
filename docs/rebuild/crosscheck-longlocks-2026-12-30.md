@@ -163,3 +163,139 @@ Development server, at most 4 processes at a time.
 | the author's cases: `test_copy_waiting_receipt.py`, `test_long_decision`, `test_long_ledger_waits`, `test_long_pace`, `test_long_status`, `test_watch_timing`, `test_day_run_traces` | 36 passed, 1 failed by LL14 |
 
 No case was skipped. **Not run:** the whole backend suite, the web tests, a browser, the 12-hour run, native Windows, the hosted lane. A complete restore was not run either: LL11 calls the step of the restore that marks the notices. LL12 removes the later tables from a ledger of today; no ledger of an old installation was used.
+
+---
+
+# Third reading: the repair of LL10 to LL14, the namesake rule and the pages of a stopped project
+
+Read by the same reader (Claude; the author's model family is GPT). Read at `a907586cb1`; the author's tested commit is `174be3053d`, the report `cc5dbc1413`. No product file was changed. New cases: `backend/tests/test_crosscheck_longlocks_third_2026_12_31.py`.
+
+**Verdict: not signed. R799 holds the signature until it is repaired.** Apart from it nothing holds: LL10 to LL14 are closed, the namesake rule passed every case, and I found no other major defect. Three new findings are listed below, one medium and two minor.
+
+| No. | Severity | Who is affected | What happens | Place |
+|---|---|---|---|---|
+| R799 | holds the signature | every site after an update or a restore | Known from the hosted run and not found by me: correction warnings on decisions that never were a pass, warnings that stay after the receiver has every correction, and no automatic return when a new release cannot start. | the author has it |
+| LL18 | medium | the inspector who withdraws a pass | A copy from a version that did not note its folder lies in 합격 and cannot be moved. The list says that it waits, with no place. Nothing says that it can be in the pass folder: no warning, no count, no alert. | `live_copies.py` `_IN_PASS` |
+| LL16 | minor | who opens a ledger from before 2026-12-23 with two processes at once | All but one can be refused at once with "database is locked", without their wait. This is LL14 in the older table `notice_told`. The next opening works. | `notice_follow.py` `_create` |
+| LL17 | minor | who reads a long list page by page | A page starts at a count. When copies leave the list between two pages, as many others are left out. | `live_copies.py` `left_by_receipts`; by reading also `issues` |
+
+LL18 does not hold the signature: the copy is on the operation page as waiting, so a person is told that something is wrong with it. The page only leaves out where it can be.
+
+**LL15 is an observation, not a finding.** A photo that was never a pass in the backup can have been passed after it, and the receiver told 합격. After the restore no page names this photo, and a 재검 or 불합격 that was already confirmed is not told again. The restored server cannot know of the pass. The restore and `docs/deploy.md` say in general that the receiver's record is the newer one. A warning on each such photo would break the first rule of R799, so four cases now expect none.
+
+## R799 and my cases
+
+I read the line in `notice_follow._create` that marks every decision of an older ledger as uncertain, and took it for a warning too many, which was accepted. That was my mistake: a warning that never ends is something else.
+
+| Rule of R799 | My cases |
+|---|---|
+| a decision that never was a pass gets no correction warning | They agree. LL10 to LL12 use only photos with a pass in their history, and the LL15 cases expect no warning. |
+| the warning ends when the receiver has confirmed the correction of the present state, also without the older history | They agree: `test_what_ends_the_warning` and `test_a_pass_from_before_the_history_is_withdrawn_later`. |
+| what a first start reserves or fills for itself does not stop the automatic return | No case of mine touches the return. The repair of LL14 writes at the first opening, so it belongs to this question, and a repair of LL16 would too. |
+
+The repair of R799 must keep two of my groups green. LL11: after a restore, a photo with a pass in its history is warned of until the receiver confirms again. LL12: an older ledger whose correction was not sent or was refused is warned of.
+
+## 1. LL10 to LL14
+
+The 13 marked cases of my second file failed at `f55a0d9445` and pass now. This is a rollback of the whole group, not of single commits. Each finding also has a new neighbour:
+
+| No. | State | Neighbour | Result |
+|---|---|---|---|
+| LL10 | closed | a second person confirms the pass and the warning ends; the first fill cannot read the settings | both pass. In the second one the comparison before the next delivery puts the warning back. |
+| LL11 | closed | the photo was never a pass in the backup | no warning, which is right by R799 (see LL15) |
+| LL12 | closed; the repair reaches too far (R799) | the pass stood at the upgrade and is withdrawn later | passes: warned at once, kept through refused attempts, ended by the confirmation |
+| LL13 | closed | the rename lands late, under another name, after a refused commit (both kinds) | passes: the operation page names the copy as lying in 불합격 |
+| LL14 | closed for the list of corrections | two and four processes at once; the same with a ledger without `notice_told` | the first passes, the second is open as LL16 |
+
+**My two older files.** The first is unchanged. In the second only marks changed: five marks, which covered the 13 cases, are gone. There is no other change.
+
+## 2. The three regressions after the join, and the changed cases
+
+The repairs are right, and the cases that found the first two were not changed. For the proof I took the author's five commits on the copies out as a group (`ecd7b318ac`, `9bec39a88c`, `ac2f53ea2b`, `dba3e018ed`, `8a72c939b2`) and ran the cases against that.
+
+| Regression | Without the five commits | With them |
+|---|---|---|
+| R773, a slow drive was recorded as failed too early | 1 case of `test_pass_copy_place_2026_12_22` fails | passes |
+| R774, a copy moved in the first round while its inspection was only closed for a moment | 6 cases of `test_unreadable_files_2026_12_24` fail | pass |
+| R775, a copy that a person had moved kept its old writing record | no case that I ran turned red | right by reading only |
+
+R774 does not weaken a withdrawal: the copy waits for one round, and a reject of the same photo elsewhere still takes it out at once.
+
+The author also changed other cases of the copies:
+
+| Changed case | Same meaning? |
+|---|---|
+| file saved during the move, four cases | yes. The first check is the same; the retry is held back until it was made, and what follows is new. |
+| copy after a stop between its new name and the record | **changed**: it expected "missing" and now expects "replaced" with the place. This follows the rule that the record names the true place. A new case keeps "missing" where nothing proves the file. |
+| `reject` in `test_ended_copies_leave_first` | yes. The drive now really refuses the first move; before, only the later step was stopped. |
+| copy rejected during a backup | yes. The refused move is now made on purpose and counted. |
+| no pass leaves before the last step of a start | yes, and stricter: it counts every rename and not only one path. |
+| loops leave an opening ledger alone | yes, and stricter: one more step is counted. |
+
+## 3. The namesake rule
+
+All 24 cases passed. Without the five commits of section 2, the 22 cases of the table fail. Each compares every file in the output folder before and after, by file number, bytes and time.
+
+| Condition | Cases | Result |
+|---|---|---|
+| waiting, reason replaced, place 합격, and the warning, before the retry | both acts, both kinds | holds |
+| leaves 합격 at the next attempt; the record says replaced and names the true place | both acts, both kinds, name free and taken | holds |
+| nothing deleted, rewritten or covered; the product's own copy untouched | the same | holds |
+| a second writer during the retry | both acts, both kinds | holds. The newest file left in the same call, and the earlier one kept the name its writer gave it. |
+| a stop between move and record, at two places | both kinds, name free and taken | holds after the next start |
+| a stop after the first attempt, before its record | both kinds | holds; the status is right from the decision on |
+
+One more neighbour: when the photo is passed again before the retry, the foreign file stays in 합격 and the page lists it as waiting. That is right, because the name belongs to a pass again.
+
+## 4. The list of a stopped project
+
+- *Several pages:* 45 copies come as 20, 20 and 5, each once, with the right total on every page.
+- *Empty:* an offset past the end gives no items and no next page. When nothing waits any more, the answer is empty.
+- *Changing between two pages:* LL17. After five copies of the first page had left, the second page skipped numbers 21 to 25. The total fell from 45 to 40, so a reader can notice it. By reading, the operation page drops its later pages when it reads the status again, so the gap lasts until then.
+
+## 5. The open question: `passCopyWarning`
+
+In every state below the file was really in the pass folder when the pages were read. `passCopyWarning` was missing on all three pages (photo, inspection, operation) each time.
+
+| State | On the operation page | Alert to the receiver |
+|---|---|---|
+| released (the folder is not registered any more) | listed | yes, names the pass folder and the file |
+| no folder on record, the copy lies in the folder connected before | listed as missing | yes, says that the copy is not in the pass folder and that the part has to be checked |
+| waiting, another folder is connected | listed, `folderChanged` | yes, says that the copy can still be in the original pass folder |
+| waiting, folder never noted (LL18) | listed, without a place | **no** |
+
+I could not build the state "unconfirmed" with the file still in the pass folder: with the registered folder connected, the file left. An existing case shows the state with the file in 불합격. By reading, its sentence and its alert both tell a person to look in the original pass folder.
+
+Not covered by the warning, but rightly so: a copy that has left and only waits for its record, and one whose folder has not confirmed the write yet.
+
+**My recommendation** is the coordinator's leaning: warn while the file is not known to be out. The strongest reason is a share that is unmounted. If it does not answer, the warning is there; if it leaves an empty folder behind, the warning is gone, although the file lies in the same place. Only LL18 has a strict mark, because in the other states a person is told.
+
+## 6. `test_release_lock_copies`
+
+The product is right and the fixture was wrong. A delivery round holds the file lock `alert-delivery.lock` until it ends, in whatever process it runs. So a real upgrade, which is another process, cannot get into the middle of a round. The old fixture exchanged the notice tables without asking for that lock. My case `test_nobody_else_holds_the_delivery_while_a_round_is_on` shows that the lock is held through the whole round.
+
+The smallest change is to hold that lock from the exchange of the tables until the numbers are read. **It is already in the joined tree**: `7943f38c1a` from another lane added `the_only_sender`, and the author's stack did not have it yet. With it the file passed here: 14 of 14, once, at a load of about 28 to 33. I did not repeat the author's probe with the old fixture.
+
+## 7. Runs
+
+Development server, at most 4 processes at a time, load 20 to 39.
+
+| Run | Result |
+|---|---|
+| my third file, 46 cases | 42 passed, 4 expected failures (LL16 two, LL17 one, LL18 one), run in parts |
+| my second file | 38 passed |
+| my first file | 48 passed |
+| `test_copy_waiting_receipt` | 26 passed |
+| lock order, opened server, text encoding, release gate | 90 passed, 1 expected failure (known before) |
+| `test_replaced_copy`, `test_join_repaired_copies`, `test_review_verdict_third` | 49 passed |
+| `test_copy_moves`, `test_complete_counts` | 183 passed |
+| `test_release_lock_copies` | 14 passed |
+| `test_ended_copies_leave_first` | 52 passed |
+| `test_one_project_stops_no_start` | 20 passed |
+| `test_crosscheck_admin_copy_folders`, `test_unmatched_records` | 145 passed, 3 expected failures (known before) |
+| `test_released_folder_copies`, `test_return_copy_findings` | 26 passed |
+| `test_pass_copy_place` | 22 passed |
+| `test_unreadable_files`, 11 cases of 53 | 11 passed |
+| `test_join_copy_folders`, 15 cases of 66 | 15 passed |
+
+No case was skipped. Some of my own cases failed in earlier runs because they were set up wrongly; they were corrected, and the table has the last run of each. The author's total of 93 files was not repeated. **Not run:** the whole backend suite, the web tests, a browser, native Windows, the hosted lane. A complete restore was not run: the LL11 and LL15 cases call the step of the restore that marks the notices. The older ledgers are ledgers of today with tables removed; no ledger of an old installation was used.

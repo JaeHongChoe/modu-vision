@@ -153,6 +153,8 @@ class DiskReport(BaseModel):
     totalBytes: int
     freeBytes: int
     minimumFreeBytes: int
+    # Projects of which a file or a folder could not be asked, so that its size is missing in the sums.
+    unavailableProjects: int = 0
 
 
 class BackupStatus(BaseModel):
@@ -163,7 +165,6 @@ class BackupStatus(BaseModel):
 class ServerDiskReport(DiskReport):
     afterUpgrade: str | None = None
     backup: BackupStatus
-    unavailableProjects: int = 0
 
 
 def backup_finished_at(root):
@@ -346,15 +347,18 @@ def project_bytes(project, seen, *, include_shared, unread=None):
     )
 
 
-def disk_report(path, categories):
+def disk_report(path, categories, unavailable=0):
     total, free, minimum = capacity(path)
-    return DiskReport(bytes=DiskCategories(**categories), totalBytes=total, freeBytes=free, minimumFreeBytes=minimum)
+    return DiskReport(bytes=DiskCategories(**categories), totalBytes=total, freeBytes=free, minimumFreeBytes=minimum,
+                      unavailableProjects=unavailable)
 
 
 @router.get(PROJECT + "/disk-usage", openapi_extra=policy("read"))
 def project_disk_usage(project_id: str, request: Request) -> DiskReport:
     project = routes._project(request)
-    return disk_report(project["project_dir"], project_bytes(project,set(),include_shared=True))
+    unread = []
+    sizes = project_bytes(project, set(), include_shared=True, unread=unread)
+    return disk_report(project["project_dir"], sizes, int(bool(unread)))
 
 
 @router.get("/server/disk-usage", openapi_extra=policy("read", role="admin"))
@@ -377,10 +381,9 @@ def server_disk_usage(request: Request) -> ServerDiskReport:
         unavailable += bool(unread)   # part of it is missing in the sums
     totals["caches"] += file_bytes(image_cache.THUMBNAIL_CACHE_DIR,seen)
     from . import upgrade_space
-    report = disk_report(root, totals)
+    report = disk_report(root, totals, unavailable)
     kept = upgrade_space.notice(root.parent) if report.freeBytes < report.minimumFreeBytes else None
-    return ServerDiskReport(**report.model_dump(), backup=backup_status(root.parent), afterUpgrade=kept,
-                            unavailableProjects=unavailable)
+    return ServerDiskReport(**report.model_dump(), backup=backup_status(root.parent), afterUpgrade=kept)
 
 
 @router.get("/server/original-transfers", openapi_extra=policy("direct", role="admin"))

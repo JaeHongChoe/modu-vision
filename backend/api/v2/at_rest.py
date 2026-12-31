@@ -97,9 +97,23 @@ def everything(directory):
             mark(f"{directory}/state.json"), inspections(directory), tree(f"{parent}/models"))
 
 
-def before_reading(directory):
-    """``(now(), everything(directory))``, for whoever reads the project next and keeps what comes of it."""
-    return now(), everything(directory)
+_looked = {}   # ``v2`` folder -> (when that began (monotonic), what ``before_reading`` said)
+
+
+def before_reading(directory, since=None):
+    """``(now(), everything(directory))``, for whoever reads the project next and keeps what comes of it. ``since``: when a page
+    was asked for (monotonic). What another page found that looked after this moment holds for this one too: everything written
+    before the page was asked for is in it. So pages that go through the projects side by side ask for the state of the files
+    once, and not each of them of every file."""
+    key = str(directory)
+    if since is not None and (kept := _looked.get(key)) and kept[0] >= since:
+        return kept[1]
+    began = time.monotonic()
+    found = now(), everything(directory)
+    if len(_looked) >= 8000:   # projects that are gone are never asked for again
+        _looked.clear()
+    _looked[key] = began, found
+    return found
 
 
 _jobs = (None, {})

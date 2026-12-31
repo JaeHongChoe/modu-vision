@@ -11,6 +11,7 @@ import collections
 from concurrent.futures import ThreadPoolExecutor
 import contextlib
 import contextvars
+from datetime import datetime
 import functools
 import json
 import os
@@ -162,6 +163,37 @@ def instrument(out, detail):
 
     if not detail:
         return
+
+    # What became of every computation of a project: given on and kept, or lost, and by what.
+    from backend.api.v2 import at_rest, shared_cards
+    compute = shared_cards.Page._compute
+
+    def computed(self, project, call, key, mine, before):
+        cpu = time.thread_time()
+        try:
+            return compute(self, project, call, key, mine, before)
+        finally:
+            row = dict(at=time.time(), computed=self.kind, cpu=time.thread_time() - cpu, whole=mine.whole, keep=mine.note.keep,
+                       error=type(mine.error).__name__ if mine.error else None)
+            if not mine.whole:
+                row["why"] = ("just written" if not (self.still and at_rest.settled(before[1], before[0]))
+                              else "written meanwhile")
+            log.write(json.dumps(row) + "\n")
+    shared_cards.Page._compute = computed
+
+    def differ(old, new, place=""):
+        """Which part of the state of a project is another one now."""
+        if type(old) is type(new) is tuple and len(old) == len(new) and not all(type(part) is int for part in old):
+            return [name for n, (a, b) in enumerate(zip(old, new)) if a != b for name in differ(a, b, f"{place}.{n}")]
+        return [place]
+    leaves = shared_cards._leaves
+
+    def left(answer, arrived, rights, person, marks=None):
+        given = leaves(answer, arrived, rights, person, marks)
+        if not given and answer.whole and marks is not None and answer.marks != marks:
+            log.write(json.dumps(dict(at=time.time(), dropped=differ(answer.marks, marks))) + "\n")
+        return given
+    shared_cards._leaves = left
 
     def count(module, name, key):
         original = getattr(module, name)
@@ -325,15 +357,27 @@ def load(args):
         return closed(args, httpx, cookies)
     end, rows, guard = time.monotonic() + args.seconds, [], threading.Lock()
 
+    named = first.get("/api/v2/projects", params=dict(limit=1)).json()["items"][0]["id"]   # an inspection of it writes (``--status``)
     today = ""
     if args.today:   # it names one project, as the page does, and tells of all
-        named = first.get("/api/v2/projects", params=dict(limit=1)).json()["items"][0]["id"]
         today = f"projects/{named}/review?summary=true&includeOtherProjects=true"
 
     def ask(api, route, number):
         if route != "today":
             return api.get("/api/v2/" + route, params=dict(limit=args.limit), headers={"x-load-id": number})
         return api.get("/api/v2/" + today, headers={"x-load-id": number})
+
+    def of_named(route, body):
+        """What this answer says of the project whose inspection writes: ``shown`` with the age of its figures, or why not."""
+        if route == "today":
+            state = body["unavailable"].get(named, "shown")
+            at = (body.get("readAt") or {}).get(named)
+        else:
+            row = next((row for row in body["items"] if row.get("projectId", row.get("id")) == named), None)
+            state = "shown" if row else next((key for key in ("uncounted", "stoppedProjects") if any(
+                one["projectId"] == named for one in body.get(key, ()))), "missing")
+            at = row and row.get("readAt")
+        return dict(named=state, age=round(time.time() - datetime.fromisoformat(at).timestamp(), 2) if at else 0)
 
     def page(who, route, leaves):
         api, n = httpx.Client(base_url=args.origin, verify=False, cookies=cookies[who % len(cookies)], timeout=args.patience if leaves else args.longest), 0
@@ -344,6 +388,8 @@ def load(args):
             try:
                 answer = ask(api, route, number)
                 body = answer.json()
+                if answer.status_code == 200:
+                    row.update(of_named(route, body))
                 if route == "today" and answer.status_code == 200:
                     body = dict(items=[1, *body["otherProjects"]], uncounted=body["unavailable"])
                 row.update(status=answer.status_code, items=len(body.get("items", ())), uncounted=len(body.get("uncounted", ())),
@@ -436,6 +482,8 @@ def tell(name, size, clients, leaving, rows, served, before, after, took, now):
             short=sum(row.get("items", 0) + row.get("uncounted", 0) != size for row in mine if row["status"] == 200),
             computed=len(inside), together=max((row["together"] for row in inside), default=0), queued=some("queued"),
             wall=some("wall"), cpu=some("cpu"), lock_wait=some("lock_wait"),
+            named=dict(collections.Counter(row["named"] for row in mine if "named" in row)),
+            older=sum(row.get("age", 0) > 0 for row in mine), oldest=max((row.get("age", 0) for row in mine), default=0),
             **{key: some(key) for key in ("sql", "connect", "open", "locks") if any(key in row for row in inside)},
             holders=dict(sum((collections.Counter({k: v for k, v in row.items() if k.startswith("held_by")}) for row in inside),
                              collections.Counter()).most_common(4)))

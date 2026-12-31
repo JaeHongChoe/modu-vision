@@ -123,7 +123,8 @@ class Rehearsal(day_run.Plant):
 
 def verdict(watches):
     return int(any(watch["neither"] or watch["judgedTwice"] or watch["lost"] or watch["failed"] or watch["judgedUnsent"]
-                   or watch["unlikeTheRecord"] or watch["judged"] != watch["sent"] for watch in watches))
+                   or watch["unlikeTheRecord"] != 0   # None: nothing was compared, which is no agreement
+                   or watch["judged"] != watch["sent"] for watch in watches))
 
 
 def main():
