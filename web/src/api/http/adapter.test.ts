@@ -1,6 +1,8 @@
-import { describe, expect, it } from 'vitest';
-import { ApiError } from '../types';
+import { describe, expect, it, vi } from 'vitest';
+import { ApiError, ConfirmationRequired } from '../types';
 import { createFakeApi } from '../fake';
+import { isHeld } from '../../screens/result/PassEvidence';
+import { REREAD_LIMIT_MS } from '../../domain/within';
 import { createHttpApi } from './index';
 import type { ServerJob, ServerPhotoPage, ServerProject } from './serverTypes';
 
@@ -293,6 +295,7 @@ describe('HTTP 어댑터', () => {
       },
     };
     const plan = await api.getTrainingPlan('p1', '꼼꼼하게');
+    expect(plan.estimateRange).toEqual({ shortest: 120, longest: 140 });
     expect(plan).toMatchObject({ estimatedMinutes: 2, estimateRuns: 2, estimatedSeconds: 130 });
     estimate = {
       estimatedSeconds: 10.4,
@@ -432,9 +435,54 @@ describe('HTTP 어댑터', () => {
       });
     }
   });
+
+  it('후보를 직접 고르는 후보 시험도 화면이 받은 확인을 서버에 그대로 전달한다', async () => {
+    const s = fakeServer((k) =>
+      k.startsWith('POST')
+        ? { id: 'j9', projectId: 'p1', kind: 'search', state: 'queued', stage: 'queued' }
+        : emptyPage,
+    );
+    const api = createHttpApi({ fetch: s.fetchImpl });
+    const candidates = [{ epochs: 5 }];
+    await api.startSearch(
+      'p1',
+      { maxRuns: 1, candidates, confirmations: ['pretrained_required'] },
+      'manual-1',
+    );
+    const sent = s.calls.at(-1);
+    expect(sent?.url).toContain('/projects/p1/training/search');
+    expect(sent?.body).toMatchObject({ confirmations: ['pretrained_required'] });
+  });
+
+  it('확인이 필요하다는 거절은 무엇을 확인할지와 등록 방법을 함께 전한다', async () => {
+    const blocker = {
+      code: 'pretrained_required',
+      message: '운영 검사에 지정할 수 없습니다.',
+      howToRegister: '파일을 등록하십시오.',
+    };
+    const answer = (details: object) =>
+      createHttpApi({
+        fetch: fakeServer(
+          () =>
+            new Response(
+              JSON.stringify({ code: 'confirmation_required', message: '확인하십시오.', details }),
+              { status: 409, headers: { 'Content-Type': 'application/json' } },
+            ),
+        ).fetchImpl,
+      })
+        .startSearch('p1', { maxRuns: 1 }, 'manual-2')
+        .catch((error: unknown) => error);
+    const refused = await answer({ required: [blocker.code], designationBlocker: blocker });
+    expect(refused).toBeInstanceOf(ConfirmationRequired);
+    expect((refused as ConfirmationRequired).blocker).toEqual(blocker);
+    // 이전 서버는 무엇을 확인할지 보내지 않는다: 서버의 문장만 보인다
+    const older = await answer({ required: [blocker.code] });
+    expect(older).not.toBeInstanceOf(ConfirmationRequired);
+    expect(older).toMatchObject({ code: 'confirmation_required', message: '확인하십시오.' });
+  });
 });
 
-describe('HTTP 어댑터: 프로젝트 관리와 정상 이름표', () => {
+describe('HTTP 어댑터: 프로젝트 관리와 양품 이름표', () => {
   it('이름 바꾸기는 PATCH, 삭제는 DELETE이며 서버가 지운 양을 돌려준다', async () => {
     const s = fakeServer((k) =>
       k.startsWith('DELETE')
@@ -456,6 +504,48 @@ describe('HTTP 어댑터: 프로젝트 관리와 정상 이름표', () => {
       ['DELETE', '/projects/p1', undefined],
     ]);
   });
+  it('삭제 응답에서 전송하지 못한 정정 건수를 읽는다', async () => {
+    const s = fakeServer(() => ({
+      name: '나사',
+      removed: {
+        photos: 12,
+        models: 2,
+        secondChecks: null,
+        undecided: 4,
+        undeliveredCorrections: 3,
+        correctionIds: ['abc'],
+        correctionMessage: '판정 번호 abc 외 2건',
+      },
+    }));
+    const api = createHttpApi({ fetch: s.fetchImpl });
+    for (const n of [3, null]) {
+      const result = await api.deleteProject('p1', {
+        name: '나사',
+        photos: 12,
+        models: 2,
+        excluded: 0,
+        holds: null,
+        secondChecks: null,
+        undecided: 4,
+        undeliveredCorrections: n,
+        correctionIds: ['abc'],
+      });
+      expect(result).toMatchObject({
+        secondChecks: null,
+        undecided: 4,
+        undeliveredCorrections: 3,
+        correctionIds: ['abc'],
+        correctionMessage: '판정 번호 abc 외 2건',
+      });
+      const params = new URLSearchParams(s.calls.at(-1)?.url.split('?')[1]);
+      expect(JSON.parse(params.get('expectedHolds')!)).toEqual({
+        secondChecks: null,
+        undecided: 4,
+      });
+      expect(params.get('expectedUndeliveredCorrections')).toBe(JSON.stringify(n));
+      expect(params.get('expectedCorrectionIds')).toBe('["abc"]');
+    }
+  });
   it('학습 중인 프로젝트를 지우면 무엇을 하면 되는지 알려 준다', async () => {
     const s = fakeServer(
       () =>
@@ -469,17 +559,41 @@ describe('HTTP 어댑터: 프로젝트 관리와 정상 이름표', () => {
       message: expect.stringContaining('끝난 뒤에 할 수 있습니다') as string,
     });
   });
-  it('정상 이름표는 PATCH normalLabel로 보내고 null이면 지운다', async () => {
+  it('양품 이름표는 PATCH normalLabel로 보내고 null이면 지운다', async () => {
     const s = fakeServer((k) =>
       project({ normalLabel: k.includes('PATCH') ? '양품' : null, latestJob: null }),
     );
     const api = createHttpApi({ fetch: s.fetchImpl });
-    expect((await api.setNormalLabel('p1', '양품')).normalLabel).toBe('양품');
-    await api.setNormalLabel('p1', null);
+    expect((await api.setNormalLabel('p1', '양품', '"seen"')).normalLabel).toBe('양품');
+    await api.setNormalLabel('p1', null, '"seen"');
     expect(s.calls.filter((c) => c.method === 'PATCH').map((c) => c.body)).toEqual([
       { normalLabel: '양품' },
       { normalLabel: null },
     ]);
+  });
+  it('확인을 기다리는 사진이 있어 거절되면 두 장수를 나누어 알리고, 확인한 장수를 함께 보낸다', async () => {
+    const s = fakeServer((k) =>
+      k.includes('PATCH')
+        ? new Response(
+            JSON.stringify({
+              code: 'good_label_waiting',
+              message: '확인을 기다리는 사진이 있습니다.',
+              details: { openRequests: 0, unsettledMisses: 3 },
+            }),
+            { status: 409 },
+          )
+        : project({ latestJob: null }),
+    );
+    const api = createHttpApi({ fetch: s.fetchImpl });
+    await expect(api.setNormalLabel('p1', '양품', '"seen"', 2)).rejects.toMatchObject({
+      code: 'good_label_waiting',
+      openRequests: 0,
+      unsettledMisses: 3,
+    });
+    expect(s.calls.find((c) => c.method === 'PATCH')?.body).toEqual({
+      normalLabel: '양품',
+      unsettledMisses: 2,
+    });
   });
   it('프로젝트의 normalLabel을 화면 계약으로 옮긴다 (없으면 null)', async () => {
     const withLabel = createHttpApi({
@@ -593,6 +707,32 @@ describe('HTTP 어댑터: 묶음 업로드', () => {
   const isUpload = (c: { method: string; url: string }) =>
     c.method === 'POST' && c.url.includes('/imports?');
 
+  it('첫 묶음 뒤 양품을 지정해도 같은 드롭의 두 번째 묶음을 끝낸다', async () => {
+    let good = '';
+    const s = fakeServer((route) => {
+      if (route.includes('/imports/reserve')) return job(0);
+      if (route.includes('/imports?')) {
+        const query = new URLSearchParams(route.split('?')[1]);
+        if (query.has('expectedNormalLabel') && query.get('expectedNormalLabel') !== good)
+          return new Response(JSON.stringify({ code: 'label_role_changed' }), { status: 409 });
+        good = '양품';
+        return job(1);
+      }
+      return route.includes('/jobs/') ? job(1) : emptyPage;
+    });
+    const api = createHttpApi({ fetch: s.fetchImpl, pollMs: 1, uploadBatch: { files: 1 } });
+    const result = await api.importPhotos('p1', {
+      files: [file('양품/a.png'), file('양품/b.png')],
+      labelId: 'l:양품',
+      expectedNormalLabel: '',
+    });
+    expect(result.added).toBe(2);
+    const sent = s.calls.filter(isUpload);
+    expect(sent).toHaveLength(2);
+    expect(sent[0]?.url).toContain('&expectedNormalLabel=');
+    expect(sent[1]?.url).not.toContain('expectedNormalLabel');
+  });
+
   it('모두 건너뛴 묶음이 연속해도 다음 사진을 가져오고 처음 경로와 장별 이유를 유지한다', async () => {
     let batch = 0;
     const s = fakeServer((route) => {
@@ -700,6 +840,60 @@ describe('HTTP 어댑터: 묶음 업로드', () => {
     expect(result.interrupted).toBeFalsy();
   });
 
+  it('끊긴 묶음의 접수 내역이 답하지 않으면 정한 시간 뒤에 다시 보내고 끝난다', async () => {
+    vi.useFakeTimers();
+    try {
+      const s = fakeServer((key) => {
+        if (key.includes('/imports/reserve')) return { id: 'r1' };
+        if (key.includes('/imports?')) throw new TypeError('network');
+        return emptyPage;
+      });
+      const hanging = ((input: RequestInfo | URL, init?: RequestInit) =>
+        String(input).includes('/jobs/')
+          ? new Promise<Response>(() => undefined)
+          : s.fetchImpl(input, init)) as typeof fetch;
+      const api = createHttpApi({ fetch: hanging, pollMs: 1 });
+      let result: object | undefined;
+      void api.importPhotos('p1', { files: [file('a.png')] }).then((r) => (result = r));
+      await vi.advanceTimersByTimeAsync(3 * REREAD_LIMIT_MS - 1);
+      expect(result).toBeUndefined();
+      await vi.advanceTimersByTimeAsync(100);
+      expect(result).toMatchObject({ added: 0, interrupted: true, retryOriginal: true });
+      // 같은 번호로 보내므로 앞의 것이 들어갔어도 사진이 두 번 들어가지 않는다.
+      const sent = s.calls.filter(isUpload).map((c) => c.headers?.['Idempotency-Key']);
+      expect(sent).toHaveLength(3);
+      expect(new Set(sent).size).toBe(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it.each(['movePhotos', 'removePhotos'] as const)(
+    '%s: 저장된 뒤의 목록이 답하지 않으면 변경은 저장되었고 목록만 읽지 못했다고 말한다',
+    async (action) => {
+      vi.useFakeTimers();
+      try {
+        const answer = async () => new Response('{}', { status: 200 });
+        const api = createHttpApi({
+          fetch: ((_: unknown, init?: RequestInit) =>
+            init?.method === 'POST' ? answer() : new Promise(() => undefined)) as typeof fetch,
+        });
+        let code = '';
+        void (
+          action === 'movePhotos'
+            ? api.movePhotos('p1', ['a', 'b'], 'l:양품')
+            : api.removePhotos('p1', ['a', 'b'], { a: 1, b: 1 })
+        ).catch((error: ApiError) => (code = error.code));
+        await vi.advanceTimersByTimeAsync(REREAD_LIMIT_MS - 1);
+        expect(code).toBe('');
+        await vi.advanceTimersByTimeAsync(1);
+        expect(code).toBe('photo_list_unread');
+      } finally {
+        vi.useRealTimers();
+      }
+    },
+  );
+
   it('다음 묶음 예약 중 연결이 끊겨도 이전 접수 내역을 보존한다', async () => {
     let reservations = 0;
     const committed = { ...job(1), id: 'r1', receivedPaths: ['ok/a.png'] };
@@ -794,6 +988,7 @@ describe('사이트 기능', () => {
       'cancelPretrainedUpload',
       'approveInstalledPretrained',
       'getAdminSummary',
+      'getHeldWork',
       'getInspectionRegion',
       'setInspectionRegion',
       'regionPreviewUrl',
@@ -820,6 +1015,7 @@ describe('사이트 기능', () => {
       'acceleration',
       'trainingInsight',
       'labelQuality',
+      'labelRequests',
       'projectAccess',
       'drafts',
     ] as const;
@@ -831,6 +1027,16 @@ describe('사이트 기능', () => {
       for (const part of parts) expect(api[part], `${adapter}.${part}`).toBeTruthy();
   });
 });
+
+it.each(['unknown', 'held'] as const)(
+  '평가가 없는 운영 모델의 자동 합격 상태(%s)를 근거와 따로 읽는다',
+  async (automaticPassState) => {
+    const s = fakeServer(() => project({ latestModelId: 'j1', automaticPassState }));
+    const read = await createHttpApi({ fetch: s.fetchImpl }).getProject('p1');
+    expect(read.passState).toBe(automaticPassState);
+    expect(isHeld(read)).toBe(automaticPassState === 'held');
+  },
+);
 
 it('나중에 프로젝트를 다시 읽어도 허용을 요청한 창에서 확인한 근거만 보낸다', async () => {
   const shown = '"release-first"';
@@ -868,4 +1074,13 @@ it('나중에 프로젝트를 다시 읽어도 허용을 요청한 창에서 확
   const call = s.calls.at(-1)!;
   expect(new Headers(call.headers).get('if-match')).toBe(shown);
   expect(call.body).toEqual(input);
+});
+
+it('잘못 분류한 사진을 볼 때 사진 판 번호가 없으면 수정 요청을 보내지 않는다', async () => {
+  const s = fakeServer(() => ({}));
+  const api = createHttpApi({ fetch: s.fetchImpl });
+  await expect(
+    api.resolveWrongPhoto('p', 'f', 'relabel', { label: '흠', revision: Number.NaN }),
+  ).rejects.toMatchObject({ code: 'revision_required' });
+  expect(s.calls).toHaveLength(0);
 });

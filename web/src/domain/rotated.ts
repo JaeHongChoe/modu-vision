@@ -59,7 +59,7 @@ export function normalize(r: Rotated): Rotated {
     // 긴 변이 바뀌었으므로 이전 머리 방향은 의미가 없다 (머리는 긴 축 위의 두 끝 중 하나)
     direction = null;
   }
-  const w = wrapAngle(angle);
+  const w = wrapAngle(round(angle));
   if (w.flipped && direction !== null) direction = !direction;
   const out: Rotated = { cx: r.cx, cy: r.cy, width, height, angle: round(w.angle) };
   if (direction !== null && width > height * DIRECTION_RATIO) out.direction = direction;
@@ -114,7 +114,7 @@ export function fromRect(rect: { x: number; y: number; w: number; h: number }): 
 
 /** 사진 안에 모든 꼭짓점이 들어오도록 중심을 옮긴다. 상자가 사진보다 크면 줄인다. */
 export function keepInside(r: Rotated, size: PixelSize): Rotated {
-  let box = r;
+  let box = normalize(r);
   for (let i = 0; i < 12; i++) {
     const e = envelope(box);
     if (e.w <= size.width + 1e-6 && e.h <= size.height + 1e-6) break;
@@ -124,7 +124,10 @@ export function keepInside(r: Rotated, size: PixelSize): Rotated {
   const e = envelope(box);
   const dx = e.x < 0 ? -e.x : e.x + e.w > size.width ? size.width - (e.x + e.w) : 0;
   const dy = e.y < 0 ? -e.y : e.y + e.h > size.height ? size.height - (e.y + e.h) : 0;
-  return { ...box, cx: box.cx + dx, cy: box.cy + dy };
+  const corrected = { ...box, cx: box.cx + dx, cy: box.cy + dy };
+  // Scaling can land exactly on the direction threshold.
+  if (!canHaveDirection(corrected)) delete corrected.direction;
+  return corrected;
 }
 
 /** 각도를 delta도 돌린다 (중심 고정). 사진 밖으로 나가면 안쪽으로 옮긴다. */
@@ -133,14 +136,7 @@ export function rotateBy(r: Rotated, delta: number, size: PixelSize): Rotated {
 }
 
 export function setAngle(r: Rotated, angle: number, size: PixelSize): Rotated {
-  const w = wrapAngle(angle);
-  const direction = r.direction ?? null;
-  const next: Rotated = {
-    ...r,
-    angle: w.angle,
-    ...(direction === null ? {} : { direction: w.flipped ? !direction : direction }),
-  };
-  return normalize(keepInside(next, size));
+  return keepInside({ ...r, angle }, size);
 }
 
 /** 머리 방향을 한 번에 뒤집는다. 아직 정하지 않았으면 각도 쪽 끝을 머리로 정한다. 정할 수 없는 모양이면 그대로. */
@@ -194,7 +190,7 @@ export function nudgeRotated(
       width: Math.max(MINIMUM_SIDE, r.width + dx * sx),
       height: Math.max(MINIMUM_SIDE, r.height + dy * sy),
     };
-    return normalize(keepInside(next, size));
+    return keepInside(next, size);
   }
   return keepInside({ ...r, cx: r.cx + dx * sx, cy: r.cy + dy * sy }, size);
 }
@@ -295,8 +291,8 @@ export function serverEnvelope(
   return {
     x,
     y,
-    w: Math.min(e.w, size.width - x),
-    h: Math.min(e.h, size.height - y),
+    w: x + e.w <= size.width ? e.w : size.width - x - 1e-9,
+    h: y + e.h <= size.height ? e.h : size.height - y - 1e-9,
   };
 }
 

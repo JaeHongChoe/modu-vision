@@ -43,9 +43,17 @@ def inventory(leases):
 
 
 def settings(db, gpu_count):
-    db.execute("create table if not exists gpu_settings(id integer primary key, settings text not null)")
-    row = db.execute("select settings from gpu_settings where id=1").fetchone()
+    """The stored settings, or what holds without any. An earlier version of the app may share this database, so neither
+    opening the store nor reading makes the table: the first ``save_settings`` does."""
+    made = db.execute("select 1 from sqlite_master where type='table' and name='gpu_settings'").fetchone()
+    row = db.execute("select settings from gpu_settings where id=1").fetchone() if made else None
     return json.loads(row[0]) if row else dict(allowedGpuIndices=None, maxConcurrentJobs=gpu_count)
+
+
+def save_settings(db, text):
+    """Stores the settings, in the transaction in which the caller compared them with what was read."""
+    db.execute("create table if not exists gpu_settings(id integer primary key, settings text not null)")
+    db.execute("insert or replace into gpu_settings values(1,?)", (text,))
 
 
 def claim(pool, job, resources):
@@ -74,7 +82,11 @@ def claim(pool, job, resources):
             if (os.getenv("MODU_PATCH_ORT_DEVICE") == f"cuda:{logical}" and os.getenv("MODU_PATCH_ORT_SHARED") != "1") \
                     or gpu["externalProcess"] or gpu["heldBy"]:
                 continue
-            if gpu["freeMiB"] * 1024**2 < resources["estimatedBytes"]:
+            free = gpu["freeMiB"] * 1024**2
+            if resources.get("applyMemoryLimit"):
+                from .dense_auto import memory_limit
+                free = memory_limit(free)
+            if free < resources["estimatedBytes"]:
                 reason = "insufficient_gpu_memory"
                 continue
             if not pool._available(db, "local-compute", str(idx), 0, False):
