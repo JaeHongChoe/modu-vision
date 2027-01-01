@@ -530,6 +530,8 @@ R806에서 이 함수는 해시가 아닌 저장값을 지나치고 지금 파�
 - `test_copy_folders_follow_2026_12_23.py::test_a_rename_into_the_pass_folder_that_takes_too_long_asks_again`: `NG` 두 경우는 늘 실패하고, 나머지 경우는 그 뒤에 시간이 넘으면 실패합니다. 기다리는 사본의 자리가 `재검`이 아니라 빈 값입니다.
 - `test_one_verdict_at_every_exit.py::test_every_way_out_has_a_row`: 표에는 `decision_records._corrections`가 있고 코드에는 `_check_receipts`가 있습니다.
 - `test_list_server_2026_12_31.py::test_a_fault_at_one_inspection_keeps_no_other_from_its_look_and_is_told_once`: 양쪽에서 세 번 가운데 세 번 실패합니다.
+- `test_copy_moves_2026_12_24.py`의 `test_a_reject_is_named_in_the_pass_folder_while_another_file_lies_there`, `test_only_the_foreign_finding_can_be_acknowledged_while_the_original_folder_is_away`, `test_a_stop_while_the_pass_folder_does_not_answer`: 위와 같이 사본의 자리가 빈 값입니다. 개발 서버(부하 19~23)에서 합친 머리는 14개 가운데 7개, 이 가지는 8개가 실패했습니다. 차이는 `the same-sorted` 하나이며 이 가지의 공용 실행에서는 통과했습니다. 공용 실행에서는 마지막 사례의 세 경우(`watch-somebody writes`, `sorted-nothing`, `sorted-somebody writes`)가 준비에서 시간 초과나 503으로 더 실패했고, 개발 서버에서는 두 쪽 모두 통과했습니다.
+- `test_release_lock_copies.py::test_what_a_running_server_knew_of_a_ledger_is_not_said_of_another_one_in_its_place`, `test_late_requests_2026_12_30.py::test_a_project_whose_deletion_was_cut_off_stays_deleted`: 양쪽에서 같은 문장으로 실패합니다.
 - `test_crosscheck_upgrade_merge_2026_12_28.py::test_f4_interrupted_return_records_new_place_before_receipt` 세 경우와 `test_rollback_set_aside…` 세 경우.
 
 <!-- RUNS -->
