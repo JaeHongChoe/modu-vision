@@ -2,6 +2,7 @@
  * 모델의 한 장 처리 시간. 늘 잰 장치와 사진 크기를 함께 말한다. 어림한 값은 보이지 않는다.
  * 어조는 합니다체. 서버 계약: backend/api/v2/model_timing.py
  */
+import type { InspectionTime } from './api/generated';
 import type { ModelTiming, PhotoSize, TimingDevice } from './api/trainingInsight';
 
 const ko = (n: number) => n.toLocaleString('ko-KR');
@@ -9,7 +10,15 @@ const ms = (v: number) =>
   `${v.toLocaleString('ko-KR', { minimumFractionDigits: 1, maximumFractionDigits: 1 })} ms`;
 const size = (s: PhotoSize) => `${ko(s.width)}×${ko(s.height)}`;
 
+const seconds = (value: number) =>
+  value < 0.001
+    ? '0.001초 미만'
+    : `${value.toLocaleString('ko-KR', { maximumFractionDigits: 3 })}초`;
+
 export const timing = {
+  recent: '최근 검사',
+  inspection: (run: InspectionTime) =>
+    `${run.trial ? '비운영 검사' : '운영 검사'} · 사진 ${ko(run.photos)}장 · 접수부터 완료까지 ${seconds(run.seconds)} · 한 장 평균 ${seconds(run.secondsPerPhoto)}`,
   title: '한 장 처리 시간',
   column: '한 장 처리',
   ms,
@@ -75,7 +84,7 @@ export const timing = {
   loadFailed: '처리 시간 기록을 불러오지 못했습니다.',
   packageLead: '이 패키지를 만든 모델을 이 서버에서 잰 값입니다.',
   /** 학습 설정 화면의 모델 목록: 생성한 사진으로 잰 값 */
-  catalogue: (msPerPhoto: number, mb: string) => `참고 속도 ${msPerPhoto}ms/장 · 크기 ${mb}`,
+  catalogue: (msPerPhoto: number, mb: string) => `참고 속도 ${ms(msPerPhoto)}/장 · 크기 ${mb}`,
   /** 학습한 모델의 실제 처리 시간과 구분할 수 있도록 참고 속도 옆에 표시한다. */
   catalogueBasis: (inputSize: number, device: string, photo: [number, number]) =>
     `${device} · 생성 사진 ${ko(photo[0])}×${ko(photo[1])} · 입력 ${ko(inputSize)}픽셀`,

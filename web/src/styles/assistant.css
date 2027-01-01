@@ -19,8 +19,13 @@
   align-items: center;
   gap: var(--s-2);
 }
-.assistant-toggle.compact {
-  padding-inline: var(--s-2);
+@media (max-width: 900px) {
+  .assistant-toggle.compact {
+    padding-inline: var(--s-2);
+  }
+  .assistant-toggle.compact > span {
+    display: none;
+  }
 }
 .assistant-toggle .dot {
   position: absolute;
@@ -62,6 +67,10 @@
   border-left: 1px solid var(--line);
   min-width: 0;
 }
+/* 키보드로 보낸 뒤 초점이 패널에 머무는 동안의 표시. 패널 밖으로 그리면 화면 가장자리에서 잘린다. */
+.assistant-panel:focus-visible {
+  outline-offset: -3px;
+}
 .assistant-panel .storage-route,
 .as-screen .storage-route {
   display: inline-block;
@@ -85,9 +94,19 @@
   height: 32px;
   border-color: transparent;
 }
+/* 스크롤되는 글과, 창보다 긴 승인 카드의 단추 줄이 나누어 쓰는 자리 */
+.ap-main {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
 .ap-body {
   flex: 1 1 auto;
   overflow-y: auto;
+  /* 너비는 단추 줄이 자기 높이만큼 정한다(RunTimeline useReadEnd): 글은 이 안으로 들어오지 않는다. */
+  border-bottom: 0 solid transparent;
   padding: var(--s-4);
   display: flex;
   flex-direction: column;
@@ -374,6 +393,27 @@
   border-color: var(--fail);
   border-left-width: 4px;
 }
+.tl-actbar {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+  margin: 0 calc(-1 * var(--s-4)) calc(-1 * var(--s-3));
+  padding: var(--s-2) var(--s-4) var(--s-3);
+  background: var(--surface);
+  border-radius: 0 0 var(--r) var(--r);
+}
+/* 창보다 긴 승인 카드의 단추 줄: 스크롤되는 글의 밖, 그 아래의 자기 자리(.ap-main)에 있다. 단추는 카드의 글과 같은 줄에 맞춘다. */
+.tl-actbar.docked {
+  position: absolute;
+  inset: auto 0 0;
+  margin: 0;
+  padding-inline: calc(2 * var(--s-4) + 4px) calc(2 * var(--s-4));
+  border-top: 1px solid var(--line);
+  border-radius: 0;
+}
+.tl-actbar .tl-acts {
+  margin-top: 0;
+}
 .tl-card.final {
   border-left-color: var(--accent);
 }
@@ -472,6 +512,34 @@
   cursor: pointer;
   color: var(--accent);
   font-weight: 600;
+}
+.tl-write-values > summary {
+  scroll-margin-block: var(--s-3);
+}
+.tl-write-values dl {
+  margin: var(--s-2) 0;
+}
+.tl-write-values dl > div {
+  border-top: 1px solid var(--line);
+  padding: var(--s-2) 0;
+  overflow-wrap: anywhere;
+}
+.tl-write-values dt {
+  color: var(--text-2);
+}
+.tl-write-values dd {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--s-1) var(--s-2);
+  margin: 0;
+}
+.tl-write-values bdi {
+  white-space: pre-wrap;
+  font-weight: 600;
+}
+.tl-write-values strong {
+  color: var(--accent);
 }
 .tl-choices .btn {
   max-width: 100%;
@@ -701,7 +769,12 @@
 }
 
 /* --- 설정 화면 --- */
-.as-screen {
+/* 틀(너비·간격·제목 크기)은 다른 관리 화면과 같고, 입력 칸만 읽기 좋은 폭에서 멈춘다. */
+.as-screen h2,
+.as-form legend {
+  font-size: var(--fs-md);
+}
+.as-form fieldset {
   max-width: 720px;
 }
 .as-form fieldset {
@@ -713,7 +786,6 @@
   gap: var(--s-3);
 }
 .as-form legend {
-  font-size: var(--fs-lg);
   font-weight: 700;
   padding: 0;
   margin-bottom: var(--s-2);
@@ -845,7 +917,11 @@
 .ap-scrim {
   display: none;
 }
-@media (max-width: 1179px) {
+@media (max-width: 1366px) {
+  /* 사진 진행 막대 같은 본문의 고정 요소도 도우미와 배경 막 뒤에 둔다. */
+  .dock-open > #main {
+    isolation: isolate;
+  }
   .assistant-panel {
     position: fixed;
     top: var(--header-h);
@@ -862,7 +938,7 @@
     max-height: 70%;
     flex: 0 1 auto;
   }
-  .assistant-panel .ap-body {
+  .assistant-panel .ap-main {
     flex: 1 1 0;
   }
   .ap-scrim {
@@ -871,6 +947,22 @@
     inset: var(--header-h) 0 0 0;
     background: rgba(8, 10, 13, 0.4);
     z-index: 14;
+  }
+}
+/* 승인을 기다리는 동안에는 낮은 창이나 크게 확대한 창에서도 단추 줄과 글 몇 줄이 함께 보인다. 아래쪽 안내가 먼저 줄어든다. */
+.ap-main:has([data-approval].approval) {
+  flex: 1 1 0;
+  min-height: 160px;
+}
+.ap-main:has([data-approval].approval) ~ .ap-foot {
+  flex-shrink: 1;
+}
+/* 200% 확대처럼 아주 낮은 창에서는 머리글의 자리까지 쓴다. 도우미의 접기 단추와 Esc로 돌아간다. */
+@media (max-width: 1366px) and (max-height: 480px) {
+  .assistant-panel:has([data-approval].approval) {
+    top: 0;
+    height: auto;
+    z-index: 30;
   }
 }
 /* 편집기가 열린 화면에서 1100 px 미만이면 아래쪽 반 높이 시트로 연다 (편집기를 가리지 않는다) */
@@ -941,6 +1033,12 @@
   grid-template-columns: repeat(auto-fill, minmax(min(116px, 100%), 1fr));
   gap: var(--s-2);
 }
+/* 낮은 창(1366×768)에서는 사진 세 장까지의 승인 카드가 거절·승인 단추까지 한 화면에 들어오게 세 칸으로 둔다. */
+@media (max-height: 820px) {
+  .ap-target-list {
+    grid-template-columns: repeat(auto-fill, minmax(min(96px, 100%), 1fr));
+  }
+}
 .ap-target-list li {
   display: grid;
   gap: var(--s-1);
@@ -957,6 +1055,41 @@
 }
 .ap-target-list .mono {
   overflow-wrap: anywhere;
+}
+.ap-transcript-photo,
+.ap-proposal-photo {
+  grid-template-columns: minmax(0, 1fr);
+}
+.ap-transcript-photo img,
+.ap-transcript-photo li > span[role='img'] {
+  aspect-ratio: auto;
+  max-height: 9rem;
+}
+.ap-proposal-mark {
+  position: relative;
+  width: 100%;
+  max-height: 12rem;
+  overflow: hidden;
+  border-radius: var(--r-sm);
+}
+.ap-proposal-mark img,
+.ap-proposal-mark svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  max-height: none;
+  border: none;
+}
+.ap-proposal-mark polygon {
+  fill: none;
+  stroke: var(--stage);
+  stroke-width: 4;
+  vector-effect: non-scaling-stroke;
+}
+.ap-proposal-mark polygon + polygon {
+  stroke: var(--on-photo);
+  stroke-width: 2;
 }
 .ap-target-list li > span[role='img'] {
   display: grid;
@@ -1072,4 +1205,7 @@
 }
 .tl-card.final .tl-toolless {
   margin-top: var(--s-1);
+}
+.ap-targets .ap-proposal-mark img {
+  object-fit: contain;
 }

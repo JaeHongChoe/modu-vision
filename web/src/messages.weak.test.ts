@@ -38,6 +38,13 @@ describe('검사 전 규모별 검증 근거', () => {
     );
   });
 
+  it('확인한 점의 제목과 문장은 수치를 잰 사진의 이름을 쓴다', () => {
+    expect(weak.reliableTitle('시험')).toBe('시험에서 확인한 점');
+    expect(weak.reliableTitle()).toBe('검증에서 확인한 점');
+    expect(weak.item.photo(9, 10, '시험')).toContain('시험 불량 사진 10장 중 9장');
+    expect(weak.item.noGood('시험')).toContain('시험 사진에 양품이 없어');
+  });
+
   it('분할 안내와 양품 절감 경고를 구분한다', () => {
     expect(weak.smallStudy.segmentation(1000)).toContain('내부 평가에서 사진 약 1,000장');
     expect(weak.sorting({ defects: 5, good: 10, goodSaved: 2 })).toContain(

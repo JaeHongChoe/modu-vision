@@ -7,6 +7,8 @@
  * 서버가 어차피 건너뛸 파일(숨김, 사진이 아닌 확장자, 50 MiB 초과)은 보내지 않고 바로 건너뜀으로 센다.
  */
 
+import { copiedFrom, originalFile } from './fileContent';
+
 /** backend/engine/dataset_loaders.py SUPPORTED_IMAGE_EXTENSIONS와 같다. */
 export const IMAGE_EXTENSIONS: ReadonlySet<string> = new Set([
   '.png',
@@ -235,6 +237,30 @@ export function originalNames<T extends { name: string; sourceIndex?: number }>(
   });
 }
 
+/**
+ * 서버는 같은 이름이 여럿이면 건너뛴 파일의 전송 순번(sourceIndex)을 돌려준다.
+ * 그 순번을 빼고 접수된 수와 남은 수가 맞는 경로만 그 묶음의 파일로 확정한다.
+ */
+export function receivedFiles(
+  batch: readonly PlannedFile[],
+  paths: readonly string[],
+  skipped: readonly { sourceIndex?: number; name: string }[],
+): File[] {
+  const omitted = new Set(skipped.map((s) => s.sourceIndex));
+  const candidates = new Map<string, File[]>();
+  batch.forEach((item, index) => {
+    if (item.sidecar || omitted.has(index)) return;
+    const group = candidates.get(item.path) ?? [];
+    group.push(originalFile(item.file));
+    candidates.set(item.path, group);
+  });
+  const count = new Map<string, number>();
+  for (const path of paths) count.set(path, (count.get(path) ?? 0) + 1);
+  return [...candidates].flatMap(([path, files]) =>
+    count.get(path) === files.length ? files : [],
+  );
+}
+
 /** 보낸 바이트 수로 지금 올라가는 파일을 찾는다 (multipart 안에서 파일은 순서대로 간다). */
 export function fileAtBytes(batch: readonly PlannedFile[], loaded: number): number {
   let sum = 0;
@@ -254,6 +280,7 @@ export function pinPath(f: PlannedFile): File {
   const { file } = f;
   const copy = new File([file], file.name, { type: file.type, lastModified: file.lastModified });
   Object.defineProperty(copy, 'webkitRelativePath', { value: f.path, configurable: true });
+  copiedFrom(copy, file);
   return copy;
 }
 
