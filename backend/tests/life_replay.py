@@ -82,7 +82,15 @@ class Life:
 
     @functools.cache
     def asked(self, stage):
-        with changed(get=lambda path: json.loads(self.answers["remove" if stage in ("remove", "reinstall") else "before"]["/api/v2" + path][0][1]), root=self.folder("routes", {})):
+        """Some addresses name the day on which they are asked for: here the one of the recording, whenever it is played."""
+        ended = self.run_of(stage)["ended"]
+
+        class Recorded(datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return cls.fromtimestamp(ended, tz)
+
+        with changed(datetime=Recorded, get=lambda path: json.loads(self.answers["remove" if stage in ("remove", "reinstall") else "before"]["/api/v2" + path][0][1]), root=self.folder("routes", {})):
             return {*life.routes()}
 
     def folder(self, name, files):

@@ -240,7 +240,7 @@ SILENT = {
         (P + r"/models/\*/evaluation-charts", r"\.preview\.(automaticPassHeld|currentThreshold)", ("yes or no", "figure")): ANEW,
         (P + r"/models/\*/routing-forecast", r"\.(daily\.toPerson(High|Low)?|evaluation\.personShare)", ("number", "figure")): ANEW,
         ("/api/v2/server/admin-summary", r"\.alerts\.(heldAlerts|projectsWithIssues|retryingAlerts)", ("gone", "number")): ANEW,
-        (P + "/training/catalogue", r"\.models\[\]\.defaults\.epochs", ("number",)): "advice for a training that was not started: its length",
+        (P + "/training/catalogue", r"\.models\[\]\.(defaults\.epochs|ranges\.patience\[\])", ("number",)): "advice for a training that was not started: its length, and how long it waits",
         ("/api/v2(/home|/projects.*)", r".*", ("gone",)):
             "a hole in the saved answer of the published version. What this release says there is a field that joins, and has a rule of its own that does not read the hole",
         (P + "/decision-webhook", r"\.(attempts(\[\]\.(attempt|deliveryId|status))?|pendingCount)", ("gone", "number")): "the page that the published version showed; the comparison reads its queue instead",
@@ -467,6 +467,8 @@ def test_the_healthy_life_draws_no_objection(healthy, stage):
     root = healthy.lay(stage)
     assert healthy.judge(stage, root) == []
     if stage not in ("continue", "inspect-last"):
+        # The address names a day. A recording that is played later lost this page without a word (18.12).
+        assert sum("/decision-summary?start=" in url for url in healthy.urls(stage)) == 6
         url = next(url for url in healthy.urls(stage) if url.endswith("/results"))
         part = around(healthy.urls(stage), url, healthy.base)
         published = saved(healthy, root)   # the page of the published version is there in whole, as for each change

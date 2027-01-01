@@ -285,7 +285,7 @@ def returning(prepared):  # noqa: F811
     kept, way = root / ".before-upgrade", prepared.install / ".team-previous"
     kept.mkdir()
     way.mkdir()
-    prepared.record = dict(phase="returning", installing=True, checkout=str(prepared.install), previous="a" * 40, next="b" * 40)
+    prepared.record = dict(phase="returning", installing=True, asked=[], checkout=str(prepared.install), previous="a" * 40, next="b" * 40)
 
     def seal(record=None, sealed=None):
         raw = json.dumps(record or prepared.record, indent=1).encode()
