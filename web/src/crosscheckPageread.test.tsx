@@ -2267,11 +2267,9 @@ print(json.dumps([accepted(k) for k in ('none','move','omit','wrong')]))
     it('현재 응답을 받고 0.7로 잘못 바꾼 기준을 거절한다', () =>
       expect(accepted.slice(0, 2)).toEqual([true, false]));
     it('V41 새 위치의 기준과 수치가 통째로 빠지면 대조가 거절한다', () =>
-      expect(accepted[2]).toBe(false),
-    );
+      expect(accepted[2]).toBe(false));
     it('V42 예상량과 다른 설정 번호도 형식만으로 대조를 통과하지 않는다', () =>
-      expect(accepted[3]).toBe(false),
-    );
+      expect(accepted[3]).toBe(false));
   });
 }
 

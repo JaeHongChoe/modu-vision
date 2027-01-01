@@ -298,9 +298,13 @@ def waiting_for_the_receiver(site):
 
 
 def earlier_tools(revision, folder):
-    """The tool of an upgrade and its programs, unchanged, as that revision has them."""
+    """The tool of an upgrade and its programs, unchanged, as that revision has them, but for ``data_names.py``. It is the one of today:
+    the releases that these programs are laid over are of today, and their backup reads names there that the earlier file lacks."""
     with tarfile.open(Path(__file__).parent / "fixtures/earlier_upgrade_tools.tar.xz") as kept:
         kept.extractall(folder, [one for one in kept if one.name.startswith(revision)], filter="data")
+    names = folder / revision / "backend/data_names.py"
+    if names.exists():
+        shutil.copyfile(upgrades.REPO / "backend/data_names.py", names)
     return folder / revision
 
 
