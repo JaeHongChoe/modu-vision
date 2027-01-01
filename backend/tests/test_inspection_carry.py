@@ -267,6 +267,7 @@ def test_status_cannot_combine_old_evidence_with_new_completion(tmp_path, monkey
     jid = uuid.uuid4().hex
     root = tmp_path / jid
     root.mkdir()
+    (root / "1").write_bytes(b"photo")   # a re-check whose photo is gone waits for nobody (R830)
     real_connection = inspection.connection
     with real_connection(root) as db:
         db.execute("create table run(spec text)")
