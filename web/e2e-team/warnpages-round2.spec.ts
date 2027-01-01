@@ -4,6 +4,8 @@ import { partImage } from '../e2e-http/images';
 import { createFakeSetup } from '../src/api/fake/setup';
 import { common, inspection, withdrawal } from '../src/messages';
 import { receptionFailed } from '../src/messages.inputState';
+import { overview } from '../src/messages.operation';
+import { servedCopies, servedStatus } from '../src/testCopies';
 import { upgradeComparison as M } from '../src/messages.adminSetup';
 import { login, send } from './two-people';
 import { COPY, NOTICE, warning } from './withdrawn';
@@ -127,7 +129,13 @@ async function open(
   await page.route(api + '/operations-status', (route) =>
     status(route, (body = {}) =>
       route.fulfill({
-        json: { activeModelId: null, watches: [], lineKeys: [], failedAlerts: [], ...body },
+        json: {
+          activeModelId: null,
+          watches: [],
+          lineKeys: [],
+          failedAlerts: [],
+          ...servedStatus(body),
+        },
       }),
     ),
   );
@@ -1084,16 +1092,22 @@ test('사본의 수는 틀의 제목이나 운영 현황의 알림 가운데 한
       passCopyWarning: COPY,
       passCopyIssues: {
         ...counted(1, 1).passCopyIssues,
-        released: 1,
-        items: [left(1), { ...left(2), state: 'released', inPassFolder: false }],
+        waiting: 2,
+        missing: 1,
+        passFolderMissing: 0,
+        items: [
+          { ...left(1), place: null },
+          { ...left(2), state: 'missing', passFolderMissing: false, inPassFolder: false },
+        ],
         next: 2,
       },
     },
-    // 이전 서버의 행은 그 수에 드는 사본인지 말하지 않는다. 수와 목록이 맞는지 견줄 수 없다.
+    // 이전 서버는 어느 사본이 사진에 경고를 띄우는지 말하지 않는다. 수와 목록이 맞는지 견줄 수 없다.
     old: {
       passCopyWarning: COPY,
       passCopyIssues: {
         ...counted(1, 1).passCopyIssues,
+        warnsPhoto: undefined,
         items: [{ ...left(1), inPassFolder: undefined }],
       },
     },
@@ -1104,7 +1118,13 @@ test('사본의 수는 틀의 제목이나 운영 현황의 알림 가운데 한
       now === 'failed' ? route.fulfill({ status: 500, json: {} }) : answer(answers[now]),
   });
   await page.route(`**/api/v2/projects/${project}/operations-status/pass-copies?*`, (route) =>
-    route.fulfill({ json: { ...counted(9, 3).passCopyIssues, next: null } }),
+    route.fulfill({
+      json: servedCopies({
+        ...answers.mixed.passCopyIssues,
+        items: [{ ...left(3), place: '재검', inPassFolder: false }],
+        next: null,
+      }),
+    }),
   );
   await page.goto(`/p/${project}/operate`);
   const title = warning(page).locator('b');
@@ -1132,18 +1152,21 @@ test('사본의 수는 틀의 제목이나 운영 현황의 알림 가운데 한
   await expect(title).toHaveText(withdrawal.project(2));
   await expect(notice).not.toContainText(ENDED);
   await shot(page, 'notice-title');
-  // 넘길 수 없는 폴더의 사본이 함께 있으면 제목에는 수가 없고 알림이 종류마다 말한다.
+  // 찾지 못한 사본이 함께 있으면 제목에는 수가 없고 알림이 종류마다 말한다.
   await again('mixed');
   await expect(title).toHaveText(withdrawal.project(0));
   await expect(notice).toContainText(ENDED + ' 1개는');
-  await expect(notice).toContainText('사본 1개를 서버가 옮길 수 없습니다.');
+  await expect(notice).toContainText(overview.passCopy.missing(1));
+  await expect(notice.getByRole('listitem').filter({ hasText: 'part-1.png' })).toContainText(
+    overview.passCopy.placeUnknown('불합격'),
+  );
   await shot(page, 'notice-mixed');
   await again('old');
   await expect(title).toHaveText(withdrawal.project(null));
   await expect(notice).not.toContainText(ENDED);
   await again('mixed');
   await expect(notice).toContainText(ENDED + ' 1개는');
-  // 다음 쪽의 답도 수를 싣지만 알림은 틀과 같은 답의 수를 말한다.
+  // 다음 목록을 이어 읽어도 합격 폴더의 수는 그대로이다.
   await notice.getByRole('button', { name: '다음 목록 보기' }).click();
   await expect(notice).toContainText('part-3.png');
   await expect(notice).toContainText(ENDED + ' 1개는');
@@ -1165,8 +1188,12 @@ test('합격 폴더의 수가 제목에 없으면 알림을 접어도 보이고,
         passCopyIssues: {
           ...counted(30, 1).passCopyIssues,
           waiting: 30,
-          released: 1,
-          items: [{ ...left(1), state: 'released', inPassFolder: false }, ...rows],
+          missing: 1,
+          passFolderMissing: 0,
+          items: [
+            { ...left(1), state: 'missing', passFolderMissing: false, inPassFolder: false },
+            ...rows,
+          ],
           next: 20,
         },
       }),
@@ -1258,4 +1285,141 @@ test('첫 목록에 다 실리지 않아 수를 정할 수 없으면 확인 중�
   await page.clock.runFor(30_000);
   await expect(title).toHaveText(withdrawal.project(23));
   await expect(line).toHaveCount(0);
+});
+
+test('사람이 펼친 알림의 머리와 첫 줄은 단추에 가리지 않고, 화면과 초점과 정기 조회는 칸을 움직이지 않는다', async ({
+  page,
+}) => {
+  test.slow();
+  let kinds = 1;
+  let reads = 0;
+  const project = await open(page, {
+    status: async (_, answer) => {
+      reads++;
+      await answer({
+        passCopyWarning: COPY,
+        ...(kinds >= 2 && { pendingInheritedReturns: 1 }),
+        ...(kinds >= 3 && { omittedInspectionCount: 1 }),
+        passCopyIssues: {
+          ...counted(30, 1).passCopyIssues,
+          waiting: 30,
+          missing: 1,
+          passFolderMissing: 0,
+          items: [
+            { ...left(1), state: 'missing', passFolderMissing: false, inPassFolder: false },
+            ...Array.from({ length: 19 }, (_, i) => left(i + 2)),
+          ],
+          next: 20,
+        },
+      });
+    },
+  });
+  const box = page.locator('.op-notices');
+  const toggle = page.locator('.op-notice-toggle').filter({ hasText: /사본/ });
+  const gaps: Record<string, number> = {};
+  const scroll = () => box.evaluate((el) => [el.scrollTop, window.scrollY]);
+  for (const [width, height] of SIZES)
+    for (kinds of [1, 2, 3]) {
+      await page.setViewportSize({ width, height });
+      await page.goto(`/p/${project}/operate`);
+      await expect(page.getByText(ENDED + ' 30개는')).toBeVisible();
+      if (kinds === 3) {
+        await expect(toggle).toHaveAccessibleDescription(overview.passCopy.inPassFolder(30));
+        await toggle.focus();
+        const [, before] = await scroll();
+        await page.keyboard.press('Enter');
+        await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+        await expect(toggle).toBeFocused();
+        expect((await scroll())[1]).toBe(before);
+      }
+      await page.waitForTimeout(400);
+      const seen = await box.evaluate((el) => {
+        const top = el.getBoundingClientRect().top + el.clientTop;
+        const text = document.createRange();
+        text.selectNodeContents(el.querySelector('.pass-copies > p:not(.op-notice-lead)')!);
+        const heads = [...el.querySelectorAll('.op-notice-toggle')];
+        const at = heads.findIndex((head) => head.getAttribute('aria-expanded') === 'true');
+        const line = heads[at - 1]?.children[1]?.getBoundingClientRect().top;
+        return {
+          gap:
+            el.querySelector('.op-notice-next')!.getBoundingClientRect().top -
+            text.getClientRects()[0]!.bottom,
+          head: at < 0 ? 0 : heads[at]!.getBoundingClientRect().top - top,
+          before: line === undefined ? 0 : line - top,
+        };
+      });
+      gaps[`${width} ${kinds}`] = Math.round(seen.gap * 10) / 10;
+      expect(seen.gap).toBeGreaterThanOrEqual(0);
+      expect(seen.head).toBeGreaterThanOrEqual(0);
+      expect(seen.before).toBeGreaterThanOrEqual(-0.5);
+      if (kinds < 3) continue;
+      // 사람이 옮긴 자리는 정기 조회가 바꾸지 않는다.
+      for (const to of [0, 60]) {
+        await box.evaluate((el, y) => el.scrollTo(0, y), to);
+        const place = await scroll();
+        const count = reads;
+        for (const state of ['hidden', 'visible'])
+          await page.evaluate((value) => {
+            Object.defineProperty(document, 'visibilityState', { configurable: true, value });
+            document.dispatchEvent(new Event('visibilitychange', { bubbles: true }));
+          }, state);
+        await expect.poll(() => reads).toBeGreaterThan(count);
+        await page.waitForTimeout(400);
+        expect(await scroll()).toEqual(place);
+      }
+      await shot(page, `opened-${width}`);
+      await page.setViewportSize({ width, height });
+    }
+  console.log('first line above the band', JSON.stringify(gaps));
+});
+
+test('이어 읽은 목록이 첫 목록과 맞지 않으면 첫 목록이 올 때까지 남은 수와 단추가 없고, 제목이 수를 말하면 접는 단추에 설명이 없다', async ({
+  page,
+}) => {
+  let count = 21;
+  let hold: Promise<void> | null = null;
+  let release = () => {};
+  const list = (n: number, next: number | null) => ({
+    ...counted(n).passCopyIssues,
+    waiting: n,
+    items: Array.from({ length: Math.min(n, 20) }, (_, i) => left(i + 1)),
+    next,
+  });
+  const project = await open(page, {
+    status: async (_, answer) => {
+      const body = list(count, count > 20 ? 20 : null);
+      if (hold) await hold;
+      await answer({
+        passCopyWarning: COPY,
+        omittedInspectionCount: 1,
+        pendingInheritedReturns: 1,
+        passCopyIssues: body,
+      });
+    },
+  });
+  await page.route(`**/api/v2/projects/${project}/operations-status/pass-copies?*`, (route) => {
+    count = 20;
+    hold = new Promise((resolve) => {
+      release = resolve;
+    });
+    return route.fulfill({ json: servedCopies({ ...list(20, null), items: [] }) });
+  });
+  await page.goto(`/p/${project}/operate`);
+  const title = warning(page).locator('b');
+  await expect(title).toHaveText(withdrawal.project(21));
+  const toggle = page.locator('.op-notice-toggle').filter({ hasText: /사본/ });
+  expect(await toggle.getAttribute('aria-describedby')).toBeNull();
+  await toggle.click();
+  const next = page.getByRole('button', { name: '다음 목록 보기' });
+  const rest = page.getByText(/^그 밖에 .*더 있습니다/);
+  await expect(rest).toHaveText(overview.passCopy.more(1));
+  await next.click();
+  await expect(title).toHaveText(withdrawal.project(null));
+  await expect(next).toHaveCount(0);
+  await expect(rest).toHaveCount(0);
+  await expect(page.locator('.pass-copies li')).toHaveCount(20);
+  release();
+  await expect(title).toHaveText(withdrawal.project(20));
+  await expect(next).toHaveCount(0);
+  await expect(rest).toHaveCount(0);
 });

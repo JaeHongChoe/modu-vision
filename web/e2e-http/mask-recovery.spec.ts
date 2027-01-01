@@ -208,3 +208,111 @@ test('모든 도구에서 편집기와 서버의 실제 PNG가 픽셀마다 일�
     }
   }
 });
+
+/** 연결이 끊겼다 이어진 때처럼 사진 목록을 다시 읽는다. */
+async function readListAgain(page: Page, id: string) {
+  const list = page.waitForResponse(
+    (r) =>
+      r.request().method() === 'GET' &&
+      new URL(r.url()).pathname.endsWith(`/projects/${id}/photos`),
+  );
+  await page.evaluate(() => {
+    window.dispatchEvent(new Event('offline'));
+    window.dispatchEvent(new Event('online'));
+  });
+  await (await list).finished();
+  await page.waitForTimeout(500);
+}
+/** 다른 사람이 앞의 영역을 지우고 오른쪽 위를 칠해 저장한다. */
+const paintedByAnother = (path: string, revision: number) =>
+  api(
+    path,
+    {
+      revision,
+      reviewed: false,
+      base: 'empty',
+      strokes: [
+        {
+          kind: 'rectangle',
+          cls: '선',
+          points: [
+            [200, 5],
+            [235, 40],
+          ],
+        },
+      ],
+    },
+    'PUT',
+  );
+/** 내가 칠한 곳과 다른 사람이 칠한 곳에 지금 색이 있는가 */
+const colored = (page: Page) =>
+  area(page)
+    .locator('canvas')
+    .first()
+    .evaluate((c: HTMLCanvasElement) => {
+      const at = (x: number, y: number) =>
+        c.getContext('2d')!.getImageData(Math.round(x * c.width), Math.round(y * c.height), 1, 1)
+          .data[3]! > 0;
+      return { mine: at(0.32, 0.5), theirs: at(0.9, 0.1) };
+    });
+const overtaken = (page: Page) =>
+  page.getByText(/저장한 뒤 다른 곳에서 이 사진의 마스크를 수정했습니다/).first();
+
+// 박스의 같은 사례는 proposal-boxes.spec.ts에 있다 (R822).
+for (const how of ['저장', '확인'] as const)
+  test(`마스크 ${how}의 답보다 먼저 다른 사람의 새 마스크를 읽어도 그린 획은 그대로이고, 답이 오면 바뀌었다고 말한 뒤 새 마스크를 보인다`, async ({
+    page,
+  }) => {
+    const { id, path } = await make();
+    let release = () => {};
+    const held = new Promise<void>((resolve) => (release = resolve));
+    let answered = false;
+    await page.route('**' + path, async (route) => {
+      if (route.request().method() !== 'PUT') return route.fallback();
+      const response = await route.fetch();
+      answered = true;
+      await held;
+      await route.fulfill({ response });
+    });
+    await page.goto('/p/' + id + '/data');
+    await paint(page, 0.32);
+    await expect(page.getByText('저장 전 1획')).toBeVisible();
+    await expect.poll(() => colored(page)).toEqual({ mine: true, theirs: false });
+    try {
+      if (how === '저장') await save(page).click();
+      else await page.keyboard.press('c');
+      await expect.poll(() => answered).toBe(true);
+      await paintedByAnother(path, 1);
+      await readListAgain(page, id);
+      expect(await colored(page)).toEqual({ mine: true, theirs: false });
+      await expect(overtaken(page)).toHaveCount(0);
+    } finally {
+      release();
+    }
+    await expect(overtaken(page)).toBeVisible();
+    await expect.poll(() => colored(page)).toEqual({ mine: false, theirs: true });
+    await expect(page.locator('.toast', { hasText: /저장했습니다|확인/ })).toHaveCount(0);
+    expect((await photosOf(id))[0]).toMatchObject({ revision: 2, reviewed: false });
+    // 그린 획은 잃지 않는다.
+    await page.getByRole('button', { name: '획 복원', exact: true }).click();
+    await expect.poll(() => colored(page)).toEqual({ mine: true, theirs: true });
+  });
+
+test('저장하지 않은 획은 다른 사람의 새 마스크를 읽어도 그대로이고, 저장이 거절될 때 바뀌었다고 말한다', async ({
+  page,
+}) => {
+  const { id, path } = await make();
+  await page.goto('/p/' + id + '/data');
+  await paint(page, 0.32);
+  await expect(page.getByText('저장 전 1획')).toBeVisible();
+  await paintedByAnother(path, 0);
+  await readListAgain(page, id);
+  await expect(page.getByText('저장 전 1획')).toBeVisible();
+  expect(await colored(page)).toEqual({ mine: true, theirs: false });
+  await save(page).click();
+  await expect(
+    page.getByText(/다른 곳에서 이 사진의 마스크를 먼저 수정했습니다/).first(),
+  ).toBeVisible();
+  await expect.poll(() => colored(page)).toEqual({ mine: false, theirs: true });
+  await expect(page.getByRole('button', { name: '획 복원', exact: true })).toBeVisible();
+});

@@ -70,7 +70,8 @@ export function ClaimEnded({
     onError: () => void ended.refetch(),
   });
   if (elsewhere) return null;
-  if (preparingRecords(ended.failureReason)) return <PreparingRecords />;
+  if (preparingRecords(ended.failureReason))
+    return <PreparingRecords error={ended.failureReason} />;
   const next = ended.data?.next;
   return (
     <Card className="claim-bar claim-ended">

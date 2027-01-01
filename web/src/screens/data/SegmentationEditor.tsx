@@ -10,7 +10,7 @@ import { useLeftUnconfirmed } from './useLeftUnconfirmed';
 import { useQueryClient } from '@tanstack/react-query';
 import { storeWrite } from '../../api/cacheWrite';
 import { synthetic as SY } from '../../messages.synthetic';
-import { synthesisEntry } from '../../domain/checks';
+import { editorDuplicateWarning, synthesisEntry } from '../../domain/checks';
 import { keys, newerPhoto, type Dataset } from '../../api';
 import { useMaskProposalHistory, type Snapshot as MaskSnapshot } from './useMaskProposalHistory';
 import { useMaskTools } from './useMaskTools';
@@ -49,6 +49,7 @@ import {
   useExportMask,
   useSaveMask,
   type MaskExportFormat,
+  hasAreas,
   type MaskInfo,
   type SegmentationDataset,
 } from '../../api';
@@ -122,12 +123,6 @@ const idle: MaskCanvasState = {
   classes: [],
 };
 
-/** 저장된 마스크에 칠한 영역이 있는가. 픽셀 수를 주지 않는 이전 서버이면 쓰인 종류로 본다. */
-const hasAreas = (mask: MaskInfo | undefined): boolean =>
-  mask?.defectPixels
-    ? Object.values(mask.defectPixels).some((n) => n > 0)
-    : Boolean(mask?.classes.length);
-
 const paintedKinds = (mask: MaskInfo): string[] =>
   mask.classes.filter((c) => !mask.defectPixels || (own(mask.defectPixels, c) ?? 0) > 0);
 
@@ -189,9 +184,31 @@ export function SegmentationEditor({
     photos.findIndex((p) => p.id === photoId),
   );
   const photo = photos[cur];
-  const info = photo ? masks[photo.id] : undefined;
+  const newest = photo ? masks[photo.id] : undefined;
+  /**
+   * 획을 그리거나 저장하는 동안의 바탕. 그 사이에 목록이 다른 사람의 새 마스크를 받아도, 저장이 거절되어 그렇다고 말하기 전에는
+   * 화면의 마스크와 획을 바꾸지 않는다 (R822). 새것이 내 저장이거나, 거절을 말했으면 새것을 보인다.
+   */
+  const [ground, setGround] = useState<{ id: string; info: MaskInfo } | null>(null);
+  const said = save.variables?.photoId === photo?.id && !save.isPending;
+  const held =
+    ground &&
+    newest &&
+    ground.id === photo?.id &&
+    newest.revision > ground.info.revision &&
+    !(said && save.data?.mask.revision === newest.revision) &&
+    !(
+      said &&
+      save.error instanceof ApiError &&
+      save.error.code === 'revision_conflict' &&
+      save.variables?.edit.revision === ground.info.revision
+    );
+  const info = held ? ground.info : newest;
   const activeClass = classes.includes(pickedClass) ? pickedClass : (classes[0] ?? '');
-  const reloadFailed = save.error instanceof ApiError && save.error.code === 'mask_reload_failed';
+  const conflictUnread =
+    save.error instanceof ApiError && save.error.code === 'mask_conflict_unread';
+  const reloadFailed =
+    conflictUnread || (save.error instanceof ApiError && save.error.code === 'mask_reload_failed');
   const unknown =
     save.error instanceof ApiError &&
     (save.error.code === 'mask_unknown' || save.error.code === 'mask_refused_unknown');
@@ -200,7 +217,10 @@ export function SegmentationEditor({
     ? maskProblem(save.error, !save.variables || isMaskStep(save.variables))
     : null;
   /** 이 사진의 저장이 답을 잃었다. 저장 줄 밖에서도 저장하지 않았다고 말하지 않는다. */
-  const unconfirmed = unknown && !save.isPending && save.variables?.photoId === photo?.id;
+  const unconfirmed =
+    (unknown || (reloadFailed && !conflictUnread)) &&
+    !save.isPending &&
+    save.variables?.photoId === photo?.id;
   /** 보낸 저장이 서버에 있는지 다시 읽는 중이다 */
   const [settling, setSettling] = useState(false);
   const { query, more } = useEditorDataset(projectId, photo?.id);
@@ -249,6 +269,16 @@ export function SegmentationEditor({
       ? lastCanvas
       : idle;
   const dirty = canvasState.count > 0;
+  const working = dirty || canvasState.drawing || busySaving;
+  const workingId = photo?.id;
+  useLayoutEffect(() => {
+    setGround((last) => {
+      if (!working || !workingId || !info) return null;
+      return last?.id === workingId && last.info.revision === info.revision
+        ? last
+        : { id: workingId, info };
+    });
+  }, [working, workingId, info]);
 
   useClaimedPhoto(photo?.id, {
     shown: canvasState.ready,
@@ -530,7 +560,7 @@ export function SegmentationEditor({
     const now = canvas.current?.strokes() ?? [];
     const rest = strokesAfter(attempt, now);
     // 보낸 획을 되돌린 뒤에 그린 획은 저장된 마스크 위에 저절로 놓지 않는다. 복구본으로 남겨 사람이 고르게 한다.
-    if (!rest && now.length && !(await recovery.keep())) return toast(R.keepFailed);
+    if (!rest && now.length && !(await recovery.keep(to))) return toast(R.keepFailed);
     if (rest) canvas.current?.rebase(to, rest);
     if (isMaskStep(attempt)) history.stepSaved(attempt.photoId, from, found.mask);
     else {
@@ -540,6 +570,8 @@ export function SegmentationEditor({
     }
     setLastSave({ id: photo.id, revision: to, at: new Date() });
     save.keepLate(photo.id, found, keepError);
+    // 저장된 것은 내 마스크다. 붙잡아 둔 바탕을 놓아 새 리비전을 보인다 (R822).
+    setGround(null);
     // 되돌린 획의 영역이 다시 나온다. 이어 누른 C가 보지 않은 그 영역을 확인하지 않게 한다.
     if (!rest && !isMaskStep(attempt)) unseen.current = photo.id;
     if (rest || !now.length) return recovery.saved(photo.id);
@@ -555,6 +587,8 @@ export function SegmentationEditor({
     if (saving.current || assistBusy || attempt.photoId !== photo.id) return;
     if (canvas.current?.drawing() || info.revision !== attempt.edit.revision) return;
     if (isMaskStep(attempt) ? now.length : !strokesAfter(attempt, now)) return;
+    // 그 뒤에 다른 사람이 또 바꿨다. 다시 저장할 때 거절되어 그렇다고 말한다.
+    if (newerPhoto(photo.id, found.mask.revision)(dataset)) return;
     void acceptStored(attempt, found);
   };
 
@@ -711,6 +745,7 @@ export function SegmentationEditor({
   const done = dataset.more
     ? readiness.reviewed
     : dataset.photos.filter((p) => reviewed(p.id)).length;
+  const duplicate = editorDuplicateWarning(dataset);
   const warnings = readiness.warnings.map(({ cls, count }) => ({
     id: cls,
     title: cls,
@@ -765,6 +800,7 @@ export function SegmentationEditor({
                 onSuccess: (found) => {
                   if (found && save.variables?.edit.strokes.length) recovery.checkAgain();
                   save.reset();
+                  setGround(null);
                   if (found) toast(M.reloaded);
                 },
               });
@@ -878,7 +914,7 @@ export function SegmentationEditor({
               ) : undefined
             }
             ariaLabel={(p: Photo) =>
-              `${p.file}${reviewed(p.id) ? L.confirmedAria : hasAreas(masks[p.id]) ? L.openAreasAria : ''}`
+              `${p.file}${reviewed(p.id) ? L.confirmedAria : hasAreas(masks[p.id]) ? L.openAreasAria : ''}${p.duplicateOf ? board.duplicateAria : ''}`
             }
             label={M.photoList}
           />
@@ -1194,6 +1230,9 @@ export function SegmentationEditor({
             {/* 라벨 초안은 옆 칸에 둔다. 사진 칸은 남은 화면 높이를 채우므로 그 아래에 두면 사진이 줄어든다. */}
             {!assisting && <DraftBar state={drafts} host={draftHost} />}
             <div className="warns" hidden={assisting}>
+              {duplicate && (
+                <WarningBox tone="warn" title={duplicate.title} body={duplicate.body} />
+              )}
               {warnings.map((w) => (
                 <WarningBox key={w.id} tone="warn" title={w.title} body={w.body} />
               ))}
@@ -1207,7 +1246,7 @@ export function SegmentationEditor({
       )}
       <div className="footbar">
         <div className="why">
-          {unconfirmed && problem?.beforeTrain
+          {(unconfirmed || conflictUnread) && problem?.beforeTrain
             ? problem.beforeTrain
             : pendingHidden
               ? M.hiddenSave

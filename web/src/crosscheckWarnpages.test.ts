@@ -116,11 +116,12 @@ for (const kind of ['경고', '확인 불가']) {
     it(kind + ' 답과 빈 답 둘의 도착 순서 ' + order.join('-'), async () => {
       const d = desk();
       const reads = [d.project(), d.project(), d.project()];
-      let present = false;
+      // WP22 같은 프로젝트는 지금까지 도착한 답 중 마지막에 물은 답을 따른다.
+      let latest = -1;
       for (const index of order) {
-        if (index === 1) present = true;
+        latest = Math.max(latest, index);
         await d.answer(index, reads[index]!, index === 1 ? answer : {});
-        expect(visible(d)).toBe(present);
+        expect(visible(d)).toBe(latest === 1);
       }
       await d.answer(3, d.project(), {});
       expect(visible(d)).toBe(false);

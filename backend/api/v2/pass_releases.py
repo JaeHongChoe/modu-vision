@@ -118,6 +118,7 @@ def checked(project, db, act, **about):
         # Trial writes above never reach this point.
         from . import notice_follow
         notice_follow.decided(db, own)
+        notice_follow.decided_elsewhere(db, own)
     return result
 
 

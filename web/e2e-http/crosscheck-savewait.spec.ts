@@ -1,7 +1,15 @@
 import { expect, test, type Page } from '@playwright/test';
 import { grayTiff, partImage, png } from './images';
 import { blobPhoto, photosOf, waitForMarks, waitForSeen } from './label-photos';
-import { api, call, confirmScratchStart, fixture, pickStrength, upload } from './site-helpers';
+import {
+  api,
+  call,
+  confirmScratchStart,
+  fixture,
+  pickStrength,
+  until,
+  upload,
+} from './site-helpers';
 
 async function pick(page: Page) {
   const chooser = page.waitForEvent('filechooser');
@@ -645,7 +653,6 @@ for (const kind of ['불량 없음', '박스', '마스크'] as const) {
     const question = page.getByRole('alertdialog');
     await expect(question).toBeVisible();
     const text = await question.innerText();
-    test.fail(true, '이미 저장된 첫 전송도 저장하지 않았다고 말한다');
     expect(text).not.toMatch(/저장하지 (못한|않은)/);
   });
 }
@@ -699,10 +706,6 @@ test('SV22 학습 시작 응답을 잃고 재전송만 거절되어도 실행 �
     if (job)
       await call('/projects/' + id + '/jobs/' + job + '/cancel', { method: 'POST', json: {} });
   }
-  test.fail(
-    true,
-    '같은 키의 재전송이 거절되자 서버가 이미 접수한 첫 학습까지 시작하지 못했다고 한다',
-  );
   expect(text).not.toMatch(/학습을 시작하지 못했습니다|학습을 시작하지 않았습니다/);
 });
 
@@ -764,7 +767,6 @@ test('SV23 전송한 파일 하나의 읽기가 끝나지 않아도 비교에서
   const blocked =
     (await panel.getByText(/비교하고 있습니다/).isVisible()) &&
     !(await panel.locator('button:enabled').count());
-  test.fail(true, '접수 내역의 한도와 별개로 비교를 기다려 안내에 단추가 돌아오지 않는다');
   expect(blocked).toBe(false);
 });
 
@@ -809,10 +811,6 @@ test('SV24 같은 경로의 두 파일 중 뒤에 있는 사진만 저장됐을 
     await expect(page.getByRole('button', { name: '업로드 취소' })).toHaveCount(0);
   }
   const count = (await photosOf(id)).length;
-  test.fail(
-    true,
-    '건너뛴 첫 파일을 저장된 것으로 짚어, 이미 들어간 뒤 파일을 새 번호로 한 번 더 올린다',
-  );
   expect(count).toBe(1);
 });
 
@@ -841,7 +839,6 @@ test('SV25 판정의 답을 잃고 행이 잠시 비어 있어도 10초 뒤 다�
   const notice = page.locator('.unsaved-decisions:not(:empty)').first();
   await expect(notice).toContainText('저장되었는지 확인하지 못한 판정');
   await page.waitForTimeout(12000);
-  test.fail(true, '빈 쪽은 오류가 아니어서 10초 간격의 재조회가 멎는다');
   expect(reads).toBeGreaterThan(2);
 });
 
@@ -856,7 +853,6 @@ test('SV26 이 창이 보낸 첫 획이 저장됐을 때 복구본 안내가 다
   await expect(offer.getByRole('button', { name: '획 복원' })).toBeEnabled();
   await expect(page.locator('.save-line')).toContainText('앞서 보낸 마스크가 저장되어');
   const message = await offer.innerText();
-  test.fail(true, '이 창의 첫 저장임을 확인한 뒤에도 다른 곳에서 바꿨다고 한다');
   expect(message).not.toContain('다른 곳에서');
 });
 
@@ -872,6 +868,84 @@ test('SV27 접수 내역을 읽고도 비교 중인 사진을 다시 고르면 �
     await expect(page.getByRole('button', { name: '업로드 취소' })).toHaveCount(0);
   }
   const count = (await photosOf(id)).length;
-  test.fail(true, '비교 중에 같은 파일을 다시 고르자 동의 없이 새 전송으로 한 장이 더 생긴다');
   expect(count).toBe(1);
+});
+
+test('SV24 정상 사진 다음에 같은 이름의 손상 파일을 보내면 그 손상 파일만 새 전송에 남는다', async ({
+  page,
+}) => {
+  const { id } = await api<{ id: string }>('/projects', {
+    task: 'detection',
+    name: '두 번째 파일 손상',
+  });
+  await page.addInitScript(() =>
+    Object.defineProperty(File.prototype, 'lastModified', { get: () => 1700000000000 }),
+  );
+  await page.goto('/p/' + id + '/data');
+  const broken = Buffer.from('broken-second-photo');
+  const choose = async () => {
+    const chooser = page.waitForEvent('filechooser');
+    await page
+      .getByRole('button', { name: /^사진 (선택|더 넣기)$/ })
+      .first()
+      .click();
+    await (
+      await chooser
+    ).setFiles(
+      [blobPhoto(7).buffer, broken].map((buffer) => ({
+        name: 'part.png',
+        mimeType: 'image/png',
+        buffer,
+      })),
+    );
+  };
+  await selectAfterCancel(page, id, choose);
+  const panel = page.locator('.upload.warn');
+  const next = panel.getByRole('button', { name: /앞선 전송을 그만두고.*1장 보내기/ });
+  await expect(next).toBeVisible();
+  const sending = page.waitForRequest(
+    (r) => r.method() === 'POST' && r.url().includes('/imports?'),
+  );
+  await next.click();
+  expect((await sending).postDataBuffer()?.includes(broken)).toBe(true);
+  await expect(page.getByRole('button', { name: '업로드 취소' })).toHaveCount(0);
+  expect(await photosOf(id)).toHaveLength(1);
+});
+
+test('SV22 학습이 끝난 뒤 같은 번호로 다시 보내도 처음 작업을 돌려준다', async () => {
+  test.setTimeout(360_000);
+  const { id } = await api<{ id: string }>('/projects', {
+    name: '끝난 학습의 접수',
+    task: 'classification',
+    variant: 'goodbad',
+    normalLabel: '양품',
+  });
+  await upload(
+    id,
+    Array.from({ length: 16 }, (_, i) => ({
+      name: i + '.png',
+      path: (i < 8 ? '양품' : '흠') + '/' + i + '.png',
+      buffer: partImage(i + 800, i >= 8),
+    })),
+  );
+  const root = '/projects/' + id;
+  const start = () =>
+    call<{ id: string }>(root + '/training', {
+      method: 'POST',
+      json: { speed: 'fast', confirmations: ['pretrained_required'] },
+      headers: { 'Idempotency-Key': 'check-ended-training-22' },
+    });
+  const first = await start();
+  expect(first.status).toBe(202);
+  const job = first.body.id;
+  const ended = await until(
+    '학습 끝',
+    () => api<{ state: string }>(root + '/jobs/' + job),
+    (row) => ['done', 'failed', 'stopped'].includes(row.state),
+    300_000,
+  );
+  expect(ended.state).toBe('done');
+  const later = await start();
+  expect(later.status).toBe(202);
+  expect(later.body.id).toBe(job);
 });

@@ -656,6 +656,17 @@ describe('서버가 기록한 평가 요약과 기본값', () => {
     expect(defaultText('classWeights', undefined)).toBeNull();
   });
 
+  it('개선 없이 기다릴 회차의 기본값: 처음부터 학습하는 검출은 최대 회차, 나머지는 서버의 값', async () => {
+    const { defaultPatience } = await import('./training');
+    const detector = { defaults: { epochs: 36, patience: 36 }, patienceWithWeights: 10 };
+    expect(defaultPatience(detector, true, undefined)).toBe(36);
+    expect(defaultPatience(detector, true, ' 80 ')).toBe(80);
+    expect(defaultPatience(detector, true, '여덟')).toBe(36);
+    expect(defaultPatience(detector, false, '80')).toBe(10);
+    // 검출이 아닌 모델과 이전 서버: 받은 값 그대로
+    expect(defaultPatience({ defaults: { epochs: 25, patience: 5 } }, true, '80')).toBe(5);
+  });
+
   it('후보 시험의 총 시간은 모든 후보에 어림이 있을 때만 합계를 낸다', async () => {
     const { totalSeconds } = await import('./training');
     expect(totalSeconds([60, 120])).toBe(180);

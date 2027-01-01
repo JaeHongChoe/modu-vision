@@ -264,9 +264,10 @@ class _Reading:
             rooms = _rooms.setdefault(asyncio.get_running_loop(), {})
             room = rooms.setdefault(self.room, asyncio.Semaphore(ROOM))
             if not await self._enter(room):
-                from .held_now import PREPARING
+                from .errors import page_not_in_time
                 # Also to a connection that was closed, which nobody reads.
-                return await JSONResponse(dict(code="records_preparing", message=PREPARING), 503)(scope, asked, send)
+                told = page_not_in_time()
+                return await JSONResponse(dict(code=told.code, message=told.message), told.status)(scope, asked, send)
             try:
                 await self._answer(app, scope, asked, send)
             finally:

@@ -3,6 +3,8 @@ import { partImage } from './images';
 import { blobPhoto, photosOf, waitForMarks, waitForSeen, type ApiPhoto } from './label-photos';
 import {
   api,
+  backend,
+  token,
   call,
   confirmScratchStart,
   pickStrength,
@@ -584,7 +586,115 @@ for (const task of ['detection', 'segmentation'] as const)
     expect(copy.duplicateOf).toBe(items.find((p) => p !== copy)!.id);
 
     const said = await screensSayingDuplicate(page, id);
-    // 준비가 잘못된 것을 예상한 실패로 세지 않게 여기서부터만 표시한다. 한 화면만 고쳐도 이 표시를 다시 본다.
-    test.fail(true, 'R816: 검출과 분할의 화면은 서버가 세는 중복을 보이지 않는다');
-    expect(said).not.toEqual([]);
+    expect(said).toEqual(['data', 'train']);
   });
+
+for (const task of ['detection', 'segmentation'] as const)
+  test(`중복 확인 · ${task}에서 한 장만 제외하고 되돌려도 남긴 사진의 저장 내용은 그대로다`, async ({
+    page,
+  }) => {
+    const { id } = await api<{ id: string }>('/projects', { task, name: '같은 사진 대조' });
+    const base = `/projects/${id}`;
+    await api(base + '/labels', { name: '흠' });
+    for (let i = 0; i < 2; i++) await upload(id, [{ name: part.name, buffer: part.buffer }]);
+    const [first, copy] = (await listed(id)).items;
+    expect(copy!.duplicateOf).toBe(first!.id);
+    expect(copy!.name).toBe('part-2.png');
+    const keep = task === 'detection' ? copy! : first!;
+    const drop = task === 'detection' ? first! : copy!;
+    const path = `${base}/photos/${keep.id}`;
+    const change = { reviewed: true, revision: keep.revision };
+    if (task === 'detection')
+      await api(
+        path + '/annotation',
+        { ...change, boxes: [{ id: 'mark', cls: '흠', x: 60, y: 55, w: 40, h: 30 }] },
+        'PUT',
+      );
+    else
+      await api(
+        path + '/mask',
+        {
+          ...change,
+          base: 'empty',
+          strokes: [{ kind: 'brush', cls: '흠', points: [[100, 80]], diameter: 20 }],
+        },
+        'PUT',
+      );
+    const saved = (await listed(id)).items.find((p) => p.id === keep.id)!;
+    const mask = async () => {
+      if (task === 'detection') return;
+      const r = await page.request.get(backend() + '/api/v2' + path + '/mask', {
+        headers: { 'X-Vision-Token': token() },
+      });
+      expect(r.ok()).toBe(true);
+      return r.body();
+    };
+    await page.goto(`/p/${id}/train`);
+    await expect(page.getByText('중복 사진 1쌍', { exact: true })).toBeVisible();
+    await page.goto(`/p/${id}/data`);
+    const mark = page.locator('.strip button').filter({ hasText: '중복' });
+    const check = page.getByRole('button', { name: /중복 확인.*1쌍/ });
+    await expect(check).toBeVisible();
+    // 제목 줄에 단추가 하나 더 생겨도 편집 칸이 접히도록 편집기 폭을 줄이지 않는다.
+    await expect
+      .poll(() =>
+        page.locator('.data-screen').evaluate((screen) => {
+          const editor = screen.querySelector('.det');
+          return editor && screen.clientWidth - editor.clientWidth;
+        }),
+      )
+      .toBe(0);
+    await expect(mark).toHaveCount(1);
+    await expect(mark).toHaveAccessibleName(
+      task === 'detection' ? 'part-2.png, 박스 1개, 확인됨, 중복 의심' : 'part-2.png, 중복 의심',
+    );
+    if (task === 'detection') await expect(mark.locator('.flag svg')).toHaveCount(1);
+    const before = await mask();
+    await mark.click();
+    await page.getByRole('button', { name: '이 쌍 확인' }).click();
+    const dialog = page.getByRole('dialog', { name: '중복 확인' });
+    await expect(dialog.getByText(new RegExp(keep.name + ' · 확인됨'))).toContainText(
+      task === 'detection' ? '박스 1개' : '마스크에 칠한 영역 있음',
+    );
+    await expect(dialog).toContainText('옮겨지지 않습니다');
+    await dialog.getByRole('button', { name: `‘${drop.name}’ 제외` }).click();
+    await expect(page.getByText(/2장 중 1장이 남았습니다/)).toBeVisible();
+    await expect(mark).toHaveCount(0);
+    await expect(check).toHaveCount(0);
+    const left = await listed(id);
+    expect(left.duplicateCount).toBe(0);
+    expect(left.items.map((p) => p.id)).toEqual([keep.id]);
+    expect(left.items[0]).toMatchObject({
+      revision: saved.revision,
+      reviewed: true,
+      ...(task === 'detection' ? { boxes: saved.boxes } : { maskClasses: saved.maskClasses }),
+    });
+    expect(await mask()).toEqual(before);
+    const out = await api<{ items: ApiPhoto[] }>(base + '/photos/excluded');
+    expect(out.items).toMatchObject([{ name: drop.name, id: drop.id }]);
+    await page.locator('.toast').getByRole('button', { name: '되돌리기' }).click();
+    await expect(mark).toHaveCount(1);
+    await expect(check).toBeVisible();
+    expect((await listed(id)).duplicateCount).toBe(1);
+  });
+
+test('중복 확인을 연 사이 다른 사람이 반대쪽을 제외하면 남은 사진 0장과 되돌리기를 알린다', async ({
+  page,
+}) => {
+  const { id } = await api<{ id: string }>('/projects', { task: 'detection', name: '동시에 제외' });
+  for (let i = 0; i < 2; i++) await upload(id, [{ name: part.name, buffer: part.buffer }]);
+  const [first, copy] = (await listed(id)).items;
+  await page.goto(`/p/${id}/data`);
+  await page.getByRole('button', { name: /중복 확인.*1쌍/ }).click();
+  const exclude = page.getByRole('button', { name: `‘${copy!.name}’ 제외` });
+  await expect(exclude).toBeEnabled();
+  await api(`/projects/${id}/photos/exclude`, {
+    ids: [first!.id],
+    revisions: { [first!.id]: first!.revision },
+  });
+  await exclude.click();
+  await expect(page.getByText(/남은 사진이 0장입니다.*되돌리기/)).toBeVisible();
+  expect((await listed(id)).items).toHaveLength(0);
+  await page.locator('.toast').getByRole('button', { name: '되돌리기' }).click();
+  await expect.poll(async () => (await listed(id)).items.map((p) => p.id)).toEqual([copy!.id]);
+});

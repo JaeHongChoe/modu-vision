@@ -10,6 +10,7 @@ from types import SimpleNamespace
 import pytest
 
 from backend.tests import life_replay
+from backend.tests.test_acceptance_guards_2026_12_30 import patience_catalogues
 from scripts.acceptance import customer_api as life
 
 P, RUN, NEW = "/projects/p", "/projects/p/inspections/r", "/projects/p/inspections/new"
@@ -172,6 +173,37 @@ def test_wrong_calls_are_counted_from_every_record_of_the_calls(monkeypatch):
         assert not wrong_calls(monkeypatch, 1, split, correct=6)   # two records of the same photos that differ
     plain = [dict(defective=True, predicted="양품", score=.9), *[dict(defective=False, predicted="양품", score=.9)] * 5]
     assert wrong_calls(monkeypatch, 1, photos=plain) and not wrong_calls(monkeypatch, 1, photos=plain[1:])
+
+
+@pytest.mark.parametrize("marked", [True, False])
+@pytest.mark.parametrize("told, wrong", [(True, 1), (False, 1), (True, 2), (False, 2)])
+def test_one_row_of_the_models_answers_for_the_mark_and_for_its_wrong_calls(tmp_path, monkeypatch, marked, told, wrong):
+    """The list of the models after the merge: one side reads the mark of a learning that nobody could check, the other counts the calls."""
+    folder = tmp_path / "data/projects/part-p/models/m"
+    folder.mkdir(parents=True)
+    monkeypatch.setenv("MV_DATA", str(tmp_path / "data"))
+    if marked:
+        (folder / life.product("pass_stops").finished_model.CHECK_FAILED).touch()
+    rules, url, model = life.ADDED[life.PROJECT + "/models"], "/api/v2" + P + "/models", dict(id="m", metrics={})
+    assert rules[".items[].learningCheckFailed"](told, model, (model, dict(items=[model])), url) is (told is marked)
+    monkeypatch.setattr(life, "called_wrong", lambda split: rules[f".items[].metrics.{split}.wrong"])
+    assert wrong_calls(monkeypatch, wrong) is (wrong == 1)
+
+
+def test_the_waiting_time_of_a_detector_is_no_hole_in_another_model(monkeypatch):
+    """``lacking`` asks for every addition. This one belongs to a detector, and to every model of the page that writes its nulls."""
+    monkeypatch.setattr(life, "WHOLE", True)
+    monkeypatch.setattr(life, "step", "compare", raising=False)
+    old, new = patience_catalogues()
+    for path, said in new.items():
+        group = life.grouped("/api/v2" + path)
+        assert ".models[].patienceWithWeights" not in life.lacking(group, old[path], said)
+        for model in said["models"]:
+            model.pop("patienceWithWeights", None)
+        enhanced = path.endswith("/enhancement/catalogue")
+        assert (".models[].patienceWithWeights" in life.lacking(group, old[path], said)) is enhanced
+        asked = any(place[-1] == "patienceWithWeights" for place in life.catalogue_says(old[path], said))
+        assert enhanced or asked is (said["task"] == "detection")
 
 
 def moment(tmp_path, change=lambda pages: None, settings=SETTINGS):

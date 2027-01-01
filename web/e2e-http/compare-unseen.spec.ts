@@ -3,7 +3,7 @@ import { mkdirSync } from 'node:fs';
 import { loadavg } from 'node:os';
 import { join } from 'node:path';
 import { png } from './images';
-import { api, call, untilWhileMoving, upload } from './site-helpers';
+import { api, call, fixture, untilWhileMoving, upload } from './site-helpers';
 
 async function capture(page: Page, name: string, target: Locator) {
   const dir = process.env.MV_UNSEEN_CAPTURES;
@@ -37,6 +37,66 @@ async function trained(base: string, advanced?: Record<string, unknown>) {
   );
   expect(end.state, end.error ?? JSON.stringify(end)).toBe('done');
   return job.id;
+}
+
+type Unseen = {
+  good: number;
+  defects: number;
+  stale: boolean;
+  result: null | {
+    places: number | null;
+    counts: Record<string, Record<string, unknown>>;
+    differences: { name: string }[];
+  };
+};
+
+/**
+ * 비교를 누른 뒤의 기다림. 한도가 따로 있고, 한도를 넘기면 셋 가운데 무엇이었는지를 말한다 (R843):
+ * 서버의 비교가 끝나지 않았다, 두 모델이 모든 사진을 같게 보고 끝났다, 서버는 끝났는데 화면이 보여 주지 않는다.
+ */
+function comparisonOf(page: Page, base: string, first: string, second: string) {
+  const begin = Date.now();
+  const seen: string[] = [];
+  page.on('response', (r) => {
+    if (/\/models\/unseen(\?|$)/.test(r.url()))
+      seen.push(`${Date.now() - begin}ms ${r.request().method()} ${r.status()}`);
+  });
+  async function state() {
+    const { good, defects, stale, result } = await api<Unseen>(
+      `${base}/models/unseen?first=${first}&second=${second}`,
+    );
+    const what = !result
+      ? '서버에 비교 결과가 없습니다: 비교가 끝나지 않았거나 실패했습니다'
+      : result.differences.length === 0
+        ? '비교가 끝났고 두 모델이 다르게 본 사진이 없습니다'
+        : `비교가 끝났고 다르게 본 사진이 ${result.differences.length}장인데 화면이 보여 주지 않습니다`;
+    const shown = await page.getByTestId('unseen').allInnerTexts();
+    const folds = await page
+      .getByTestId('unseen')
+      .locator('details')
+      .evaluateAll((all) =>
+        all.map((one) => {
+          const fold = one as HTMLDetailsElement;
+          return `${fold.querySelector('summary')?.textContent} open=${fold.open}`;
+        }),
+      );
+    return [
+      what,
+      `서버: ${JSON.stringify({ good, defects, stale, places: result?.places, counts: result?.counts })}`,
+      `접은 목록: ${JSON.stringify(folds)}`,
+      `화면(${page.url()}): ${JSON.stringify(shown)}`,
+      `화면이 받은 답: ${seen.join(', ')}`,
+    ].join('\n');
+  }
+  return {
+    async reach(what: string, step: () => Promise<unknown>) {
+      try {
+        return await step();
+      } catch (error) {
+        throw new Error(`${what}: ${await state().catch(String)}`, { cause: error });
+      }
+    },
+  };
 }
 
 function examples(start: number, n: number, extra: boolean) {
@@ -196,6 +256,9 @@ for (const task of ['detection', 'segmentation'] as const) {
     await upload(id, marked(40, 40, 'dark'));
     const second = await trained(base, settings(task === 'detection' ? 22 : 6));
     expect(second).not.toBe(first);
+    // 가중치 없이 몇 분 학습한 검출 모델 둘은 모두 아무것도 찾지 못할 수 있다. 그러면 다르게 본 사진이 없어 열 사진도
+    // 없다 (R843). 앞 모델은 모든 사진의 같은 곳에 표시하게 하고, 뒤 모델은 학습한 그대로 둔다.
+    if (task === 'detection') await fixture('fixed_detector_fixture', id, first);
     const list = '/p/' + id + '/operate/model?compare=' + first + ',' + second;
     const panel = page.getByTestId('unseen');
     await upload(id, marked(80, 44, 'test'));
@@ -205,9 +268,12 @@ for (const task of ['detection', 'segmentation'] as const) {
     await capture(page, task + '-training', start);
     const begin = Date.now();
     const load = loadavg()[0];
+    const comparison = comparisonOf(page, base, first, second);
     await start.click();
     const result = page.getByRole('region', { name: '학습하지 않은 사진 비교 결과' });
-    await expect(result).toContainText('다른 곳을 불량으로 본 사진', { timeout: 120000 });
+    await comparison.reach('비교 결과를 기다렸습니다', () =>
+      expect(result).toContainText('다른 곳을 불량으로 본 사진', { timeout: 120000 }),
+    );
     console.log(
       task,
       'ms',
@@ -219,11 +285,13 @@ for (const task of ['detection', 'segmentation'] as const) {
     );
     await expect(result).toContainText('놓친 불량 위치');
     await capture(page, task + '-table', result.getByRole('table'));
-    await result.locator('summary', { hasText: '다른 사진' }).click();
-    await result
-      .getByRole('button', { name: /크게 보기/ })
-      .first()
-      .click();
+    await comparison.reach('다르게 본 사진을 크게 열려 했습니다', async () => {
+      await result.locator('summary', { hasText: '다른 사진' }).click({ timeout: 30_000 });
+      await result
+        .getByRole('button', { name: /크게 보기/ })
+        .first()
+        .click({ timeout: 30_000 });
+    });
     const photo = page.getByRole('dialog');
     await expect(photo.locator('.unseen-pane')).toHaveCount(2);
     await expect(photo.locator(task === 'detection' ? '.photo-marks' : 'canvas')).toHaveCount(2);

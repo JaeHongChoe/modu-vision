@@ -8,6 +8,11 @@ export interface Kept {
   from: number;
   /** 넣은 저장 요청 */
   by: number | null;
+  /**
+   * 답 속의 전체 집계(확인한 사진 수, 준비 상태)를 낸 요청이 시작한 차례. 사진 한 장만 고친 답은 from을 올려도 집계는 그대로일 수
+   * 있어 따로 적는다 (V45).
+   */
+  totals: number;
 }
 export interface Book {
   kept: Map<string, Kept>;
@@ -38,7 +43,7 @@ export function trackReads(cache: QueryCache): Book {
       const from = book.began.get(id);
       // 이 길이 넣은 값은 넣은 뒤에 차례를 적는다. 다른 데서 넣은 값(이 창에만 있는 것)은 차례가 없다.
       if (from === undefined || action.manual) book.kept.delete(id);
-      else book.kept.set(id, { from, by: null });
+      else book.kept.set(id, { from, by: null, totals: from });
     }
   });
   return book;

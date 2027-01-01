@@ -27,7 +27,7 @@ _pinning = threading.Lock()
 
 Finding = Literal["new_pass", "pass_unknown", "pass_released", "not_compared", "too_few", "no_photos", "reference_missing",
                   "model_changed", "capture_failed", "comparison_failed"]
-Outcome = Literal["opened", "returned", "kept", "return_failed", "returned_by_person"]
+Outcome = Literal["stopped", "opened", "returned", "kept", "return_failed", "returned_by_person"]
 
 
 class UpgradeModelCheck(BaseModel):
@@ -130,7 +130,7 @@ class UpgradeComparisons(BaseModel):
     unreadableProjects: list[str] = Field(
         default_factory=list, description="Folders of the projects whose settings or reference could not be read.")
     reports: list[UpgradeReport]
-    projectConflict: str | None = Field(default=None, description="Duplicate project folders currently prevent all approvals.")
+    projectConflict: str | None = Field(default=None, description="Project folders currently prevent all approvals.")
     unreadable: int = Field(default=0, description="Reports that could not be read.")
     kept: UpgradeKeptCopy | None = None
 
@@ -174,7 +174,7 @@ def _report(root, facts):
         unreadRecords=[UpgradeUnreadRecords(projectId=row["project"], projectName=row["name"], total=len(row["records"]),
                                             records=row["records"][:SHOWN]) for row in comparison.unread_records(facts)],
         withoutComparison=bool(comparison.without_comparison(facts)),
-        notices=facts.get("notices") or [], approvalUnavailable=bool(facts.get("duplicateProjects")),
+        notices=facts.get("notices") or [], approvalUnavailable=bool(comparison.approval_problem(facts)),
         approval=UpgradeApproval(**{name: approval[name] for name in ("by", "at", "reason")}) if approval else None)
 
 
@@ -217,8 +217,9 @@ def overview(request):
         return UpgradeComparisons(teamInstall=False, recentPhotos=comparison.RECENT, notPassedPhotos=comparison.NOT_PASSED,
                                    references=[], reports=[])
     try:
-        unread, copies = [], []
-        pins, targets = comparison.references(root), comparison.in_use(root, unread, copies=copies)
+        unread, copies, invalid = [], [], []
+        pins, targets = comparison.references(root), comparison.in_use(root, unread, copies=copies, invalid=invalid)
+        problem = comparison.approval_problem(dict(duplicateProjects=copies, invalidProjects=invalid))
         reports = []
         for facts in comparison.recent(root):
             try:
@@ -236,13 +237,13 @@ def overview(request):
                     **(dict(runId=pin["runId"], photos=pin["photos"], pinnedAt=pin["pinnedAt"], pinnedBy=pin["pinnedBy"],
                             readable=comparison.pinned_size(target, pin["runId"]) == pin["photos"]) if pin else {})))
             except comparison.DAMAGED:
-                unread.append(target["folder"].name)
+                unread.append(comparison.shown_name(target["folder"].name))
     except (OSError, sqlite3.Error, ValueError, KeyError) as exc:
         raise ApiV2Error(503, "upgrade_comparisons_unreadable",
                          "업그레이드 대조 기록을 읽지 못했습니다. 서버의 데이터 폴더를 확인하십시오.") from exc
     return UpgradeComparisons(teamInstall=True, recentPhotos=comparison.RECENT, notPassedPhotos=comparison.NOT_PASSED,
                                references=rows, unreadableProjects=unread, reports=reports, unreadable=unreadable,
-                               projectConflict=str(comparison.DuplicateProject(copies)) if copies else None, kept=kept)
+                               projectConflict=str(problem) if problem else None, kept=kept)
 
 
 @router.get("/server/upgrade-comparisons", openapi_extra=policy("direct", role="admin"))

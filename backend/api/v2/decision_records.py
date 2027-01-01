@@ -383,6 +383,19 @@ def writable(db):
     return _kept_columns() <= {tuple(row) for row in db.execute(_COLUMNS)}
 
 
+def consistent_read(directory, read):
+    """Use one unchanged version on one connection. A transaction across the queries
+    would hold up a writer's commit on this rollback-journal ledger."""
+    with connection(directory) as db:
+        for _ in range(3):
+            version = db.execute("pragma mes.data_version").fetchone()
+            answer = read(db)
+            if db.execute("pragma mes.data_version").fetchone() == version:
+                return answer
+    from .errors import record_in_use
+    raise record_in_use()
+
+
 @contextmanager
 def reading(directory):
     """For a call that only looks. A project without a ledger reads as one with an empty ledger, and none is made: it is
@@ -2928,7 +2941,9 @@ def queue_notice(db, identifier, body, *, after=0, follow=False):
     A pass (``restored_passes.releases``) of a restored record that no person has decided since gets no new revision. What
     the record says is known when its notice leaves: ``_claim`` then holds the pass, or numbers the re-check anew. While
     another notice of the record waits, that one asks the same."""
-    from . import notice_follow, restored_passes
+    from . import carried, notice_follow, restored_passes
+    if not carried.upgrading_notice(identifier):
+        notice_follow.decided(db, (identifier,))
     waits = (restored_passes.releases((record_recovery.readable(body) or {}).get("verdict"))
              and restored_passes.waits(db, identifier, body))
     if not waits:
@@ -3220,6 +3235,10 @@ def _published(directory, notice):
     if answer is not None and answer["verdict"] not in stored_values.PASS and item.get("verdict") in stored_values.PASS:
         item.update(verdict=answer["verdict"], reasons=stored_values.reason_codes(answer.get("reasons")), humanVerdict=None,
                     reasonDetails=answer.get("reasonDetails") or [])
+        if item["reasons"] != [stopped]:
+            moment = False   # the line is told no pass for a reason of its own, which waits for nobody
+    if moment and stopped == record_recovery.UNAVAILABLE:
+        return None   # somebody writes the inspection just now, which says nothing about the pass
     if (stopped == pass_stops.UNREADABLE or moment) and not lost:
         raise CannotTell(stopped)
     if stopped and item.get("verdict") in stored_values.PASS:
@@ -3803,7 +3822,7 @@ def _deliver_one(directory, *, correction=None):
             if error is None and _attempt_kind(notice) == "decision":
                 if _notice_revision(db, notice["decisionId"]) == notice[NOTICE_REVISION]:
                     notice_follow.delivered(db, notice)
-                    if notice.get("verdict") in NO_PASS:
+                    if notice.get("verdict") in NO_PASS or notice.get("sorting") is True:
                         db.execute("delete from mes.notice_pass_due where id=?", (notice["decisionId"],))
                         db.execute("delete from mes.notice_corrections where id=?", (notice["decisionId"],))
             if not _attempt_has_kind(db):

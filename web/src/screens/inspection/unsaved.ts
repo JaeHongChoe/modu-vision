@@ -46,14 +46,16 @@ export interface SentDecision {
  * 다른 사람의 판정과 달라 다른 의견으로 남은 것도 보낸 그대로 기록된 것이다.
  */
 export function storedAsSent(row: InspectionRow, sent: SentDecision): boolean {
-  if (sent.choice === null) return !!row.handled;
+  // 두 필드 모두 서버에서 앞뒤 공백만 제거한다. 처리 완료는 판 번호가 오르지 않는다.
+  const reason = sent.closureReason?.replace(/^\p{White_Space}+|\p{White_Space}+$/gu, '');
+  if (sent.choice === null) return !!row.handled && row.handled.note === reason;
   if (row.decisionRevision <= sent.revision) return false;
+  if ((row.closureReason ?? undefined) !== reason) return false;
   if (row.needsReview) return row.disputedOpinion === sent.choice;
   return (
     saidDecision(row) === sent.choice &&
     !row.decisionSourceRun &&
-    row.undoRecords !== 'disagreement' &&
-    !row.closureReason === !sent.closureReason
+    row.undoRecords !== 'disagreement'
   );
 }
 
@@ -137,11 +139,23 @@ export function useUnsavedDecisions() {
       const next = new Map(previous);
       if (
         prior.unknown?.sent.some((sent) => storedAsSent(row, sent)) ||
-        (prior.choice === null && row.handled) ||
-        (prior.choice !== null && newerVerdict(row, prior) && saidDecision(row) === prior.choice)
+        storedAsSent(row, {
+          revision: prior.revision,
+          choice: prior.choice,
+          closureReason: prior.note,
+        }) ||
+        // 다른 사람이 같은 일반 판정을 확정했으면 다시 확인할 필요가 없다. 마감 사유는 별개다.
+        (prior.choice !== null &&
+          !prior.note &&
+          !row.closureReason &&
+          newerVerdict(row, prior) &&
+          saidDecision(row) === prior.choice)
       )
         next.delete(row.id);
-      else if (row.decisionRevision > prior.row.decisionRevision)
+      else if (
+        row.decisionRevision > prior.row.decisionRevision ||
+        (row.handled && !prior.row.handled)
+      )
         // 새 기록이 보낸 것과 다르다: 답을 잃었던 확정은 저장되지 않았다.
         next.set(row.id, { ...prior, row, unknown: undefined });
       else return previous;
@@ -179,12 +193,17 @@ export function useReconcileDecisions(
     queryKey: ['unsavedRows', projectId, run.id, run.decisionVersion, missing, since],
     enabled: missing.length > 0,
     gcTime: 0,
-    refetchInterval: (q) => (q.state.error ? 10_000 : false),
+    // 정상 응답에 행이 빠져도 판정을 확인한 것은 아니다.
+    refetchInterval: (q) =>
+      q.state.error || q.state.data?.length !== missing.length ? ASK_AGAIN_MS : false,
     queryFn: async ({ signal }) => {
       const found: InspectionRow[] = [];
       for (const id of missing) {
         signal.throwIfAborted();
-        const page = await api.listInspectionRows(projectId, run.id, { after: id - 1, limit: 1 });
+        const page = await within(ASK_AGAIN_MS, () =>
+          api.listInspectionRows(projectId, run.id, { after: id - 1, limit: 1 }),
+        );
+        if (!page) break;
         const row = page.items.find((r) => r.id === id);
         if (row) found.push(row);
       }

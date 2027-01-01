@@ -99,19 +99,19 @@ export function DecisionsPanel() {
  */
 const leaving = { control: '', top: 0 };
 
+const denied = (error: unknown) =>
+  error instanceof ApiError &&
+  ['forbidden', 'not_found', 'http-403', 'http-404'].includes(error.code);
+
 export function DecisionRecords({ projectId, picker }: { projectId: string; picker?: ReactNode }) {
   const day = useOperationDay(projectId);
-  if (day.isError)
+  // 날짜는 뒤에서 다시 읽는다. 한 번 실패했다고 열어 둔 이력과 입력하던 조건을 치우지 않는다.
+  if (day.isError && (!day.data || denied(day.error)))
     return (
       <>
         {picker}
         <RetryNotice
-          message={
-            day.error instanceof ApiError &&
-            ['forbidden', 'not_found', 'http-403', 'http-404'].includes(day.error.code)
-              ? L.decisions.projectUnavailable
-              : L.decisions.dayFailed
-          }
+          message={denied(day.error) ? L.decisions.projectUnavailable : L.decisions.dayFailed}
           onRetry={() => void day.refetch()}
         />
       </>
@@ -246,7 +246,8 @@ function RecordListing({
     } else if (ready && !clear && cursors.length === 1) void page.refetch();
   };
   const limit = search ? 200 : 1000;
-  const data = ready && !page.isPlaceholderData && !page.isError ? page.data : undefined;
+  // 같은 쪽을 뒤에서 다시 읽다가 실패하면 읽어 둔 기록과 그 위에 열린 이력을 그대로 두고, 실패는 위에 알린다.
+  const data = ready && !page.isPlaceholderData && !denied(page.error) ? page.data : undefined;
   const exportDisabled = exporter.isPending || !data;
   useEffect(() => {
     const target = data ? listStart.current : page.isError ? retry.current : null;
@@ -358,7 +359,10 @@ function RecordListing({
         )}
         {ready && page.isError && (
           <>
-            <p role="alert">{error instanceof ApiError ? error.message : L.decisions.failed}</p>
+            <p role="alert">
+              {error instanceof ApiError ? error.message : L.decisions.failed}
+              {data && ` ${L.decisions.stale}`}
+            </p>
             <div className="row">
               <Button
                 ref={retry}

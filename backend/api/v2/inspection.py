@@ -1135,9 +1135,14 @@ def hold_pass(result, project, recipe, state, field_config, files):
 
     Every inspected photo and the single photo (``judge_single``) are asked here, so that they give one answer."""
     from . import field_evidence
-    if not passes_without_the_lock(result):
-        return
     model_id = recipe["modelId"]
+    if not passes_without_the_lock(result):
+        # A candidate that waits for evidence of the field: more of it does not help a model that nobody could check.
+        if (result.get("reason") in pass_invariant.LACKS_EVIDENCE and result.get("verdict") == "REVIEW" and held_model_good(result, recipe)
+                and not recipe.get("trial") and state.get("activeModelId") == model_id
+                and pass_stops.learning_unchecked(project, model_id)):
+            result.update(reason=pass_stops.LEARNING_UNCHECKED, heldModelGood=True)
+        return
     reentry = designation.reentry_at(state, model_id)
     if (field_config or reentry is not None) and not result.get("fieldAssignment"):
         result.update(verdict="REVIEW", reason=field_evidence.REENTRY_REASON if reentry is not None else "pass_candidate_held")
@@ -1151,7 +1156,9 @@ def hold_pass(result, project, recipe, state, field_config, files):
     else:
         criterion = designation.model_criterion(project, state, model_id, designation.stored_pass_facts(project, state, model_id))
         result["passCriterion"] = criterion
-        if reason := designation.held_reason(criterion):
+        if unchecked := pass_stops.learning_unchecked(project, model_id):
+            result.update(verdict="REVIEW", reason=unchecked, heldModelGood=True)
+        elif reason := designation.held_reason(criterion):
             field_evidence.hold_new_label(result.get("fieldAssignment"), reason)
             result.update(verdict="REVIEW", reason=reason, heldModelGood=True)
         elif inspection_region.run_held(project, recipe, state):
@@ -1168,7 +1175,8 @@ def hold_for_drift(result, inherited_pass=False, region_hidden=False, reason=Non
     """No pass while a part of the photo is hidden from the model (named first), or while the drift watch closes the input
     for ``reason``. A pass candidate that something else holds keeps that reason unless a hold stood since it arrived."""
     from . import drift_watch, field_evidence
-    waits = result.get("reason") in ("pass_candidate_held", inspection_region.CHANGED_REASON, watch.NO_SIGNAL) and (
+    waits = result.get("reason") in ("pass_candidate_held", inspection_region.CHANGED_REASON, watch.NO_SIGNAL,
+                                       pass_stops.LEARNING_UNCHECKED) and (
         region_hidden or reason == field_evidence.DRIFT_HOLD or drift_watch.held_by_watch(result.get("passCriterion")))
     if not failed(result) and (inherited_pass or result.get("verdict") == "OK" or waits
                                or result.get("reason") in field_evidence.DRIFT_REASONS):

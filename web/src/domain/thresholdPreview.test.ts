@@ -16,12 +16,25 @@ import {
   modelCounts,
   outcomeCells,
   photoOutcome,
+  previewWork,
   saveBlock,
   sweepIndex,
 } from './thresholdPreview';
 
 it('저장과 되돌리기에서 접수 시점, 재검과 자동 합격 조건을 구분한다', () => {
-  const save = evalCharts.confirmBody('59%', '58%', ['0장', '0장'], ['1장', '1장'], [2, 3]);
+  const save = evalCharts.confirmBody(
+    '59%',
+    '58%',
+    ['0장', '0장'],
+    ['1장', '1장'],
+    [
+      { review: 7, modelReview: 2, heldPasses: 5 },
+      { review: 8, modelReview: 4, heldPasses: 4 },
+    ],
+  );
+  expect(save).toContain(
+    '사람이 확인할 사진 7장(재검 2 + 보류한 합격 후보 5) → 사람이 확인할 사진 8장(재검 4 + 보류한 합격 후보 4)입니다.',
+  );
   const reset = evalCharts.confirmReset('60%', '60%');
   expect(save).not.toContain('자동 합격을 가정한');
   expect(reset).toContain('지금보다 합격이 쉬워지지 않습니다.');
@@ -35,6 +48,41 @@ it('저장과 되돌리기에서 접수 시점, 재검과 자동 합격 조건�
     expect(message).not.toContain('운영 중인 검사에도 바로');
   }
   expect(evalCharts.saved).not.toContain('쌓일 때까지');
+});
+
+it('기준 미리 보기의 세 이름을 섞지 않고, 불합격은 모델이 기록한다고 말한다 (V47, V51)', () => {
+  // 확신도 1의 양품, 확신도 1의 불량, 확신도 0.9의 불량. 기준 1에서는 재검 1장, 보류한 합격 후보 1장이다.
+  const p = {
+    task: 'classification',
+    normalLabels: ['양품'],
+    defectThreshold: null,
+    currentDefectThreshold: null,
+    currentThreshold: 1,
+    sweep: [],
+    photos: [
+      { predicted: '양품', score: 1, defective: false },
+      { predicted: '불량', score: 1, defective: true },
+      { predicted: '불량', score: 0.9, defective: true },
+    ],
+  } as unknown as ThresholdPreview;
+  const work = previewWork(p, 1);
+  expect(work).toEqual({ review: 2, modelReview: 1, heldPasses: 1 });
+  const words = '사람이 확인할 사진 2장(재검 1 + 보류한 합격 후보 1)입니다.';
+  for (const note of [evalCharts.lockNote(work, 3), evalCharts.heldNote(work, 3)]) {
+    expect(note).toContain(words);
+    expect(note).toContain(
+      '확신도가 판정 기준 이상이면 확인 표본을 제외하고 모델이 바로 불합격으로 기록하지만, 합격 후보는 사람이 확인할 때까지 기다립니다.',
+    );
+  }
+  expect(evalCharts.tileReviewAll(work, 3)).toBe('검증 사진 3장 중 · 재검 1 + 보류한 합격 후보 1');
+  // 서버가 놓친 불량을 세지 않은 기준에서는 두 부분을 모른다: 전체만 제 이름으로 말한다.
+  const held = countOutcomes(p, 1, true);
+  const unknown = previewWork({ ...p, sweep: [{ threshold: 1, held }] } as never, 1);
+  expect(unknown).toEqual({ review: 2 });
+  expect(evalCharts.lockNote(unknown, 3)).toContain('이 기준에서 사람이 확인할 사진 2장입니다.');
+  // 자동 불합격이 중지된 모델과 불합격 기준이 따로 있는 모델
+  expect(evalCharts.recorded(null)).toContain('불합격 후보도 사람이 확인하며');
+  expect(evalCharts.recorded(evalCharts.rejectName('42%'))).toContain('불합격 기준 42% 이상이면');
 });
 
 it('놓친 불량 사진에서 기준 근처의 점수를 0%나 100%로 반올림하지 않는다', () => {

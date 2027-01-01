@@ -46,6 +46,7 @@ import {
   type TrainingJob,
   type Unsubscribe,
 } from '../types';
+import { hasAreas } from '../segmentation';
 import type { AnomalyPrediction, AnomalyReadiness, AnomalyResults } from '../anomaly';
 import type { DesignationHistory, DesignationPreview } from '../designation';
 import type {
@@ -100,7 +101,14 @@ import { newIdempotencyKey } from '../../domain/idempotency';
 import { REREAD_LIMIT_MS, whileHeard, within } from '../../domain/within';
 import { duplicateSelection, labelKey } from '../../domain/dataset';
 import { anomalyFolderLabel, anomalyFolderRoles } from '../../domain/importRoles';
-import { fileAtBytes, originalNames, photosIn, pinPath, planUpload } from '../../domain/uploadPlan';
+import {
+  fileAtBytes,
+  originalNames,
+  photosIn,
+  pinPath,
+  planUpload,
+  receivedFiles,
+} from '../../domain/uploadPlan';
 import { sameInspectionChoice, shownFor } from '../inspection';
 import {
   anomaly as A,
@@ -405,10 +413,14 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
   const depthOf = (projectId: string, bin: string) => depths.get(projectId)?.get(bin) ?? BIN_FIRST;
 
   /** 검출·분할 사진 한 쪽을 화면 모양으로 */
-  function pagedDataset(items: ServerPhoto[], counts: ServerPhotoPage['counts']) {
+  function pagedDataset(
+    items: ServerPhoto[],
+    counts: ServerPhotoPage['counts'],
+    duplicateCount: number,
+  ) {
     return 'photosPerClass' in counts
-      ? segmentationDataset(items as SegmentationServerPhoto[], counts)
-      : detectionDataset(items as DetectionPhoto[], counts as DetectionCounts);
+      ? segmentationDataset(items as SegmentationServerPhoto[], counts, duplicateCount)
+      : detectionDataset(items as DetectionPhoto[], counts as DetectionCounts, duplicateCount);
   }
 
   /**
@@ -469,7 +481,7 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
         items.push(...last.items);
         cursor = last.nextCursor;
       } while (cursor && (all || (target ? !items.some((p) => p.id === target) : !unreviewed())));
-      const dataset = pagedDataset(items, last.counts);
+      const dataset = pagedDataset(items, last.counts, last.duplicateCount);
       if (cursor)
         dataset.more = {
           cursor,
@@ -490,9 +502,13 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
       } while (cursor);
       const dataset =
         'photosPerClass' in last.counts
-          ? segmentationDataset(items as SegmentationServerPhoto[], last.counts)
+          ? segmentationDataset(
+              items as SegmentationServerPhoto[],
+              last.counts,
+              last.duplicateCount,
+            )
           : 'boxesPerClass' in last.counts
-            ? detectionDataset(items as DetectionPhoto[], last.counts)
+            ? detectionDataset(items as DetectionPhoto[], last.counts, last.duplicateCount)
             : { ...anomalyDataset(items, last.counts as AnomalyReadiness), duplicateCount };
       return loaded(dataset);
     }
@@ -520,6 +536,15 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
 
   function requireProject(id: string): void {
     if (!id) throw new ApiError('not-found', common.projectNotFound);
+  }
+
+  async function receivedInspection(projectId: string, key: string) {
+    const { items } = await http.get<{ items: { id: string }[] }>(
+      `/projects/${projectId}/inspections?idempotencyKey=${encodeURIComponent(key)}`,
+    );
+    return items[0]
+      ? http.get<InspectionRun>(`/projects/${projectId}/inspections/${items[0].id}`)
+      : null;
   }
 
   function parseJobId(id: string): { projectId: string; jobId: string } {
@@ -911,7 +936,7 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
         'calibrationGood' in counts
           ? anomalyDataset(items, counts)
           : 'boxesPerClass' in counts || 'photosPerClass' in counts
-            ? pagedDataset(items, counts)
+            ? pagedDataset(items, counts, duplicateCount)
             : datasetFromServer(items, counts, photoUrl, duplicateCount);
       return { dataset, total: counts.total };
     },
@@ -931,7 +956,7 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
       });
       return {
         ...(restarted ? { restarted } : {}),
-        dataset: pagedDataset(page.items, page.counts),
+        dataset: pagedDataset(page.items, page.counts, page.duplicateCount),
         next: page.nextCursor,
         total: page.counts.total,
       };
@@ -1050,6 +1075,12 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
         /**
          * 답을 잃은 묶음의 작업 번호를 나중에 다시 묻는다. 같은 묶음의 예약 번호가 여러 개여도 저장은 같은 키로 한 번뿐이다.
          */
+        const receiptPaths = (record: ServerJob) => {
+          const paths = record.receivedPaths;
+          if (paths)
+            input.onStoredFiles?.(b, receivedFiles(batch, paths, record.import?.skipped ?? []));
+          return paths ?? null;
+        };
         const askLater = () => {
           const ids = [...(unheardBatches.get(batchKey) ?? [])];
           if (!ids.length) return;
@@ -1059,7 +1090,7 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
             if (receipt === 'none') return [];
             storedBatches.set(batchKey, receipt);
             unheardBatches.delete(batchKey);
-            return receipt.receivedPaths ?? null;
+            return receiptPaths(receipt);
           });
         };
         /** 묶음 하나를 보내고 끝난 작업을 받는다. 기다림이 끝났거나 취소했으면 더 보내지 않고 null */
@@ -1192,7 +1223,8 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
             if (settled?.state === 'done') {
               added += settled.import?.added ?? 0;
               storedBatches.set(batchKey, settled);
-              if (settled.receivedPaths) input.onReceipt?.(b, settled.receivedPaths);
+              const paths = receiptPaths(settled);
+              if (paths) input.onReceipt?.(b, paths);
               unknown = false;
               break;
             }
@@ -1230,7 +1262,8 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
           added += job.import?.added ?? 0;
           recordedDefects += job.import?.recordedDefects ?? 0;
           receivedPaths.push(...(job.receivedPaths ?? []));
-          if (job.receivedPaths) input.onReceipt?.(b, job.receivedPaths);
+          const paths = receiptPaths(job);
+          if (paths) input.onReceipt?.(b, paths);
           serverSkipped.push(...originalNames(batch, job.import?.skipped ?? []));
           failedInRow = 0;
         } else if (lastError instanceof SkippedUpload || lastError?.code === 'no_images') {
@@ -1364,6 +1397,23 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
         await http.post(`/projects/${projectId}/photos/delete`, { ids: photoIds, revisions });
       return readAfterWrite(projectId);
     },
+    async editorDuplicates(projectId, originalId) {
+      const rows = await fetchFiltered(
+        projectId,
+        originalId ? 'photoId=' + encodeURIComponent(originalId) : 'duplicate=true',
+        originalId ? 1 : Number.MAX_SAFE_INTEGER,
+      );
+      return (rows as (DetectionPhoto | SegmentationServerPhoto)[]).map((p) => ({
+        id: p.id,
+        file: p.name,
+        ...(p.duplicateOf ? { duplicateOf: p.duplicateOf } : {}),
+        reviewed: p.reviewed,
+        revision: p.revision,
+        canExclude: !!p.canDelete,
+        annotation: 'boxes' in p ? { boxes: p.boxes.length } : { painted: hasAreas(maskInfo(p)) },
+      }));
+    },
+
     async listDuplicates(projectId) {
       const { counts } = await fetchCounts(projectId);
       const display = (label: string | null) =>
@@ -2189,6 +2239,7 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
       return folders;
     },
 
+    receivedInspection,
     async startInspection(
       projectId,
       source: InspectionSource,
@@ -2196,11 +2247,8 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
       act,
     ): Promise<InspectionRun> {
       if (act?.retry && source.kind === 'upload') {
-        const { items } = await http.get<{ items: { id: string }[] }>(
-          `/projects/${projectId}/inspections?idempotencyKey=${encodeURIComponent(act.key)}`,
-        );
-        if (items[0])
-          return http.get<InspectionRun>(`/projects/${projectId}/inspections/${items[0].id}`);
+        const found = await receivedInspection(projectId, act.key);
+        if (found) return found;
       }
       const modelId =
         act?.retry && expected?.modelId

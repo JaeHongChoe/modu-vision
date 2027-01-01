@@ -285,7 +285,7 @@ def test_an_answer_that_holds_the_ledger_for_too_long_is_refused_and_lets_go(pro
         moments.clear()
         with pytest.raises(ApiV2Error) as refused:
             read(project, **more)
-        assert refused.value.code == "records_preparing" and len(moments) == queue.MOMENTS
+        assert refused.value.code == "page_not_in_time" and len(moments) == queue.MOMENTS
         with sqlite3.connect(store.v2_dir(project) / ledger.FILE, timeout=0) as db:
             db.execute("create table if not exists somebody(n)")
 

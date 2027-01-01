@@ -58,7 +58,7 @@ JUDGED_REASONS = frozenset({
     "confirmed_pass_miss", "conflicting_decisions", "decision_undone", "deleted_inspection_reject",
     "drift_calculation_failed", "drift_collecting", "drift_hold", "drift_no_reference", "drift_recheck",
     "evidence_check_running", "field_confirmation", "first_answer_unknown", "independent_defect_missed", "inherited_review",
-    "inspection_region_changed", "inspection_region_hidden", "inspection_unavailable",
+    "inspection_region_changed", "inspection_region_hidden", "inspection_unavailable", "learning_check_failed",
     "insufficient_good_score_variation", "learned_enhancement_requires_review", "legacy_history",
     "legacy_model_reviewed", "line_pass_not_released", "low_confidence", "miss_bound_exceeded",
     "model_files_unconfirmed", "no_completion_signal", "no_independent_defect_check", "normal_label_changed", "normal_label_required", "label_added_after_training", "line_not_offered",

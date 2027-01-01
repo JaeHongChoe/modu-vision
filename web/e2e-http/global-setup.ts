@@ -121,6 +121,12 @@ async function buildWeb(outDir: string) {
 }
 
 export default async function globalSetup() {
+  // 서버는 제 프로세스 그룹에서 돈다. 실행이 신호로 끝나면(timeout 명령, 닫힌 연결) Playwright가 정리를 부르지 않아 서버만 남는다.
+  for (const [signal, code] of [
+    ['SIGTERM', 143],
+    ['SIGHUP', 129],
+  ] as const)
+    process.once(signal, () => void teardown().finally(() => process.exit(code)));
   const outDir = mkdtempSync(join(tmpdir(), 'mv-web-dist-'));
   sites.push({ tmp: outDir, sharedRoot: '' });
   try {

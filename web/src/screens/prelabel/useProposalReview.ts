@@ -68,7 +68,7 @@ interface Options {
    * 검수를 보내기 전에 이 사진의 박스 편집기 변경을 저장한다(같은 사진의 리비전이 어긋나지 않게).
    * 저장이 끝나면 그 사진의 최신 리비전을 쓴다.
    */
-  settle?: () => Promise<{ ok: boolean; revision?: number }>;
+  settle?: (action: ReviewInput['action']) => Promise<{ ok: boolean; revision?: number }>;
   /** 편집기의 규칙은 이 훅보다 뒤에 만들어지므로 ref로 받는다 */
   rules: MutableRefObject<ConfirmRules>;
   /** 화면에 그려진 사진의 크기. 수정 중 화살표 이동을 화면 1 px / 10 px로 맞춘다. */
@@ -186,7 +186,7 @@ export function useProposalReview({
         let photo = view.photo;
         let changed = false;
         if (settle && decision) {
-          const settled = await settle();
+          const settled = await settle(action);
           if (!settled.ok) return null;
           if (settled.revision !== undefined) {
             photo = { ...photo, revision: settled.revision };

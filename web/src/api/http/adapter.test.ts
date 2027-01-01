@@ -1306,3 +1306,39 @@ it('잘못 분류한 사진을 볼 때 사진 판 번호가 없으면 수정 요
   ).rejects.toMatchObject({ code: 'revision_required' });
   expect(s.calls).toHaveLength(0);
 });
+
+it('SV22 영역 제안의 재전송이 거절되면 현황을 읽고 같은 번호로 다시 누를 때까지 기다린다', async () => {
+  vi.useFakeTimers();
+  try {
+    let sends = 0;
+    const { calls, fetchImpl } = fakeServer(() => {
+      if (++sends === 1) throw new TypeError('끊김');
+      if (sends <= 3)
+        return Response.json(
+          { code: 'refused', message: '제안을 만들 수 없습니다.' },
+          { status: 409 },
+        );
+      return { id: 'answer' };
+    });
+    const refreshViews = vi.fn(async () => {});
+    const api = createHttpApi({ fetch: fetchImpl, refreshViews });
+    const start = () => api.smart!.prompt('p', 'a', { positive: [[1, 1]] });
+    const unknown = {
+      code: 'outcome_unknown',
+      message: expect.stringMatching(/제안을 만들 수 없습니다.*확인하지 못했습니다/),
+    };
+    const first = expect(start()).rejects.toMatchObject(unknown);
+    await vi.advanceTimersByTimeAsync(1000);
+    await first;
+    expect(sends).toBe(2);
+    await expect(start()).rejects.toMatchObject(unknown);
+    expect(refreshViews).toHaveBeenCalledTimes(2);
+    expect(refreshViews).toHaveBeenCalledWith('/projects/p/photos/a/smart-proposal');
+    expect(await start()).toMatchObject({ id: 'answer' });
+    const keys = calls.map((c) => new Headers(c.headers).get('Idempotency-Key'));
+    expect(keys[0]).toBeTruthy();
+    expect(new Set(keys).size).toBe(1);
+  } finally {
+    vi.useRealTimers();
+  }
+});

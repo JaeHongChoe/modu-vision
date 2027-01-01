@@ -198,6 +198,7 @@ def _corrections(project, state):
                 row = record_recovery.readable(body) or {}
                 if row.get("humanVerdict") == "OK" and not row.get("sorting"):
                     changed[identifier] = decision_records.correction_pass(row, state)
+            notice_follow.decided(db, changed)
             decision_records.correction_warnings(db, changed=changed)
             db.commit()
             if len(rows) < notice_follow.STEP:

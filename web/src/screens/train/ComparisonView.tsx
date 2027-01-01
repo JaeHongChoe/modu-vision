@@ -259,11 +259,15 @@ export function ComparisonView({
                         </Pill>
                       </>
                     )}
-                    {mark?.tieBreak && (
+                    {mark?.tieBreak && !mark.partial && (
                       <>
                         {' '}
                         <Pill>
-                          {mark.tieBreak === 'rejects' ? W.compare.fewestRejects : M.rowTieBroken}
+                          {mark.tieBreak === 'rejects'
+                            ? W.compare.fewestRejects
+                            : mark.tieBreak === 'work'
+                              ? M.rowTieBrokenWork
+                              : M.rowTieBroken}
                         </Pill>
                       </>
                     )}

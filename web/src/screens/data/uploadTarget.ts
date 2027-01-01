@@ -32,23 +32,36 @@ export function knownPairs(before: File[], next: File[]): SameFiles {
 }
 
 /** 이름, 크기, 수정 시각, 경로가 같은 것끼리만 내용을 읽어 짝을 짓는다. */
-export async function pairFiles(before: File[], next: File[]): Promise<SameFiles> {
+export async function pairFiles(before: File[], next: File[], late = () => false) {
+  let unread = false;
   const pairs = new Map(knownPairs(before, next));
   const left = new Map<string, File[]>();
   const used = new Set(pairs.values());
   for (const f of before)
     if (!used.has(f)) left.set(identity(f), [...(left.get(identity(f)) ?? []), f]);
   for (const f of next) {
+    if (late()) break;
     if (pairs.has(f)) continue;
     const candidates = left.get(identity(f)) ?? [];
-    for (const [i, old] of candidates.entries())
-      if (await sameContent(old, f)) {
+    for (const [i, old] of candidates.entries()) {
+      if (late()) break;
+      if (
+        await sameContent(
+          old,
+          f,
+          () => {
+            unread = true;
+          },
+          'complete',
+        )
+      ) {
         pairs.set(f, old);
         candidates.splice(i, 1);
         break;
       }
+    }
   }
-  return pairs;
+  return { pairs, unread };
 }
 
 /** 새로 고른 것이 앞서 고른 것과 장수도 내용도 모두 같다. */
@@ -64,6 +77,9 @@ function plan(drop: Drop) {
     loneFolder: known ? (name) => known.includes(labelKey(name)) : undefined,
   });
 }
+
+/** 취소하거나 일부만 전송했을 때 남은 수에 첨부 파일과 숨김 파일을 넣지 않는다. */
+export const photoCount = (drop: Drop) => plan(drop).photos;
 
 export function sameTarget(a: Drop, b: Drop) {
   return (
@@ -103,6 +119,7 @@ export function changeOfDrop(
   paths: string[],
   added: number,
   pairs: SameFiles = knownPairs(before.files ?? [], next.files ?? []),
+  confirmed?: ReadonlySet<File>,
 ) {
   const counts = new Map<string, number>();
   const saved = new Map<string, number>();
@@ -122,12 +139,14 @@ export function changeOfDrop(
       : same
         ? M.changedSettings
         : M.changedFiles;
-  if (paths.length && sameDrop(before.files ?? [], next.files ?? [])) {
-    for (const f of plan(before).batches.flat()) {
-      const n = counts.get(f.path) ?? 0;
-      if (!n) continue;
-      counts.set(f.path, n - 1);
-      stored.add(f.file);
+  if (paths.length) {
+    // 순번 정보가 없는 접수 내역은 그 경로의 파일이 모두 들어간 때만 쓸 수 있다.
+    const batch = plan(before).batches.flat();
+    const all = new Map<string, number>();
+    for (const f of batch) all.set(f.path, (all.get(f.path) ?? 0) + 1);
+    for (const f of batch) {
+      if (confirmed ? confirmed.has(f.file) : counts.get(f.path) === all.get(f.path))
+        stored.add(f.file);
     }
   }
   const files = next.files?.filter((f) => !stored.has(pairs.get(f)!));

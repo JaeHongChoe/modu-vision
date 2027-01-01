@@ -28,7 +28,8 @@ export { beginRequest } from './readOrder';
  *    그것을 넣은 때의 답으로 치고, 저장이 끝나기 전에 시작한 읽기로는 바꾸지 않는다. 늦게 온 저장의 답도 늦은 답이다.
  *    넣지 않은 답은 버리고 다시 읽는다 (V25, V31, V35, V36).
  * 2. 일부만 고치는 함수도 같다. 서버가 그 일부에 번호를 매기면(사진의 저장 번호) 요청의 차례 대신 그 번호로 견준다(newer).
- *    서버가 순서를 정한 목록에 끼워 넣는 함수는 그 순서를 지킨다.
+ *    서버가 순서를 정한 목록에 끼워 넣는 함수는 그 순서를 지킨다. 한 장의 답에 실려 온 전체 집계는 그 사진의 번호로 견줄 수
+ *    없다: 언제나 요청의 차례로 정하고(totals), 넣지 않았거나 다른 답과 엇갈렸으면 다시 읽는다 (V45).
  * 3. 저장의 답을 넣기 전에 같은 키에서 아직 가고 있는 조회를 끝낸다. 그 조회는 저장 전의 상태를 담고도 저장의 답보다 늦게
  *    올 수 있다. 끝낸 조회가 있었으면 저장의 답을 넣은 뒤 다시 읽는다.
  * 4. 저장이 답을 주지 않아 다시 읽기만 하는 목록은, 저장 전에 받아 둔 답이 이미 틀린 답이다. voidAfterWrite가 그렇게 적고
@@ -44,8 +45,14 @@ let answering: number | null = null;
 
 type Put<T> = T | ((previous: T | undefined) => T | undefined);
 
-function mark(qc: QueryClient, queryKey: QueryKey, from: number, by: number | null) {
-  bookOf(qc).kept.set(hashKey(queryKey), { from, by });
+function mark(
+  qc: QueryClient,
+  queryKey: QueryKey,
+  from: number,
+  by: number | null,
+  totals = by ?? from,
+) {
+  bookOf(qc).kept.set(hashKey(queryKey), { from, by, totals });
 }
 
 /** 저장의 답을 넣는다. 돌려주는 값은 넣은 뒤의 값이고, 늦은 답이어서 넣지 않았으면 undefined다. */
@@ -57,6 +64,7 @@ export function storeWrite<T>(
     since = answering,
     reread = true,
     newer,
+    totals,
   }: {
     /**
      * 이 답을 낸 요청이 시작한 차례. useMutation의 처리 함수 안에서는 저절로 안다. 'now'는 물은 요청이 없는 것이다: 서버가
@@ -67,6 +75,8 @@ export function storeWrite<T>(
     reread?: boolean;
     /** 일부만 고치는 함수: 남아 있는 그 일부가 서버의 번호로 보아 이 답보다 새 것인가. 있으면 요청의 차례 대신 이것으로 정한다 */
     newer?: (kept: T) => boolean;
+    /** newer와 함께: 이 답에 실려 온 전체 집계를 넣는 함수. 번호와 관계없이 요청의 차례로 정한다 */
+    totals?: (data: T) => T;
   } = {},
 ): T | undefined {
   const exact = { queryKey, exact: true } as const;
@@ -81,21 +91,44 @@ export function storeWrite<T>(
     const cut = state !== undefined && state.fetchStatus !== 'idle';
     // 취소는 곧바로 앞의 상태로 되돌린다. 기다리면 그 사이에 다른 조회가 시작될 수 있으므로 이어서 넣는다.
     if (cut) void qc.cancelQueries(exact);
-    const now = qc.setQueryData<T>(queryKey, put as never) as T | undefined;
+    const by = typeof since === 'number' ? since : null;
+    // 언제 물었는지 모르는 집계는 넣지 않는다. 다른 답과 엇갈린 저장의 집계는 넣어도 그 저장이 빠졌을 수 있어 다시 읽는다.
+    const counted = totals !== undefined && by !== null && by > (kept?.totals ?? 0);
+    const crossed = totals !== undefined && (!counted || (kept?.from ?? 0) > by);
+    const now = qc.setQueryData<T>(queryKey, (previous: T | undefined) => {
+      const next =
+        typeof put === 'function' ? (put as (old: T | undefined) => T | undefined)(previous) : put;
+      return counted && next !== undefined ? totals(next) : next;
+    }) as T | undefined;
     if (now !== undefined)
-      mark(qc, queryKey, beginRequest(), typeof since === 'number' ? since : null);
-    if ((cut && reread) || (since === null && !newer)) void qc.invalidateQueries(exact);
+      mark(
+        qc,
+        queryKey,
+        beginRequest(),
+        by,
+        newer && !counted ? (kept?.totals ?? 0) : (by ?? undefined),
+      );
+    if ((cut && reread) || (since === null && !newer) || crossed) void qc.invalidateQueries(exact);
     return now;
   });
 }
 
 /**
  * 이어 받은 뒤쪽을 붙인다. put은 이미 있는 줄을 바꾸지 않으므로 앞의 답을 대신하지 않고, 남아 있는 답의 차례도 그대로다.
+ * 쪽에도 전체 집계가 실려 온다. 그 쪽(page)을 물은 뒤에 다른 답이 들어왔으면 latest가 거짓이고 집계는 넣지 않는다 (V45).
  */
-export function extendRead<T>(qc: QueryClient, queryKey: QueryKey, put: (previous: T) => T) {
-  const kept = bookOf(qc).kept.get(hashKey(queryKey));
-  qc.setQueryData<T>(queryKey, (previous) => previous && put(previous));
-  if (kept) mark(qc, queryKey, kept.from, kept.by);
+export function extendRead<T>(
+  qc: QueryClient,
+  queryKey: QueryKey,
+  page: QueryKey,
+  put: (previous: T, latest: boolean) => T,
+) {
+  const book = bookOf(qc);
+  const kept = book.kept.get(hashKey(queryKey));
+  const from = book.kept.get(hashKey(page))?.from ?? 0;
+  const latest = from > (kept?.from ?? 0);
+  qc.setQueryData<T>(queryKey, (previous) => previous && put(previous, latest));
+  if (kept) mark(qc, queryKey, kept.from, kept.by, latest ? from : kept.totals);
 }
 
 /**
@@ -256,7 +289,7 @@ export function openPage(qc: QueryClient, path: string) {
   page.at = beginRequest();
 }
 
-/** 아무것도 없다는 답: null, 빈 목록, 목록이 모두 빈 답 */
+/** 아무것도 없다는 답: null, 빈 목록, 목록이 모두 빈 답, 센 수가 모두 0인 답 (V48) */
 export function saysNothing(data: unknown): boolean {
   if (data === null) return true;
   if (Array.isArray(data)) return data.length === 0;
@@ -266,7 +299,12 @@ export function saysNothing(data: unknown): boolean {
   const lists = ['items', 'rows', 'photos', 'groups', 'unreadable']
     .map((name) => rest[name])
     .filter(Array.isArray);
-  return lists.length > 0 && lists.every((list) => list.length === 0);
+  if (lists.length > 0) return lists.every((list) => list.length === 0);
+  const counts = Object.values(rest).filter((one) => one !== undefined && one !== null);
+  return (
+    counts.some((one) => one === 0 || typeof one === 'object') &&
+    counts.every((one) => one === 0 || (typeof one === 'object' && saysNothing(one)))
+  );
 }
 
 interface Opened {

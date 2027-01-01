@@ -46,11 +46,19 @@ const row = (photoId: number) => ({
   target: '불합격',
   folderChanged: false,
   inPassFolder: true,
+  warnsPhoto: true,
 });
 const answer = (items: ReturnType<typeof row>[], inPassFolder: number) => ({
   ...status,
   passCopyWarning: COPY,
-  passCopyIssues: { items, missing: 0, waiting: items.length, inPassFolder, next: null },
+  passCopyIssues: {
+    items,
+    missing: 0,
+    waiting: items.length,
+    inPassFolder,
+    warnsPhoto: inPassFolder,
+    next: null,
+  },
 });
 const bad = answer([row(1), row(2)], 1);
 const title = (page: Page) => page.locator('.project-warnings b');
@@ -311,7 +319,6 @@ test('WP5 합격 폴더로 이동한 뒤 기록이 늦은 사본의 현재 위�
   const first = notice.getByRole('listitem').filter({ hasText: 'sample-1.png' });
   await expect(first).toBeVisible();
   const text = await first.innerText();
-  test.fail(true, 'WP5 합격 폴더에 남아 있을 수 있지만 위치를 재검으로 단정합니다.');
   expect(text).not.toContain('지금 재검 폴더');
 });
 
@@ -344,7 +351,8 @@ test('WP9 다른 폴더가 연결되어 위치를 확인하지 못한 사본을 
     text.split(
       '합격이 아니게 된 사진의 사본 1개는 옮긴 것이 확인되지 않아 합격 폴더에 남아 있을 수 있습니다.',
     ),
-  ).toHaveLength(2);
+  ).toHaveLength(1);
+  await expect(title(page)).toHaveText(W.project(1));
 });
 
 test('WP10 제목에 수가 없고 알림이 세 종류여도 합격 폴더의 수는 펼치기 전에 보인다', async ({
@@ -359,7 +367,12 @@ test('WP10 제목에 수가 없고 알림이 세 종류여도 합격 폴더의 �
         ...body,
         omittedInspectionCount: 1,
         pendingInheritedReturns: 1,
-        passCopyIssues: { ...body.passCopyIssues, missing: 1, items: [missing, row(1)] },
+        passCopyIssues: {
+          ...body.passCopyIssues,
+          missing: 1,
+          warnsPhoto: 2,
+          items: [missing, row(1)],
+        },
       },
     }),
   );

@@ -323,11 +323,18 @@ for (const task of ['detection', 'segmentation'] as const)
       if (task === 'detection')
         await test.step('라벨러 혼자서는 모델이 찾지 못한 불량의 박스를 모두 지워 양품으로 확인할 수 없다', async () => {
           await page.goto(`/p/${id}/result`);
-          const other = (await page
-            .locator(`.dm-tile:not([data-photo="${photo}"])`)
-            .and(page.locator(pick))
-            .first()
-            .getAttribute('data-photo'))!;
+          // 보이지 않는 긁힘 두 장 가운데 몇 장을 놓치는지는 학습한 처리 장치마다 다르다 (R819). 두 장이면 묻지 않은 사진이고,
+          // 한 장이면 앞에서 표시를 고친 그 사진이다: 옮긴 표시도 모델은 여전히 찾지 못한다.
+          const missed = page.locator('.dm-tile').and(page.locator(pick));
+          await expect(missed.first()).toBeVisible();
+          const ids = await missed.evaluateAll((tiles) =>
+            tiles.map((tile) => tile.getAttribute('data-photo')!),
+          );
+          const other = ids.find((one) => one !== photo) ?? photo;
+          if (other === photo)
+            console.log(
+              '모델이 보이지 않는 긁힘을 한 장만 놓쳤다. 묻지 않은 두 번째 사진 대신 표시를 고친 사진으로 확인한다.',
+            );
           await second.goto(`/p/${id}/data?photo=${other}`);
           const canvas = second.locator('.stage');
           const box = canvas.getByRole('button', { name: /긁힘 박스/ });

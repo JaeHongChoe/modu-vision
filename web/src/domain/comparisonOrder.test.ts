@@ -84,13 +84,13 @@ describe('모델 비교표의 순서와 표시', () => {
     expect(marks(m('a', 1, 0, 0), m('b', 0, 0, 5))).toEqual({ b: { first: 'alone' } });
     expect(marks(m('a', 0, 0, 6), m('b', 0, 0, 3))).toEqual({
       a: { first: 'tied' },
-      b: { first: 'tied', tieBreak: 'review' },
+      b: { first: 'tied', tieBreak: 'work' },
     });
     expect(marks(m('a', 0, 2, 3), m('b', 0, 2, 3))).toEqual({
       a: { first: 'tied' },
       b: { first: 'tied' },
     });
-    // 첫 줄의 재검이 셋 중 가장 적지 않으면 "재검 최소"라고 하지 않는다
+    // 첫 줄의 수가 셋 중 가장 적지 않으면 최소라고 하지 않는다
     expect(marks(m('a', 0, 0, 5), m('b', 0, 0, 7), m('c', 0, 3, 0)).a).toEqual({ first: 'tied' });
   });
 
@@ -122,7 +122,34 @@ describe('모델 비교표의 순서와 표시', () => {
       const said = comparisonConclusion(sorted, none, (id) => id, null);
       expect(said).not.toMatch(/확신하지|사람이 확인할|Infinity|null/);
     }
-    expect(fewestMarks(orderComparison(mixed, none), none).get('split')?.tieBreak).toBe('review');
+    // 전체만 있는 모델이 섞이면 순서를 가른 까닭일 뿐 가장 적다는 말이 아니다.
+    expect(fewestMarks(orderComparison(mixed, none), none).get('split')).toEqual({
+      first: 'tied',
+      tieBreak: 'review',
+      partial: true,
+    });
+  });
+
+  it('재검을 나누지 않은 모델이 섞이면 둘 다 가진 수만 견주고 그렇다고 말한다 (V50)', () => {
+    const said = (...rows: CandidateValidation[]) =>
+      comparisonConclusion(orderComparison(rows, none), none, (id) => id, null);
+    const split = (id: string, own: number, held: number) =>
+      m(id, 0, 0, own + held, { modelReview: own, heldPasses: held });
+    // 재검을 나눈 모델이 하나뿐이면 견줄 재검이 없다: 모두 가진 전체를 견준다.
+    const one = said(split('a', 4, 3), m('b', 0, 0, 3));
+    expect(one).toContain(
+      '재검을 측정하지 않은 모델이 있어 사람이 확인할 사진 전체만 비교했습니다. 사람이 확인할 사진은 ‘b’에서 3장으로 가장 적습니다(7장, 3장).',
+    );
+    expect(one).not.toContain('확신하지 못한');
+    // 둘 이상이면 그 모델끼리만 견주고 범위를 밝힌다. 전체만 있는 모델의 수는 넣지 않는다.
+    const two = said(split('a', 4, 3), split('c', 2, 6), m('b', 0, 0, 1));
+    expect(two).toContain(
+      '재검은 측정한 2개 모델끼리만 비교했습니다. 이 2개 모델 중 모델이 확신하지 못한 사진은 ‘c’에서 2장으로 가장 적습니다(2장, 4장).',
+    );
+    expect(two).not.toContain('‘b’에서');
+    // 전체도 없는 모델이 있으면 아무 말도 하지 않는다.
+    const none_ = { ...m('u', 0, 0, 0), review: null as unknown as number };
+    expect(said(split('a', 4, 3), split('c', 2, 6), none_)).not.toMatch(/재검|확인할|확신/);
   });
 
   it('보류한 합격 후보가 많은 모델을 뒤로 보내지 않는다: 확신하지 못한 사진이 적은 쪽이 앞이다 (R739)', () => {

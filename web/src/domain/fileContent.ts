@@ -3,6 +3,8 @@
  * 보안 연결이 아닌 주소에서도 써야 하므로 브라우저의 SHA-256(crypto.subtle)을 쓰지 않는다. 남을 속이려는 파일을 가려내는
  * 값이 아니라, 이미 이름과 크기가 같은 두 사진을 구별하는 값이다.
  */
+import { REREAD_LIMIT_MS, within } from './within';
+
 const rotate = (x: number, by: number) => (x << by) | (x >>> (32 - by));
 const finish = (x: number) => {
   let h = x ^ (x >>> 16);
@@ -40,9 +42,14 @@ const read = async (file: File): Promise<string | undefined> => {
 };
 
 /** 보낼 때의 내용. 고른 뒤에 같은 자리의 파일이 바뀌어도 서버가 받은 것과 비교한다. */
-const sent = new WeakMap<File, Promise<string | undefined>>();
+type Key = Promise<string | undefined>;
+const sent = new WeakMap<File, { bounded: Key; complete: Key }>();
+function consistent(before: Key | undefined, now: Key) {
+  return before ? Promise.all([before, now]).then(([a, b]) => (a === b ? a : undefined)) : now;
+}
 /** 다시 보내려고 경로를 붙인 사본과 처음 고른 파일 */
 const chosen = new WeakMap<File, File>();
+export const originalFile = (file: File) => chosen.get(file) ?? file;
 export const copiedFrom = (copy: File, file: File) => chosen.set(copy, chosen.get(file) ?? file);
 
 /** 큰 폴더에서도 한 번에 한 장만 읽는다. */
@@ -51,21 +58,31 @@ let reading: Promise<unknown> = Promise.resolve();
 /** 이제 보내는 파일들. 두 번 보낸 파일의 내용이 서로 달랐으면 서버가 어느 쪽을 받았는지 모르므로 비교하지 않는다. */
 export function noteSent(files: readonly File[]) {
   for (const file of files) {
-    const now = reading.then(() => read(file));
-    reading = now;
+    // 원격 파일이 끝나지 않아도 다음 파일은 한도 뒤에 읽기 시작한다.
+    // 다음 파일의 차례와 이 파일의 결과를 분리한다. 늦게라도 읽히면 진행 중인 대조에서 쓴다.
+    const complete = reading.then(() => read(file));
+    const bounded = reading.then(() => within(REREAD_LIMIT_MS, () => complete));
+    reading = bounded;
     const key = chosen.get(file) ?? file;
     const before = sent.get(key);
-    sent.set(
-      key,
-      before ? Promise.all([before, now]).then(([a, b]) => (a === b ? a : undefined)) : now,
-    );
+    sent.set(key, {
+      bounded: consistent(before?.bounded, bounded),
+      complete: consistent(before?.complete, complete),
+    });
   }
 }
 
 /** 앞서 보낸(보내려던) 파일과 새로 고른 파일의 내용이 같다. 확인할 수 없으면 같다고 하지 않는다. */
-export async function sameContent(before: File, next: File): Promise<boolean> {
+export async function sameContent(
+  before: File,
+  next: File,
+  unread?: () => void,
+  wait: 'bounded' | 'complete' = 'bounded',
+): Promise<boolean> {
   if (before === next) return true;
   if (before.size !== next.size) return false;
-  const was = await (sent.get(chosen.get(before) ?? before) ?? read(before));
-  return was !== undefined && was === (await read(next));
+  const was = await (sent.get(originalFile(before))?.[wait] ?? read(before));
+  const now = was === undefined ? undefined : await read(next);
+  if (now === undefined) unread?.();
+  return now !== undefined && was === now;
 }

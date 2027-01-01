@@ -2,6 +2,7 @@ import { expect, it } from 'vitest';
 import { createHttpApi } from './api/http';
 import { withdrawalBook, withWithdrawals } from './api/withdrawalWarnings';
 import { place, shownAt } from './domain/withdrawal';
+import { servedStatus } from './testCopies';
 
 const copy = '사본이 남았습니다.';
 const notice = '통보를 확인하십시오.';
@@ -21,7 +22,7 @@ function tab() {
   const book = withdrawalBook(api);
   return {
     project: (data: object, id = 'p') => {
-      answer = data;
+      answer = servedStatus(data);
       return api.operationsStatus(id);
     },
     rows: (id = 'p') => {

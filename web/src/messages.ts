@@ -56,7 +56,7 @@
  * 사용자가 입력한 값(프로젝트 이름, 이름표, 파일명)은 여기에 두지 않는다.
  */
 
-import { modelFilesNotice } from './messages.designated';
+import { learningUnchecked, modelFilesNotice } from './messages.designated';
 import { inputState } from './messages.inputState';
 import { timing } from './messages.timing';
 import { formatModelSize } from './domain/format';
@@ -104,6 +104,7 @@ const copiesCounting = '사본 수 확인 중';
 
 /** 합격 취소의 두 경고 (domain/withdrawal.ts). 경고의 문장은 서버가 보내고, 여기에는 화면의 짧은 말만 둔다. */
 export const withdrawal = {
+  earlier: '이전 조회에서 받은 안내입니다.',
   /** 행의 표시이자 경고의 제목 */
   mark: '합격 취소 미완료',
   /** 서버가 알 수 없다고 한 때: 경고가 없어도 이상이 없다고 읽지 않게 한다 */
@@ -114,6 +115,9 @@ export const withdrawal = {
   /** 답은 맞지만 사본이 첫 목록에 다 실리지 않아 수를 정할 수 없는 때. 다시 물어도 달라지지 않으므로 확인 중이라고 하지 않는다. */
   firstList:
     '합격 폴더에 남아 있을 수 있는 사본의 수는 첫 목록만으로 알 수 없습니다. 운영 현황에서 ‘다음 목록 보기’로 나머지 사본을 확인하십시오.',
+  /** 같은 때에 다음 목록까지 모두 읽어 더 누를 단추가 없는 때. 화면이 스스로 다시 읽는다 (WITHDRAWAL_READ_MS). */
+  everyList:
+    '합격 폴더에 남아 있을 수 있는 사본의 수는 목록을 모두 읽어도 알 수 없습니다. 화면이 30초마다 다시 확인합니다.',
   /** 프로젝트 전체의 첫 답을 기다리는 동안. 경고가 없다고도 끝났다고도 하지 않는다. */
   waiting: '합격 취소가 완료되었는지 확인하고 있습니다.',
   /** 프로젝트의 틀에 있는 경고의 제목. 개수는 서버가 말한 때만 적고, null은 그 수를 지금의 수로 말할 수 없는 때이다. */
@@ -625,7 +629,12 @@ export const upload = {
   withoutLabel: '이름표 없이',
   toLabel: (name: string) => `‘${name}’${particle(name, '으로/로')}`,
   /** 이름과 크기, 시각이 같은 사진을 다시 골랐다. 내용을 견주는 동안에는 같다고도 다르다고도 하지 않는다. */
-  comparing: '선택한 사진을 앞서 보낸 사진과 비교하고 있습니다.',
+  comparing:
+    '새로 선택한 사진을 앞서 보낸 사진과 비교하고 있습니다. 8초가 지나면 비교가 끝나기 전에도 새로 보낼 수 있습니다.',
+  comparingStill:
+    '새로 선택한 사진 중 아직 비교하지 못한 파일이 있습니다. 비교를 계속하고 있습니다.',
+  cannotCompare: '새로 선택한 사진 중 앞서 보낸 사진과 비교하지 못한 파일이 있습니다.',
+  duplicateRisk: '새로 보내면 중복될 수 있습니다.',
   /** 앞의 전송은 답을 잃었고, 이어서 보낸 것만 서버가 받지 않았다 */
   continueRefused: (reason: string) => `이어서 보내기를 서버가 받지 않았습니다. ${reason}`,
   earlierUnknown:
@@ -813,6 +822,8 @@ export const checks = {
   renameRepeated:
     '사진을 확인하고 한쪽 칸의 ‘이름 변경’을 누르십시오. 양품 이름표도 다시 확인하십시오.',
   duplicatesTitle: (n: number) => `중복 사진 ${kn(n)}쌍`,
+  editorDuplicatesBody:
+    '같은 사진이 학습과 시험에 섞이면 정확도가 실제보다 높게 나올 수 있습니다. 사진 화면의 ‘중복 확인’에서 남길 사진을 정하십시오.',
   duplicatesBody:
     '같은 사진이 학습과 시험에 섞이면 정확도가 실제보다 높게 나올 수 있습니다. 삭제 전에 프로젝트 전체의 중복 사진과 이름표를 확인합니다.',
   dedupe: '중복 사진 삭제',
@@ -892,7 +903,10 @@ export const checks = {
 export const detection = {
   conflict:
     '다른 편집자가 사진을 수정했습니다. 최신 박스를 불러왔습니다. 변경 내용을 확인해 주십시오.',
-  reloadFailed: '최신 박스를 불러오지 못했습니다. 다시 불러오기를 누르십시오.',
+  refusedReload:
+    '이번 변경은 저장되지 않았습니다. 최신 박스를 불러오지 못했습니다. 다시 불러오십시오.',
+  reloadFailed:
+    '최신 박스를 불러오지 못했습니다. 저장 여부를 확인하지 못했습니다. 다시 불러오십시오.',
   retryLoad: '다시 불러오기',
   saveError: '변경 내용을 저장하지 못했습니다.',
   saving: '저장 중입니다.',
@@ -2631,7 +2645,13 @@ export const segmentation = {
   strokesUnknown: (n: number) => `저장 여부 미확인 · 저장 전 ${n}획일 수 있음`,
   conflict:
     '다른 곳에서 이 사진의 마스크를 먼저 수정했습니다. 최신 마스크를 다시 불러왔습니다. 저장하지 못한 획은 ‘획 복원’으로 되살릴 수 있습니다.',
-  reloadFailed: '최신 마스크를 불러오지 못했습니다. 저장 여부를 확인하려면 다시 불러오십시오.',
+  refusedReload:
+    '이번 변경은 저장되지 않았습니다. 최신 마스크를 불러오지 못했습니다. 다른 변경의 저장 여부를 확인하려면 다시 불러오십시오.',
+  /** 내 저장이 끝난 뒤, 그 답이 오기 전에 다른 사람이 바꿨다 */
+  overtaken:
+    '저장한 뒤 다른 곳에서 이 사진의 마스크를 수정했습니다. 최신 마스크를 불러왔습니다. 그린 획은 ‘획 복원’으로 되살릴 수 있습니다. 사진을 보고 다시 확인하십시오.',
+  reloadFailed:
+    '최신 마스크를 불러오지 못했습니다. 앞선 저장은 아직 확인되지 않았습니다. 저장 여부를 확인하려면 다시 불러오십시오.',
   unknown: '마스크 저장 여부를 확인하지 못했습니다. ‘다시 저장’을 누르십시오.',
   /** 되돌리기·다시 실행의 저장 */
   unknownStep: '마스크 저장 여부를 확인하지 못했습니다. ‘다시 불러오기’를 눌러 확인하십시오.',
@@ -3211,6 +3231,7 @@ export const inspection = {
     no_completion_signal:
       '사진이 들어오는 방식이 ‘기본’이어서 저장이 끝난 파일인지 확인할 수 없습니다. 합격 후보는 사람이 확인합니다.',
     model_files_changed: modelFilesNotice,
+    learning_check_failed: learningUnchecked,
     model_files_unconfirmed:
       '운영 모델의 파일이 이 사진을 판정한 파일과 같은지 확인되지 않아 사람이 판정을 확인합니다.',
     automatic_pass_suspended:
@@ -3968,6 +3989,8 @@ export const training = {
     unchecked: '학습 확인 필요',
     none: '평가 기록 없음',
     unjudged: '사용 판단 없음',
+    /** 지금의 보류를 묻지 않은 후보: 저장한 평가의 판단이다 */
+    stored: (name: string) => `저장한 평가 · ${name}`,
   },
   evaluatedOn: (split: 'val' | 'test' | 'again', n: number) =>
     `${{ val: '검증', test: '시험', again: '재평가' }[split]} 사진 ${num(n)}장으로 평가`,
@@ -4252,6 +4275,10 @@ export const training = {
     compared: number | null,
   ) =>
     `${amongModels(compared)}${sorting ? '오분류가' : '놓친 불량이'} ${ofDefects(n, defects)}으로 가장 적은 모델이 둘 이상입니다.`,
+  /** 재검을 나누지 않고 전체만 준 모델이 섞인 비교 (V50) */
+  conclusionPartOnly: (n: number) =>
+    `재검을 측정하지 않은 모델이 있어 재검은 측정한 ${num(n)}개 모델끼리만 비교했습니다.`,
+  conclusionWholeOnly: '재검을 측정하지 않은 모델이 있어 사람이 확인할 사진 전체만 비교했습니다.',
   /** whole: 이 수가 사람이 확인할 사진 전부인가. 아니면 보류한 합격 후보를 뺀 수다 */
   conclusionWork: (name: string, n: number, all: number[], compared: number | null, whole = true) =>
     `${amongModels(compared)}${whole ? '사람이 확인할' : '모델이 확신하지 못한'} 사진은 ‘${name}’에서 ${num(n)}장으로 가장 적습니다(${all.map((v) => `${num(v)}장`).join(', ')}).`,
@@ -4315,6 +4342,7 @@ export const training = {
   rowTied: '놓친 불량 공동 최소',
   rowTiedWrong: '오분류 공동 최소',
   rowTieBroken: '동률 중 재검 최소',
+  rowTieBrokenWork: '동률 중 사람이 확인할 사진 최소',
   compareOrder: '놓친 불량이 적은 순서이고, 같으면 재검, 과검출이 적은 순서입니다.',
   compareDifferentSet: (totals: string) =>
     `모델마다 판정한 사진의 수나 목록이 서로 달라 숫자를 직접 견줄 수 없습니다 (${totals}). 사진이 바뀐 뒤 학습한 모델이 섞여 있을 수 있습니다.`,
@@ -4327,6 +4355,12 @@ export const training = {
 
 export const onePress = {
   unknownTitle: '접수 여부를 확인하지 못했습니다.',
+  progressTitle: '이 창에서 요청한 학습의 접수 여부를 확인하지 못했습니다.',
+  progressBody: (reason?: string) =>
+    (reason ? `다시 보낸 요청은 거절되었습니다. ${reason} ` : '') +
+    '현재 보이는 학습은 프로젝트에서 확인한 작업입니다. 이 창에서 요청한 작업인지는 알 수 없습니다.',
+  refusedLater: (subject: string, reason: string) =>
+    `다시 보낸 요청은 거절되었습니다. ${reason} 앞서 요청한 ${subject} 시작되었는지는 확인하지 못했습니다. 다시 누르면 같은 요청 번호로 확인합니다.`,
   creating: '프로젝트를 만드는 동안 입력 내용을 변경할 수 없습니다.',
   checking: (subject: string) => `${subject} 시작되었는지 확인하고 있습니다.`,
   unknown: (subject: string) =>

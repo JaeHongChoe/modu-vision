@@ -16,15 +16,23 @@ import { FilesChangedLine, operatingStopped } from './operation/FilesChangedNoti
 import { StoppedNotice } from './operation/StoppedNotice';
 import { accounts } from '../messages';
 import { HomeReadFailure, RowPicture } from './HomeReading';
-import { permission, roles } from '../messages.access';
+import { permission, roles, queue as queueMessages } from '../messages.access';
 import { useAccount, usePersonName } from './TeamSession';
 import { UnsavedAnswers } from './inspection/UnsavedNotice';
 import { useGoneKeeps } from './data/useGoneKeeps';
 import { showsCreateBlock } from '../domain/teamStart';
 import { limitedHome as LH } from '../messages.team';
-import { PreparingRecords } from './access/recordPreparation';
+import { isOver, useKeptBounds } from '../api/keptFigures';
+import { notInTime, PreparingRecords } from './access/recordPreparation';
 import { ExpertAnswers, useExpertAnswers } from './access/ExpertAnswers';
-import { HeldLine, LeftOutNote, TodayQueue, heldNamed, useQueueRows } from './access/TodayQueue';
+import {
+  HeldLine,
+  LeftOutNote,
+  ReadAt,
+  TodayQueue,
+  heldNamed,
+  useQueueRows,
+} from './access/TodayQueue';
 import { evidencePath } from './result/PassEvidence';
 import { evidence as E } from '../messages.evidence';
 import type { FieldNotice } from '../domain/fieldNotice';
@@ -191,7 +199,11 @@ export function StartScreen() {
       {firstPage && createAt !== 'top' && (
         <FirstProjects projects={firstPage} pending={opening || pending} />
       )}
-      {queue.preparing && !reviewQueue.preparing && <PreparingRecords />}
+      {queue.preparing && !reviewQueue.preparing && <PreparingRecords late={queue.late} />}
+      {!queue.preparing &&
+        !reviewQueue.preparing &&
+        projects.isFetching &&
+        notInTime(projects.failureReason) && <PreparingRecords late />}
       {readFailed && (
         <HomeReadFailure
           projects={projects}
@@ -311,6 +323,7 @@ export function StartScreen() {
       {hasProjects && (
         <ResumeBlock
           showReceipt={setReceipt}
+          receivedAt={projects.dataUpdatedAt}
           projects={projects.data ?? []}
           pending={pending}
           summaryFailed={summaryUnknown}
@@ -641,6 +654,7 @@ function ReviewBlock({ entries, held }: { entries: ReviewEntry[]; held?: PassHol
                     : e.runs !== null && e.runs > 1
                       ? ` · ${H.review.otherRuns(e.runs - 1)}`
                       : ''}
+                  <ReadAt entries={[e]} />
                 </span>
               </span>
               <Button
@@ -690,6 +704,7 @@ type Next = HomeState['next'];
 
 function ResumeBlock({
   showReceipt,
+  receivedAt,
   projects: everything,
   pending,
   summaryFailed,
@@ -706,6 +721,7 @@ function ResumeBlock({
   passShown,
 }: {
   showReceipt: (receipt: Receipt) => void;
+  receivedAt: number;
   projects: ProjectSummary[];
   pending: boolean;
   summaryFailed: boolean;
@@ -730,6 +746,10 @@ function ResumeBlock({
   const person = usePersonName();
   const navigate = useNavigate();
   const caps = useCapabilities();
+  useKeptBounds(
+    everything.map((p) => p.readAt),
+    receivedAt,
+  );
   const rename = useRenameProject();
   const remove = useDeleteProject();
   const toast = useToast();
@@ -823,13 +843,18 @@ function ResumeBlock({
       </Link>
     );
   };
+  const expired = (p: ProjectSummary) => isOver(p.readAt, receivedAt);
   // 이 줄은 목록과 요약을 함께 쓴다. 둘 중 먼저 읽은 시각을 적는다.
   const earlier = (p: ProjectSummary) => {
-    const times = [p.readAt, summaryFailed ? undefined : readAt.get(p.id)].filter((at) => !!at);
+    const times = [
+      expired(p) ? undefined : p.readAt,
+      summaryFailed ? undefined : readAt.get(p.id),
+    ].filter((at) => !!at);
     const time = formatSecondOfDay(times.sort()[0]);
     return time ? H.readAt(time) : null;
   };
   const fewPhotos = (p: ProjectSummary) =>
+    !expired(p) &&
     p.photoCount &&
     p.photoCount < FEW_PHOTOS &&
     [H.resume.action.train_model, H.resume.next.train].some((text) => action(p) === text)
@@ -953,6 +978,7 @@ function ResumeBlock({
                         (unconfirmed(r) || held.get(r.id) === null) && H.passUnknown,
                         !summaryFailed && waiting.has(r.id) && inspection.waitingState,
                         action(r),
+                        expired(r) && queueMessages.overdue,
                         earlier(r),
                         fewPhotos(r),
                       ]
@@ -975,7 +1001,7 @@ function ResumeBlock({
                         )}
                       </span>
                       <span className="st">
-                        {TASKS[r.task].title} · {r.statusText}
+                        {TASKS[r.task].title} · {expired(r) ? queueMessages.overdue : r.statusText}
                         {r.createdBy && ' · ' + accounts.creator(person(r.createdBy))}
                         {r.latestTrainingBy && ' · ' + accounts.trainer(person(r.latestTrainingBy))}
                         {unconfirmed(r) && (

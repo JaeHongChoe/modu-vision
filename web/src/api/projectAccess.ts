@@ -18,7 +18,7 @@ import type {
   ReviewPacePage,
   ReviewQueueView,
   ReviewSettingsView,
-  backend__api__v2__review_queue__Settings as CheckSettings,
+  SettingsChange as CheckSettingsChange,
 } from './generated';
 import type { QueryClient } from '@tanstack/react-query';
 import { permission, settings } from '../messages.access';
@@ -209,7 +209,8 @@ export interface ProjectAccessApi {
   change(id: string, change: AccessChange, revision: Snapshot['revision']): Promise<unknown>;
   transferOwnership?(id: string, userId: string, revision: Snapshot['revision']): Promise<unknown>;
   connections(id: string): Promise<[KeyList, WebhookState]>;
-  secondCheck(id: string, settings: CheckSettings): Promise<unknown>;
+  /** 이름을 적은 설정만 바꾼다. expected는 바꾸기 전에 읽은 값이고, 그 뒤에 바뀌었으면 서버가 거절한다. */
+  secondCheck(id: string, settings: CheckSettingsChange): Promise<unknown>;
   /** 지금 적용된 두 사람 확인 설정 (담당자·관리자) */
   checkSettings?(id: string): Promise<ReviewSettingsView>;
   /** 비율을 percent로 바꾸면 이미 내린 판정 중 몇 건에 미치는지 (담당자·관리자) */

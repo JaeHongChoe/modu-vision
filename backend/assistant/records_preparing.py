@@ -13,12 +13,25 @@ AFTER_EARLIER = ("서버가 이 프로젝트의 기록을 정리하는 중이어
 
 
 class RecordsPreparing(HTTPException):
+    reason = REASON
+    message = MESSAGE
+    after_earlier = AFTER_EARLIER
+
     def __init__(self):
-        super().__init__(503, MESSAGE)
+        super().__init__(503, self.message)
+
+
+class PageNotInTime(RecordsPreparing):
+    reason = "assistant_page_not_in_time"
+    message = "서버가 제한된 시간 안에 내용을 읽지 못했습니다. 바뀐 내용은 없습니다. 잠시 뒤 같은 요청을 다시 보내십시오."
+    after_earlier = ("서버가 제한된 시간 안에 내용을 읽지 못했습니다. 이번 조회로 바뀐 내용은 없습니다. "
+                     "잠시 뒤 조회를 다시 요청하십시오.")
 
 
 def refused(status, code):
-    """Raises where this answer of a route says that the records are being prepared."""
+    """These refusals have no effect. A read timeout says nothing about the records."""
+    if status == 503 and code == "page_not_in_time":
+        raise PageNotInTime() from None
     if status == 503 and code in CODES:
         raise RecordsPreparing() from None
 
@@ -29,4 +42,6 @@ def refused_response(response):
             answer = response.json()
         except ValueError:
             return
-        refused(503, answer.get("code") if isinstance(answer, dict) else None)
+        code = answer.get("code") if isinstance(answer, dict) else None
+        if code != "page_not_in_time" or response.request.method == "GET":
+            refused(503, code)

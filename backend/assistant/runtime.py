@@ -14,7 +14,7 @@ import httpx
 from fastapi import HTTPException
 
 from backend import release_gate
-from backend.api.v2 import (approval_revision, line_keys, model_version, pass_holds, pass_releases, photo_approval, photo_tags,
+from backend.api.v2 import (approval_revision, line_keys, live_copies, model_version, pass_holds, pass_releases, photo_approval, photo_tags,
                             prelabel, project_removal, read_form)
 from backend.api.v2.access import ACTION_DENIAL, CREATE_DENIAL, CREATING_ROUTES, PATCH_MANAGED_FIELDS
 from backend.api.v2.decision_reasons import MESSAGES, NEVER_OPENS, NEVER_OPENS_BEFORE
@@ -641,6 +641,14 @@ class Runtime:
                 out[k] = v
             elif k in ("input","output","classes") and isinstance(v,list):
                 out[k]=[self.alias(r,label) for label in v if isinstance(label,str)]
+            elif k == "passCopyWarning" and isinstance(v, str):
+                # Only the server's fixed sentences. A file name, a path or a free-form note stays here.
+                if v in (live_copies.WITHDRAW_WARNING, live_copies.MISSING_WARNING, live_copies.REMOVE_WARNING):
+                    out[k] = v
+            elif k == "passCopyIssues" and isinstance(v, dict):
+                out[k] = {name: v[name] for name in ("inPassFolder", "warnsPhoto") if type(v.get(name)) is int}
+            elif k in ("inPassFolder", "warnsPhoto") and type(v) in (int, bool):
+                out[k] = v
             elif k == "secondChecks" and isinstance(v, dict):
                 # Without it a finished first round reads like a finished inspection.
                 out[k] = {name: v[name] for name in ("pending", "agreed", "disagreed", "unmatched")
@@ -878,6 +886,7 @@ class Runtime:
                 "derived",
                 "review",
                 "modelReview",
+                "recordedReview",
                 "heldPasses",
                 "falseRejects",
                 "wrong",
@@ -2291,9 +2300,9 @@ class Runtime:
             if isinstance(exc, RevisionError):
                 extra["reason"] = exc.code
             elif isinstance(exc, records_preparing.RecordsPreparing):
-                extra.update(reason=records_preparing.REASON, tool=r.get("active_tool"))
+                extra.update(reason=exc.reason, tool=r.get("active_tool"))
                 if r.get("operation_requested"):
-                    exc.detail = records_preparing.AFTER_EARLIER
+                    exc.detail = exc.after_earlier
             elif isinstance(exc, GoodLabelUnread):
                 extra["reason"] = "assistant_good_label_unread"
             elif isinstance(exc, own_page.OwnPage):

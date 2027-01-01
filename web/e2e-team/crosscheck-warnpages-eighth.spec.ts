@@ -2,6 +2,7 @@ import { randomBytes } from 'node:crypto';
 import { expect, test, type Page } from '@playwright/test';
 import { withdrawal } from '../src/messages';
 import { overview } from '../src/messages.operation';
+import { servedCopies, servedStatus } from '../src/testCopies';
 import { login, send } from './two-people';
 import { COPY } from './withdrawn';
 
@@ -29,11 +30,18 @@ function mixed(kinds: number) {
     passCopyIssues: {
       waiting: 30,
       inPassFolder: 30,
-      released: 1,
-      missing: 0,
+      missing: 1,
+      passFolderMissing: 0,
       next: 20,
       items: [
-        { ...rows(1, 1)[0], state: 'released', inPassFolder: false, place: null, target: null },
+        {
+          ...rows(1, 1)[0],
+          state: 'missing',
+          passFolderMissing: false,
+          inPassFolder: false,
+          place: null,
+          target: null,
+        },
         ...rows(2, 19),
       ],
     },
@@ -53,10 +61,19 @@ async function open(page: Page, body: () => object, later?: () => object) {
   const api = '**/api/v2/projects/' + project + '/operations-status';
   await page.route(api, (route) =>
     route.fulfill({
-      json: { activeModelId: null, watches: [], lineKeys: [], failedAlerts: [], ...body() },
+      json: {
+        activeModelId: null,
+        watches: [],
+        lineKeys: [],
+        failedAlerts: [],
+        ...servedStatus(body()),
+      },
     }),
   );
-  if (later) await page.route(api + '/pass-copies?*', (route) => route.fulfill({ json: later() }));
+  if (later)
+    await page.route(api + '/pass-copies?*', (route) =>
+      route.fulfill({ json: servedCopies(later()) }),
+    );
   await page.goto('/p/' + project + '/operate');
   await expect(page.locator('.pass-copies')).toHaveCount(1);
 }
@@ -94,10 +111,6 @@ test('WP11 마지막 목록까지 열었으면 사라진 다음 목록 단추를
   await expect(page.getByText(/sample-2\.png/)).toBeVisible();
   await expect(next(page)).toHaveCount(0);
   await expect(page.locator('.pass-copies li')).toHaveCount(21);
-  test.fail(
-    true,
-    'WP11 마지막 목록을 읽어도 첫 목록의 안내와 사라진 단추를 가리키는 말이 남습니다.',
-  );
   expect(await page.locator('body').innerText()).not.toContain('‘다음 목록 보기’로');
 });
 
@@ -118,7 +131,6 @@ test('WP12 접힌 사본 단추에서 유일한 합격 폴더 수를 함께 읽�
       .map((id) => document.getElementById(id)?.textContent)
       .join(' '),
   );
-  test.fail(true, 'WP12 접힌 줄에서 단추와 본문 밖의 합격 폴더 수가 연결되지 않습니다.');
   expect(tree + description).toContain(M.inPassFolder(30));
 });
 
@@ -182,7 +194,6 @@ test('WP13 알림 세 종류에서 사본을 펼친 직후 첫 조치 한 줄이
       visible.push(info.gap);
     }
   }
-  test.fail(true, 'WP13 작은 창에서 펼친 직후 첫 조치가 다음 목록 단추 뒤에 있습니다.');
   expect(Math.min(...visible)).toBeGreaterThanOrEqual(0);
 });
 
@@ -190,22 +201,21 @@ test('WP14 다음 목록을 읽는 동안 남은 사본이 이동하면 더 없�
   page,
 }) => {
   const first = mixed(1);
+  const left = { ...first.passCopyIssues, waiting: 19, inPassFolder: 19, next: null };
+  let moved = false;
   await open(
     page,
-    () => first,
-    () => ({
-      ...first.passCopyIssues,
-      waiting: 19,
-      inPassFolder: 19,
-      items: [],
-      next: null,
-    }),
+    () =>
+      moved ? { ...first, passCopyIssues: { ...left, items: first.passCopyIssues.items } } : first,
+    () => {
+      moved = true;
+      return { ...left, items: [] };
+    },
   );
   const extra = page.getByText(M.more(11));
   await expect(extra).toBeVisible();
   await next(page).click();
   await expect(next(page)).toHaveCount(0);
-  test.fail(true, 'WP14 다음 쪽이 비어 있고 끝이라고 해도 이전 합계로 남은 행을 말합니다.');
   expect(await extra.count()).toBe(0);
 });
 
@@ -227,11 +237,11 @@ test('제목의 수와 펼치기 전후의 수는 한 곳에만 있다. 모순�
         ...rest,
         passCopyWarning: count ? COPY : null,
         passCopyIssues: {
-          missing: 0,
+          missing: showLead ? 1 : 0,
+          passFolderMissing: 0,
           waiting: 1,
           inPassFolder: count,
           next: null,
-          released: showLead ? 1 : 0,
           items: showLead ? [passCopyIssues.items[0], ...rows(2, 1)] : [item],
         },
       };
@@ -282,7 +292,6 @@ test('WP15 사본이 아닌 파일의 확인 양식이 사진의 사본이라고
   await expect(group).toContainText('서버가 만든 사본이 아니어서 그대로 두었습니다.');
   await group.getByRole('button', { name: M.acknowledge, exact: true }).click();
   const text = await group.getByRole('form').innerText();
-  test.fail(true, 'WP15 다른 파일 한 건도 원래 사진의 사본이라고 합니다.');
   expect(text).not.toContain('sample-1.png의 사본');
 });
 
@@ -290,13 +299,21 @@ test('같은 사진의 미발견 두 건을 함께 기록할 때 사진과 사�
   const items = ['', 'c'.repeat(32)].map((publication) => ({
     ...rows(1, 1)[0],
     state: 'missing',
+    passFolderMissing: false,
     publication,
     place: null,
     target: null,
     inPassFolder: false,
   }));
   await open(page, () => ({
-    passCopyIssues: { missing: 2, waiting: 0, inPassFolder: 0, items, next: null },
+    passCopyIssues: {
+      passFolderMissing: 0,
+      missing: 2,
+      waiting: 0,
+      inPassFolder: 0,
+      items,
+      next: null,
+    },
   }));
   const group = page.locator('.pass-copies');
   await expect(group).toContainText('합격 판정을 거둔 사진의 사본 2개가');

@@ -777,3 +777,44 @@ for (const mask of [false, true]) {
     await expect(page.locator('.save-line[role=alert]')).toHaveCount(0);
   });
 }
+
+test('SV20 같은 불합격의 다른 마감 사유를 다시 확인하며 판정을 덧쓰지 않는다', async ({ page }) => {
+  const id = await seeded();
+  await active(id);
+  const root = '/projects/' + id;
+  const form = new FormData();
+  for (let k = 0; k < 2; k++)
+    form.append('files', new Blob([new Uint8Array([137, 80, 78, 71])]), 'part-' + k + '.png');
+  const result = await call<{ id: string }>(root + '/models/' + model + '/inspections/upload', {
+    method: 'POST',
+    body: form,
+  });
+  expect(result.status).toBe(202);
+  const path = root + '/inspections/' + result.body.id;
+  await expect
+    .poll(async () => (await api<{ state: string }>(path)).state)
+    .toMatch(/^(completed|needs_review|failed)$/);
+  await page.goto(rootOf(id) + '/' + result.body.id);
+  await button(page, '확인 시작').first().click();
+  await expect(page.locator('.review h2 .mono')).toHaveText('No. 1');
+  await page.getByLabel('처리 불가 사유').fill('파일을 다시 받습니다.');
+  let sent = 0;
+  await page.route('**/decision', async (route) => {
+    if (++sent === 1) {
+      const other = await call(path + '/photos/1/decision', {
+        method: 'POST',
+        json: { ...route.request().postDataJSON(), closureReason: '다시 촬영합니다.' },
+      });
+      expect(other.status).toBe(200);
+    }
+    await route.abort('connectionreset');
+  });
+  await button(page, '불합격으로 마감').click();
+  const notice = page.locator('.unsaved-decisions[role="status"]:not(:empty)').first();
+  await expect(notice).toContainText('저장되지 않은 판정이 1장');
+  await expect(page.locator('.review-last')).not.toContainText('서버에 기록했습니다');
+  await notice.getByRole('button', { name: /다시 확인/ }).click();
+  await expect(page.locator('.review')).toContainText('처리 불가 사유 · 다시 촬영합니다.');
+  await expect(notice).toHaveCount(0);
+  expect(sent).toBe(1);
+});

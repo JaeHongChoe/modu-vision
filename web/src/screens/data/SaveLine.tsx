@@ -18,12 +18,9 @@ export function boxBeforeTrain(
 ): string | null {
   if (status.kind !== 'error') return null;
   if (status.code === KIND_GONE) return L.kindBeforeTrain;
-  if (
-    !edits.pending ||
-    status.code === 'annotation_reload_failed' ||
-    status.code === 'revision_conflict'
-  )
-    return null;
+  if (!edits.pending || status.code === 'revision_conflict') return null;
+  if (status.code === 'annotation_reload_failed')
+    return status.unconfirmed ? S.refusedBeforeTrain : S.conflictBeforeTrain;
   if (status.unconfirmed) return status.refusal ? S.refusedBeforeTrain : S.unknownBeforeTrain;
   return edits.onlyEmpty ? S.retryEmptyBeforeTrain : S.retryBeforeTrain;
 }
@@ -32,19 +29,24 @@ export function boxBeforeTrain(
 export function maskProblem(error: Error, step: boolean) {
   const code = error instanceof ApiError ? error.code : null;
   const unknown = code === 'mask_unknown';
-  const reloadFailed = code === 'mask_reload_failed';
+  const reloadFailed = code === 'mask_reload_failed' || code === 'mask_conflict_unread';
   /** 나중에 보낸 저장만 거절되었다. 앞의 저장은 다시 읽어야 안다. */
   const refusedLater = code === 'mask_refused_unknown';
   const whole = reloadFailed || unknown || refusedLater || code === 'mask_stored_before';
   return {
-    text: whole ? error.message : `${segmentation.saveFailed} ${error.message}`,
+    text:
+      whole || error.message === segmentation.overtaken
+        ? error.message
+        : `${segmentation.saveFailed} ${error.message}`,
     act: unknown && !step ? 'resend' : reloadFailed || unknown || refusedLater ? 'reload' : null,
     beforeTrain:
-      refusedLater || (unknown && step)
-        ? segmentation.unknownStepNext
-        : unknown
-          ? segmentation.unknownNext
-          : null,
+      code === 'mask_conflict_unread'
+        ? S.conflictBeforeTrain
+        : reloadFailed || refusedLater || (unknown && step)
+          ? segmentation.unknownStepNext
+          : unknown
+            ? segmentation.unknownNext
+            : null,
   } as const;
 }
 

@@ -22,7 +22,6 @@ from pathlib import Path
 import struct
 import subprocess
 import threading
-import time
 
 import pytest
 
@@ -30,7 +29,8 @@ import enip
 import melsec
 import xgt
 from families import FamilyServer
-from linesim import FaultProxy, free_port
+from bound_listeners import start_external
+from linesim import FaultProxy
 
 
 def _have(name):
@@ -418,25 +418,17 @@ AB_SERVER = os.environ.get("MODU_AB_SERVER")
 
 @pytest.mark.skipif(not AB_SERVER, reason="set MODU_AB_SERVER to libplctag's ab_server built from source")
 @pytest.mark.parametrize("split", [None, True], ids=["whole", "single-byte-segments"])
-def test_our_gateway_link_against_libplctag_ab_server(split):
+def test_our_gateway_link_against_libplctag_ab_server(split, tmp_path):
     """Independent controller on the other side of our client: libplctag's ab_server."""
-    port = free_port()
-    process = subprocess.Popen(
-        [AB_SERVER, "--plc=ControlLogix", "--path=1,0", f"--port={port}",
-         f"--tag=ModuCommand:INT[{len(COMMAND)}]", f"--tag=ModuStatus:INT[{len(STATUS)}]"],
-        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    def launch(port, log):
+        return subprocess.Popen(
+            [AB_SERVER, "--plc=ControlLogix", "--path=1,0", f"--port={port}",
+             f"--tag=ModuCommand:INT[{len(COMMAND)}]", f"--tag=ModuStatus:INT[{len(STATUS)}]"],
+            stdout=log, stderr=subprocess.STDOUT)
+
+    process, port = start_external(launch, tmp_path / "ab_server.log")
 
     async def body():
-        deadline = time.monotonic() + 10
-        while True:
-            try:
-                _, probe = await asyncio.open_connection("127.0.0.1", port)
-                probe.close()
-                break
-            except OSError:
-                if time.monotonic() > deadline:
-                    raise
-                await asyncio.sleep(.1)
         proxy = None
         target = port
         if split:

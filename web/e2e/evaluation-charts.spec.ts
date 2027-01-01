@@ -44,7 +44,9 @@ for (const width of [1366, 1920]) {
         cost.getByRole('list', { name: '합격 후보가 되는 불량 사진' }).getByRole('listitem'),
       ).toHaveCount(1);
       await expect(card(page)).toContainText(LOCKED);
-      await expect(card(page)).toContainText(/검증 사진 40장 중 이 기준에서 재검은 [0-9]+장입니다/);
+      await expect(card(page)).toContainText(
+        /검증 사진 40장 중 이 기준에서 사람이 확인할 사진 [0-9]+장\(재검 [0-9]+ \+ 보류한 합격 후보 [0-9]+\)입니다/,
+      );
       await expect(card(page).locator('[data-cell="defect-pass"]')).toContainText('놓친 불량');
       // 그림: 놓친 불량 막대가 한 칸, 저장된 판정 기준과 고른 기준이 같으면 점선이 없다
       await expect(card(page).locator('g[data-missed="1"]')).toHaveCount(1);
@@ -208,7 +210,7 @@ test('위치 검출: 박스 없음 칸이 있고 판정 기준을 내리는 쪽�
     await expect(card(page)).toBeVisible();
     await expect(card(page)).toContainText('검출 모델은 박스의 확신도가 판정 기준 이상이면 불합격');
     await expect(card(page)).toContainText(
-      '재검 수에는 현장에서 사람이 확인하려고 합격·불합격 후보 중 따로 뽑는 사진이 포함되지 않습니다.',
+      '사람이 확인할 사진에는 현장에서 표본으로 확인하려고 합격·불합격 후보 중 따로 뽑는 사진이 포함되지 않습니다.',
     );
     await expect(card(page).locator('[data-lane="all"]')).toHaveCount(1);
     await expect(card(page).locator('g[data-bin="none"]')).toHaveCount(1);

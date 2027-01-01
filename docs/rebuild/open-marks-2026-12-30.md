@@ -926,3 +926,143 @@ backend/tests/test_compare_readings.py::test_a_project_that_cannot_be_opened_end
 실패한 `backend/tests/test_every_test_has_a_lane_2026_12_30.py::test_every_test_runs_in_some_lane`은 플러그인을 끄고 재실행해도 결과가 같았습니다. 합친 기준 커밋 `976e7f3d98`에 있는 `backend/tests/test_crosscheck_life_2026_12_30.py::test_r808_earlier_copy`의 2123~2124행에서 환경에 있을 때만 복사하는 `LD_LIBRARY_PATH`를 검사 도구가 요구 사항으로 잡았습니다. 조정자에게 알렸으며 이 두 파일은 수정하지 않았습니다.
 
 마지막 개발 서버 실행(시작 부하 18.60)에서 `generate_api_types.py`와 `generate_web_api_types.py`를 다시 실행했습니다. 두 `--check`와 `web`의 `npm run typecheck`가 통과했고 가져온 생성 파일은 커밋과 같았습니다. 백엔드 전체, 호스팅 고객 사용 과정, 웹 단위 시험과 브라우저는 실행하지 않았습니다. 웹 판독 WP1~WP4의 예상 실패 표시와 화면의 표시 유지·해제 처리는 화면 담당자에게 남겼습니다. 개발 서버에서 동시에 실행한 pytest 프로세스는 최대 네 개였습니다. 작업 경로와 임시 경로의 프로세스를 확인했을 때 확인용 셸만 남아 있었습니다. 셸이 끝난 뒤 `mvr --drop`으로 두 경로를 정리했습니다.
+
+## 열한 번째 수정 · 승인할 수 없는 프로젝트와 운영 현황의 건수
+
+기준은 `57323a1edd`입니다. 첫 수정은 `1c4db4c69a`입니다. `30b321a3e2`에서 사전 점검과 복귀 안내도 같은 이름 표시 함수를 쓰도록 했고, `c6216ed4d1`에서 OM42의 두 경우를 나누었습니다. 이후 `f349506dcb`를 병합했습니다(`520bda5f22`).
+
+| 항목 | 변경과 확인 |
+| --- | --- |
+| OM41·46·47 | `data_names.web_manifest`와 `project_info`를 백업과 대조가 함께 사용합니다. 백업 대상의 프로젝트 정보 파일이 없거나 읽히지 않거나 번호가 유효하지 않으면 서비스 중지 전에 폴더와 복구 방법을 알립니다. `upgrade_comparison.approval_problem`은 중복을 먼저 알립니다. 이 문제가 남은 동안 이전 보고서도 승인할 수 없습니다. `deploy/upgrade`의 `blocked_help`는 대조 도구가 4로 끝날 때만 승인 명령을 안내합니다. `missing`에서 발견해도 5로 끝나면 승인 안내가 없습니다. |
+| OM42 | `finish`가 보고서 번호를 이번 실행의 임시 폴더에 남깁니다. `tool_note`가 종료 코드 대신 그 번호를 사용하므로 중복을 발견해 5로 끝나도 되돌린 보고서에는 `returned`가 남습니다. 사용 중이라 보고서가 없으면 이전 실행을 건드리지 않습니다. 전환을 확인하기 전에는 `stopped`(전환하지 않았습니다.)입니다. `test_every_upgrade_ending_names_its_outcome_on_its_own_report`에서 이 값과 `opened`, `returned`, `kept`, `return_failed`, `returned_by_person`을 파일과 카드 응답에서 읽었습니다. |
+| OM43 | `shown_name`은 줄바꿈, 제어 문자, 줄·문단 구분 문자를 각각 `�`로 표시합니다. 파일을 찾는 경로와 저장한 원래 이름은 그대로입니다. 예전 보고서도 읽을 때 적용하며, 띄어쓰기와 결합 문자는 보존합니다. |
+| OM45 | `live_copies.issues`에서 쓰던 검사를 `decision_records.consistent_read`로 옮겨 `carried.waiting`, `returned`, `single_passes`에서도 씁니다. 같은 연결에서 읽기 전후의 `mes.data_version`이 세 번 모두 바뀌면 503 `record_file_in_use`로 답합니다. 쓰기를 막는 장기 거래는 열지 않습니다. 되돌린 판정은 목록과 같은 `carry_returned`에서 삭제된 검사를 제외하고 쪽 제한 전에 검사 번호와 사진 번호의 쌍을 셉니다. 같은 사진이 두 번 되돌아와도 한 장입니다. 종전의 누적 사건 수는 그대로 두고 응답에 쓰지 않습니다. |
+| OM36 | `docs/deploy.md`에 승인의 기준은 표시한 기록 번호와 건수이며 같은 번호의 내용을 바꿔도 구별하지 않는다고 명시했습니다. |
+
+고객 사용 과정의 `customer_api.py`는 `/server/upgrade-comparisons`나 승인 명령 출력을 대조하지 않습니다. 3455~3460행의 `ADDED`는 운영 현황의 위 세 항목이 모두 비어 있는 경로를 확인합니다. 이 경로에 추가된 필드나 상태가 없어 비교 규칙은 그대로입니다.
+
+### 일곱 번째 판독 사례의 변경
+
+`test_crosscheck_openmarks_seventh_2026_12_31.py`에서 130(OM47), 147(OM41), 158(OM42), 190(OM43), 214(OM46), 385·395(OM45)행의 예상 실패 표시와 더 이상 쓰지 않는 24~27행의 표시 함수를 제거했습니다. OM41·43·45의 검증은 그대로입니다. 다음은 승인이나 서비스 중지를 전제로 하던 부분의 변경입니다.
+
+| 기존 행과 조건 | 변경 행과 조건 | 이유 |
+| --- | --- | --- |
+| 88~105행, 손상된 정보 파일 다섯 가지에서 `check == 1`, 대조 누락 4, 승인 200, 재시도 0 | 83~97행, 사전 점검과 누락 모두 5, 폴더와 사유 표시, 현재·이전 보고서 모두 승인 409, 승인 파일 없음 | 백업이 거부할 상태에서 승인할 수 없습니다. 파일을 복원하면 중복으로 차단하는 검증도 유지했습니다. |
+| 108~110행, 정보 파일을 지운 사본에서 진행 0 | 100~103행, 중지 5, 승인 불가 | 웹 프로젝트의 상태 파일이 남아 있어 백업이 정보 파일을 요구합니다. |
+| 131~144행, 중지 4, 승인 뒤 다시 멈추고 이전 서비스 시작 | 123~138행, 두 번 모두 5, 승인 저장 거절, 시작 기록 한 번, 기존 버전 정상, 두 번 모두 승인 명령 없음 | 처음부터 서비스가 계속 실행되므로 다시 시작할 이유가 없습니다. |
+| 159~175행, 전환 뒤 프로젝트를 통째로 복사하고 자동 복귀와 `returned` 확인 | 152~181행, 번호만 중복되면 기존 복귀 검증과 `returned` 유지, 전체 사본이면 `kept`와 사본 보존 확인 | 백업 이후 생긴 새 프로젝트를 지우지 않는 R808 보호가 적용됩니다. 두 경우 모두 중복 보고, 종료 5, 승인 안내 없음도 확인합니다. |
+| 215~222행, 숫자 번호에서 대조 4와 승인 200을 거친 뒤 재시도 | 219~226행, 두 번 모두 점검 5, 승인 409, 파일명과 폴더 표시, 승인 파일 없음 | 승인을 저장하기 전에 거절합니다. |
+| 225~231행, 백업에서 1, 보고서 없음 | 229~236행, 사전 점검 5, 같은 사유와 복구 대상, 보고서에 `stopped`, 서비스 중지 없음 | 백업까지 기다리지 않고 같은 검증을 먼저 수행합니다. |
+
+### R825 · 사본 이동 시험
+
+개발 서버에서 `c3a5ef77c8`의 `test_copy_moves_2026_12_24.py` 전체를 실행했습니다(시작 부하 35.86). 통과 159, 실패 9, 예상 실패와 건너뜀은 각각 0입니다. 실패한 사례는 다음과 같습니다.
+
+```text
+backend/tests/test_copy_moves_2026_12_24.py::test_a_reject_is_named_in_the_pass_folder_while_another_file_lies_there[another-watch]
+backend/tests/test_copy_moves_2026_12_24.py::test_only_the_foreign_finding_can_be_acknowledged_while_the_original_folder_is_away[watch]
+backend/tests/test_copy_moves_2026_12_24.py::test_a_stop_while_the_pass_folder_does_not_answer[watch-a person rejects the photo-\ubd88\ud569\uaca9]
+backend/tests/test_copy_moves_2026_12_24.py::test_what_leaves_by_its_receipt_is_recorded_at_its_new_place[True-watch]
+backend/tests/test_copy_moves_2026_12_24.py::test_only_the_foreign_finding_can_be_acknowledged_while_the_original_folder_is_away[sorted]
+backend/tests/test_copy_moves_2026_12_24.py::test_a_reject_is_named_in_the_pass_folder_while_another_file_lies_there[another-sorted]
+backend/tests/test_copy_moves_2026_12_24.py::test_a_stop_while_the_pass_folder_does_not_answer[sorted-a person rejects the photo-\ubd88\ud569\uaca9]
+backend/tests/test_copy_moves_2026_12_24.py::test_a_free_name_given_after_the_time_limit_is_kept
+backend/tests/test_copy_moves_2026_12_24.py::test_a_file_that_an_older_ledger_has_in_the_pass_folder_does_not_go_back_by_itself[sorted]
+```
+
+첫 부모를 따라 `59b23070a4` 이후의 병합을 반씩 좁혔습니다. 위 목록의 1·3·5·4번째 사례 순서로 각각 행 순서, 현재 위치, 복사 요청, 감시 대기를 보았습니다. 처음 두 중간 지점에서는 pytest가 순서를 정했고 19번째 지점부터는 임시 수집 훅으로 이 순서를 고정했습니다. 아래 모든 행에서 예상 실패와 건너뜀은 각각 0입니다.
+
+| 개발 서버 mvr · 시작 부하 | 통과 | 실패 | 관찰 |
+| --- | ---: | ---: | --- |
+| 12 `030fbc5821` 23.81, 18 `7e05f96fe0` 28.82, 19 `8367d96d5d` 27.34, 20 `de3b002e12` 29.78 | 각 4 | 각 0 | 네 종류 모두 통과 |
+| 21 `df12ac9184` 27.38, `-p no:mv_free_apps`, 순서 지정 전 | 1 | 3 | 4번 통과 뒤 3번 위치 실패, 1번 감시 대기 만료, 5번 503 |
+| 같은 병합 30.90, 순서 고정 | 0 | 4 | 1번 순서, 3번 위치, 5번 503 `copy_folder_no_answer`(대역에서 응답 코드만 출력), 4번 대기 만료 |
+| 같은 병합 34.43, 순서 고정, 시험에서 정리만 보장 | 1 | 3 | 4번 통과. 5번도 복사가 끝나 1번과 같은 순서 검증까지 도달. 3번은 기존 위치 검증에서 실패 |
+
+네 종류 모두 열 번째 수정의 병합 `df12ac9184`에서 시작했습니다. 앞의 두 가지는 의도한 표시 변경입니다. 세 번째와 네 번째는 위치 검증이 실패할 때 시험용 이동 스레드가 60초 동안 `sorted`를 붙잡은 결과입니다. `live_copies._in_time`은 그 이름으로 앞선 스레드가 살아 있으면 시간 초과로 답합니다. 직접 복사는 503을 받고 감시는 첫 사본을 기다리므로 어느 사례가 뒤에 오느냐에 따라 실패 목록이 달라집니다. 이 병합에는 이후 `9c920d7ed5`의 별도 오류 Y19가 없습니다. Y19를 고친 기준에서 마지막 확인을 했습니다.
+
+`5a9b652ec946`은 시험만 고쳤습니다.
+
+| 기존 행 | 변경 행 | 남긴 검증 |
+| --- | --- | --- |
+| 711·806행 `foreign, item = items(floor)` | 711·808행 `item, foreign = items(floor)` | 회수 대기 사본이 먼저입니다. 두 행의 상태, 폴더 변경, 다른 파일의 내용과 확인 권한은 그대로 검증하며, 사본의 두 표시와 검사의 `WITHDRAW_WARNING`도 확인합니다. |
+| 1092행 `("waiting", REVIEW, PASS if ends != REJECT else REJECT)` | 1097~1102행, 거부 시 `("waiting", None, REJECT)`, 그 외 `("waiting", REVIEW, PASS)` | 이전 영수증과 원장의 재검 위치는 그대로 확인합니다. 현재 위치가 불명이어도 두 표시와 검사의 출하 금지 문구가 있어야 합니다. |
+| 1102~1105행, 검증을 통과해야 대기 해제 | 1112~1117행, `finally`에서 해제와 스레드 종료 대기 | 재시작 뒤 실제 사본의 위치와 내용 검증을 유지했습니다. |
+
+앞 세 차례에 지정된 좁은 목록은 `live_copies.issues`를 직접 쓴 파일 위주였습니다. 이 파일은 14행에서 `live_copies as live`로 가져와 667행에서 `live.issues`를 부르고, 다른 곳은 운영 현황을 거칩니다. 앞으로 이 모듈의 기본 실행 목록은 `git grep -l live_copies -- 'backend/tests/test_*.py' 'integrations/tests/test_*.py'` 전체입니다. 기준 `f349506dcb`에서 82개, 이후 `6f0ef1baf9`에서 85개입니다. 두 사본 파일은 매번 포함하며 목록을 조정자에게 전달했습니다. 이번에는 지정한 파일과 추가한 사본 이동 시험을 실행했습니다.
+
+추가된 `test_copy_folders_follow_2026_12_23.py`도 같은 원인이었습니다. 여섯 변형을 소스 순서로 실행한 결과, 개발 서버 `de3b002e12`(시작 부하 25.71)는 6건 모두 통과했고 바로 다음 `df12ac9184`(25.04)는 2건 통과, 4건 실패했습니다. 두 실행 모두 예상 실패와 건너뜀은 0입니다. NG 검증이 실패해 다음 검사도 같은 이름의 폴더에서 대기했습니다. `865a66ab92`에서 기존 537행의 `("waiting", REVIEW, expected)`를 538~542행에서 NG일 때만 `("waiting", None, REJECT)`로 바꾸고 출하 금지 경고를 확인합니다. 기존 538행의 해제는 543~544행의 `finally`에서 실행합니다. 해제 뒤 실제 위치와 목록에서 사라지는지 확인하는 검증은 그대로입니다.
+
+```text
+backend/tests/test_copy_folders_follow_2026_12_23.py::test_a_rename_into_the_pass_folder_that_takes_too_long_asks_again[the folder-NG-\ubd88\ud569\uaca9]
+backend/tests/test_copy_folders_follow_2026_12_23.py::test_a_rename_into_the_pass_folder_that_takes_too_long_asks_again[the folder-None-\uc7ac\uac80]
+backend/tests/test_copy_folders_follow_2026_12_23.py::test_a_rename_into_the_pass_folder_that_takes_too_long_asks_again[the rename-NG-\ubd88\ud569\uaca9]
+backend/tests/test_copy_folders_follow_2026_12_23.py::test_a_rename_into_the_pass_folder_that_takes_too_long_asks_again[the rename-None-\uc7ac\uac80]
+```
+
+### 실행 내역
+
+개발 서버 `mvr`에서 한 번에 최대 네 프로세스를 사용했습니다. 아래 건수는 재실행과 앞선 실패를 섞지 않았습니다.
+
+- `1c4db4c69a`(시작 부하 29.57)의 판독 1~7차와 `test_upgrade_return_2026_12_22`, `test_upgrade_comparison`, `test_copy_waiting_receipt`, `test_upgrade_record_busy`, `test_held_score_recount`, `test_team_data_start`, `test_acceptance_guards_2026_12_30`, `test_crosscheck_upgrade_merge_2026_12_28`에서 통과 1,479, 실패 4, 예상 실패 1(OM38), 건너뜀 0이었습니다. `30b321a3e2`에서 아래 네 건만 `-p no:mv_free_apps`로 다시 실행해도 같았습니다(시작 부하 33.43, 실패 4, 나머지 0). 첫 건은 위의 OM42입니다. 나머지 세 건은 `826c28ee05`의 복귀 전 재확인 때문에 `retry, = made.asked`에 두 건이 와서 실패했습니다. 담당 범위 밖이라 조정자에게 알리고 변경하지 않았습니다.
+
+```text
+backend/tests/test_crosscheck_openmarks_seventh_2026_12_31.py::test_a_duplicate_found_after_the_switch_returns_and_its_report_says_so
+backend/tests/test_crosscheck_upgrade_merge_2026_12_28.py::test_f4_interrupted_return_records_new_place_before_receipt[after_record]
+backend/tests/test_crosscheck_upgrade_merge_2026_12_28.py::test_f4_interrupted_return_records_new_place_before_receipt[before_record]
+backend/tests/test_crosscheck_upgrade_merge_2026_12_28.py::test_f4_interrupted_return_records_new_place_before_receipt[after_receipt]
+```
+
+- `5a9b652ec946`(시작 부하 34.80)에서 판독 1~7차, `test_copy_moves_2026_12_24`, `test_upgrade_comparison`, `test_copy_waiting_receipt`, `test_upgrade_record_busy`, `test_held_score_recount`, `test_team_data_start`, `test_acceptance_guards_2026_12_30`, `test_crosscheck_longlocks_2026_12_30`을 실행했습니다. 통과 1,667(사본 이동 168, 7차 판독 47 포함), 실패 0, 예상 실패 1(OM38), 건너뜀 0입니다. 프로세스 종료 중 `carried._compare`가 작업을 제출하려다 `RuntimeError: cannot schedule new futures after shutdown`을 한 번 기록했습니다. 이 경로는 수정하지 않았습니다.
+- `865a66ab9241`(시작 부하 34.66)에서 `test_copy_folders_follow_2026_12_23`, `test_upgrade_changes_2026_12_23`, `test_install_guards`, `test_every_test_has_a_lane_2026_12_30`, `test_repository_checks`, `test_opened_server`, `test_service_text_encoding`, `test_release_gate`, `test_site_time_guard`, `test_carried_decisions`, `test_backup_restore_review_2026_12_22`, `test_upgrade_report_words_2026_12_30`, `test_team_restore_photos`, `test_team_restore_decisions`, `test_team_restore_receipts`를 실행했습니다. 통과 650(사본 추적 168 포함), 실패·예상 실패·건너뜀 모두 0입니다.
+
+### 여덟 번째 판독 추가분
+
+`6f0ef1baf9`를 병합한 `dc0044b16d`에서 시작했습니다. `cc796754dd`에서 판독 파일의 92, 122, 134, 146, 199~200, 249, 284행에서 여덟 경우의 예상 실패 표시만 지웠습니다. 검증 내용은 바꾸지 않았습니다.
+
+| 항목 | 달라진 점 |
+| --- | --- |
+| OM49 | 대체 파일의 발견 기록과 같은 검사·사진·발행 건의 원본이 `gone/replaced`인 경우에만 그 행이 부품 확인을 요청합니다. 원본도 옆에서 찾았으면 알리지 않습니다. 행을 중복해 만들지 않으며 조치를 기록하면 경고가 끝납니다. |
+| OM50 | 원래 합격 폴더에서 파일을 다시 발견하면 일괄 이동 계획이나 개별 이동에서 `_reappeared`가 과거의 부재 확인을 해제합니다. 이동할 수 없으면 대기 중으로 두고 두 수에 포함해 재시도를 알립니다. |
+| OM51 | 이전에 옮긴 곳을 찾는 데 필요한 `not_flushed:`는 새 합격 폴더 이동을 시작할 때 `entering=1`과 함께 지웁니다. 새 이동 도중 불합격 판정이 내려지면 제한 시간이 지나기 전에도 경고합니다. |
+| OM52 | 예전 사본 목록이 없어도 합격 폴더를 떠났다는 확인이 없는 회수 대기 행은 두 수에 포함합니다. |
+| OM53 | 지침에 따라 프로젝트 보류만으로는 개별 부품을 거둔 것으로 보지 않습니다. 자동 합격 잠금을 풀기 전에는 보류 안내에 합격 폴더에 남았을 수 있는 사본 수를 한 문장으로 표시해야 합니다. 표시를 유지했습니다. |
+| OM54 | 미발견 기록은 보존하되 목적지를 새 판정으로 갱신합니다. 목적지가 합격인 미발견·등록 해제·위치 미확인 행에는 합격이 아니라는 문구가 없습니다. |
+| OM55 | 한 줄로 고칠 수 없어 표시를 유지했습니다. `review_queue.review_settings`의 요청과 응답은 같은 `Settings`이며 요청 필드를 그대로 저장합니다. 경고 전달에는 응답 모델 분리와 `second_check_raise.follow` 뒤의 경고 수집이 필요합니다. 뒤이어 읽는 화면에는 경고가 나옵니다. |
+| OM56 | `Runtime.compact`가 서버의 고정 문구 세 가지와 `passCopyIssues`의 `inPassFolder`, `warnsPhoto`를 보존합니다. 경로와 임의 문구는 보내지 않습니다. 호스팅 도우미 검사는 조정자가 실행합니다. |
+| WP20 | `9e80f934e`에서 `_COPY_ROWS`가 미발견 행의 `NO_PASS_FOLDER` 여부를 한 번 계산합니다. `passFolderMissing`은 해당 행에서만 참·거짓으로 표시하고 전체 수는 쪽과 무관하게 합산합니다. 영수증만 읽는 경우에는 0입니다. `customer_api.ADDED`의 `copies_told`는 대조 단계의 유일한 미등록 사본에 대해 합계 0, 행에는 키 없음만 허용합니다. 다른 프로젝트나 복원에서는 목록이 없습니다. 새 행 상태나 사유는 없습니다. |
+
+개발 서버의 판독 8차 원본에 `--runxfail`을 적용한 결과는 시작 부하 21.30, 통과 6, 실패 10, 예상 실패·건너뜀 0이었습니다. 실패한 경우는 아래와 같습니다.
+
+```text
+backend/tests/test_crosscheck_openmarks_eighth_2027_01_01.py::test_an_unclear_copy_of_a_held_pass_warns
+backend/tests/test_crosscheck_openmarks_eighth_2027_01_01.py::test_a_file_that_came_back_warns_although_its_absence_was_recorded
+backend/tests/test_crosscheck_openmarks_eighth_2027_01_01.py::test_a_pass_whose_file_was_exchanged_warns_after_its_reject[watch]
+backend/tests/test_crosscheck_openmarks_eighth_2027_01_01.py::test_a_photo_that_passes_again_is_not_called_no_pass
+backend/tests/test_crosscheck_openmarks_eighth_2027_01_01.py::test_a_pass_whose_file_was_exchanged_warns_after_its_reject[sorted]
+backend/tests/test_crosscheck_openmarks_eighth_2027_01_01.py::test_a_reject_warns_while_the_file_may_have_entered_the_pass_folder
+backend/tests/test_crosscheck_openmarks_eighth_2027_01_01.py::test_a_file_that_came_back_is_counted
+backend/tests/test_crosscheck_openmarks_eighth_2027_01_01.py::test_a_waiting_copy_of_an_earlier_version_is_counted[True]
+backend/tests/test_crosscheck_openmarks_eighth_2027_01_01.py::test_the_assistant_is_given_the_sentence
+backend/tests/test_crosscheck_openmarks_eighth_2027_01_01.py::test_the_setting_that_takes_passes_back_answers_with_the_warning
+```
+
+첫 수정안에서 이전 이동 정보를 판정 시점에 지워 OM51의 사본을 찾지 못했습니다. 개발 서버에서 같은 옵션으로 판독 파일과 `test_copy_waiting_receipt`를 함께 실행했습니다(시작 부하 22.39). 통과 67, 실패 3(위 목록 중 OM51·53·55), 예상 실패·건너뜀 0이었습니다. 지우는 시점을 바꾼 뒤 `-p no:mv_free_apps --runxfail`로 OM51과 종전의 두 경과 시점 검사 두 건 모두 통과했습니다(시작 부하 13.00, 통과 3, 나머지 0). 종전 시점 검증은 처음에 합격, 시간 초과 뒤 위치 불명으로 유지했습니다.
+
+### 최종 확인 · `9e80f934e6d9`
+
+두 번의 개발 서버 `mvr` 실행에서 아래 28개 파일을 통째로 확인했습니다. 앞의 진단·재실행은 합산하지 않았습니다.
+
+| 시작 부하 | 범위 | 통과 | 실패 | 예상 실패 | 건너뜀 |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 14.39 | 판독 1~8차, `test_copy_moves_2026_12_24`, `test_copy_folders_follow_2026_12_23`, `test_copy_waiting_receipt`, `test_released_folder_copies_2026_12_22`, `test_acceptance_guards_2026_12_30`, `test_upgrade_comparison`, `test_join_repaired_copies_2026_12_24` | 1,756 | 0 | 3 | 0 |
+| 21.57 | 위의 상시 검사 8개(`test_upgrade_changes_2026_12_23`부터 `test_site_time_guard`까지), `test_assistant_comparison_preview`, `test_assistant_decision_preview`, `test_copy_notices_are_told_2026_12_25`, `test_ended_copies_leave_first_2026_12_25`, `test_crosscheck_longlocks_third_2026_12_31` | 470 | 0 | 3 | 0 |
+| 합계 | | 2,226 | 0 | 6 | 0 |
+
+사본 이동과 추적은 각각 168건 모두 통과했습니다. 판독 7차는 47건 모두 통과했고 8차는 14건 통과, 예상 실패 2건입니다. 예상 실패는 OM38(같아 보이는 번호), OM53, OM55, LL16 두 건(이전 기록을 동시에 여는 경우), LL17(쪽 사이에 행이 줄어드는 경우)입니다.
+
+개발 서버에서 두 형식 생성기와 각각의 `--check`를 실행했습니다(첫 변경 시 시작 부하 28.67, WP20 추가 후 13.91). 모두 통과했습니다. WP20의 두 형식은 각각 `passFolderMissing?: boolean`, `passFolderMissing?: number`입니다. 행은 미발견일 때만 키를 내보내며 합계는 항상 보냅니다.
+
+웹 검사도 개발 서버에서 실행했습니다. 새 작업 폴더에 의존성이 없어서 첫 실행(시작 부하 28.46)은 `tsc`를 찾지 못했습니다. `npm ci` 뒤(26.63) 형식 검사와 ESLint는 통과했고 `npm run lint` 중 Prettier만 실패했습니다. 유일한 지적은 `web/src/screens/access/homeLoadSecond.test.tsx`의 서식입니다. `d6eddb7e21`의 파일로 기준 `6f0ef1baf9`와 같아 조정자에게 알리고 변경하지 않았습니다. 바꾼 두 웹 파일의 서식과 `UpgradeComparisonCard.test.tsx`를 따로 확인했습니다(20.37). 서식 통과, 단위 시험 통과 28, 실패·예상 실패·건너뜀 모두 0입니다. 서버 렌더링의 `useLayoutEffect` 경고가 출력됐습니다.
+
+백엔드 전체, 사본 모듈을 참조하는 85개 전체, 웹 단위 시험 전체, 브라우저와 화면 캡처, GPU, 실제 서비스 등록, 호스팅 고객 사용 과정과 도우미 검사는 실행하지 않았습니다. 이전 버전의 카드가 새로운 `stopped` 값을 읽는지는 확인하지 않았습니다. 현행 카드에서는 기존 ‘전환하지 않았습니다.’ 문구를 사용합니다. 개발 서버의 작업·임시 경로를 확인했을 때 확인용 셸만 남아 있었습니다. 셸이 끝난 뒤 `mvr --drop`으로 두 경로를 정리했습니다.

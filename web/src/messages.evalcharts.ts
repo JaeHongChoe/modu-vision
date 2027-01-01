@@ -8,6 +8,7 @@ import type { Outcome, SaveBlock } from './domain/thresholdPreview';
 import { scorePercentText } from './domain/thresholdText';
 import { num } from './domain/num';
 import { release } from './messages.release';
+import { reviewNote, reviewText, reviewWords, type ReviewCounts } from './domain/reviewCount';
 
 export const labelRequired = '사진과 이름표에서 양품 이름표를 먼저 지정하십시오.';
 const notLearned = '이 모델의 학습 기록에 현재 양품 이름표가 없어 모든 사진을 사람이 확인합니다.';
@@ -18,6 +19,10 @@ export const labelChangedRead = `${notLearned} 담당자가 현재 양품 이름
 
 const changeScope =
   '새 판정 기준은 다음 접수부터 적용합니다. 새 판정 기준의 현장 근거는 처음부터 다시 모읍니다. 이미 접수해 판정 중인 사진의 합격 후보는 재검으로 넘어갑니다.';
+
+/** 수만 받으면 두 부분을 모르는 전체다 */
+const workText = (work: ReviewCounts | number) =>
+  reviewText(typeof work === 'number' ? { review: work } : work);
 
 export const evalCharts = {
   title: '판정 기준과 점수 분포',
@@ -30,6 +35,7 @@ export const evalCharts = {
   normalLabels: (names: readonly string[]) =>
     `양품으로 계산한 이름표 · ${names.map((name) => `‘${name}’`).join(', ')}`,
   rejectHeld: '자동 불합격이 중지되어 불합격 후보는 모두 재검에 포함했습니다.',
+  rejectName: (v: string) => `불합격 기준 ${v}`,
   rejectCutoff: (v: string) =>
     `불합격 기준 ${v}는 불량으로 분류한 사진에만 적용하며, 아래 판정 기준과 별개입니다.`,
   unmeasured: '미측정',
@@ -41,7 +47,7 @@ export const evalCharts = {
   minimum: (value: string) => `최소 ${value}`,
   noDefects: '검증 불량이 없어 놓친 불량은 측정할 수 없습니다.',
   lead: (total: number, good: number, defects: number) =>
-    `검증 사진 ${num(total)}장(양품 ${num(good)}장, 불량 ${num(defects)}장)의 점수 분포입니다. 판정 기준을 옮기면 판정이 달라집니다. 여기서 재검 수에는 현장에서 사람이 확인하려고 합격·불합격 후보 중 따로 뽑는 사진이 포함되지 않습니다.`,
+    `검증 사진 ${num(total)}장(양품 ${num(good)}장, 불량 ${num(defects)}장)의 점수 분포입니다. 판정 기준을 옮기면 판정이 달라집니다. 여기서 ${reviewWords.all}에는 현장에서 표본으로 확인하려고 합격·불합격 후보 중 따로 뽑는 사진이 포함되지 않습니다.`,
   direction: {
     higher:
       '분류 모델은 양품으로 판정한 사진의 확신도가 판정 기준 이상일 때만 합격 후보로 봅니다. 분류가 맞아도 확신도가 낮으면 재검합니다.',
@@ -105,7 +111,9 @@ export const evalCharts = {
   tiles: {
     missed: '놓친 불량',
     rejected: '과검출',
-    review: '재검',
+    review: reviewWords.own,
+    /** 자동 합격을 열지 않는 버전에서는 보류한 합격 후보를 더한 전체다 */
+    work: reviewWords.all,
     passed: '합격 후보 양품',
   },
   /** partial: 장수가 최솟값이면 비율은 말하지 않는다 */
@@ -172,12 +180,31 @@ export const evalCharts = {
         : ' 현장에서도 놓치지 않는다는 뜻은 아닙니다.')
     );
   },
-  heldNote: (review: number, total: number) =>
-    `지금은 자동 합격이 보류되어 있어 합격 후보도 사람이 확인합니다(검증 사진 ${num(total)}장 중 이 기준에서 재검 ${num(review)}장). 아래 네 항목은 자동 합격을 허용한다고 가정한 미리 보기입니다.`,
+  /**
+   * 누가 기록하는가 (V51). 불합격은 모델이 바로 기록하고 합격 후보는 사람을 기다린다. cutoff는 불합격에 쓰는 기준의 이름,
+   * null이면 자동 불합격이 중지된 모델이다.
+   */
+  recorded: (cutoff: string | null = '판정 기준', boxes = false, called = false) =>
+    `${
+      cutoff === null
+        ? '자동 불합격이 중지되어 불합격 후보도 사람이 확인하며'
+        : `${boxes ? '박스의 확신도가' : '불량으로 판정한 사진은 확신도가'} ${cutoff} 이상이면 ${boxes ? '그 사진은 ' : ''}확인 표본을 제외하고 모델이 바로 불합격으로 기록하지만`
+    }, ${called ? '모델이 양품으로 본 사진은 모두' : '합격 후보는'} 사람이 확인할 때까지 기다립니다.`,
+  heldNote: (
+    review: ReviewCounts | number,
+    total: number,
+    recorded: string = evalCharts.recorded(),
+  ): string =>
+    `지금은 자동 합격이 보류되어 있습니다. ${recorded} 검증 사진 ${num(total)}장 중 이 기준에서 ${workText(review)}입니다. 아래 네 항목은 자동 합격을 허용한다고 가정한 미리 보기입니다.`,
   /** 자동 합격을 열지 않는 버전 */
-  lockNote: (review: number, total: number) =>
-    `${release.automaticPass} 검증 사진 ${num(total)}장 중 이 기준에서 재검은 ${num(review)}장입니다.`,
-  tileReviewAll: (total: number) => `검증 사진 ${num(total)}장 중 · 합격 후보 포함`,
+  lockNote: (
+    review: ReviewCounts | number,
+    total: number,
+    recorded: string = evalCharts.recorded(),
+  ): string =>
+    `${release.automaticPass} ${recorded} 검증 사진 ${num(total)}장 중 이 기준에서 ${workText(review)}입니다.`,
+  tileReviewAll: (work: ReviewCounts, total: number) =>
+    [`검증 사진 ${num(total)}장 중`, reviewNote(work, null)].filter(Boolean).join(' · '),
 
   /* 실제 × 판정 표 */
   matrix: {
@@ -245,10 +272,10 @@ export const evalCharts = {
     to: string,
     missed: [string, string],
     rejected: [string, string],
-    review: [number, number],
+    work: [ReviewCounts, ReviewCounts],
     offered = false,
   ) =>
-    `판정 기준을 ${from}에서 ${to}로 바꿉니다. ${offered ? '자동 합격을 가정한 ' : ''}검증 결과는 놓친 불량 ${missed[0]} → ${missed[1]}, 과검출 ${rejected[0]} → ${rejected[1]}, 재검 ${review[0]}장 → ${review[1]}장입니다. ${changeScope}`,
+    `판정 기준을 ${from}에서 ${to}로 바꿉니다. ${offered ? '자동 합격을 가정한 ' : ''}검증 결과는 놓친 불량 ${missed[0]} → ${missed[1]}, 과검출 ${rejected[0]} → ${rejected[1]}, ${reviewText(work[0])} → ${reviewText(work[1])}입니다. ${changeScope}`,
   confirm: '저장',
   confirmReset: (from: string, to: string) =>
     `판정 기준을 ${from}에서 자동 판정 기준 ${to}로 되돌립니다. 지금보다 합격이 쉬워지지 않습니다. ${changeScope}`,

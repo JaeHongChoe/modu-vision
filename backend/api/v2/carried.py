@@ -1885,14 +1885,17 @@ def single_passes(project):
     directory = store.v2_dir(project)
     if not (directory / decision_records.FILE).is_file():
         return None
-    with decision_records.connection(directory) as db:
+
+    def read(db):
         mark = db.execute("select at,count from mes.line_single_checked where id=1").fetchone()
         if not mark or not mark[1]:
             return None
         items = [dict(decisionId=row[0], name=row[1], partId=row[2], reviewer=row[3], at=row[4])
                  for row in db.execute("select id,name,part,reviewer,at from mes.line_single_passes "
                                        "order by at desc, id limit 20")]
-    return dict(count=mark[1], at=mark[0], items=items)
+        return dict(count=mark[1], at=mark[0], items=items)
+
+    return decision_records.consistent_read(directory, read)
 
 
 def source_facts(project, row, fingerprint, ledger=None):
@@ -2042,7 +2045,7 @@ def end_carried_passes(project, deleted=()):
     return list(dict.fromkeys(stricter))
 
 
-def follows(project, run, ledger, *, waits=(), opened=None):
+def follows(project, run, ledger, *, waits=(), opened=None, busy=None):
     """Does the ledger follow this inspection (``sync``)? None: its change mark is the one the ledger noted. Otherwise
     ``record_recovery.UNAVAILABLE``: the file cannot be read, or ``BEHIND``: one of the two is an older copy. The start's
     comparison is asked for then (``ready``), which reads the inspections again whose marks differ.
@@ -2050,7 +2053,8 @@ def follows(project, run, ledger, *, waits=(), opened=None):
     Both files are written in one transaction, yet are read here one after the other: a decision between the two readings
     looks like a difference. So a difference is looked at again after each of ``waits``. Never wait on a locked file:
     the caller may hold the ledger its writer needs to commit. ``ledger``: a connection with the ledger
-    attached; when it is the one that writes the inspection, the mark from before its transaction counts as well."""
+    attached; when it is the one that writes the inspection, the mark from before its transaction counts as well.
+    ``busy``: called when the file cannot be read only because somebody writes it at this moment."""
     from . import unstarted
 
     path = store.v2_dir(project) / "inspections" / run / "run.sqlite"
@@ -2079,6 +2083,8 @@ def follows(project, run, ledger, *, waits=(), opened=None):
         except sqlite3.OperationalError as exc:
             if record_wait.busy(exc):
                 record_wait.later(path)
+                if busy is not None:
+                    busy()
                 return record_recovery.UNAVAILABLE
             unstarted.inspection_unreadable(project, run, exc)
             return record_recovery.UNAVAILABLE
@@ -2141,6 +2147,9 @@ def return_to_review(project, run, pid, reason, actor, found=0, *, timeout=None)
     if not gone:
         inspection_counts.ensure(root)
     token = decision_records.check_before_save.set(None)  # these records are not the caller's own
+    previous_upgrade = getattr(_mine, "upgrading", None)
+    if reason == PASS_NOT_CARRIED:
+        _mine.upgrading = f"{run}-{pid}"
     try:
         with store.project_lock(project), (inspection.connection(root, timeout=timeout) if not gone
                                            else decision_records.connection(store.v2_dir(project))) as db:
@@ -2221,6 +2230,7 @@ def return_to_review(project, run, pid, reason, actor, found=0, *, timeout=None)
             db.execute("delete from mes.photo_copies where run=? and pid=?", (run, pid))
             sync(db, root)
     finally:
+        _mine.upgrading = previous_upgrade
         decision_records.check_before_save.reset(token)
     return done
 
@@ -2426,6 +2436,13 @@ OWED = ".read-again"   # in the folder of an inspection that was named, until it
 _named = {}   # {project store: {inspection: the photos}} the background worker has still to read
 _comparing_named = {}   # the same, from taking the work until each inspection has been attempted
 _put_off = {}   # the same of files that were in use: the follow-up loop names them again
+
+
+def upgrading_notice(identifier):
+    """A return of an inherited pass belongs to the upgrade even when flush
+    finishes it later on another thread. Only that pending record is covered.
+    """
+    return getattr(_mine, "comparing", False) or getattr(_mine, "upgrading", None) == identifier
 
 
 def comparing_action(project, run, pid):
@@ -3632,16 +3649,26 @@ def returned(project):
     directory = store.v2_dir(project)
     if not (directory / decision_records.FILE).is_file():
         return None
-    with decision_records.connection(directory) as db:
-        row = db.execute("select returned,at from mes.carry_index where id=1").fetchone()
-        if not row or not row[0]:
+
+    # carry_index.returned counts events, including repeated returns of one photo.
+    # Count the same distinct, surviving (run, pid) rows as the list, before its limit.
+    visible = "where c.run not in (select value from json_each(?))"
+
+    def read(db):
+        if not db.execute("select 1 from mes.carry_returned limit 1").fetchone():
             return None
-        photos = db.execute("""select c.run,c.pid,c.at,case when json_valid(d.body) then json_extract(d.body,'$.name') end
+        deleted = json.dumps(sorted(_deleted(project)))
+        count, at = db.execute(f"select count(*),max(c.at) from mes.carry_returned as c {visible}", (deleted,)).fetchone()
+        if not count:
+            return None
+        photos = db.execute(f"""select c.run,c.pid,c.at,case when json_valid(d.body) then json_extract(d.body,'$.name') end
                                from mes.carry_returned c left join mes.decisions d on d.id=c.run||'-'||c.pid
-                               where c.run not in (select value from json_each(?)) order by c.at desc,c.run,c.pid limit ?""",
-                            (json.dumps(sorted(_deleted(project))), SHOWN)).fetchall()
-    return dict(count=row[0], at=row[1], items=[
-        dict(run=run, photoId=pid, name=name if isinstance(name, str) else None, at=at) for run, pid, at, name in photos])
+                               {visible} order by c.at desc,c.run,c.pid limit ?""",
+                            (deleted, SHOWN)).fetchall()
+        return dict(count=count, at=at, items=[
+            dict(run=run, photoId=pid, name=name if isinstance(name, str) else None, at=at) for run, pid, at, name in photos])
+
+    return decision_records.consistent_read(directory, read)
 
 
 def waiting(project):
@@ -3660,18 +3687,21 @@ def waiting(project):
     directory = store.v2_dir(project)
     if not (directory / decision_records.FILE).is_file():
         return None, None
-    with decision_records.connection(directory) as db:
+
+    def read(db):
         pending = db.execute("select count(*) from mes.carry_pending").fetchone()[0]
         count = db.execute(f"select count(*) {waits}", (WITHDRAWN, SETTLED)).fetchone()[0]
         rows = db.execute(f"""select c.id,c.reason,c.at,json_extract(d.body,'$.name'),json_extract(d.body,'$.partId'),
                                      json_extract(d.body,'$.fieldImageAvailable'),json_extract(d.body,'$.photoHash')
                               {waits} order by c.at desc, c.id limit ?""", (WITHDRAWN, SETTLED, SHOWN)).fetchall() if count else []
         photos = which_kept(db, [row[-1] for row in rows])  # the mark on the record does not say that it is there now
-    lines = dict(count=count, items=[
-        dict(decisionId=identifier, reason=reason, at=at, name=name, reviewable=bool(marked) and digest in photos,
-             **({"partId": part} if part else {}))
-        for identifier, reason, at, name, part, marked, digest in rows]) if count else None
-    return pending or None, lines
+        lines = dict(count=count, items=[
+            dict(decisionId=identifier, reason=reason, at=at, name=name, reviewable=bool(marked) and digest in photos,
+                 **({"partId": part} if part else {}))
+            for identifier, reason, at, name, part, marked, digest in rows]) if count else None
+        return pending or None, lines
+
+    return decision_records.consistent_read(directory, read)
 
 
 SETTLED_NS = 10 ** 9   # a file that was changed so shortly ago can change again without looking different

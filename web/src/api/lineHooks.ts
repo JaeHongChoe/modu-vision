@@ -47,8 +47,13 @@ export function useStartWatch(projectId: string, expected: InspectionChoice) {
   const press = useOnePress('실시간 검사가');
   const mutation = useMutationWithError({
     mutationFn: (options: WatchRequest) =>
-      press.send([projectId, expected, options], (act) =>
-        site.startWatch(projectId, options, expected, act),
+      press.send(
+        [projectId, expected, options],
+        (act) => site.startWatch(projectId, options, expected, act),
+        async () => {
+          await qc.refetchQueries({ queryKey: keys.inspections(projectId) });
+          return undefined;
+        },
       ),
     onError: (error) => inspectionStartError(qc, projectId, error),
     onSuccess: (run) => {

@@ -836,12 +836,19 @@ def operating_text(project, current, model_id, person, zone):
     return f"운영 모델이 아닙니다. 현재 운영 모델은 {numbered(name, active)}입니다.", False
 
 
-def verdict_bar(label, verdicts, defect_row, *, limited=False):
+def sent_name(work=None):
+    """What the bars by truth call the photos that go to a person: 재검 only where no held pass candidate is among them."""
+    return review_counts.work_figure(work or review_counts.UNKNOWN)[0]
+
+
+def verdict_bar(label, verdicts, defect_row, *, limited=False, sent=review_counts.NAMES["all"]):
     segments = []
     for key, name, tone in VERDICT_SEGMENTS:
         count = sum(v == key for v in verdicts)
         if defect_row and key == "OK" and (count or not limited):
             name, tone = "놓친 불량 (합격)", "miss"
+        elif key == "REVIEW":
+            name = sent
         segments.append((name, count, tone))
     return Bar(label, segments, text=f"{len(verdicts):,}장")
 
@@ -1138,8 +1145,9 @@ def model_cover(*, project, model_id, entry, result, rows, policy, policy_known,
     basis.extend(exception_rows(policy, criterion if active else None, person,
                                 [value for name, value in basis if name == "보류 사유"]))
     basis.extend(lock_rows(basis))
-    bars = [verdict_bar("양품 사진", [r["verdict"] for r in goods], False),
-            verdict_bar("불량 사진", [r["verdict"] for r in defects], True, limited=limited)]
+    sent = sent_name(photo_work(project.get("task"), rows, policy) if policy_known else None)
+    bars = [verdict_bar("양품 사진", [r["verdict"] for r in goods], False, sent=sent),
+            verdict_bar("불량 사진", [r["verdict"] for r in defects], True, limited=limited, sent=sent)]
     if defects or goods:
         if policy.get("regionMismatch"):
             chart_title = "이전 검사 영역의 판정 구성" + (" · 비운영 검사" if trial else "")
@@ -1152,7 +1160,7 @@ def model_cover(*, project, model_id, entry, result, rows, policy, policy_known,
         else:
             chart_title = MODEL_CHART
         first = Chart(chart_title, "사진 수 (장)", "장", bars,
-                      legend=legend(("합격", "pass"), ("재검", "review"), ("불합격", "fail"),
+                      legend=legend(("합격", "pass"), (sent, "review"), ("불합격", "fail"),
                                     ("놓친 불량 (합격)", "miss"), ("판정 없음", "none"),
                                     present={"pass", "review", "fail", "miss"} | present_tones(bars)),
                       note=("박스 수가 한도를 넘은 사진은 재검으로 집계합니다. 전체 놓친 불량은 미측정입니다." if limited

@@ -18,6 +18,8 @@ interface Deps {
   speedUp: number;
   /** 검증 사진이 부족한 것처럼 보이게 한다 (시험용) */
   insufficient: boolean;
+  /** 어느 예산에도 기준값이 없다 (시험용) */
+  none: boolean;
   /** 첫 검수를 보낼 때 사진이 다른 곳에서 바뀐 것처럼 409를 준다 (시험용) */
   stale: boolean;
   modelOf(projectId: string): string | null;
@@ -213,7 +215,7 @@ export function createFakePrelabel(deps: Deps): PrelabelApi {
       return {
         modelId,
         status: 'ready',
-        budgets: ROWS,
+        budgets: deps.none ? ROWS.map((row) => ({ ...row, threshold: null })) : ROWS,
         validationPhotos: 195,
         defectivePhotos: 80,
         calibratedAt: new Date().toISOString(),

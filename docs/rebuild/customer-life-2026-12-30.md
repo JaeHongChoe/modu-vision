@@ -2,6 +2,8 @@
 
 호스팅 실행 `52613434574`의 A 부분이 두 머신에서 같은 목록으로 실패한 까닭과 고친 것입니다. 두 번째 확인자가 찾은 N10~N14는 3절에, 합격선이 있는 모델을 쓰던 설치(R712)는 5절에 있습니다. 첫 기록은 `customer-life-2026-12-29.md`입니다.
 
+**아홉째 라운드(18절)는 대조 도구만이 아니라 `backend/upgrade_return.py`, `deploy/upgrade`, `deploy/prepared.py`도 바꿨습니다.** 바꾼 것은 18.6과 18.11에 있고, 다시 돌려야 하는 시험은 18.10에 있습니다.
+
 **제품의 결함은 없었습니다.** 복원한 서버의 수치는 업데이트한 서버의 수치와 같습니다. 거절된 키는 모두 이번 버전이 공개판과 일부러 다르게 답하는 값이거나 물을 때마다 새로운 시각이며, 대조 도구가 그 규칙을 몰랐습니다.
 
 ## 1. 키마다의 판정
@@ -1466,3 +1468,323 @@ K98, K99, K100의 엄격한 표시 3건은 그대로 남았습니다. 이 셋에
 | `test_return_goes_on_2026_12_31`(새 파일), `test_in_process_client_2026_12_31`(새 파일), `test_upgrade_settings_2026_12_22`, `test_every_test_has_a_lane_2026_12_30` | 70건 통과 |
 | 늘 돌리는 파일 8개 | 187건 통과 |
 | `deploy/`의 `prepared`를 말하는 나머지 파일 | 125건 통과와 2건 건너뜀, 72건 통과, `test_acceptance_guards_2026_12_30` 통과 |
+
+## 18. 아홉째 라운드: 단계마다 마지막 표본 하나, 판정마다 근거 하나 (K107~K113, K122, K123)
+
+여덟 번째로 읽은 검토의 다섯 지적(K107~K111)을 규칙 둘로 닫았습니다. **이 라운드는 `backend/upgrade_return.py`, `deploy/upgrade`, `deploy/prepared.py`도 바꿨습니다(18.6, 18.11).** 그다음 건강한 여정 하나의 답을 녹화하고, 값을 하나씩 바꾸거나 빼며 비교가 이의를 내는지 전부 물었습니다. 여기서 조용했던 값도 같은 규칙으로 닫았습니다. 필드마다 규칙을 더하지는 않았습니다.
+
+### 18.1 규칙
+
+- **마지막 표본 (`read_whole`, `reconcile`, `every_photo`)**: 이어서 한 검사와 마지막 묶음의 단계는 목록, 검사, 사진, 운영 화면, 대기열, 받은 통보를 통째로 한 번 읽고 저장합니다. 모든 규칙은 그 표본을 판정합니다. 뒤에 한 번 더 읽은 것은 표본과 필드마다 견줍니다.
+- **판정의 근거 (`rests`, `by_the_model`, `held_before`)**: 앞 단계의 표본이 알던 사진은 그때와 같은 말을 해야 합니다. 이력이 길어졌을 때만 다를 수 있고, 그때는 길어진 이력이 까닭을 말해야 합니다. 새 사진의 판정에는 사람의 결정이나 이번 버전의 기준이 있어야 합니다. 합격에는 언제나 사람의 결정이 있어야 합니다.
+- **두 번 하는 말 (`said_twice`, `said_alike`, `one_moment`)**: 한 단계의 두 답이 같은 것을 말하면 같게 말해야 합니다. 스냅샷에서는 서버 화면의 백업과 백업 화면, 프로젝트 목록과 프로젝트, 설정, 결과, 지정 미리 보기, 운영 화면의 기준, 검사 목록과 검사, 사진 화면과 행 화면, 판정 목록과 검색을 견줍니다. 서버의 디스크 사용량은 프로젝트의 합이어야 합니다.
+- **빠진 말 (`lacking`, `holds`)**: 이번 버전이 언제나 더하는 필드가 없으면 이의를 냅니다. 할 말이 있을 때만 나오는 필드는 `SOMETIMES`에, 함께 나오는 필드는 `TOGETHER_WITH`에 적었습니다. 안쪽 필드도 빈 값으로 읽어 주지 않습니다.
+- **대기열과 수신 기록 (`on_the_way`, `queue_whole`, `before_the_removal`)**: 대기열의 마지막 번호는 내준 번호 가운데 가장 큽니다. 기다리는 통보에는 본문이 하나씩 있습니다. 앞 단계가 저장한 수신 기록은 지금 기록의 앞부분입니다. 제거 전의 스냅샷은 이제 두 번째 복원의 것과 견줍니다.
+- **제거 전의 답 (`as_restored`)**: 두 번째 복원 뒤에는 수신 주소를 다시 등록하고 백업을 하나 만들 뿐이므로, 나머지 답은 같아야 합니다.
+
+| 지적 | 규칙 |
+|---|---|
+| K107 이력 없이 바뀐 판정 | 판정의 근거 |
+| K108, K109 마지막으로 읽은 답에만 있는 불합격과 합격 | 마지막 표본, 판정의 근거 |
+| K110 `spread`의 검증 사진 칸 | 표에서 다시 셉니다 |
+| K111 `metrics.*.wrong` | `called_wrong`: 판정의 표, 차트의 사진, 맞힌 수에서 셉니다 |
+| K112 마지막 저널 뒤에 답한 서버 | `recovery`가 저널을 읽은 뒤 한 번 더 묻고 그 답을 판정합니다 |
+| K113 지금의 기준이 어디에도 없음 | 쓸 수 있는 카드에는 지금의 기준이 한 곳 이상 있어야 합니다. 예상량의 설정 번호는 설정 답의 번호와 같아야 합니다 |
+
+연결이 끊긴 요청에서는 서비스의 상태, 주 프로세스가 산 시간, 저널의 마지막 줄을 결과 줄에 적습니다. 다시 묻지 않으며 그 줄은 실패로 남습니다. 로그인에 쓰는 값이 든 줄은 빼고 적습니다.
+
+### 18.2 전수 확인
+
+시험은 `backend/tests/test_life_sweep_2026_12_31.py`이고, 녹화는 `fixtures/life_answers.json`입니다. 사례는 녹화한 답에서 만들어지므로 새 필드도 저절로 들어갑니다. 판정, 수, 모델의 수치, 수정 번호와 전송 번호, 예/아니오를 그 종류의 다른 값으로 바꾸고, 필드와 부분을 통째로 뺍니다. 바꾸지 않은 답에는 이의가 없어야 하며, 그것을 단계마다 먼저 확인합니다. 답의 일부만 다시 판정할 때도 그 일부가 스스로 이의를 내지 않는지 먼저 봅니다.
+
+`LIFE_SWEEP=kinds`는 자리의 종류, 값의 종류, 행의 종류마다 한 번씩 바꿉니다. 같은 모양의 행이 여럿이면 하나만 바꿉니다. 모든 자리를 묻는 `whole`은 돌리지 않았습니다. 평소의 시험은 언제나 같은 40분의 1만 묻습니다.
+
+최종 규칙과 표로 개발 서버에서 `kinds`를 돌린 결과입니다. 아홉 단계가 모두 통과했습니다. 필드는 단계마다 세므로 합에는 같은 필드가 여러 번 들어 있습니다. 표에 없는 조용한 변경은 0건입니다.
+
+| 단계 | 필드 | 변경 | 이의 | 표에 있는 조용한 변경 |
+|---|---|---|---|---|
+| 비교 | 1,953 | 7,205 | 7,075 | 130 |
+| 비교 (공개판의 답을 바꿈) | 1,577 | 5,574 | 5,304 | 270 |
+| 이어서 한 검사 | 256 | 1,925 | 1,808 | 117 |
+| 되돌리기 | 1,686 | 6,422 | 6,377 | 45 |
+| 첫 복원 | 1,998 | 7,583 | 7,535 | 48 |
+| 둘째 복원 | 1,998 | 7,583 | 7,535 | 48 |
+| 제거 전 | 2,191 | 7,980 | 7,573 | 407 |
+| 다시 설치 | 2,191 | 7,980 | 7,948 | 32 |
+| 마지막 묶음 | 225 | 1,764 | 1,700 | 64 |
+| 합 | 14,075 | 54,016 | 52,855 | 1,161 |
+
+파일을 평소처럼 40분의 1만 묻게 돌리면 24건이 모두 통과합니다.
+
+**처음에 조용했던 것.** 첫 전수 확인(실행 `53010439271`)에서 스냅샷 단계의 변경 가운데 적어도 1,899건에 이의가 없었습니다. 다섯 지적보다 훨씬 많았습니다. 큰 원인은 셋이었습니다. 새 버전이 더하는 필드가 빠져도 몰랐고, 두 화면이 같은 것을 다르게 말해도 몰랐으며, 제거 전의 대기열과 수신 기록을 아무것과도 견주지 않았습니다. 위의 규칙으로 닫은 것이 이것입니다.
+
+**전수 확인 자신의 결함.** "적어도"라고 쓴 까닭입니다. 커밋 `de8e864ed7` 전의 전수 확인은 조용한 변경을 덜 셌습니다. 일부만 판정해 조용하면 단계 전체로 다시 묻는데, 그 전체를 같은 폴더에 풀었습니다. 그 뒤로 같은 주소의 변경은 남은 파일 때문에 이의가 나는 것처럼 보였습니다. 그래서 그 전의 실행 셋(`53010439271`, `53020175400`, `53031195358`)의 스냅샷 단계 수는 쓰지 않습니다. 지금은 전체를 따로 풀고, 주소마다 끝날 때와 단계가 끝날 때 바꾸지 않은 답이 여전히 조용한지 다시 확인합니다. 고친 뒤 새로 드러난 조용한 값은 규칙으로 닫거나 표에 까닭을 적었습니다. 규칙으로 닫은 것은 제거 전의 알림 수와 버전의 짝입니다. 관리 요약의 알림 수는 이제 목록에서 다시 세고, 설치된 버전과 실행 중인 버전은 서로 같아야 합니다.
+
+**표에 남은 것.** 이의가 없는 변경은 모두 시험의 표 `SILENT`에 까닭과 함께 있습니다. 표에 없는 조용한 변경도, 쓰이지 않는 항목도 시험을 실패하게 합니다. 까닭별로 모으면 다음과 같습니다. 자리의 전체 이름은 시험에 있습니다.
+
+| 까닭 | 자리 | 단계 |
+|---|---|---|
+| 이번 버전이 더는 말하지 않거나 빈 값으로 답합니다. 견줄 것이 없으며, 말하지 않는다는 것에는 따로 규칙이 있습니다. 시험 `test_what_this_release_leaves_out`이 자리마다 비어 있는지 봅니다 | 합격선 없는 모델의 `passCriterion.facts`와 `independentMisses`, `validationMisses`, `caught`, 차트의 `opened`와 `zeroMissThreshold`, 예상량의 `field`, `stored`, `defectPhotosToAdd`, 운영 화면의 라인 키, 학습 시간의 근거 | 공개판의 답 |
+| 이번 버전이 새로 셉니다. 그 값은 비교 단계의 확인이 판정하고, 공개판의 값은 믿지 않습니다 | `yieldRate`, `daily.toPerson*`, `evaluation.personShare`와 `toPerson`, 차트의 `currentThreshold`와 `automaticPassHeld`, 서버 화면의 알림 수 | 공개판의 답 |
+| 공개판이 준 번호나 예외이며 업데이트가 끝냅니다 | `approvalRevision`, `passCriterionRevision`, `exceptionEnabled`, `automaticPassHeld` | 공개판의 답 |
+| 공개판의 답에 난 구멍입니다. 이번 버전의 값은 새로 더한 필드로서 자기 규칙이 있습니다 | `/home`과 `/projects` 아래에서 뺀 필드, 새로 온 모델 파일 | 공개판의 답 |
+| 이번 버전에만 있는 화면이고 제거 전에 처음 묻습니다. 앞에 견줄 답이 없습니다. 다시 설치한 서버는 이 답과 필드마다 견줍니다 | 감시, 평가표와 미리 보기, 가져올 이름표 폴더, 이름표 품질과 요청, 제거 보류, 검토의 물음, 가장 작은 불량, 시작 확인, 서버의 백업 설정, 인증서, 사본 보고, 업그레이드 대조와 준비 | 제거 |
+| 서버가 새 상태에 준 번호이고 그 표본의 다른 답은 부르지 않습니다. 틀린 번호로 요청하면 서버가 거절합니다 | 예상량이 없는 프로젝트의 ETag, 폴더의 `orderRevision`과 표지, 검사의 `policyRevision`, `designationRevision`, `folderId`, `ownOutputMark`, `evidenceHash`, 운영 화면의 기준 번호 | 단계마다 다름 |
+| 기록이 이력과 다른 화면에서 이미 하는 말을 한 번 더 합니다. 빼면 조용하고, 다르게 말하면 이의가 납니다 | `firstAnswer`, `recordedVerdict`, `rejectSample`, `undoneToRecheck`, 이력의 `act`와 `pid`, 사진 화면의 `total` | 비교, 이어서 한 검사, 마지막 묶음 |
+| 자기 검사에만 붙는 필드입니다. 없으면 다른 말도 하지 않습니다 | `receivedAt`, `recordsPhotoDigests` | 이어서 한 검사, 마지막 묶음 |
+| 사진이 아니라 그림의 이상 경보의 수이거나, 다른 까닭으로 기다리는 수입니다. 판정과 기다리는 사진은 사진마다 셉니다 | `driftSeen`, `invalidatedReviewCount`, `modelInputReviewCount`, `sourceSorting`, `selectionMissed`, `disputedMissCount` | 이어서 한 검사, 마지막 묶음, 비교 |
+| 읽는 쪽의 표지입니다. 서버의 말이 아닙니다 | 대기열을 읽은 시각, 통보를 받은 시각과 순서, 두 통보 사이의 `noticeRevision` | 단계마다 다름 |
+| 물은 순간의 시각과 디스크의 빈 자리입니다. 프로젝트가 차지한 크기는 합으로 견줍니다 | 세션의 시각, `freeBytes`, 캐시와 모델과 실행의 크기, 사본 보고의 시각 | 스냅샷 단계 |
+| 복원한 서버의 대기열이 시작하는 번호와 그 서버가 쓴 알림입니다. 다음 단계가 이 번호와 말에 견줍니다 | 대기열의 `last`, `texts`, `bodies` | 되돌리기, 복원 |
+| 통보 받을 주소가 없는 프로젝트의 빈 대기열입니다 | `others`의 한 항목 | 이어서 한 검사, 되돌리기, 복원 |
+| 가장 새 전송 시도는 화면을 읽은 뒤에 생길 수 있습니다. 대기열은 모두 갖고 있으며 그것을 판정합니다 | 통보 화면의 `attempts`, `pendingCount` | 공개판의 답, 비교, 다시 설치 |
+| 서버가 자기 속도를 잰 횟수입니다. 검사의 사진이 아닙니다 | `sessionReuse` | 복원, 제거 |
+| 시작하지 않은 학습의 조언이거나 고르는 목록, 단추, 이름입니다 | `estimatedSeconds`, `epochs`, `fromNothing`, `largePhotos`, `allowedFolders`, `canReevaluate`, `progress.target`, 설명 그림의 이름, `finding`, 입력 폴더의 `output`, 비어 있는 `sweep[].test` | 공개판의 답, 비교 |
+
+이 녹화에는 확인용 표본으로 뽑힌 불합격(`rejectSample`이 참인 행)이 없습니다. 그 규칙은 합성 답으로 만든 사례가 시험합니다.
+
+`inPassFolder`는 두 가지를 모두 확인합니다. 행에서 필드가 빠져도, 값이 참으로 바뀌어도 비교 단계가 이의를 냅니다. 자리의 이름(`place`)이 합격이 아닌 폴더여도 그렇습니다.
+
+### 18.3 서로 맞아야 하는 답의 짝
+
+짝은 두 방법으로 찾았습니다. 하나는 녹화된 답에서 같은 식별자, 수정 번호, 전송 번호, 시각이 나오는 자리를 모두 모으는 것입니다(`test_what_two_answers_name_together`). 다른 하나는 여러 화면이 가진 같은 이름의 필드를 여섯 단계에서 모두 견주어 본 것입니다. 앞의 방법으로 찾은 묶음은 다음과 같습니다.
+
+| 같은 것 | 견주는 답 |
+|---|---|
+| 프로젝트, 사용자 | 홈, 프로젝트 목록과 프로젝트, 판정 목록과 검색(JSON, JSONL, CSV), 원본 전송, 권한과 그 이력, 세션 |
+| 검사와 만든 시각 | 홈의 두 검사, 검사 목록과 검사, 판정의 여러 형식 |
+| 모델, 학습 작업, 끝난 시각 | 홈, 프로젝트, 작업, 학습 목록, 모델과 결과, 판정의 모델 버전 |
+| 사진의 번호, 버전, 해시 | 사진 목록, 이름표 초안과 자동 이름표, 차트의 칸, 결과의 설명 사진과 틀린 사진, 판정, 추세의 알림 |
+| 판정의 시각, 기준 버전, 결정의 이력 | 판정 목록과 검색의 여러 형식, 사진 화면과 행 화면 |
+| 기준의 승인 번호 | 프로젝트, 지정 미리 보기, 결과, 운영 화면, 검토 설정 |
+| 설정 번호 | 프로젝트의 ETag, 예상량, 결과의 예상 |
+| 이름표 묶음과 구분의 요약값, 검사 영역 | 작업, 모델, 결과, 지정 이력, 검사 영역 화면 |
+| 평가와 속도를 잰 시각 | 지정 미리 보기, 결과, 모델, 속도 화면 |
+| 백업의 크기, 요약값, 시각 | 관리 요약, 백업 화면, 디스크, 업그레이드 준비, 백업 설정 |
+| 복원의 번호와 시각, 라인 키 | 관리 요약, 백업 화면, 평가표와 미리 보기, 감시, 라인 키 |
+| 디스크의 크기와 남겨 둘 자리 | 프로젝트, 서버, 관리 요약, 업그레이드 준비 |
+| 검사 폴더 | 폴더 화면, 사본 보고 |
+
+묶음과 자리 쌍의 수는 비교 44개와 1,574쌍, 되돌리기 37개와 1,584쌍, 두 복원이 각각 45개와 1,578쌍, 제거 전과 다시 설치가 각각 55개와 1,842쌍입니다. 시험이 단계마다 이 목록을 만들고, `LIFE_SWEEP_OUT`을 주면 `pairs-*.json`으로 남깁니다.
+
+작은 수는 우연히 같을 수 있어 첫째 방법으로는 찾지 않습니다. 그런 수는 둘째 방법과 전수 확인으로 보았습니다. 짝마다 한쪽만 바꾸는 것이 전수 확인에 들어 있습니다. 지시에 있던 두 짝은 이름을 적어 확인합니다: 예상량의 설정 번호와 프로젝트의 ETag, 예상량의 평가 번호와 이력의 가장 새 평가. 둘째 짝은 이 녹화에 값이 없습니다. 저장된 평가가 있는 모델이 없어 예상량은 번호를 말하지 않고 이력은 비어 있습니다. 시험은 그것을 확인하고, 짝의 규칙은 V42와 `one_moment`의 사례가 시험합니다.
+
+### 18.4 초록 실행이 증명하는 것 (15.3과 16.4에 더함)
+
+| | 성질 | 함수 | 거절되는 잘못된 제품 |
+|---|---|---|---|
+| P16 | 모든 판정은 앞 단계의 말, 사람의 결정, 이번 버전의 기준 가운데 하나에 근거합니다 | `rests` | K107, K109 |
+| P17 | 마지막으로 읽은 답은 규칙이 판정한 그 표본입니다 | `every_photo` | K108, K109 |
+| P18 | 앞 단계가 알던 검사, 사진, 운영 화면의 값은 그대로입니다 | `held_before`, `as_restored` | 결정 없이 바뀐 불량 가능성 |
+| P19 | 한 단계의 두 화면은 같은 것을 같게 말합니다 | `said_twice`, `said_alike`, `one_moment` | 한 화면만 다른 놓친 불량의 수 |
+| P20 | 이번 버전이 더하는 필드는 빠지지 않습니다 | `lacking` | `inPassFolder`나 카드가 없는 답 |
+| P21 | 대기열의 번호와 수신 기록은 단계 사이에서 이어집니다 | `queue_whole`, `on_the_way`, `before_the_removal` | 제거 전에 사라진 수신 기록 |
+| P22 | 제거 전의 관리 요약은 자기 목록대로 세고, 설치된 버전과 실행 중인 버전은 같습니다 | `miscounted`, `said_alike` | 목록과 다른 알림 수 |
+
+증명하지 않는 것입니다.
+
+- **두 화면과 앞 단계가 모두 같게 틀린 값.** 근거가 하나뿐인 값도 같습니다. 이번 버전에만 있는 화면(감시, 제거 보류, 가장 작은 불량 등)은 제거 전에 처음 묻습니다. 다시 설치한 뒤에는 그 답과 필드마다 견주지만, 첫 답이 맞는지는 묻지 않습니다.
+- **비교와 되돌리기 사이에만 있는 모델의 수치.** 이어서 하는 단계가 묻는 결과, 작업, 평가표는 다음 걸음에 쓰이며 표본에 들어가지 않습니다.
+- 학습을 시작하기 전의 조언(걸리는 시간, 단계 수, 사진의 크기)은 형식만 봅니다.
+- 15.4와 16.4의 나머지 한계는 그대로입니다.
+
+### 18.5 잘못된 경보로 찾은 것
+
+- 건강한 두 번째 녹화에서 새 규칙이 두 번 잘못 이의를 냈습니다. 확인할 불합격으로 뽑힌 사진은 모델의 답을 숨기고, 화면의 판정과 기록의 모델 판정이 다릅니다. 두 규칙이 이제 그것을 압니다.
+- 입력 통계(`inputStats`)는 화면마다 자릿수가 달라 견주지 않습니다.
+- 첫 전수 확인 전의 두 번은 무효였습니다. 답의 일부만 판정할 때 그 일부가 스스로 이의를 내어, 조용한 변경을 가렸습니다. 지금은 기준을 먼저 확인합니다.
+
+### 18.6 K122: 업그레이드 도구의 한국어
+
+`deploy/upgrade`의 영어 문장을 모두 한국어로 옮겼습니다. 제가 센 것은 13곳, 서로 다른 문장으로는 12개입니다. 받은 목록의 12곳에 `MV_DATA`가 없을 때의 한 줄(41행)을 더한 수입니다. Git의 두 줄은 보이지 않게 했습니다(`git checkout --detach -q`). 멈춘다는 문장이 두 버전을 이미 말하므로 대신할 줄은 넣지 않았습니다.
+
+나중에 들어오는 영어 문장은 `test_return_before_switch_2026_12_31.py::test_the_tools_of_an_installation_speak_korean`이 찾습니다. `install`, `backup`, `restore`, `upgrade`를 봅니다. 범위 밖에서 본 영어로 `deploy/offline/install:33`의 "Missing profile"이 있습니다. 고치지 않았습니다.
+
+읽는 쪽은 시험 파일 7개의 14줄과 `docs/deploy.md` 1줄입니다. 단언의 뜻은 같고 문장만 다릅니다.
+
+바꾼 줄 15개의 예전과 지금입니다.
+
+```diff
+# backend/tests/test_acceptance_rollback_2026_12_22.py:191
+- backup = Path(re.search(r"Verified pre-upgrade backup: (.+)", done.stdout).group(1)).name
++ backup = Path(re.search(r"업그레이드 전 백업을 확인했습니다: (.+)", done.stdout).group(1)).name
+# backend/tests/test_backup_secrets_by_hand_2026_12_22.py:225
+- assert done.returncode == 1 and "The backup before the upgrade failed" in done.stderr
++ assert done.returncode == 1 and "업그레이드 전 백업에 실패했습니다" in done.stderr
+# backend/tests/test_crosscheck_deploy_2026_12_22.py:359
+- if "사본" not in result.stdout.partition("Stopping team service")[0] + result.stderr:
++ if "사본" not in result.stdout.partition("팀 서비스를 멈춥니다")[0] + result.stderr:
+# backend/tests/test_crosscheck_deploy_2026_12_22.py:393
+- assert refused.returncode == 1 and "The backup before the upgrade failed" in refused.stderr
++ assert refused.returncode == 1 and "업그레이드 전 백업에 실패했습니다" in refused.stderr
+# backend/tests/test_crosscheck_deploy_2026_12_22.py:665
+- assert "Verified pre-upgrade backup" in result.stdout
++ assert "업그레이드 전 백업을 확인했습니다" in result.stdout
+# backend/tests/test_crosscheck_deploy_2026_12_22.py:801
+- assert "The backup before the upgrade failed" in done.stderr
++ assert "업그레이드 전 백업에 실패했습니다" in done.stderr
+# backend/tests/test_crosscheck_longlocks_2026_12_30.py:590
+- assert "busy for this case" in done.stderr and "Team service started at" not in done.stdout
++ assert "busy for this case" in done.stderr and "새 버전으로 팀 서비스를 시작했습니다" not in done.stdout
+# backend/tests/test_site_zone_installation_2026_12_24.py:434
+- assert shown.count(QUESTION.format("Asia/Seoul")) == 2 and shown.index("입력하십시오") < shown.index("Stopping team service")
++ assert shown.count(QUESTION.format("Asia/Seoul")) == 2 and shown.index("입력하십시오") < shown.index("팀 서비스를 멈춥니다")
+# backend/tests/test_upgrade_return_2026_12_22.py:120
+- assert "Team service started at" not in done.stdout
++ assert "새 버전으로 팀 서비스를 시작했습니다" not in done.stdout
+# backend/tests/test_upgrade_return_2026_12_22.py:234
+- assert done.returncode == 1 and "The backup before the upgrade failed" in done.stderr, (done.stdout, done.stderr)
++ assert done.returncode == 1 and "업그레이드 전 백업에 실패했습니다" in done.stderr, (done.stdout, done.stderr)
+# backend/tests/test_upgrade_return_2026_12_22.py:284
+- assert "Team service started at" not in done.stdout and "시작한 버전이 아닌 서버가 응답합니다" in done.stderr
++ assert "새 버전으로 팀 서비스를 시작했습니다" not in done.stdout and "시작한 버전이 아닌 서버가 응답합니다" in done.stderr
+# backend/tests/test_upgrade_return_2026_12_22.py:331
+- assert f"Team service started at {release}" in done.stdout
++ assert f"새 버전으로 팀 서비스를 시작했습니다: {release}" in done.stdout
+# backend/tests/test_upgrade_return_2026_12_22.py:612
+- assert ("The backup before the upgrade failed" in done.stderr) == (fails == "the backup")
++ assert ("업그레이드 전 백업에 실패했습니다" in done.stderr) == (fails == "the backup")
+# backend/tests/test_upgrade_settings_2026_12_22.py:146
+- assert "Team service started at" not in done.stdout and service == ["stop", "start"]
++ assert "새 버전으로 팀 서비스를 시작했습니다" not in done.stdout and service == ["stop", "start"]
+# docs/deploy.md:671
+- 5. 막을 항목이 없으면 새 버전을 시작하고 `/health`가 새 커밋을 `revision`으로 답하는지 확인합니다. `Team service started at`이 나오면 끝난 것입니다. 정한 시간 안에 새 커밋을 답하지 않으면 되돌립니다.
++ 5. 막을 항목이 없으면 새 버전을 시작하고 `/health`가 새 커밋을 `revision`으로 답하는지 확인합니다. `새 버전으로 팀 서비스를 시작했습니다`이 나오면 끝난 것입니다. 정한 시간 안에 새 커밋을 답하지 않으면 되돌립니다.
+```
+
+예전 실행을 적은 보고서의 영어는 그때의 출력이므로 두었습니다.
+
+### 18.7 K123: 제안의 구분
+
+`docs/manual/limits.md`의 42번에 적었고, `customer_api.py`의 예외 자리에 까닭을 적었습니다. 공개판은 사진의 번호로, 이번 버전은 시드와 요약값으로 나눕니다. 첫 시작이 사진의 요약값을 채우면 제안이 한 번 다시 나뉩니다.
+
+학습에 쓴 구분이 업데이트 뒤에도 그대로인지는 일부만 시험합니다. `test_published_evaluations.py::test_the_published_training_partition_survives_both_readers[anomaly]`는 공개판이 쓴 구분을 지금의 프로그램이 그대로 읽는지 봅니다. `fill_pixel_hashes`와 `_finish_anomaly`를 지나는 학습한 이상 탐지 프로젝트의 사례는 없습니다. 지시대로 새로 쓰지 않았습니다.
+
+### 18.8 검토자의 파일에서 바꾼 것
+
+| 파일 | 바꾼 것 |
+|---|---|
+| `test_crosscheck_life_2026_12_30.py` | K107~K113의 표시만 지웠습니다. K98~K100의 표시는 그대로입니다 |
+| `web/src/crosscheckPageread.test.tsx` | V41과 V42의 `it.fails`를 `it`으로 바꿨습니다. 안의 Python이 같은 순간의 다른 답도 `one_moment`에 줍니다. 설정 번호는 이제 다른 답과 견주어야 알 수 있기 때문입니다 |
+| `test_crosscheck_upgrade_merge_2026_12_28.py` | 예전: `made.asked.clear()`, `retry, = made.asked`. 지금: 부른 명령을 이름과 함께 적어 `["look", "move"]`인지 보고, 옮기는 부름을 `retry`로 씁니다. 행의 단언은 그대로입니다 |
+| 업그레이드 도구를 읽는 7개 | 18.6의 문장 |
+
+끊긴 되돌리기를 이어서 할 때는 두 번 부릅니다. 먼저 새 기록이 있는지 보고, 그다음 한 번 옮깁니다. 앞의 부름은 K116의 규칙이며 읽기만 합니다. 새것이 없으면 확인을 다시 받지 않습니다.
+
+### 18.9 시험과 실행
+
+**호스티드 여정.** 실행 `53049092920`입니다. 다섯 작업(22.04의 A, B, C와 24.04의 A, C)이 모두 성공했고 **`FAILED` 줄은 없습니다.** 규칙이 낸 이의도, 제품을 가리키는 줄도 없습니다. 두 A 작업에서 비교, 이어서 한 검사, 되돌리기, 두 복원, 제거, 다시 설치, 마지막 묶음이 모두 돌았습니다. 조회는 비교, 되돌리기, 두 복원에서 각각 1,503건이고 제거와 다시 설치에서 각각 1,646건입니다. 이 여정은 커밋 `ad5ae6aef4`에 브랜치 이름 하나를 더한 임시 커밋으로 돌렸으며, 그 커밋은 남기지 않았습니다. 그 뒤의 커밋은 시험 자료와 이 보고서만 바꿨습니다. 삭제 기록의 새 필드(`unverifiedDecisionIds`, `failedCount`의 빈 값)에는 규칙이 필요하지 않았습니다.
+
+**개발 서버.** `59b23070a4`에서 잰 수와 견줄 수 있게 파일마다 적습니다. 28개 파일을 커밋 `df2e7e98a4`에서 네 프로세스로 돌렸습니다.
+
+| 파일 | 통과 | 실패 | 예상 실패 | 건너뜀 |
+|---|---|---|---|---|
+| `test_acceptance_comparison_2026_12_30` | 3 | 0 | 0 | 0 |
+| `test_acceptance_guards_2026_12_30` | 881 | 0 | 0 | 0 |
+| `test_acceptance_old_python_2026_12_30` | 4 | 0 | 0 | 0 |
+| `test_closed_release_answers_2026_12_30` | 45 | 3 | 0 | 0 |
+| `test_crosscheck_comparison_2026_12_30` | 67 | 0 | 0 | 0 |
+| `test_crosscheck_life_2026_12_30` | 196 | 0 | 3 | 0 |
+| `test_crosscheck_nightjoins_2026_12_30` | 25 | 0 | 0 | 0 |
+| `test_earlier_return_records_2027_01_01` | 4 | 0 | 0 | 0 |
+| `test_every_test_has_a_lane_2026_12_30` | 22 | 0 | 0 | 0 |
+| `test_held_passes_answers_2026_12_30` | 148 | 0 | 0 | 0 |
+| `test_in_process_client_2026_12_31` | 3 | 0 | 0 | 0 |
+| `test_journey_notices_2026_12_30` | 65 | 0 | 0 | 0 |
+| `test_label_save_form_2026_12_29` | 2 | 0 | 0 | 0 |
+| `test_life_last_sample_2026_12_31` | 102 | 0 | 0 | 0 |
+| `test_life_sentences_2026_12_30` | 82 | 0 | 0 | 0 |
+| `test_life_sweep_2026_12_31` | 22 | 1 | 0 | 0 |
+| `test_opened_server` | 4 | 0 | 0 | 0 |
+| `test_preview_comparison_2026_12_30` | 15 | 0 | 0 | 0 |
+| `test_published_evaluations` | 30 | 0 | 0 | 0 |
+| `test_release_gate` | 59 | 0 | 0 | 0 |
+| `test_repository_checks` | 20 | 0 | 0 | 0 |
+| `test_return_before_switch_2026_12_31` | 40 | 0 | 0 | 0 |
+| `test_return_copies_2026_12_24` | 51 | 0 | 0 | 0 |
+| `test_return_goes_on_2026_12_31` | 20 | 0 | 0 | 0 |
+| `test_service_text_encoding` | 5 | 0 | 0 | 0 |
+| `test_site_time_guard` | 71 | 0 | 0 | 0 |
+| `test_upgrade_report_words_2026_12_30` | 4 | 0 | 0 | 0 |
+| `test_upgrade_settings_2026_12_22` | 25 | 0 | 0 | 0 |
+| 합 | 2015 | 4 | 3 | 0 |
+
+예상 실패 셋은 K98, K99, K100입니다. 실패 넷은 다음과 같습니다.
+
+- `test_life_sweep_2026_12_31` 1건: 공개판의 답을 바꾼 단계에서 표에 없는 조용한 변경 5개였습니다. 까닭을 표에 적고(`ad5ae6aef4`) 다시 돌렸습니다. 결과는 18.2의 표입니다.
+- `test_closed_release_answers_2026_12_30` 3건: 시험이 만든 둘째 프로젝트의 답이 첫 프로젝트의 번호를 말했습니다. 목록과 프로젝트가 같은 번호를 말해야 한다는 새 규칙이 맞게 거절했습니다. 규칙은 그대로 두고 시험 자료의 번호를 고쳤습니다(`2408f10b5f`). 단언은 바꾸지 않았습니다. 고친 뒤 48건이 모두 통과했습니다.
+
+`deploy/upgrade`를 읽는 여섯 파일(`test_crosscheck_upgrade_merge_2026_12_28`, `test_crosscheck_deploy_2026_12_22`, `test_acceptance_rollback_2026_12_22`, `test_backup_secrets_by_hand_2026_12_22`, `test_crosscheck_longlocks_2026_12_30`, `test_site_zone_installation_2026_12_24`)은 마지막 도구로 214건 통과, 실패 0건, 1건 건너뜀입니다. 건너뛴 것은 네트워크에서 이미지를 만드는 사례로 호스티드에서만 돕니다.
+
+`test_upgrade_changes_2026_12_23`, `test_upgrade_comparison`, `test_data_names_2026_12_29`, `test_crosscheck_openmarks_second_2026_12_31`은 K124~K128의 커밋 `01126c02e7`에서 다른 네 파일과 함께 돌려 497건이 모두 통과했습니다. 그 뒤로 제품 코드와 업그레이드 도구는 바뀌지 않았습니다.
+
+화면의 시험은 실제 페이지를 읽는 `crosscheckPageread.test.tsx`에서 100건 가운데 88건이 통과하고 12건이 예상 실패입니다. V41과 V42가 통과합니다.
+
+**규칙을 하나씩 끈 결과.** 모두 켜면 초록인 사례에서 규칙 하나만 껐습니다.
+
+규칙마다 같은 123건을 돌렸습니다.
+
+| 끈 규칙 | 실패 | 통과 |
+|---|---|---|
+| `as_restored` | 1 | 122 |
+| `before_the_removal` | 5 | 118 |
+| `called_wrong` | 19 | 104 |
+| `held_before` | 9 | 114 |
+| `lacking` | 3 | 120 |
+| `miscounted` | 1 | 122 |
+| `one_moment` | 1 | 122 |
+| `on_the_way` | 5 | 118 |
+| `queue_whole` | 4 | 119 |
+| `registered` | 8 | 115 |
+| `rests` | 30 | 93 |
+| `said_alike` | 9 | 114 |
+| `said_twice` | 13 | 110 |
+
+마지막 답을 표본과 견주는 `every_photo`의 부분과 K112의 두 번째 물음은 따로 끄지 않았습니다. 검토자의 K108, K109, K112 사례가 고치기 전에 빨강이고 지금 초록입니다.
+
+**공개된 값.** 합성 시험 서버의 통보 서명 값이 첫 녹화에 한 번 들어 있었고, 공개 확인 브랜치의 스냅샷 하나(01-01 01:17)로 나갔습니다. 첫 녹화는 기계의 이름과 경로만 지우는 저장소 밖의 스크립트로 만들었고, 저는 그 결과에 통보 설정의 답이 들어 있는지 보지 않은 채 호스티드 실행에 올렸습니다. 이것을 보았어야 하는 걸음은 녹화를 파일에 쓰는 걸음과 올리기 전에 더한 줄을 읽는 걸음이며, 둘 다 비밀 값을 찾지 않았습니다. 작업 브랜치의 커밋에는 이 값이 없지만, 공개 확인 브랜치의 기록에는 남아 있습니다. 그 서버는 시험 중에만 있었고 지금은 없으며, 회사 자료나 실제 설치의 값은 아닙니다. 지금은 쓰는 프로그램이 규칙으로 빼고 시험이 파일을 봅니다(18.12).
+
+### 18.10 돌리지 않은 것
+
+- 넘겨받은 대로 `test_upgrade_return_2026_12_22`와, `upgrade_return`을 이름으로 부르는 34개 파일 가운데 위의 표에 없는 것은 돌리지 않았습니다. **이 라운드가 그 도구를 바꿨으므로 이 파일들의 확인이 남아 있습니다.**
+- K125의 4단계(데이터의 일부가 이미 바뀐 경우)와 K119의 화면에서 다시 판정하는 걸음은 시험하지 않았습니다.
+- 모든 자리를 묻는 `LIFE_SWEEP=whole`은 돌리지 않았습니다.
+- 여정이 아닌 전체 백엔드 시험은 돌리지 않았습니다.
+
+### 18.11 K119, K124~K128: 중간 도구가 남긴 기록
+
+공개판 `888996cf5f`에는 되돌리기가 없으므로 거기서 바로 업그레이드하면 K124와 K125의 기록은 생기지 않습니다. 둘 다 배포하지 않은 중간 도구를 써야 생깁니다. 이 경계는 검토자가 확인한 것을 그대로 받았습니다.
+
+- **K124.** `phase`가 `returning`이고 `asked`가 없으면 `openedAt`이나 `installing`이 있어도 앞선 도구의 기록입니다. 빈 목록은 있는 것으로 봅니다. `upgrade_return.begun_earlier`, `deploy/upgrade`의 `begun_earlier`, `deploy/prepared.py`가 같은 규칙을 씁니다. 기록의 모양 72가지를 세 곳에 물어 답이 같은지 봅니다. 출력된 명령과 지금의 `deploy/upgrade --return`은 모두 새 기록을 보여 주고 확인을 기다립니다.
+- **같은 자리에서 더 고친 것.** 앞선 도구로 끝낸 업그레이드를 지금의 셸로 되돌리면 되돌리는 일은 보관된 앞선 프로그램이 합니다. 그것이 끊기면 K124의 기록이 남습니다. 그래서 시작하기 전에 지금의 도구와 프로그램을 `.team-previous/running`에 둡니다. 다음 명령은 그것을 부르므로 설치 폴더가 이미 이전 버전이어도 됩니다.
+- **K119.** `docs/deploy.md`의 "불합격 기록이 `.after-upgrade-` 폴더에만 있을 때"에 원장의 자리, 검사와 사진 번호로 찾는 명령, 서비스에서 다시 판정하는 순서를 적었습니다. 시험은 문서의 명령을 그대로 꺼내 실행합니다. 화면에서 다시 판정하는 걸음은 시험하지 않았습니다.
+- **K125.** 확인 정보가 없는 사본은 여전히 거절합니다. 이제 사본의 자리, 지금 실행 중인 버전, 아무것도 바꾸지 않았다는 것, 문서의 절을 말합니다. 업그레이드, `--return`, `--from-backup`, `--discard-previous`가 같은 말을 합니다. 새 절 "확인할 수 없는 되돌리기용 사본"에서 사본을 옮기는 명령(3단계)은 시험이 그대로 실행하며, 불합격이 남고 다음 업그레이드가 끝까지 갑니다. **데이터의 일부가 이미 바뀐 경우(4단계)는 시험하지 않았습니다.**
+- **K126.** `.gitattributes`에 한 줄을 넣어 오프라인 묶음에서 뺐습니다. 이 파일을 여는 것은 저장소의 시험뿐이며, 설치된 폴더에서 도는 시험은 쓰지 않습니다.
+- **K127.** 대조 클라이언트가 받은 바이트를 그대로 넘기고 한 번만 풉니다.
+- **K128.** 서비스를 멈추기 전의 미리 보기는 "되돌리기가 아직 끝나지 않았습니다. 끝날 때까지 라인 입력을 열지 말고 라인은 모든 부품을 재검으로 보내십시오."라고 적습니다. 서비스를 멈춘 뒤의 문장은 그대로입니다.
+
+바꾼 시험의 줄입니다.
+
+| 파일 | 예전 | 지금 |
+|---|---|---|
+| `test_crosscheck_life_2026_12_30.py` | K124, K125, K126, K128의 `@gap` 네 줄, K127의 `pytest.param(True, marks=gap("K127"))` | 표시만 지웠습니다(K127은 `[False, True]`). 사례로는 여덟입니다 |
+| `test_return_before_switch_2026_12_31.py`, `test_a_finished_upgrade_and_the_word_are_no_earlier_form` | `begun_earlier(dict(phase="returning"))` | `begun_earlier(dict(phase="returning", asked=[]))` |
+| 같은 사례 | `not begun_earlier(dict(phase="returning", openedAt=LATER))` | `not begun_earlier(dict(phase="opened", openedAt=LATER))`. 그리고 `returning`은 `asked`가 없으면 앞선 것, 있으면 아닌 것(모양 셋) |
+| 같은 파일, `test_no_sentence_names_the_kept_tool_of_an_earlier_release` | `mark(…, phase=phase, installing=True)` | `mark(…, phase=phase, installing=True, asked=[])`. 오늘의 기록에는 언제나 `asked`가 있습니다 |
+| `test_return_goes_on_2026_12_31.py`, `test_a_reject_made_while_the_return_was_cut_short_is_shown_and_needs_consent` | `upgrades.NONE_RUNS in asked.stdout` | `WAITS in asked.stdout and upgrades.NONE_RUNS not in asked.stdout` |
+
+새 시험은 `test_earlier_return_records_2027_01_01.py`입니다.
+
+## 19. 학습 성과를 확인하지 못한 모델의 사유 (AJ1)
+
+모델 폴더에 `learning-check-failed` 표시가 있으면 그 모델이 양품으로 본 사진은 `learning_check_failed` 사유로 사람을 기다립니다. 비교는 이 사유를 아무 데서나 받아들이지 않습니다. 표시가 있는지 데이터 폴더에서 직접 확인하고(`carries_the_mark`), 표시가 있는 모델일 때만 맞는 말로 봅니다.
+
+| 답 | 규칙 |
+|---|---|
+| `/models`의 `learningCheckFailed` | 표시가 있는 모델에서만 참이고, 없는 모델에서는 거짓입니다. 전에는 언제나 거짓이어야 했습니다. |
+| 재검으로 바뀌어 나가는 합격 통보 (`held_reasons`) | 통보의 `modelId`에 표시가 있을 때만 이 사유를 받아들입니다. |
+| `continue` 단계에서 다시 읽은 사진 (`another_photo`) | 그 검사를 한 모델에 표시가 있을 때만 이 사유를 받아들입니다. |
+
+사진, 줄, CSV, 판정, 검색, 검토 목록, 홈, 추이의 규칙은 바꾸지 않았습니다. 공개 버전의 합격에는 모델 파일의 지문이 없어서 표시가 있어도 `model_files_unconfirmed`가 먼저 나옵니다. 그 자리에 새 사유가 나오면 다른 점으로 남습니다.
+
+지금 여정에는 이 사유가 나오지 않습니다. 여정은 분류 모델만 학습하고, 공개 버전(2026-12-17)에는 학습이 끝날 때의 점검이 없어 표시도 없습니다. 규칙은 `test_learning_check_holds_passes_2026_12_31.py`가 표시가 있을 때와 없을 때로 나누어 확인합니다.

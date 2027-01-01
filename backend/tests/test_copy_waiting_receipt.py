@@ -1,6 +1,7 @@
 """R741: both receipt reads are after withdrawal, even when the ledger is locked."""
 from contextlib import closing
 import sqlite3
+import time
 from threading import get_ident
 
 import pytest
@@ -334,11 +335,18 @@ def test_correction_on_each_page_at_change_and_upgrade(floor, monkeypatch, cause
         assert not _read_warning(floor, part, "correctionWarning")
     elif owed:
         from backend.api.v2 import notice_follow
-        for _ in range(20):
+        deadline = time.monotonic() + 60
+        while True:
             notice_follow._seen.pop(str(directory), None)
-            told.send()
-            if not told.listed():
-                break
+            try:
+                told.send()
+                if not told.listed():
+                    break
+            except sqlite3.OperationalError as exc:
+                if not record_wait.busy(exc):
+                    raise
+            assert time.monotonic() < deadline, "the receiver has not confirmed the correction"
+            time.sleep(.1)
         assert told.told() == (REVIEW, 1)
         assert not _read_warning(floor, part, "correctionWarning")
 
@@ -685,3 +693,124 @@ def test_findings_warn_only_for_an_open_pass_file_and_missing_only_for_a_possibl
     assert {row["photoId"] for row in rows if row["warnsPhoto"]} == {1, 7, 8, 9}
     assert all(row["warnsPhoto"] == (i < 4) for i, row in enumerate(rows))
     assert not any(row["photoId"] == 11 for row in rows)
+
+
+def test_returns_count_the_surviving_photos_once_before_the_page_limit(tmp_path, monkeypatch):
+    from backend.api.v2 import carried
+
+    project = {"project_dir": str(tmp_path)}
+    directory = store.v2_dir(project)
+    directory.mkdir()
+    with decision_records.connection(directory) as db:
+        db.execute("insert or replace into mes.carry_index values(1,1,1,4,'2029')")
+        for run, pid, at in (("run", 1, "2026"), ("run", 2, "2027"), ("run", 1, "2028"), ("gone", 1, "2029")):
+            db.execute("insert or replace into mes.carry_returned values(?,?,?)", (run, pid, at))
+    monkeypatch.setattr(carried, "_deleted", lambda _: {"gone"})
+    monkeypatch.setattr(carried, "SHOWN", 1)
+    page = carried.returned(project)
+    assert page["count"] == 2 and page["at"] == "2028"
+    assert page["items"] == [dict(run="run", photoId=1, name=None, at="2028")]
+
+
+@pytest.mark.parametrize("changes", [1, 3])
+def test_single_person_passes_retry_a_changed_ledger_or_say_busy(tmp_path, monkeypatch, changes):
+    from backend.api.v2 import carried
+    from backend.api.v2.errors import ApiV2Error
+
+    project = {"project_dir": str(tmp_path)}
+    directory = store.v2_dir(project)
+    directory.mkdir()
+    with decision_records.connection(directory) as db:
+        db.execute("insert or replace into mes.line_single_checked values(1,'2026',1)")
+        db.execute("insert into mes.line_single_passes values('1','a',null,'reviewer','2026')")
+    execute, commits = record_wait.Ledger.execute, []
+
+    def between(db, sql, *args):
+        if "from mes.line_single_passes" in sql and len(commits) < changes:
+            with closing(sqlite3.connect(directory / decision_records.FILE, timeout=0)) as other, other:
+                other.execute("insert into line_single_passes values(?,'b',null,'reviewer','2026')", (len(commits) + 2,))
+                other.execute("update line_single_checked set count=count+1")
+            commits.append(1)
+        return execute(db, sql, *args)
+
+    monkeypatch.setattr(record_wait.Ledger, "execute", between)
+    if changes == 1:
+        answer = carried.single_passes(project)
+        assert answer["count"] == len(answer["items"]) == 2
+    else:
+        with pytest.raises(ApiV2Error) as stopped:
+            carried.single_passes(project)
+        assert stopped.value.code == "record_file_in_use"
+    assert len(commits) == changes
+
+
+def test_a_present_pass_is_not_called_a_withdrawal_by_an_older_observation(tmp_path):
+    project = {"project_dir": str(tmp_path)}
+    directory = store.v2_dir(project)
+    directory.mkdir()
+    with decision_records.connection(directory) as db:
+        for pid, (state, detail) in enumerate(((live_copies.MISSING, live_copies.NO_PASS_FOLDER),
+                                                (live_copies.MISSING, "not_in_pass_folder"),
+                                                (live_copies.FAILED, live_copies.PLACE_UNKNOWN),
+                                                (live_copies.FAILED, live_copies.RELEASED)), 1):
+            _queue_copy(db, pid, state, PASS, PASS, detail)
+        assert live_copies.copy_warning(db, "run") is None
+    page = live_copies.issues(project)
+    assert len(page["items"]) == 4 and page["warnsPhoto"] == page["inPassFolder"] == 0
+    assert not any(row["warnsPhoto"] or row["inPassFolder"] for row in page["items"])
+
+
+def test_only_a_replacement_without_its_original_warns_until_recorded(tmp_path):
+    project = {"project_dir": str(tmp_path)}
+    directory = store.v2_dir(project)
+    directory.mkdir()
+    with decision_records.connection(directory) as db:
+        for pid, state in enumerate((live_copies.GONE, live_copies.MOVED), 1):
+            _queue_copy(db, pid, state, REVIEW, PASS, live_copies.REPLACED)
+            db.execute('''insert into mes.copy_findings(run,pid,publication,kind,name,folder,went,foundAt)
+                          values('run',?,'',?,'other.png','out',?,'now')''', (pid, live_copies.REPLACED, REVIEW))
+        assert live_copies.copy_warning(db, "run", 1) == live_copies.MISSING_WARNING
+        assert live_copies.copy_warning(db, "run", 2) is None
+    page = live_copies.issues(project)
+    assert (page["inPassFolder"], page["warnsPhoto"]) == (0, 1)
+    first, second = page["items"]
+    assert first["warnsPhoto"] and not second["warnsPhoto"]
+    with decision_records.connection(directory) as db:
+        live_copies.acknowledge(db, [("run", 1, "", first["finding"])], "부품을 확인했습니다.", "operator")
+        assert live_copies.copy_warning(db, "run") is None
+
+
+def test_assistant_keeps_only_the_copy_counts_and_fixed_warning():
+    from backend.assistant.runtime import Runtime
+
+    compact = object.__new__(Runtime).compact
+    counts = dict(inPassFolder=1, warnsPhoto=2)
+    for sentence in (live_copies.WITHDRAW_WARNING, live_copies.MISSING_WARNING, live_copies.REMOVE_WARNING):
+        answer = compact({}, dict(passCopyWarning=sentence, passCopyIssues=dict(counts, items=[dict(path="out")])))
+        assert answer == dict(passCopyWarning=sentence, passCopyIssues=counts)
+    assert not compact({}, dict(passCopyWarning="out"))
+
+
+def test_missing_folder_is_distinguished_from_an_absent_copy_across_pages(tmp_path):
+    from backend.api.v2.operations_status import PassCopyIssues
+
+    project = {"project_dir": str(tmp_path)}
+    directory = store.v2_dir(project)
+    directory.mkdir()
+    with decision_records.connection(directory) as db:
+        _queue_copy(db, 1, live_copies.MISSING, REVIEW, PASS, live_copies.NO_PASS_FOLDER)
+        _queue_copy(db, 2, live_copies.MISSING, REVIEW, PASS, "not_in_pass_folder")
+        for pid in range(3, live_copies.SHOWN + 3):
+            _queue_copy(db, pid, live_copies.PENDING, REVIEW, PASS)
+    first = live_copies.issues(project)
+    assert first["next"] == live_copies.SHOWN
+    last = live_copies.issues(project, offset=first["next"])
+    for page in (first, last):
+        assert page["missing"] == 2 and page["passFolderMissing"] == 1
+        sent = PassCopyIssues(**page).model_dump(mode="json")
+        assert sent["passFolderMissing"] == 1
+        for rows in (page["items"], sent["items"]):
+            if page is first:
+                assert all("passFolderMissing" not in row for row in rows)
+            else:
+                assert [(row["photoId"], row["passFolderMissing"]) for row in rows] == [(1, True), (2, False)]

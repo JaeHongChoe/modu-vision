@@ -2,6 +2,7 @@ import { expect, it } from 'vitest';
 import { createHttpApi } from './api/http';
 import { withWithdrawals, withdrawalBook } from './api/withdrawalWarnings';
 import { place, shownAt } from './domain/withdrawal';
+import { servedStatus } from './testCopies';
 
 const copy = '사본을 확인하십시오.';
 const notice = '수신 여부를 확인하십시오.';
@@ -19,7 +20,9 @@ const others = Array.from({ length: 20 }, (_, i) => ({ ...row, photoId: i + 1 })
 
 function tab() {
   let answer: object = {};
-  const api = withWithdrawals(createHttpApi({ fetch: async () => Response.json(await answer) }));
+  const api = withWithdrawals(
+    createHttpApi({ fetch: async () => Response.json(servedStatus(await answer)) }),
+  );
   const book = withdrawalBook(api);
   return {
     write(id = 'p') {
@@ -68,7 +71,7 @@ it.each(['released', 'unconfirmed', 'missing', 'unclear'])(
       passCopyIssues: {
         items: [{ run: 'r', photoId: 21, state }],
         next: null,
-        inPassFolder: 0,
+        inPassFolder: Number(state === 'released' || state === 'unconfirmed'),
         missing: 0,
         waiting: 0,
         [state]: 1,
@@ -81,7 +84,7 @@ it.each(['released', 'unconfirmed', 'missing', 'unclear'])(
   },
 );
 
-it('열린 21건 중 첫 20건만 받으면 표시가 오래 남고 마지막 쪽까지 한 번에 받으면 사라진다', async () => {
+it('열린 21건 중 20건만 싣고 끝이라고 한 모순된 답은 표시를 남기고 온전한 답이 거둔다', async () => {
   const t = tab();
   await t.write();
   const page = { missing: 0, waiting: 21, inPassFolder: 21, items: others, next: 20 };

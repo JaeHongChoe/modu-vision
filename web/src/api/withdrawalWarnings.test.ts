@@ -1,9 +1,18 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { place, shownAt, WARNING_FIELDS } from '../domain/withdrawal';
+import { servedCopies, servedStatus } from '../testCopies';
 import { createHttpApi } from './http';
 import type { Api } from './types';
-import { WITHDRAWAL_SOURCES, withdrawalBook, withWithdrawals } from './withdrawalWarnings';
+import {
+  firstLists,
+  followed,
+  listsOf,
+  remaining,
+  WITHDRAWAL_SOURCES,
+  withdrawalBook,
+  withWithdrawals,
+} from './withdrawalWarnings';
 
 const generated = readFileSync(new URL('./generated.ts', import.meta.url), 'utf8');
 
@@ -61,13 +70,13 @@ const CALLS: Record<string, (api: Api) => Promise<unknown>> = {
   'POST /drift/watch/recheck': (a) => a.field!.recheckPasses('p', 'h'),
   'POST /drift/watch/release': (a) => a.field!.releaseHold('p', '사유', 'h'),
   'POST /drift/watch/reference': (a) => a.field!.buildReference('p'),
+  'GET /inspections': (a) => a.listInspections('p'),
   [`GET ${at}`]: (a) => a.getInspection('p', 'r'),
   [`GET ${at}/photos`]: (a) => a.listInspectionRows('p', 'r'),
   'GET /operations-status': (a) => a.operationsStatus('p'),
 };
 /** 화면이 경고를 읽지 않는 답과 그 까닭 */
 const NOT_READ: Record<string, string> = {
-  'GET /inspections': '서버가 목록에는 경고를 싣지 않는다',
   'GET /drift/watch': '서버가 다시 읽은 변화 감시에는 경고를 싣지 않는다. 운영 현황이 말한다',
   [`GET ${at}/rows`]: '화면은 같은 답을 /photos로 읽는다',
 };
@@ -94,13 +103,20 @@ describe('경고를 실을 수 있는 모든 답', () => {
     const found = operations();
     expect(found.length).toBeGreaterThan(10);
     expect(found.sort()).toEqual([...Object.keys(CALLS), ...Object.keys(NOT_READ)].sort());
-    expect(WITHDRAWAL_SOURCES).toHaveLength(Object.keys(CALLS).length);
+    // 사본의 다음 목록은 경고를 싣지 않고 앞 목록에 이어지기만 한다.
+    const warned = WITHDRAWAL_SOURCES.filter((source) => !('follows' in source));
+    expect(warned).toHaveLength(Object.keys(CALLS).length);
   });
 
   it.each(Object.entries(CALLS))('%s의 경고를 그대로 남긴다', async (operation, call) => {
     const { api, sent, said } = server({
       ...WARNED,
-      items: operation.endsWith('/photos') ? [{ id: 3, ...WARNED }] : [],
+      items:
+        operation === 'GET /inspections'
+          ? [{ id: 'r', ...WARNED }]
+          : operation.endsWith('/photos')
+            ? [{ id: 3, ...WARNED }]
+            : [],
     });
     await call(api);
     const [method, path] = operation.split(' ') as [string, string];
@@ -157,7 +173,7 @@ describe('사본의 목록', () => {
       status: (issues: object, warned = true) => {
         answer = {
           ...(warned && { passCopyWarning: TEXT }),
-          passCopyIssues: { missing: 0, next: null, ...issues },
+          passCopyIssues: servedCopies({ missing: 0, next: null, ...issues }),
         };
         return api.operationsStatus('p');
       },
@@ -178,6 +194,23 @@ describe('사본의 목록', () => {
       recount: () => book.recount('p'),
       unsettled: () => book.unsettled('p'),
       firstListOnly: () => book.firstListOnly('p'),
+      /** 다음 목록을 읽는다 */
+      follow: (issues: object, offset = 20) => {
+        answer = servedCopies({ missing: 0, next: null, ...issues });
+        return api.listPassCopies('p', offset);
+      },
+      async refresh(issues: object) {
+        const prior = listsOf(book, 'p')!;
+        const start = firstLists(prior.first);
+        answer = servedCopies({ missing: 0, next: null, ...issues });
+        const page = await api.listPassCopies('p', start.next!);
+        book.refreshed('p', prior, followed(start, page));
+      },
+      replacing: () => !!listsOf(book, 'p')?.replacing,
+      limit: () => book.listLimit('p'),
+      stale: () => book.listsStale('p'),
+      read: () => listsOf(book, 'p')!.rows.length,
+      rest: () => remaining(listsOf(book, 'p')!, book.listsStale('p')),
       /** 물은 뒤 답을 손으로 보내는 사진 목록 */
       lateRows: (...ids: number[]) => {
         let send = () => {};
@@ -199,7 +232,7 @@ describe('사본의 목록', () => {
         });
         const done = api.operationsStatus('p');
         return async (body: object) => {
-          send(body);
+          send(servedStatus(body));
           await done;
         };
       },
@@ -264,6 +297,7 @@ describe('사본의 목록', () => {
     ['다음 쪽', { next: undefined }],
     ['찾지 못한 사본의 수', { missing: undefined }],
     ['대기 사본의 수', { waiting: undefined }],
+    ['경고를 띄우는 사본의 수', { warnsPhoto: undefined }],
   ])('반드시 실어야 하는 값을 빠뜨린 답은 맞지 않는 답이다: %s', async (_, lacking) => {
     const d = desk();
     await d.rows(4);
@@ -284,12 +318,12 @@ describe('사본의 목록', () => {
   it('빠뜨려도 되는 수가 없는 답은 나머지로 표시를 거둔다', async () => {
     const d = desk();
     await d.decide(3);
-    // released와 folderChanged 따위를 싣지 않았고, 합격 폴더의 수도 없으므로 개수는 말하지 않는다.
-    await d.status({ waiting: 1, items: [withdrawn] });
+    // released 따위를 싣지 않았고, 합격 폴더의 수가 없으면 0이다.
+    await d.status({ waiting: 0, missing: 1, items: [{ ...row, photoId: 1, state: 'missing' }] });
     expect([d.count(), d.unsettled(), d.marks()]).toEqual([0, false, ['photo/1']]);
   });
 
-  it('목록에 다음 쪽이 있는 답은 수를 보이고, 쓰기의 사본 표시만 남긴다', async () => {
+  it('목록에 다음 쪽이 있는 답은 수를 보이고, 쓴 것이든 읽은 것이든 사본의 표시를 남긴다', async () => {
     const d = desk();
     const items = Array.from({ length: 20 }, (_, i) => ({ ...withdrawn, photoId: i + 101 }));
     await d.decide(1);
@@ -298,7 +332,7 @@ describe('사본의 목록', () => {
     expect(d.marks()).toContain('photo/1');
     await d.rows(2);
     await d.status({ waiting: 0, missing: 21, inPassFolder: 0, items: [], next: 20 }, false);
-    expect([d.count(), d.marks()]).toEqual([0, ['photo/1']]);
+    expect([d.count(), d.marks()]).toEqual([0, expect.arrayContaining(['photo/1', 'photo/2'])]);
   });
 
   it('맞지 않는 답이 잇달아 와도 다시 물을 까닭은 하나이고, 맞는 답이 수와 표시를 바로잡는다', async () => {
@@ -373,7 +407,29 @@ describe('사본의 목록', () => {
     [{ state: 'missing' }, true],
     [{ state: 'released' }, true],
     [{ state: 'unconfirmed' }, true],
-    [{ state: 'waiting', place: null, target: '재검', folderChanged: true }, true],
+    [
+      {
+        state: 'waiting',
+        place: null,
+        target: '재검',
+        folderChanged: true,
+        inPassFolder: true,
+        warnsPhoto: true,
+      },
+      true,
+    ],
+    // 합격 폴더에 들어간 적이 없는 재검 사본
+    [
+      {
+        state: 'waiting',
+        place: null,
+        target: '불합격',
+        folderChanged: true,
+        inPassFolder: false,
+        warnsPhoto: false,
+      },
+      false,
+    ],
     // 합격 폴더를 떠났다고 확인된 사본은 옮길 일이 남았어도 표시를 붙들지 않는다.
     [{ state: 'waiting', place: '재검', target: '불합격' }, false],
     [{ state: 'waiting', place: null, target: '합격', folderChanged: true }, false],
@@ -386,30 +442,18 @@ describe('사본의 목록', () => {
     const d = desk();
     await d.decide(1);
     const { state, folderChanged } = item as { state: string; folderChanged?: boolean };
-    await d.status(
-      {
-        waiting: 0,
-        inPassFolder: 0,
-        folderChanged: folderChanged ? 1 : 0,
-        [state]: 1,
-        items: [{ ...row, photoId: 1, inPassFolder: false, ...item }],
-      },
-      false,
-    );
+    const page = {
+      waiting: 0,
+      folderChanged: folderChanged ? 1 : 0,
+      [state]: 1,
+      items: [{ ...row, photoId: 1, ...item }],
+    };
+    await d.status(page, holds);
     expect(d.marks()).toEqual(holds ? ['photo/1'] : []);
-    // 읽은 표시는 합격 폴더에 남은 취소 사본만 붙든다.
     const read = desk();
     await read.rows(1);
-    await read.status(
-      {
-        waiting: 0,
-        folderChanged: folderChanged ? 1 : 0,
-        [state]: 1,
-        items: [{ ...row, photoId: 1, inPassFolder: false, ...item }],
-      },
-      false,
-    );
-    expect(read.marks()).toEqual([]);
+    await read.status(page, holds);
+    expect(read.marks()).toEqual(holds ? ['photo/1'] : []);
   });
 
   const others = (from: number, length: number, over: object = {}) =>
@@ -446,7 +490,8 @@ describe('사본의 목록', () => {
     await d.decide(3);
     for (const count of [0, 1]) {
       const old = { ...withdrawn, photoId: 9, inPassFolder: undefined };
-      await d.status({ waiting: 1, inPassFolder: count, items: [old] }, count > 0);
+      const more = { warnsPhoto: undefined, inPassFolder: count, items: [old] };
+      await d.status({ waiting: 1, ...more }, count > 0);
       expect([d.count(), d.notices(), d.marks()]).toEqual([null, true, ['photo/1', 'photo/3']]);
     }
     expect(d.unsettled()).toBe(true);
@@ -459,9 +504,14 @@ describe('사본의 목록', () => {
     await d.status({ waiting: 2, inPassFolder: 2, items: [withdrawn, second] });
     await d.decide(3);
     const page = { ...NONE, waiting: 40, next: 20 };
-    // 다른 종류의 수를 싣지 않은 첫 쪽은 그 종류가 다음 쪽에 없다고 말하지 않았다.
-    await d.status({ waiting: 40, next: 20, inPassFolder: 1, items: [withdrawn, ...plans(19)] });
-    expect(d.marks()).toEqual(['photo/1', 'photo/3']);
+    // 경고를 띄우는 사본이 다음 쪽에 하나 더 있으면 그것이 3번인지 알 수 없다.
+    await d.status({
+      ...page,
+      warnsPhoto: 2,
+      inPassFolder: 1,
+      items: [withdrawn, ...plans(19)],
+    });
+    expect(d.marks()).toEqual(['photo/1', 'photo/2', 'photo/3']);
     await d.status({ ...page, inPassFolder: 1, items: [withdrawn, ...plans(19)] });
     expect([d.count(), d.marks()]).toEqual([1, ['photo/1']]);
     await d.decide(3);
@@ -477,6 +527,7 @@ describe('사본의 목록', () => {
       ...['missing', 'released', 'unconfirmed', 'found', 'folderChanged'].map((kind) => ({
         ...page,
         [kind]: 1,
+        inPassFolder: Number(kind !== 'missing'),
       })),
     ]) {
       await d.line();
@@ -505,7 +556,7 @@ describe('사본의 목록', () => {
   });
 
   it.each(['missing', 'released', 'unconfirmed', 'found', 'folderChanged'])(
-    '%s가 있으면 제목에 수를 적지 않고, 합격 폴더의 사본이라고 밝히는 문장만 수를 받는다',
+    '%s도 합격 폴더에 포함되면 제목에 함께 세고 미발견이면 알림에서만 센다',
     async (kind) => {
       const d = desk();
       await d.decide(3);
@@ -514,13 +565,14 @@ describe('사본의 목록', () => {
         ...second,
         photoId: 3,
         state,
-        inPassFolder: false,
+        inPassFolder: kind !== 'missing',
         folderChanged: kind === 'folderChanged',
       };
       const items = [item, withdrawn, ...plans(18)];
       const page = { ...NONE, waiting: 40, inPassFolder: 1, next: 20 };
-      await d.status({ ...page, [kind]: 1, items });
-      expect([d.count(), d.inPass(), d.recount()]).toEqual([0, 1, 0]);
+      const missing = kind === 'missing';
+      await d.status({ ...page, [kind]: 1, items, inPassFolder: missing ? 1 : 2 });
+      expect([d.count(), d.inPass(), d.recount()]).toEqual([missing ? 0 : 2, missing ? 1 : 2, 0]);
       expect(d.marks()).toEqual(['photo/1', 'photo/3']);
       await d.status({ ...page, items: [withdrawn, ...plans(19)] });
       expect([d.count(), d.marks()]).toEqual([1, ['photo/1']]);
@@ -555,6 +607,155 @@ describe('사본의 목록', () => {
     expect(d.firstListOnly()).toBe(false);
   });
 
+  describe('이어 읽은 목록도 수를 말해도 되는지를 함께 정한다 (WP11, WP14)', () => {
+    const first = { waiting: 21, inPassFolder: 21, items: others(101, 20), next: 20 };
+    const last = { ...first, items: others(121, 1), next: null };
+
+    it('다음 목록이 있으면 남은 수를 말하고, 모두 읽으면 합계만 말한다', async () => {
+      const d = desk();
+      await d.status(first);
+      expect([d.count(), d.rest(), d.limit()]).toEqual([21, 1, null]);
+      await d.follow(last);
+      expect([d.count(), d.rest(), d.limit(), d.read()]).toEqual([21, 0, null, 21]);
+      // WP25 첫 쪽이 바뀌어도 이미 연 뒷장을 다시 읽을 때까지 지난 행을 둔다.
+      await d.status(first);
+      expect(d.read()).toBe(21);
+      await d.status({ ...first, moved: 1 });
+      expect([d.read(), d.rest(), d.replacing()]).toEqual([21, 0, true]);
+      await d.refresh(last);
+      expect([d.read(), d.rest(), d.replacing()]).toEqual([21, 0, false]);
+    });
+
+    it('수를 정할 수 없으면 읽을 목록이 있는지에 따라 까닭을 나누고, 표시는 그대로 둔다', async () => {
+      const d = desk();
+      await d.rows(1, 2);
+      await d.status(first);
+      await d.status(first);
+      expect([d.count(), d.limit()]).toEqual([null, 'more']);
+      const marks = d.marks();
+      await d.follow(last);
+      expect([d.count(), d.limit(), d.marks()]).toEqual([null, 'every', marks]);
+      await d.status(first);
+      expect([d.count(), d.limit(), d.read()]).toEqual([null, 'every', 21]);
+      // 이어 읽은 답이 맞지 않으면 다시 묻는 중이므로 까닭도 말하지 않는다.
+      await d.status({ ...first, moved: 1 });
+      expect([d.limit(), d.replacing()]).toEqual([null, true]);
+      await d.refresh({ ...last, items: [] });
+      expect([d.limit(), d.stale()]).toEqual([null, true]);
+      await d.status(first);
+      expect(d.limit()).toBe('more');
+      // 새 취소는 다시 묻는 중이다.
+      await d.decide(3);
+      expect(d.limit()).toBeNull();
+    });
+
+    it.each([
+      ['합계가 줄고 비었다', { waiting: 20, inPassFolder: 20, items: [], next: null }],
+      ['비었는데 합계는 그대로이다', { ...last, items: [] }],
+      ['끝이 아니라고 한다', { ...last, next: 40, items: [] }],
+      ['자리가 나아가지 않는다', { ...last, next: 20 }],
+      ['이미 읽은 행을 다시 싣는다', { ...last, items: others(120, 1) }],
+      ['행이 합계보다 많다', { ...last, items: others(121, 2) }],
+      ['종류가 달라졌다', { ...last, waiting: 20, missing: 1 }],
+    ])('첫 목록과 맞지 않으면 새 답까지 어떤 수도 말하지 않는다: %s', async (_, page) => {
+      const d = desk();
+      await d.rows(101);
+      await d.status(first);
+      const marks = d.marks();
+      const early = d.late();
+      await d.follow(page);
+      expect([d.count(), d.inPass(), d.rest(), d.stale(), d.limit(), d.read()]).toEqual([
+        null,
+        null,
+        0,
+        true,
+        null,
+        20,
+      ]);
+      expect(d.recount()).toBeGreaterThan(0);
+      expect(d.marks()).toEqual(marks);
+      // 그 전에 물은 답은 새 첫 목록이 아니다.
+      await early({ passCopyWarning: TEXT, passCopyIssues: { missing: 0, ...first } });
+      expect([d.count(), d.stale()]).toEqual([null, true]);
+      await d.status(first);
+      expect([d.count(), d.rest(), d.stale(), d.recount()]).toEqual([21, 1, false, 0]);
+    });
+
+    it('이전 서버의 답은 끝의 수를 견주지 않고 다음 목록을 잇되 남은 수는 말하지 않는다', async () => {
+      const d = desk();
+      const old = (items: object[]) => items.map((item) => ({ ...item, inPassFolder: undefined }));
+      const unsaid = { warnsPhoto: undefined };
+      await d.status({ ...first, ...unsaid, items: old(first.items) });
+      expect(d.rest()).toBe(0);
+      await d.follow({ ...last, ...unsaid, items: old(last.items) });
+      expect([d.read(), d.stale(), d.count()]).toEqual([21, false, null]);
+    });
+
+    it('다른 자리의 목록은 잇지 않는다', async () => {
+      const d = desk();
+      await d.status(first);
+      await d.follow(last, 0);
+      expect([d.read(), d.stale()]).toEqual([20, false]);
+    });
+  });
+
+  it.each([
+    ['경고를 띄우는 행이 그 수보다 적은', { warnsPhoto: 2 }],
+    ['경고를 띄우는 행이 그 수보다 많은', { warnsPhoto: 0 }],
+    [
+      '합격 폴더의 사본인데 경고를 띄우지 않는',
+      {
+        missing: 1,
+        warnsPhoto: 1,
+        items: [
+          { ...withdrawn, warnsPhoto: false },
+          { ...second, state: 'missing', inPassFolder: false },
+        ],
+      },
+    ],
+    [
+      '합격 폴더의 수가 경고를 띄우는 수보다 많은',
+      { inPassFolder: 3, warnsPhoto: 2, waiting: 3, next: 20 },
+    ],
+  ])('%s 답은 맞지 않는 답이다', async (_, over) => {
+    const d = desk();
+    await d.rows(4);
+    await d.decide(3);
+    await d.status({ waiting: 1, inPassFolder: 1, items: [withdrawn], ...over });
+    expect([d.count(), d.notices()]).toEqual([null, true]);
+    expect(d.marks()).toEqual(expect.arrayContaining(['photo/3', 'photo/4']));
+  });
+
+  it('제목의 수는 경고를 띄우는 사본이 모두 합격 폴더의 사본일 때만 적고, 종류와는 관계가 없다', async () => {
+    const d = desk();
+    const taken = { ...second, state: 'released', place: null };
+    await d.status({ waiting: 1, released: 1, inPassFolder: 2, items: [taken, withdrawn] });
+    expect([d.count(), d.inPass(), d.marks()]).toEqual([2, 2, ['photo/1', 'photo/2']]);
+    const gone = { ...second, state: 'missing', inPassFolder: false };
+    await d.status({ waiting: 1, missing: 1, inPassFolder: 1, items: [withdrawn, gone] });
+    expect([d.count(), d.inPass(), d.marks()]).toEqual([0, 1, ['photo/1', 'photo/2']]);
+  });
+
+  it('합격 폴더의 사본이 모두 실렸으면, 다른 사본이 다음 쪽에 있어 남은 옛 표시가 그 수를 흐리지 않는다', async () => {
+    const d = desk();
+    await d.rows(1, 2, 3, 4);
+    const lost = Array.from({ length: 19 }, (_, i) => ({
+      ...row,
+      photoId: i + 50,
+      state: 'missing',
+    }));
+    const page = {
+      waiting: 1,
+      missing: 20,
+      inPassFolder: 1,
+      items: [withdrawn, ...lost],
+      next: 20,
+    };
+    await d.status(page);
+    // 2, 3, 4번 가운데 많아도 하나만 목록 밖에 있지만 누구인지 모른다. 합격 폴더의 사본은 1번 하나이다.
+    expect([d.inPass(), d.count(), d.recount(), d.marks().length]).toEqual([1, 0, 0, 23]);
+  });
+
   it('먼저 물은 답이 늦게 와도 나중에 물은 답의 수를 바꾸지 않는다', async () => {
     const d = desk();
     const early = d.late();
@@ -562,4 +763,48 @@ describe('사본의 목록', () => {
     await early({});
     expect(d.count()).toBe(2);
   });
+});
+
+it('WP21 목록이 생략한 검사의 두 경고는 그 목록으로 거두지 않는다', async () => {
+  const { api, said } = server({ items: [{ id: 'other' }] });
+  const book = withdrawalBook(api);
+  book.read(book.begin(), [[place.run('p', 'r'), WARNED]]);
+  await api.listInspections('p');
+  expect(said()).toEqual([WARNED.passCopyWarning, WARNED.correctionWarning]);
+});
+
+it('WP21 이전 현황보다 급한 검사 경고를 함께 보이고 목록으로 수신 확인을 단정하지 않는다', async () => {
+  const { api, said } = server({ items: [{ id: 'r', passCopyWarning: '새 안내' }] });
+  const book = withdrawalBook(api);
+  book.read(book.begin(), [['p', { passCopyWarning: '앞 안내' }]]);
+  book.read(book.begin(), [[place.run('p', 'r'), { correctionWarning: '통보 대기' }]]);
+  await api.listInspections('p');
+  expect(said()).toEqual(['앞 안내', '새 안내', '통보 대기']);
+});
+
+it('WP20 모순된 답은 첫 쪽의 미발견 총수와 합격 폴더를 찾지 못한 수로도 표시를 거두지 않는다', async () => {
+  const { api, said } = server({
+    passCopyIssues: {
+      missing: 1,
+      passFolderMissing: 1,
+      waiting: 20,
+      inPassFolder: 0,
+      warnsPhoto: 0,
+      next: 20,
+      items: [
+        {
+          state: 'missing',
+          passFolderMissing: false,
+          warnsPhoto: false,
+          inPassFolder: false,
+          run: 'r',
+          photoId: 2,
+        },
+      ],
+    },
+  });
+  const book = withdrawalBook(api);
+  book.acted(place.photo('p', 'r', 1), WARNED);
+  await api.operationsStatus('p');
+  expect(said()).toEqual([WARNED.passCopyWarning, WARNED.correctionWarning]);
 });

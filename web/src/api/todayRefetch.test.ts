@@ -53,3 +53,20 @@ it('has one request for the work of today open at a time', async () => {
   expect(open()).toBe(0);
   client.clear();
 });
+
+it('시간이 모자란 프로젝트 한 곳도 5초 뒤에 다시 읽는다', async () => {
+  vi.useFakeTimers();
+  const today = vi.fn(async (): Promise<TodayReview> => ({
+    groups: {},
+    unavailable: { p: 'page_not_in_time' },
+  }));
+  const client = new QueryClient();
+  const page = new QueryObserver(client, todayQuery({ today }, ['p']));
+  const close = page.subscribe(() => {});
+  await vi.advanceTimersByTimeAsync(4999);
+  expect(today).toHaveBeenCalledTimes(1);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(today).toHaveBeenCalledTimes(2);
+  close();
+  client.clear();
+});

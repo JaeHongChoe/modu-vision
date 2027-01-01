@@ -24,15 +24,17 @@ def model_tables():
     criterion = dict(rule="stored_evaluation", minimumDefects=30, facts=dict(split="test", defects=36, missed=0))
     evidence = dict(status="held", reason="miss_bound_exceeded", independentDefects=41, independentMisses=0,
                     additionalZeroMissDefectsNeeded=56, missRateTarget=.05, missRateUpper95=.0705)
+    work = dict(review=61, own=8, held=53)
+    sent = rc.sent_name(work)
     first = rc.Chart(rc.MODEL_CHART, "사진 수 (장)", "장",
-                     [rc.verdict_bar("양품 사진", goods, False), rc.verdict_bar("불량 사진", defects, True)],
-                     legend=rc.legend(("합격", "pass"), ("재검", "review"), ("불합격", "fail"),
+                     [rc.verdict_bar("양품 사진", goods, False, sent=sent), rc.verdict_bar("불량 사진", defects, True, sent=sent)],
+                     legend=rc.legend(("합격", "pass"), (sent, "review"), ("불합격", "fail"),
                                       ("놓친 불량 (합격)", "miss")),
                      note="불량 사진 막대의 진한 빨강이 합격으로 빠져나간 불량입니다.")
     cover = rc.Cover(
         title="모델 결과 보고서", document="RPT-0A1B2C3D4E", generated=GENERATED,
         kpis=[rc.Kpi("놓친 불량", "0장", "불량 사진 36장 중 · 자동 합격 보류 전 판정", "pass"),
-              rc.model_review_kpi(dict(review=61, own=8, held=53), 96),
+              rc.model_review_kpi(work, 96),
               rc.Kpi("과검출", "2장", "양품을 불합격으로 판정한 사진", "muted"),
               rc.Kpi("평가 사진", "96장", "학습·모델 선택과 분리된 시험 사진", "muted")],
         facts=[["대상", f"{PROJECT} · 양품/불량 분류 · {MODEL}"],

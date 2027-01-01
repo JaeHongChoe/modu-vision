@@ -18,9 +18,11 @@ import type {
 export function detectionDataset(
   items: DetectionPhoto[],
   readiness: DetectionCounts,
+  duplicateCount?: number,
 ): DetectionDataset {
   return {
     kind: 'detection',
+    ...(duplicateCount === undefined ? {} : { duplicateCount }),
     classes: Object.keys(readiness.boxesPerClass),
     readiness: { ...readiness, reason: readinessReason(readiness.code, readiness.reason) },
     photos: items.map(annotatedPhoto),

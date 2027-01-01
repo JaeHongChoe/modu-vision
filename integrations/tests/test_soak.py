@@ -48,7 +48,7 @@ def test_soak(team, tmp_path):
         model = train(api, pid)["modelId"]
     async def run():
         server, http, http_port = await start_http(app)
-        end = await plc_end("modbus-server").start()
+        end = await plc_end("modbus-server", in_process=True).start()
         cfg = Config("modbus-server", *end.gateway_endpoint(), f"http://127.0.0.1:{http_port}{base}/models/{model}/infer?timeoutSeconds=15",
                      str(tmp_path / "{trigger}.jpg"), poll=.02, deadline=20, watchdog=5)
         client = Client(cfg.inference_url, key, timeout=cfg.deadline)
@@ -175,7 +175,7 @@ def test_a_pass_reaches_the_plc_only_with_the_echo_of_the_read_code(own_pass, re
     async def exercise():
         server, http, http_port = await start_http(app)
         try:
-            end = await plc_end("modbus-server").start()
+            end = await plc_end("modbus-server", in_process=True).start()
             cfg = Config("modbus-server", *end.gateway_endpoint(), f"http://127.0.0.1:{http_port}{base}/models/operating/infer",
                          spool=str(tmp_path), part_code="photo", poll=.02, deadline=10, watchdog=5)
             client = Client(cfg.inference_url, key, timeout=cfg.deadline)

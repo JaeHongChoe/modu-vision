@@ -371,3 +371,61 @@ it('답을 듣지 못한 전송이 있으면 이어서 보내기가 거절되어
   expect(new Set(keysSent()).size).toBe(1);
   expect(h.importPhotos.mock.calls[2]?.[1].files).toEqual(photos);
 });
+
+it('SV30 앞선 묶음과 일부만 겹쳐도 접수된 파일은 새 전송에서 뺀다', async () => {
+  const first = shot('one');
+  const other = new File(['more'], 'other.png');
+  h.importPhotos.mockImplementationOnce((_, input) => {
+    input.onReceipt(0, async () => {
+      input.onStoredFiles(0, [first]);
+      return ['part.png'];
+    });
+    return interrupted();
+  });
+  render().start([first, shot('two')], 'ng');
+  await settled();
+  render().start([shot('one'), other], 'ok');
+  await vi.waitFor(() => expect(render().choice?.checking).toBe(false));
+  expect(render().choice?.next.files).toEqual([other]);
+  expect(render().choice?.remaining).toBe(1);
+});
+
+it('SV29 실패한 파일만 다시 보내다 취소해도 앞서 저장한 사진을 남은 수에서 또 빼지 않는다', async () => {
+  vi.useFakeTimers();
+  h.importPhotos.mockResolvedValueOnce({
+    added: 1,
+    failed: [{ file: photos[1], name: 'b.png' }],
+  });
+  const second = held();
+  render().start(photos, 'ng');
+  await vi.advanceTimersByTimeAsync(0);
+  render().retryFailed();
+  render().cancel();
+  render().start(photos, 'ok');
+  await vi.advanceTimersByTimeAsync(REREAD_LIMIT_MS);
+  expect(render().choice).toMatchObject({ remaining: 1, uncertain: true });
+  h.importPhotos.mockResolvedValueOnce({ added: 1 });
+  render().resume();
+  expect(keysSent()[2]).toBe(keysSent()[1]);
+  expect(h.importPhotos.mock.calls[2]?.[1].files).toEqual([photos[1]]);
+  second.answer!({ added: 0, cancelled: true });
+  await vi.advanceTimersByTimeAsync(0);
+});
+
+it('SV29 일부 저장을 확인한 취소 뒤 다른 사진을 골라도 보내지 않은 사진은 앞선 번호로 잇는다', async () => {
+  h.importPhotos.mockImplementationOnce((_, input) => {
+    input.onReceipt(0, ['a.png']);
+    return Promise.resolve({ added: 1, cancelled: true });
+  });
+  h.importPhotos.mockResolvedValueOnce({ added: 2 });
+  render().start([...photos, new File([], 'b.json')], 'ng');
+  await settled();
+  render().start([shot('new')], 'ok');
+  await settled();
+  expect(render().choice).toMatchObject({ remaining: 1, uncertain: false, photos: 1 });
+  expect(keysSent()).toHaveLength(1);
+  render().resume();
+  await settled();
+  expect(keysSent()[1]).toBe(keysSent()[0]);
+  expect(sentLabels()).toEqual(['ng', 'ng']);
+});

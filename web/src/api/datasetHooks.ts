@@ -28,7 +28,12 @@ export function useDatasetMore(projectId: string, data: Dataset | undefined) {
   });
   useEffect(() => {
     if (!cursor || !page.data) return;
-    extendRead<Dataset>(qc, ['dataset', projectId], (d) => appendPage(d, cursor, page.data));
+    extendRead<Dataset>(
+      qc,
+      ['dataset', projectId],
+      ['datasetMore', projectId, cursor],
+      (d, latest) => appendPage(d, cursor, page.data, latest),
+    );
   }, [qc, projectId, cursor, page.data]);
   return page;
 }

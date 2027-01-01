@@ -69,7 +69,7 @@ VARIABLES = {
     'MODU_OCR_TEST_ASSETS': 'by hand, with the weights', 'MODU_OCR_TEST_TRAIN_PYTHON': 'by hand, with that engine',
     'MODU_YOLO_PRETRAINED_CHECKPOINT': 'by hand, with the weights', 'VISION_QA_DINOV3_CHECKPOINT': 'by hand, with the weights',
     'P08_CAPTURE_EVIDENCE': 'by hand', 'MODU_VISION_REAL_TEST_DIR': REAL, 'VISION_AI_STUDIO_REAL_DATASET_DIR': REAL,
-    'VISION_AI_STUDIO_REAL_QC_DIR': REAL, 'MV_CODEX_PROBE_INSTALL': CODEX, 'MV_DEV': CODEX, 'MV_FAULT_FULL': 'by hand, about an hour each',
+    'VISION_AI_STUDIO_REAL_QC_DIR': REAL, 'MV_CODEX_PROBE_INSTALL': CODEX, 'MV_DEV': CODEX, 'MV_FAULT_FULL': 'by hand, about an hour each', 'MEASURE_BUSY_IDLE': 'by hand, about nine minutes',
     'MV_PUBLISHED_BACKEND_ARCHIVE': 'on the hosted machines, which fetch that commit, and wherever the history has it', 'GITHUB_ACTIONS': 'on the hosted machines',
     'RUNNER_TOOL_CACHE': 'on the hosted machines',
 }

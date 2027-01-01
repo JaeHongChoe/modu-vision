@@ -690,6 +690,7 @@ export type CarriedDecision = {
 
 export type CatalogueModel = {
   fromNothing?: ScratchChoice | null;
+  patienceWithWeights?: number | null;
   parameterScope?: "training" | "recipe" | null;
   exclusiveMinimums?: Array<string> | null;
   parameterLengths?: {
@@ -4131,6 +4132,7 @@ export type PassCopyIssue = {
   file?: string | null;
   path?: string | null;
   folderChanged?: boolean;
+  passFolderMissing?: boolean;
   warnsPhoto: boolean;
   inPassFolder?: boolean;
   place?: string | null;
@@ -4153,6 +4155,7 @@ export type PassCopyIssues = {
   unlisted?: number;
   noted?: number;
   folderChanged?: number;
+  passFolderMissing?: number;
   warnsPhoto: number;
   inPassFolder?: number;
   moved?: number;
@@ -5316,7 +5319,7 @@ export type ReviewQueueView = {
     [key: string]: Array<ReviewItem>;
   };
   unavailable?: {
-    [key: string]: "review_origin_missing" | "upgrade_check_running" | "records_preparing" | "unavailable";
+    [key: string]: "review_origin_missing" | "upgrade_check_running" | "records_preparing" | "page_not_in_time" | "unavailable";
   };
   readAt?: {
     [key: string]: string;
@@ -5552,6 +5555,19 @@ export type SessionReuse = {
 
 export type Settings = {
   secondCheckPercent: number;
+  secondCheckBlind?: boolean | null;
+  partCheckAllowed?: boolean | null;
+};
+
+export type SettingsChange = {
+  secondCheckPercent?: number | null;
+  secondCheckBlind?: boolean | null;
+  partCheckAllowed?: boolean | null;
+  expected?: SettingsRead | null;
+};
+
+export type SettingsRead = {
+  secondCheckPercent?: number | null;
   secondCheckBlind?: boolean | null;
   partCheckAllowed?: boolean | null;
 };
@@ -6473,7 +6489,7 @@ export type UpgradeReport = {
   release: string;
   at: string;
   result: "passed" | "blocked" | "overridden";
-  outcome?: "opened" | "returned" | "kept" | "return_failed" | "returned_by_person" | null;
+  outcome?: "stopped" | "opened" | "returned" | "kept" | "return_failed" | "returned_by_person" | null;
   models: Array<UpgradeModelCheck>;
   findings: Array<UpgradeFinding>;
   findingsTotal: number;
@@ -7185,7 +7201,7 @@ export interface ApiRequestBody {
   "POST /api/v2/projects/{project_id}/review/label-check": SecondLabelInput;
   "POST /api/v2/projects/{project_id}/review/label-check/agree": LabelAgreementInput;
   "POST /api/v2/projects/{project_id}/review/questions/read": AnswerRead;
-  "PUT /api/v2/projects/{project_id}/review/settings": Settings;
+  "PUT /api/v2/projects/{project_id}/review/settings": SettingsChange;
   "PUT /api/v2/projects/{project_id}/smallest-defect": StatedDefect;
   "POST /api/v2/projects/{project_id}/smart-propagation": SmartTransfer;
   "POST /api/v2/projects/{project_id}/snapshots": DataSnapshotBody;

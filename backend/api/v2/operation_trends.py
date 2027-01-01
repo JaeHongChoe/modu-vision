@@ -531,7 +531,8 @@ BUSY = "busy"   # a request has the project. A line sends one a second, so the n
 
 
 def _help_lookup(project):
-    """Give a short, already migrated ledger one turn. Never migrate, create a file or wait for a writer here."""
+    """Give a short, already migrated ledger one turn. Never migrate, create a file or wait for a writer here. Returns what
+    kept the ledger from opening this time: the page has it open itself, so that alone is no answer about its records."""
     from . import unstarted
 
     directory = store.v2_dir(project)
@@ -556,6 +557,8 @@ def _help_lookup(project):
                 _fill_lookup(db)
             unstarted.works(directory, FILLING)
     except sqlite3.OperationalError as exc:
+        if getattr(exc, "sqlite_errorcode", 0) & 255 == sqlite3.SQLITE_CANTOPEN:
+            return exc
         if not record_wait.busy(exc):
             raise
     finally:
@@ -569,7 +572,7 @@ def begin_complete(db, project, deadline=None):
     helped = False
     if deadline is None:
         deadline = time.monotonic() + FILL_SECONDS
-    deadline = record_wait.fill_until(deadline)
+    deadline, shut = record_wait.fill_until(deadline), None
     while True:
         db.execute("begin")
         if (not db.execute("select 1 from mes.decisions limit 1").fetchone()
@@ -580,11 +583,14 @@ def begin_complete(db, project, deadline=None):
         if record_wait.gone():
             raise shared_cards.Gone
         left = deadline - time.monotonic()
+        if left <= 0 and shut is not None:
+            raise shut   # it did not open to the end: that is why nothing was prepared
         # After an attempt that failed the request makes its own, which can find the cause gone. It waits for no other.
-        if left <= 0 or helped and unstarted.step_failed(store.v2_dir(project), FILLING):
+        # A ledger that only did not open for that attempt is tried again until the time is up.
+        if left <= 0 or helped and shut is None and unstarted.step_failed(store.v2_dir(project), FILLING):
             raise preparing(store.v2_dir(project), held_now.PREPARING)
         if left > FILL_HOLD:
-            _help_lookup(project)
+            shut = _help_lookup(project)
         helped = True
         time.sleep(max(0, min(FILL_PAUSE, deadline - time.monotonic())))
 

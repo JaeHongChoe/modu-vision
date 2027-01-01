@@ -3,6 +3,7 @@ ledger of an earlier version (R799; docs/rebuild/crosscheck-longlocks-2026-12-30
 import ast
 from contextlib import closing
 import json
+import os
 from pathlib import Path
 import shutil
 import sqlite3
@@ -19,6 +20,7 @@ from backend.tests.test_copy_folders_follow_2026_12_23 import (  # noqa: F401
     PASS, REJECT, REVIEW, floor, percent, stored_evaluation_pass, team,
 )
 from backend.tests.test_crosscheck_longlocks_second_2026_12_30 import Told
+from backend.tests.test_crosscheck_longlocks_third_2026_12_31 import released, said_where, watching, withdrawn  # noqa: F401
 from backend.tests.test_upgrade_changes_2026_12_23 import LEDGER, site  # noqa: F401
 from backend.tests.test_waiting_pass_outputs_2026_12_22 import Receiver
 
@@ -206,13 +208,13 @@ def test_the_same_warnings_after_a_return_and_another_update(tmp_path):
     assert warned(tmp_path)
 
 
-def test_a_correction_that_was_confirmed_before_the_update(tmp_path):
-    """The published version deletes a notice of a decision only when the receiver took it, or with a change of the address.
-    This address was never changed, and nothing waits: the receiver has the reject.
+def test_a_correction_that_was_confirmed_before_the_update(tmp_path, monkeypatch):
+    """A restore can put even a complete sequence of confirmations back. Only the new offer ends the warning."""
+    from backend.tests.test_upgrade_receipt_history import confirm_offer
 
-    That holds for a ledger that was never restored, and no ledger says whether it was: LL24 is this same ledger, put back
-    by the first release. The repair of LL24 may warn here too; then this case has to ask that the offer ends the warning."""
     published(tmp_path, record(REJECT, "OK", "NG"), attempts=[(1, 204), (2, 204)])
+    assert warned(tmp_path)
+    confirm_offer(tmp_path, monkeypatch, REJECT)
     assert not warned(tmp_path)
 
 
@@ -319,7 +321,11 @@ def of_the_first_release(path, names=None):
     """The published functions themselves, as ``test_published_receipts`` reads them."""
     source = subprocess.run(["git", "show", f"{FIRST}:{path}"], cwd=Path(__file__).resolve().parents[2], capture_output=True)
     if source.returncode:
-        pytest.skip("This source snapshot does not include the published commits")
+        if os.environ.get("RECEIPT_FETCH_FAILED") == "1" and subprocess.run(
+                ["git", "cat-file", "-e", FIRST + "^{commit}"], cwd=Path(__file__).resolve().parents[2],
+                capture_output=True).returncode:
+            pytest.skip("Could not fetch the published notice writers from the public repository")
+        source.check_returncode()
     tree = ast.parse(source.stdout)
     values = dict(vars(decision_records), __package__="backend.api.v2") if names else dict(__name__="of_the_first_release")
     if names:
@@ -362,8 +368,6 @@ class FirstRelease:
 
 
 @pytest.mark.parametrize("address", ["in the backup", "entered after the backup"])
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason=(
-    "LL24: a whole series from number 1 is taken as proof, but a restore of the first release puts such a series back"))
 def test_a_pass_that_was_told_after_the_backup_that_was_restored(tmp_path, monkeypatch, address):
     """The backup of the first release keeps the address, who entered it and the attempts, and its restore marks nothing."""
     old = FirstRelease(tmp_path, monkeypatch)
@@ -409,9 +413,7 @@ def run_file(where, mode="inspection"):
 
 
 @pytest.mark.parametrize("words", [(), ("A",)], ids=["nobody decided", "a person named the class"])
-@pytest.mark.parametrize("mode", ["inspection", pytest.param("sorting", marks=pytest.mark.xfail(
-    strict=True, raises=AssertionError, reason=(
-        "LL25: the first release did not mark its sorting records; they are entered, and no round ever offers them")))])
+@pytest.mark.parametrize("mode", ["inspection", "sorting"])
 def test_every_entry_is_offered(tmp_path, mode, words):
     """Ruling D. The first release wrote 재검 for every class and no ``sorting``."""
     body = record(REVIEW, *words, model=None, first_release=True, prediction="A", reasons=["no_verdict"])
@@ -503,13 +505,8 @@ def test_a_return_after_a_first_opening_that_read_such_a_text(opened_release, si
 
 # ---------------------------------------------------------------- what people do while the upgrade still compares
 
-LL26 = pytest.mark.xfail(strict=True, raises=AssertionError, reason=(
-    "LL26: what people do to a pass elsewhere than at the photo stays in the comparison of the upgrade: it is counted as the "
-    "upgrade's, its own correction is never sent and its warning never ends"))
-
-
-@pytest.mark.parametrize("act", ["the photo is rejected", *(pytest.param(act, marks=LL26) for act in (
-    "the agreement is taken back", "the picture is rejected elsewhere", "the second check is switched on"))])
+@pytest.mark.parametrize("act", ["the photo is rejected", "the agreement is taken back",
+                                 "the picture is rejected elsewhere", "the second check is switched on"])
 def test_a_pass_that_a_person_ends_while_the_upgrade_compares(floor, monkeypatch, act):  # noqa: F811
     from backend.tests.test_carried_decisions import run_id
 
@@ -679,3 +676,199 @@ def test_a_correction_while_the_comparison_of_the_start_is_owed(floor, monkeypat
     print("OWED", before, silent, round(time.monotonic() - began, 1), told.receiver.verdicts(told.part.run), told.told())
     assert silent == (before, [told.key], False)
     assert told.told() == (REVIEW, 1) and told.warned() == [False] * 3
+
+
+# ================================================================ fifth reading: the third attempt
+
+def sorted_by_the_releases(where, monkeypatch, *steps):
+    """A photo of a sorting inspection as the published writers record it: (release, class a person named). Returns what each
+    step queued."""
+    from backend.api.v2 import inspection, operation_trends
+    from backend.tests.test_published_receipts import writers
+
+    root, queued, before = where / "inspections" / "run", [], None
+    root.mkdir(parents=True)
+    spec = dict(modelId="m", mode="sorting")
+    with monkeypatch.context() as writing, closing(sqlite3.connect(root / "run.sqlite")) as db, db:
+        writing.setattr(operation_trends, "schema", lambda *args: None)
+        writing.setattr(operation_trends, "record", lambda *args: None)
+        writing.setattr(inspection.carry, "read", lambda *a: {})
+        db.row_factory = sqlite3.Row
+        db.execute("create table run(spec text)")
+        db.execute("insert into run values(?)", (json.dumps(spec),))
+        db.execute("create table main.decisions(pid,revision,event,previous,decision,actor,at)")
+        for n, (release, word) in enumerate(steps, 1):
+            old = writers(release, where)
+            old.attach(db, where)
+            db.execute("insert or ignore into mes.hook values(1,'','')")
+            db.execute("insert or ignore into mes.hook_actor values(1,'admin')")
+            db.execute("insert into main.decisions values(1,?,'decision',?,?,'a',?)", (n, before, word, AT))
+            writing.setattr(inspection, "photo", lambda *a, word=word: dict(id=1, name="a.png", verdict=None, decision=word,
+                                                                            prediction=word))
+            old.run_record(db, root, "p", spec, 1)
+            queued.append(json.loads(db.execute("select body from mes.outbox order by id desc limit 1").fetchone()[0])["verdict"])
+            db.commit()
+            db.execute("detach mes")
+            before = word
+    return queued
+
+
+def heard_after(where, monkeypatch, rounds=30):
+    """What the receiver hears from this version on, with every answer 204."""
+    from backend.api.v2 import pass_stops
+
+    heard = []
+    with monkeypatch.context() as patch:
+        patch.setattr(pass_stops, "settings_lost", lambda project: True)   # no catalogue; no record here is a pass now
+        patch.setattr(decision_records.webhook_transport, "post", lambda url, payload, headers: heard.append(json.loads(payload)) or 204)
+        for _ in range(rounds):
+            with decision_records.connection(where) as db:
+                db.execute("update mes.outbox set due=0")
+            decision_records.deliver(where)
+    return heard
+
+
+@pytest.mark.xfail(strict=True, raises=AssertionError, reason=(
+    "LL31: a class OK that the first release told as 합격 is counted as a pass that the upgrade ended, and the class is never sent"))
+def test_a_class_named_like_a_pass_is_not_counted_as_a_recheck(tmp_path, floor, monkeypatch):  # noqa: F811
+    """The first release told the class OK as 합격. The listing calls it 분류 · OK now: no verdict of a part ended here."""
+    from backend.tests.test_published_receipts import FIRST as DECEMBER_4
+
+    aside = tmp_path / "aside"
+    assert sorted_by_the_releases(aside, monkeypatch, (DECEMBER_4, "OK")) == [PASS]
+    told = Told(floor, monkeypatch)   # a project with its settings; its own pass stands and is told already
+    shutil.copytree(aside / "inspections" / "run", told.directory / "inspections" / "run")
+    with closing(sqlite3.connect(aside / decision_records.FILE)) as db:
+        row = db.execute("select id,at,body from decisions").fetchone()
+    with decision_records.connection(told.directory) as db:
+        for kind in ("trigger", "table"):
+            for name, in db.execute("select name from mes.sqlite_master where type=? and name glob 'notice_*'", (kind,)).fetchall():
+                db.execute(f'drop {kind} mes."{name}"')
+        db.execute("drop trigger if exists mes.queued_pass")
+        db.execute("delete from mes.outbox")
+        db.execute("insert into mes.decisions values(?,?,?)", row)
+    told.first_opening()
+    said = len(told.receiver.sent)
+    for _ in range(30):
+        with decision_records.connection(told.directory) as db:
+            db.execute("update mes.outbox set due=0")
+        told.deliver(told.directory)
+    heard = [(n.get("decisionId"), n.get("verdict"), n.get("cause"), n.get("ended")) for n in told.receiver.sent[said:]]
+    with decision_records.connection(told.directory) as db:
+        entry = db.execute("select verdict,sure,counted from mes.notice_told where id=?", (row[0],)).fetchone()
+        counts = db.execute("select change,kind,ended,standing from mes.notice_changes where ended or standing").fetchall()
+    print("CLASS OK", "heard", heard, "entry", entry, "counts", counts)
+    assert "분류 · OK" in [n[1] for n in heard] and not counts
+
+
+@pytest.mark.xfail(strict=True, raises=AssertionError, reason=(
+    "LL29: a sorting record of the second release is taken for one that never was told as a pass; the first one told its class OK so"))
+@pytest.mark.parametrize("queue", ["the correction is refused", "the address was changed"])
+def test_a_class_named_like_a_pass_that_the_second_release_changed(tmp_path, monkeypatch, queue):
+    """Told as 합격 by the first release; under the second one a person named the class NG."""
+    from backend.tests.test_published_receipts import FIRST as DECEMBER_4, SECOND as DECEMBER_17
+
+    said = sorted_by_the_releases(tmp_path, monkeypatch, (DECEMBER_4, "OK"), (DECEMBER_17, "NG"))
+    assert said == [PASS, "분류 · NG"]
+    with closing(sqlite3.connect(tmp_path / decision_records.FILE)) as db, db:
+        if queue == "the address was changed":   # the statements of ``configure``
+            db.execute("delete from outbox")
+            db.execute("insert or replace into hook_revision values(1,'r')")
+        else:
+            db.execute("delete from outbox where id<(select max(id) from outbox)")
+            db.execute("update outbox set attempts=3,due=?", (time.time() + 600,))
+    warning = warned(tmp_path)
+    heard = [n.get("verdict") for n in heard_after(tmp_path, monkeypatch)]
+    print("CLASS CHANGED", queue, "warned", warning, "heard", heard, "warned after", warned(tmp_path))
+    assert warning and "분류 · NG" in heard
+
+
+@pytest.mark.parametrize("gate", ["open", "closed"])
+@pytest.mark.parametrize("when", ["never", *(pytest.param(when, marks=pytest.mark.xfail(
+    strict=True, raises=AssertionError, reason=(
+        "LL30: a catalogue that is busy for a moment turns what the upgrade changed into single notices, and the people hear nothing")))
+    for when in ("at the opening", "at the count", "both"))])
+def test_what_the_upgrade_ends_is_its_number_also_while_the_catalogue_is_busy(request, floor, monkeypatch, gate, when):  # noqa: F811
+    """Two passes of the model that the new version stops. Nobody acts and no setting changes."""
+    from backend.api.v2 import pass_stops
+    from backend.tests.test_crosscheck_verdict import allow_exception, model_pass, stand_in
+
+    if gate == "open":
+        request.getfixturevalue("opened_release")
+    deliver = decision_records.deliver
+    monkeypatch.setattr(decision_records, "deliver", lambda directory: False)
+    time.sleep(.5)
+    if gate == "open":
+        stand_in(monkeypatch, model_pass)
+        allow_exception(floor.api, floor.base).raise_for_status()
+    receiver = Receiver(monkeypatch, floor.project)
+    part = floor.copied("sorted")
+    if gate == "closed":
+        floor.say(part, "OK")
+
+    def rounds(number=30):
+        for _ in range(number):
+            with decision_records.connection(receiver.directory) as db:
+                db.execute("update mes.outbox set due=0")
+            deliver(receiver.directory)
+
+    rounds()
+    if receiver.verdicts(part.run)[-1:] != [PASS]:
+        pytest.fail(f"set-up: {receiver.verdicts(part.run)}")
+    change = "a-rule-of-the-new-version"
+    monkeypatch.setattr(notice_follow, "CHANGES", (*notice_follow.CHANGES, change))
+    mark, busy = notice_follow.settings_mark, []
+
+    def reads(directory, db, *, timeout=5):
+        if timeout == 0 and busy:
+            raise sqlite3.OperationalError("database is locked")
+        return mark(directory, db, timeout=timeout)
+
+    monkeypatch.setattr(notice_follow, "settings_mark", reads)
+    busy[:] = [1] if when in ("at the opening", "both") else []
+    with decision_records.connection(receiver.directory) as db:
+        db.execute("begin immediate")
+        notice_follow._open(db, change)
+        db.commit()
+        opening, = db.execute("select opening from mes.notice_changes where change=?", (change,)).fetchone()
+    busy[:] = [1] if when in ("at the count", "both") else []
+    monkeypatch.setattr(pass_stops.Stops, "reason", lambda self, item, *a, **k: pass_stops.MODEL_FILES)
+    said = len(receiver.sent)
+    for _ in range(3):
+        rounds(5)
+        busy.clear()
+        notice_follow._seen.pop(str(receiver.directory), None)
+    with decision_records.connection(receiver.directory) as db:
+        counted = db.execute("select change,kind,ended,standing from mes.notice_changes where ended or standing").fetchall()
+    warnings_left = floor.api.get(floor.base + "/operations-status").json()
+    print("BUSY", gate, when, "opening", opening is not None, "counted", counted, "heard",
+          [(n.get("verdict"), n.get("cause"), n.get("ended")) for n in receiver.sent[said:]],
+          "people", warnings_left.get("passesChanged"), "warned", bool(warnings_left.get("correctionWarning")))
+    assert [(row[0], row[2]) for row in counted] == [(change, 1)]
+
+
+def test_the_first_opening_of_a_published_ledger_reads_the_settings(floor, monkeypatch):  # noqa: F811
+    """The mark is asked in the middle of the first creation. It has to be there where nothing is busy."""
+    told = Told(floor, monkeypatch)
+    with decision_records.connection(told.directory) as db:
+        for kind in ("trigger", "table"):
+            for name, in db.execute("select name from mes.sqlite_master where type=? and name glob 'notice_*'", (kind,)).fetchall():
+                db.execute(f'drop {kind} mes."{name}"')
+    told.first_opening()
+    with decision_records.connection(told.directory) as db:
+        rows = db.execute("select change,done,opening from mes.notice_changes order by done").fetchall()
+    print("OPENING", rows)
+    assert rows[0][1] == 0 and rows[0][2]
+
+
+# ---------------------------------------------------------------- the copy of a withdrawn pass (rulings on LL18)
+
+@pytest.mark.parametrize("withdrawn", ["released", "no record watch", "folder changed watch", pytest.param(
+    "label unknown", marks=pytest.mark.xfail(strict=True, raises=AssertionError, reason=(
+        "LL32: the copy whose folder was never noted warns on the pages, and no alert goes to the receiver")))], indirect=True)
+def test_the_copy_of_a_withdrawn_pass_warns_everywhere(withdrawn):  # noqa: F811
+    """The photo, its inspection, the operation page, and the alert, in each of the four states."""
+    state, *where = withdrawn
+    said = said_where(*where)
+    print("COPY", state, said)
+    assert said["warnings"] == [True] * 3 and said["alerts"]

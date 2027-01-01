@@ -9,9 +9,11 @@ Writer (December 2026)      Mark                                   Without it
 04, 17 line_inference      initialVerdict at the first person's word  unknown after an edit
 04, 17 untouched line      verdict and modelVerdict, empty history    unknown without either
 17 withdraw_prediction     withdrawn_records in the inspection       unknown after withdrawal
-04, 17 deliver             uninterrupted confirmations from id 1      no proof of delivery
+04, 17 deliver             no attempt history proves present receipt after a restore
 
-Only a known non-pass from the first notice through the last needs no receipt.
+These proofs cover only the history remaining in this ledger. A pass
+after the backup can disappear completely on restore. Even uninterrupted
+attempts are restored along with the ledger and cannot prove delivery.
 A missing proof keeps the warning until a real delivery can settle it.
 """
 from contextlib import closing
@@ -110,24 +112,6 @@ def _history(item):
     return None
 
 
-def _confirmed(db):
-    """Both releases empty attempts on address changes but never reset the
-    outbox sequence. Only a complete, ordered series can exclude a gap, an
-    older pass delivered late or a different address. The last 20 attempts
-    are all that survived. An empty queue alone proves nothing.
-    """
-    if not db.execute("""select 1 where exists(select 1 from mes.hook)
-                       and exists(select 1 from mes.hook_actor)
-                       and not exists(select 1 from mes.outbox)
-                       and not exists(select 1 from mes.restored_revision)""").fetchone():
-        return False
-    rows = db.execute("""select outbox_id,attempt,http_status,error from mes.delivery_attempts order by id""").fetchall()
-    last = db.execute("select seq from mes.sqlite_sequence where name='outbox'").fetchone()
-    return (len(rows) >= 2 and (not last or last[0] == len(rows))
-            and all(oid == n and attempt == 1 and type(status) is int and 200 <= status < 300 and not error
-                    for n, (oid, attempt, status, error) in enumerate(rows, 1)))
-
-
 def seed(db):
     """Only the first opening. A withdrawn prediction itself queued nothing."""
     if not db.execute("""select 1 where exists(select 1 from mes.hook) or exists(select 1 from mes.hook_actor)
@@ -141,7 +125,6 @@ def seed(db):
         where (attempts>0 or due>0) and case when json_valid(body) then
             json_extract(body,'$.type') is null and json_type(body,'$.decisionId')='text'
             and json_extract(body,'$.verdict') in ('합격','OK') end""")
-    confirmed = _confirmed(db)
 
     def receipts():
         for key, body, damaged in db.execute("""select d.id,cast(d.body as blob),x.id from mes.decisions d
@@ -156,10 +139,7 @@ def seed(db):
             # withdrawal. The saved original covers only the earlier history.
             if possible is False and (not withdrawn or _history(item) is False):
                 continue
-            if confirmed and possible and not withdrawn and item.get("verdict") in NO_PASS and item.get("overrideHistory"):
-                yield key, item["verdict"], 1
-            else:
-                yield key, "", 0
+            yield key, "", 0
 
     db.executemany("insert or ignore into mes.notice_told(id,verdict,sure) values(?,?,?)", receipts())
     # The old queue has no revision. Let the sender number it instead of

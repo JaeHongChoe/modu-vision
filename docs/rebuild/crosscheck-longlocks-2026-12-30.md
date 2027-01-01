@@ -515,3 +515,120 @@ No skips. **Changed cases:** one case of the third file, `test_a_first_fill_that
 | LL23 | green for a wrong reason: it rests on `_confirmed` (LL24) |
 
 **Not run:** the whole backend suite, web, browser, native Windows, any hosted lane, and a real old installation.
+
+# Fifth reading: the third attempt at R799
+
+Read at `8a7f36d5d9` (join 88), which holds the author's hand-in `ad62600dec` with the product commit `09042bdc72`. No product file was changed. New cases are at the end of `backend/tests/test_crosscheck_longlocks_fourth_2026_12_31.py`. All measurements: development server, synthetic inputs.
+
+**Verdict: LL24 is repaired, but LL29 holds the third attempt by the rule of this task: a part that was told as 합격 and was later put in the class NG gets no warning and, after a change of the address, no offer.** It needs a class named OK and both earlier releases in turn, so you may rank it lower. The repair is one condition in `seed`.
+
+| No. | Severity | What happens | Repair, as I see it |
+|---|---|---|---|
+| LL29 | **major by the rule, narrow** | The release of 2026-12-04 told a sorting class named OK as 합격. If a person then named the class NG under 2026-12-17, that release wrote the record anew with the sorting mark. `seed` skips every record with this mark. While the correction is refused, no page warns; it still goes out later. If the address was changed meanwhile, the queue is empty and nothing is ever sent or said. Two cases, built with both published writers. | In `seed`, do not skip a sorting record whose history or present class is OK. |
+| LL30 | medium | If the catalogue is busy for a moment when the comparison opens, or when a page of it is counted, every record that differs becomes a notice of its own. The upgrade's number stays 0. The receiver hears the right verdict, but the people get no number, no list and no message, although the upgrade ended passes. Six cases. | Keep the mark unknown and ask again in the next round, instead of taking "unknown" for "changed". |
+| LL31 | medium | The same class OK, still as the first release wrote it: the upgrade counts it as a pass that became 재검. The receiver gets the number, and the entry says 재검, confirmed. The class is never sent. The number is untrue. One case, in a real project. | Leave sorting records out of the comparison, and let the ordinary round offer the class. |
+| LL32 | medium | The rest of LL18. The copy whose folder was never noted now warns on all three pages and is counted. No alert goes to the receiver. One case. | Send the alert for this state too. |
+| LL33 | minor | The pace in the two manuals gives "371 to 614 in the first 7 minutes" for 100,000 corrections. An administrator cannot plan with it. See section 6. | Add "about a day" and what it depends on. |
+
+## 1. LL24
+
+- **Is it closed? Yes**, for records that say whether the part is good. I found no further ledger of one release in which a pass left and nothing offers the present verdict, apart from the two stated limits and LL29.
+- **The price.** Every entry that is not proven is offered once. A ledger with 1,000 such decisions queues 1,000 offers. That was measured in part 1b and is not changed by this attempt, because `_confirmed` could only ever save 20.
+- **Are they called changed by the update? No**, for these records. The list of the comparison is filled before the uncertain entries are added. LL31 is the exception.
+
+## 2. LL25
+
+- **Content.** The writer of 2026-12-04 knew three words only: 합격, 불합격 and 재검. "분류 · A" came with 2026-12-17. A receiver built for the first release meets a word it does not know. That is harmless where it holds 재검, and not where it holds 합격 for a class OK.
+- **A refused offer stays due.** Shown by the author's cases with 503 and then 204; they pass here.
+- **The new line in `_deliver_one`.** I could not build a record whose correction it ends wrongly. It acts only on the newest revision of the record, and a notice with the sorting mark always carries the class. Your lead is real, but the fault is in front of this line: LL29 and LL31.
+
+## 3. LL26
+
+**(i) What the upgrade itself changes.** By reading, two kinds of work queue a notice while `first_start` compares, without a person and outside `upgrading_notice`:
+
+| Who | When |
+|---|---|
+| the line, asking again for an answer (`line_answers`) | the new version refuses the pass that it gave before |
+| the background worker that reads put-off inspections again (`_read_named`) | the inspection was in use when the start compared |
+
+In both, `decided` takes the record out of the total. The receiver gets the right 재검 on its own, and the upgrade's number is too small by these records. Not run. The flush of returned passes is covered by the author's change. A recall by the drift watch also leaves the total, rightly: it is not the upgrade's doing. Restore and the copy loop queue nothing here.
+
+**(ii) What people do.** All four acts of LL26 and the author's five pass. Can a pass leave by exclusion or removal without `decided`? Yes: neither act calls it. Both change the stored settings, so `_changed_since_opening` catches the record in the transaction that counts it. I found no such act that ends a pass and leaves the settings as they were.
+
+With automatic passing closed, as shipped, a pass of the model that ends meanwhile is always counted as the upgrade's. That is right, because this version ends it in any case.
+
+**(iii) The mark of the settings.**
+
+| Mark is missing | Upgrade's number | Receiver | People |
+|---|---|---|---|
+| never | 1, right | the number | number and list |
+| at the opening | 0 | 재검, singly | nothing |
+| at the count | 0 | 재검, singly | nothing |
+| both | 0 | 재검, singly | nothing |
+
+The results are the same with automatic passing open and closed. So a busy catalogue makes every differing record an individual notice, never none (LL30). Passes inherited from another inspection are the exception and stay in the number. A mark missing at the opening stays missing for the whole comparison, also over a restart. Any real change of a setting during the comparison has the same effect on records that the upgrade ended. In a first opening of an older ledger with nothing busy, the mark was there.
+
+**(iv) After a restart.** By reading: the list, `done=0` and the mark are all in the ledger, so the comparison goes on and `decided_elsewhere` works as before.
+
+## 4. The column `opening`
+
+Neither published release has the table `notice_changes` at all, so nothing can read it by position. The table is in the inventory of the return (`upgrade_changes.py`), which goes by table names, and the return cases pass. Rule 3 holds.
+
+## 5. LL27
+
+| Checkout | List and published writers | The two LL24 cases |
+|---|---|---|
+| whole history | 178 passed | 2 passed |
+| depth 1, writers fetched | 178 passed | 2 passed |
+| depth 1, fetch fails, flag set | 174 passed, 4 skipped with the reason | 2 skipped with the same reason |
+| depth 1, nobody fetched, no flag | 4 failed (published writers only, the list was not run) | 2 failed |
+
+- **Could the cases stay unrun without a red? Not in the full regression.** The job "every test ran in some lane" reads the skip with its reason. The test is not on the list, so the job is red. This is by reading; no hosted run was made.
+- **For your snapshot tool:** its backend lane fetches neither commit. The last row is what it will show: red, not skipped. It needs the same fetch.
+- My own LL24 cases still skipped silently in a shallow checkout. They now follow the same rule.
+
+## 6. LL28
+
+Both limits are exact against the order of events in part 1b, section 6, and stand in both documents. The step to take (compare the receiver's own record with the history before shipping) can be done.
+
+The sentence on the pace cannot be used as it stands. From "1,000 in 5 to 6 minutes" a reader expects about 9 hours for 100,000. The measured start gives 19 to 31 hours. It should say "about a day", that this is calculated, and that it depends on the server's load and on the receiver. The load of my measurement was 31 to 43.
+
+## 7. The stop in the middle of `_open`
+
+Not possible: the row and its list are one transaction, in both callers (a savepoint in `_create`, `begin immediate` in `first_start`). By reading.
+
+## 8. R827
+
+The preparation is right. A published record of a caught reject has a source, `modelVerdict` NG and 불합격, and those three were missing. The case still shows what its name says: a ledger of an earlier version is put in the place of the running one, and its ended passes are counted once. The author's new case beside it shows that an uncertain record is still offered.
+
+## 9. LL18 and the four states of the pass copy
+
+| State | Photo | Inspection | Operation page | Alert |
+|---|---|---|---|---|
+| released | yes | yes | yes | yes |
+| no folder on record | yes | yes | yes | yes |
+| another folder is connected | yes | yes | yes | yes |
+| folder never noted (LL18) | yes | yes | yes | **no** (LL32) |
+
+The mark of LL18 went green for the right reason, but it asked only that a person hears of it somewhere. Your ruling asks for the alert as well. LL16 and LL17 were not read again.
+
+## 10. Runs
+
+| File, on `8a7f36d5d9` | Passed | Failed | Expected failures | Skipped |
+|---|---|---|---|---|
+| `test_crosscheck_longlocks_2026_12_30` | 48 | 0 | 0 | 0 |
+| `test_crosscheck_longlocks_second_2026_12_30` | 38 | 0 | 0 | 0 |
+| `test_crosscheck_longlocks_third_2026_12_31` | 43 | 0 | 3 (LL16 two, LL17) | 0 |
+| `test_crosscheck_longlocks_fourth_2026_12_31`, the 64 old cases | 64 | 0 | 0 | 0 |
+| the same file, 16 new cases | 6 | 0 | 10 (LL29 two, LL30 six, LL31, LL32) | 0 |
+| `test_published_receipts` | 4 | 0 | 0 | 0 |
+| `test_upgrade_receipt_history` | 18 | 0 | 0 | 0 |
+| `test_release_lock_copies` | 15 | 0 | 0 | 0 |
+| `test_copy_waiting_receipt` | 55 | 0 | 0 | 0 |
+| `test_joined_outcomes_2026_12_30` | 174 | 0 | 0 | 0 |
+
+The new cases needed a second run: two imports were missing in my file, and the class of LL31 had no mark yet. The old cases were not touched by that.
+
+**The seven former marks:** LL24 two, LL25 two and LL26 three are all green for the right reason. **The author's change in my file:** read line by line. It is what the report says: the LL23 case turned round as you ruled, and seven marks removed. No other condition changed.
+
+**Not run:** `test_notice_follow_2026_12_23` (you run it), the whole backend suite, web, browser, any hosted lane, and a real old installation.

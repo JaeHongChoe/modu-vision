@@ -1,0 +1,591 @@
+"""Independent busy-file checks. Only the idle cost sample needs a long wall clock."""
+import io
+import json
+import os
+import sqlite3
+import threading
+import time
+from contextlib import closing, contextmanager
+from types import SimpleNamespace
+
+import pytest
+from PIL import Image
+
+from backend import release_gate
+from backend.api.v2 import (carried, decision_records, drift_watch, evaluation_orientation, inspection,
+                            live_copies, notice_follow, pass_stops, record_recovery, store, unstarted)
+from backend.tests.test_crosscheck_verdict import (allow_exception, goodbad, model_pass, stand_in,
+                                                  stored_evaluation_pass, terminal)  # noqa: F401
+from backend.tests.test_copy_folders_follow_2026_12_23 import floor  # noqa: F401
+from backend.tests.test_crosscheck_paths import watching  # noqa: F401
+from backend.tests.test_crosscheck_verdict_second_2026_12_19 import line, reviewers  # noqa: F401
+from backend.tests.test_waiting_pass_outputs_2026_12_22 import Receiver
+from backend.tests.test_team_server import login, team  # noqa: F401
+
+PASS, REVIEW, FAIL = "합격", "재검", "불합격"
+
+
+@pytest.mark.skipif(not os.getenv("MEASURE_BUSY_IDLE"), reason="opt in to four two-minute idle samples")
+def test_idle_cost(team, monkeypatch):
+    """Real idle service loops, default periods. Removed rows leave only their keys."""
+    app, client = team
+    calls = []
+    original = unstarted.busy_photos
+
+    def observe(project):
+        calls.append(threading.current_thread().name)
+        return original(project)
+
+    monkeypatch.setattr(unstarted, "busy_photos", observe)
+    monkeypatch.setattr(decision_records.webhook_transport, "post", lambda *args, **kwargs: 204)
+    with client:
+        client.headers.update(login(client, "admin"))
+        _, _, project = goodbad(app.state.core, client, "Idle")
+        directory = store.v2_dir(project)
+        with decision_records.connection(directory) as db:
+            db.execute("insert into mes.hook values (1, '', '')")
+            db.execute("insert into mes.notice_told(id,verdict,sure) values ('other-1',?,1)", (REVIEW,))
+        time.sleep(10)
+        for size in (0, 1, 100, 5000):
+            for pid in range(size):
+                unstarted.busy(project, "gone", pid)
+            calls.clear()
+            start, cpu, load = time.monotonic(), time.process_time(), os.getloadavg()[0]
+            time.sleep(120)
+            elapsed = time.monotonic() - start
+            print("idle", size, elapsed, time.process_time() - cpu, load, os.getloadavg()[0],
+                  {key: calls.count(key) for key in set(calls)}, flush=True)
+            assert len(original(project)) == 0
+            assert calls
+
+
+def sample():
+    data = io.BytesIO()
+    Image.new("RGB", (32, 32), (90, 90, 90)).save(data, "PNG")
+    return data.getvalue()
+
+
+class Clock:
+    now = 0
+
+    def monotonic(self):
+        return self.now
+
+    def __getattr__(self, name):
+        return getattr(time, name)
+
+
+@pytest.fixture
+def turns(monkeypatch):
+    """Run the real delivery and copy turns by hand. Only the counter sees virtual seconds."""
+    monkeypatch.setattr(decision_records, "dispatch", lambda app: None)
+    monkeypatch.setattr(carried, "follow_up", lambda app: None)
+    clock = Clock()
+    monkeypatch.setattr(unstarted, "time", clock)
+    return clock
+
+
+@contextmanager
+def locked(project, run):
+    connect = sqlite3.connect
+    with closing(connect(inspection.home(project) / run / "run.sqlite", timeout=10)) as db, pytest.MonkeyPatch.context() as patch:
+        # Bound only incidental receipt waits. The comparison opens with timeout zero.
+        def short(path, *args, **kwargs):
+            if "run.sqlite" in str(path) and not args:
+                kwargs["timeout"] = min(.2, kwargs.get("timeout", 5))
+            return connect(path, *args, **kwargs)
+
+        patch.setattr(sqlite3, "connect", short)
+        db.execute("begin exclusive")
+        try:
+            yield
+        finally:
+            db.rollback()
+
+
+@pytest.fixture
+def photo(turns, floor, monkeypatch, request):
+    human = getattr(request, "param", "human") == "human"
+    if not human:
+        stand_in(monkeypatch, model_pass)
+        assert allow_exception(floor.api, floor.base).status_code == 200
+    part = floor.copied("sorted")
+    if human:
+        floor.say(part, "OK")
+    assert carried.idle(30)
+    floor.check(part, PASS)
+    receiver = Receiver(monkeypatch, floor.project)
+    identifier = part.id + "-1"
+    directory = receiver.directory
+    decision_records.announce(directory, identifier)
+    with decision_records.connection(directory) as db:
+        item = json.loads(db.execute("select body from mes.decisions where id=?", (identifier,)).fetchone()[0])
+    return SimpleNamespace(floor=floor, project=floor.project, directory=directory, part=part, item=item,
+                           key=identifier, clock=turns, receiver=receiver, lock=lambda: locked(floor.project, part.id),
+                           heard=lambda: receiver.verdicts(part.run), files=lambda: floor.files(part.run))
+
+
+@pytest.fixture
+def told(photo):
+    photo.receiver.deliver()
+    assert photo.heard() == [PASS]
+    return photo
+
+
+def roll(site):
+    notice_follow._seen.setdefault(str(site.directory), {}).pop("at", None)
+    site.receiver.deliver()
+
+
+def compare(site):
+    live_copies.compare(site.project)
+    live_copies.settle(site.project, wait=None, join=True)
+
+
+def test_first_notice(photo):
+    with photo.lock():
+        for second in (0, 5, 10):
+            photo.clock.now = second
+            before = time.time()
+            photo.receiver.deliver(due=True)
+            if second < 10:
+                assert photo.heard() == []
+                with decision_records.connection(photo.directory) as db:
+                    due, = db.execute("select due from mes.outbox").fetchone()
+                assert before + 5 <= due <= time.time() + 5
+        assert photo.heard() == [REVIEW]
+        assert photo.receiver.sent[-1]["reasons"] == ["inspection_unavailable"]
+
+
+def test_follow_without_a_copy_turn(told):
+    with told.lock():
+        roll(told)
+        for second in (2, 4, 6, 8, 9.999, 10):
+            told.clock.now = second
+            told.receiver.deliver()
+            assert told.heard() == ([PASS] if second < 10 else [PASS, REVIEW])
+    for second in (11, 16, 20.999, 21):   # BF4: given again only after ten seconds of a free file
+        told.clock.now = second
+        roll(told)
+        assert told.heard() == [PASS, REVIEW, PASS][:2 if second < 21 else 3]
+
+
+def test_copy_without_a_notice_turn(told):
+    with told.lock():
+        compare(told)
+        assert told.files() == [(1, PASS)]
+        for second in (5, 10):
+            told.clock.now = second
+            live_copies.retry_waiting(told.project)
+            live_copies.settle(told.project, wait=None, join=True)
+            assert told.files() == [(1, PASS if second < 10 else REVIEW)]
+    for second in (11, 16, 21):   # BF4: given again only after ten seconds of a free file
+        told.clock.now = second
+        live_copies.retry_waiting(told.project)
+        live_copies.settle(told.project, wait=None, join=True)
+        assert told.files() == [(1, REVIEW if second < 21 else PASS)]
+
+
+def test_page_does_not_count_a_busy_look(told):
+    with told.lock():
+        for second in (0, 5, 10):
+            told.clock.now = second
+            rows = told.floor.api.get(told.floor.base + "/decisions").raise_for_status().json()["items"]
+            row, = [row for row in rows if row["decisionId"] == told.key]
+            assert row["verdict"] == REVIEW and row["handoutStop"]["code"] == record_recovery.UNAVAILABLE
+        assert unstarted.busy_photos(told.project) == []
+        assert told.files() == [(1, PASS)] and told.heard() == [PASS]
+
+
+def test_shared_looks_and_restart(told):
+    with told.lock():
+        for start in (0, 9):
+            if start:
+                unstarted.forget(told.floor.api.app.state.core)
+            for offset, count in ((0, 1), (.9, 1), (5, 2), (5.5, 2)):
+                told.clock.now = start + offset
+                if offset in (0, 5):
+                    compare(told)
+                else:
+                    roll(told)
+                assert unstarted._busy[str(told.directory)][(told.part.id, 1)] == [start, count, start + (count - 1) * 5]
+                assert told.heard() == [PASS] and told.files() == [(1, PASS)]
+        told.clock.now = 19
+        roll(told)
+        assert told.heard() == [PASS, REVIEW]
+        compare(told)
+        assert told.files() == [(1, REVIEW)]
+
+
+@pytest.mark.usefixtures("opened_release")
+def test_line_answer_and_notice_agree_with_locked_inspection(reviewers, line, monkeypatch):
+    from backend.api.v2 import line_answers, line_inference
+
+    api, _, base, project = reviewers
+    _, resend = line
+    # An inspection in the same project. The line record has its own identity.
+    result = api.post(base + "/models/model/inspections/upload",
+                      files=[("files", ("other.png", sample(), "image/png"))]).raise_for_status()
+    run = result.json()["id"]
+    terminal(api, base + "/inspections/" + run)
+    receiver = Receiver(monkeypatch, project)
+    # Unknown first answer makes a resend a non-pass without changing the stored pass.
+    monkeypatch.setattr(line_answers, "first_answer", lambda item: None)
+    decision_records.announce(receiver.directory, "line-pass")
+    with locked(project, run):
+        answer = decision_records._answered(receiver.directory, {"decisionId": "line-pass"})
+        with decision_records.connection(receiver.directory) as db:
+            stored = json.loads(db.execute("select body from mes.decisions where id='line-pass'").fetchone()[0])
+            assert stored["verdict"] == PASS and stored["source"] == "api"
+        receiver.deliver()
+        reply = resend().raise_for_status().json()
+    assert [(n["verdict"], n["reasons"]) for n in (answer, receiver.sent[0], reply)] == [
+        (REVIEW, [line_inference.STOP_UNCONFIRMED])] * 3
+    assert not getattr(unstarted, "_busy", {}).get(str(receiver.directory))
+
+
+@pytest.mark.parametrize("word,expected", [("NG", FAIL), (None, REVIEW)])
+def test_record_changed_before_delivery(told, word, expected):
+    told.floor.say(told.part, word)
+    assert carried.idle(30)
+    with told.lock():
+        told.receiver.deliver()
+    assert told.heard() == [PASS, expected]
+
+
+def test_reject_of_same_picture(told):
+    run, summary = told.floor.inspected()
+    told.floor.say(SimpleNamespace(run=run, summary=summary, pid=1), "NG", told.floor.other, override=True)
+    assert carried.idle(30)
+    # The second photo's own notices have their own destination in a full queue.
+    with decision_records.connection(told.directory) as db:
+        db.execute("delete from mes.outbox where json_extract(body,'$.decisionId')<>?", (told.key,))
+    with told.lock():
+        roll(told)
+        assert told.heard() == [PASS, REVIEW]
+
+
+def test_lost_settings(told, monkeypatch):
+    monkeypatch.setattr(pass_stops, "settings_read", lambda project: False)
+    pass_stops.settings_round(told.project, start=True)
+    assert pass_stops.settings_lost(told.project)
+    with told.lock():
+        roll(told)
+    assert told.heard() == [PASS, REVIEW]
+
+
+class Gap(AssertionError):
+    """Only a measured deviation satisfies an expected failure."""
+
+
+def require(actual, expected):
+    if actual != expected:
+        raise Gap((actual, expected))
+
+
+@pytest.mark.usefixtures("opened_release")
+@pytest.mark.parametrize("photo", ["model"], indirect=True)
+@pytest.mark.parametrize("stop", ["release", "drift", "unlinked"])
+def test_known_stop_during_busy(told, stop, monkeypatch):
+    if stop == "release":
+        monkeypatch.setattr(release_gate, "AUTOMATIC_PASS", False)
+        reason = release_gate.AUTOMATIC_PASS_CODE
+    elif stop == "drift":
+        reason = "drift_hold"
+        monkeypatch.setattr(drift_watch, "closed_since_intake", lambda *args, **kwargs: reason)
+    else:
+        reason = record_recovery.UNLINKED
+        with decision_records.connection(told.directory) as db:
+            db.execute("insert into mes.unlinked_words values(?,?,?,?,?,?)",
+                       ("f" * 32 + "-1", "f" * 32, 1, "other.png", "picture", "2026-12-25T00:00:00+00:00"))
+    assert decision_records._published(told.directory, told.item)["reasons"] == [reason]
+    with told.lock():
+        roll(told)
+        compare(told)
+        first = told.heard(), told.files()
+        for second in (5, 10):
+            told.clock.now = second
+            roll(told)
+            compare(told)
+        assert told.heard() == [PASS, REVIEW] and told.files() == [(1, REVIEW)]
+    assert told.receiver.sent[-1]["verdict"] == REVIEW
+    print(stop, "first", first, "final reasons", told.receiver.sent[-1]["reasons"])
+    require(first, ([PASS, REVIEW], [(1, REVIEW)]))
+
+
+@pytest.mark.usefixtures("opened_release")
+@pytest.mark.parametrize("photo", ["model"], indirect=True)
+def test_old_model_pass_without_basis(told):
+    with decision_records.connection(told.directory) as db:
+        assert db.execute("update mes.decisions set body=json_remove(body,'$.passBasis') where id=?",
+                          (told.key,)).rowcount == 1
+    assert decision_records._published(told.directory, told.item)["verdict"] == PASS
+    with told.lock():
+        for second in (0, 5, 10, 60, 300):
+            told.clock.now = second
+            roll(told)
+            compare(told)
+            # The receiver and the folder agree at every look (BF2).
+            assert (told.heard(), told.files()) == (([PASS], [(1, PASS)]) if second < 10 else ([PASS, REVIEW], [(1, REVIEW)]))
+        print("old model", told.heard(), told.files(), len(unstarted.busy_photos(told.project)))
+        require((told.heard(), told.files()), ([PASS, REVIEW], [(1, REVIEW)]))
+
+
+def test_no_more_work_after_undo(told):
+    with told.lock():
+        roll(told)
+    assert unstarted.busy_photos(told.project) == [told.key]
+    told.floor.say(told.part, None)
+    assert carried.idle(30)
+    for _ in range(3):
+        roll(told)
+        live_copies.retry_waiting(told.project)
+    assert told.heard() == [PASS, REVIEW]
+    assert unstarted.busy_photos(told.project) == []  # the UI read for the revision cleared it
+
+
+def test_no_more_work_after_record_disappears(told):
+    with told.lock():
+        roll(told)
+    assert unstarted.busy_photos(told.project) == [told.key]
+    with decision_records.connection(told.directory) as db:
+        assert db.execute("delete from mes.decisions where id=?", (told.key,)).rowcount == 1
+    for second in (5, 10, 300):
+        told.clock.now = second
+        roll(told)
+        live_copies.retry_waiting(told.project)
+    assert told.heard() == [PASS, REVIEW]
+    require(unstarted.busy_photos(told.project), [])
+
+
+def test_archive_and_delete(told):
+    with told.lock():
+        roll(told)
+    assert unstarted.busy_photos(told.project) == [told.key]
+    told.floor.api.post(told.part.run + "/archive", json={}).raise_for_status()
+    roll(told)
+    assert not unstarted.busy_photos(told.project)
+    with told.lock():
+        roll(told)
+    assert unstarted.busy_photos(told.project) == [told.key]
+    told.floor.api.delete(told.part.run).raise_for_status()
+    roll(told)
+    assert not unstarted.busy_photos(told.project)
+
+
+def test_busy_then_missing(told):
+    with told.lock():
+        roll(told)
+    file = inspection.home(told.project) / told.part.id / "run.sqlite"
+    backup = file.with_name("saved.sqlite")
+    file.rename(backup)
+    try:
+        roll(told)
+        assert told.heard() == [PASS, REVIEW]
+        assert unstarted.busy_photos(told.project) == [told.key]
+    finally:
+        backup.rename(file)
+
+
+def five_minutes(site, busy_for):
+    """One scheduled look every five logical seconds. Keep the same connection locked per interval."""
+    before = len(site.heard())
+    cycle = 300 if busy_for == 300 else 20
+    for start in range(0, 300, cycle):
+        with site.lock():
+            for second in range(start, start + busy_for, 5):
+                site.clock.now = second
+                roll(site)
+        for second in range(start + busy_for, start + cycle, 5):
+            site.clock.now = second
+            roll(site)
+    heard = site.heard()[before:]
+    for second in (300, 305, 310):   # BF4: the file is free for ten seconds before a pass is given again
+        site.clock.now = second
+        roll(site)
+    print("five minutes", busy_for, len(heard), "including recovery", len(site.heard()) - before)
+    return heard
+
+
+@pytest.mark.parametrize("busy_for", [5, 300])
+def test_five_minutes_external_writer(told, busy_for):
+    heard = five_minutes(told, busy_for)
+    if busy_for == 300:
+        assert heard == [REVIEW] and told.heard() == [PASS, REVIEW, PASS]
+    else:
+        assert heard == ([] if hasattr(unstarted, "busy") else [REVIEW, PASS] * 15)
+
+
+@pytest.mark.usefixtures("opened_release")
+def test_five_minutes_running_watch(turns, watching, monkeypatch):
+    api, base, project, start, drop, copies = watching
+    assert allow_exception(api, base).status_code == 200
+    run = start()
+    drop("first.png", 190)
+    end = time.monotonic() + 30
+    while copies() != {PASS: ["first.png"]}:
+        assert time.monotonic() < end
+        time.sleep(.05)
+    receiver = Receiver(monkeypatch, project)
+    identifier = run.split("/")[-1]
+    decision_records.announce(receiver.directory, identifier + "-1")
+    receiver.deliver()
+    assert receiver.verdicts(run) == [PASS]
+    site = SimpleNamespace(clock=turns, receiver=receiver, directory=receiver.directory,
+                           lock=lambda: locked(project, identifier), heard=lambda: receiver.verdicts(run))
+    heard = five_minutes(site, 15)
+    assert api.get(run).raise_for_status().json()["state"] == "running"
+    # Decided for BF4: one correction while the file is written again and again, and one pass when that is over.
+    require(heard, [REVIEW])
+    require(site.heard(), [PASS, REVIEW, PASS])
+
+
+@pytest.mark.usefixtures("opened_release")
+@pytest.mark.parametrize("photo", ["model"], indirect=True)
+@pytest.mark.parametrize("checking", [False, True])
+def test_brief_drift_silence(told, monkeypatch, checking):
+    monkeypatch.setattr(evaluation_orientation, "checking", lambda project: checking)
+    monkeypatch.setattr(drift_watch, "closed_since_intake", lambda *args, **kwargs: drift_watch.FAILED)
+    key = drift_watch._folder_key(told.directory)
+    monkeypatch.setitem(drift_watch._silent, key, 1)
+    state = store.metadata(told.project)[0]
+    assert drift_watch.momentary(state, drift_watch.FAILED)
+    compare(told)
+    roll(told)
+    assert told.files() == [(1, PASS)] and told.heard() == [PASS]
+    monkeypatch.setitem(drift_watch._silent, key, 2)
+    compare(told)
+    roll(told)
+    assert told.files() == [(1, REVIEW)] and told.heard() == [PASS, REVIEW]
+
+
+def test_orientation_comparison_reuses_the_answer_that_saw_the_writer(told, monkeypatch):
+    monkeypatch.setattr(evaluation_orientation, "checking", lambda project: True)
+    with told.lock():
+        compare(told)
+        assert told.files() == [(1, PASS)]
+        with decision_records.connection(told.directory) as db:
+            copy, = live_copies._listed(db, "run=?", (told.part.id,))
+            assert live_copies._asked_again(told.project, db, copy, True) is None
+        assert unstarted._busy[str(told.directory)][(told.part.id, 1)] == [0, 1, 0]
+
+
+def test_notice_while_orientation_check_runs(told, monkeypatch):
+    # More than a slow round's pages. Later rows are known reviews without surviving decision bodies.
+    roll(told)
+    with decision_records.connection(told.directory) as db:
+        db.executemany("insert into mes.notice_told(id,verdict,sure) values (?, ?, 1)",
+                       [(f"z{n:05}", REVIEW) for n in range(4999)])
+        assert not db.execute("select 1 from mes.notice_look").fetchall()
+    monkeypatch.setattr(evaluation_orientation, "checking", lambda project: True)
+    with told.lock():
+        for second in range(0, 21):
+            told.clock.now = second
+            if second % 5 == 0:
+                compare(told)
+            if second % 2 == 0:
+                roll(told)
+        assert told.files() == [(1, REVIEW)]
+        assert unstarted._busy[str(told.directory)][(told.part.id, 1)][1] >= 3
+        heard = told.heard()
+        monkeypatch.setattr(evaluation_orientation, "checking", lambda project: False)
+        roll(told)
+        assert told.heard() == [PASS, REVIEW]
+        require(heard, [PASS, REVIEW])
+
+
+def test_reader_finishes_after_new_writer(told, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+
+    read, resume = threading.Event(), threading.Event()
+    clear = unstarted.not_busy
+
+    def paused(project, run, pid):
+        if run == told.part.id and not read.is_set():
+            read.set()  # carried.follows has closed its connection
+            assert resume.wait(30)
+        clear(project, run, pid)
+
+    monkeypatch.setattr(unstarted, "not_busy", paused)
+    with ThreadPoolExecutor(1) as pool:
+        future = pool.submit(decision_records._stops, told.project, [dict(told.item)], {})
+        try:
+            assert read.wait(30)
+            with told.lock():
+                roll(told)
+                assert unstarted.busy_photos(told.project) == [told.key]
+                resume.set()
+                future.result(timeout=30)
+                for second in (5, 10):
+                    told.clock.now = second
+                    roll(told)
+                by_ten = told.heard()
+                told.clock.now = 15
+                roll(told)
+                assert told.heard() == [PASS, REVIEW]
+                require(by_ten, [PASS, REVIEW])
+        finally:
+            resume.set()
+
+
+def test_same_stops_answer_counts_once(told):
+    with told.lock(), decision_records.connection(told.directory) as db:
+        stops = pass_stops.Stops(told.project, store.metadata(told.project)[0], db)
+        for second in (0, 5, 10):
+            told.clock.now = second
+            why = stops.reason(told.item)
+            assert why == record_recovery.UNAVAILABLE and stops.momentary(told.item, why)
+        assert unstarted._busy[str(told.directory)][(told.part.id, 1)] == [0, 1, 0]
+
+
+@pytest.mark.parametrize("previous", [False, True])
+def test_wall_clock_default_threads(floor, monkeypatch, previous):
+    """A sample of the ordinary scheduler, including its phase offsets. No simulated time."""
+    part = floor.copied("sorted")
+    floor.say(part, "OK")
+    floor.check(part, PASS)
+    assert carried.idle(30)
+    receiver = Receiver(monkeypatch, floor.project)
+    identifier = part.id + "-1"
+
+    def wait_for(check):
+        end = time.monotonic() + 60
+        while not check():
+            assert time.monotonic() < end, (receiver.verdicts(part.run), floor.files(part.run))
+            time.sleep(.05)
+        return time.monotonic()
+
+    if previous:
+        decision_records.announce(receiver.directory, identifier)
+        wait_for(lambda: receiver.verdicts(part.run) == [PASS])
+        wait_for(lambda: not receiver.queued())
+    observed, original = [], unstarted.busy
+
+    def look(project, run, pid):
+        at = time.monotonic()
+        kept = original(project, run, pid)
+        if run == part.id:
+            observed.append((at, threading.current_thread().name, kept))
+        return kept
+
+    monkeypatch.setattr(unstarted, "busy", look)
+    with locked(floor.project, part.id):
+        load = os.getloadavg()[0]
+        if not previous:
+            decision_records.announce(receiver.directory, identifier)
+        wait_for(lambda: observed)
+        start = observed[0][0]
+        elapsed = {}
+
+        def ended():
+            if receiver.verdicts(part.run)[-1:] == [REVIEW]:
+                elapsed.setdefault("notice", time.monotonic() - start)
+            if floor.files(part.run) == [(1, REVIEW)]:
+                elapsed.setdefault("copy", time.monotonic() - start)
+            return len(elapsed) == 2
+
+        wait_for(ended)
+        print("real", previous, load, os.getloadavg()[0], elapsed,
+              [(round(at - start, 2), thread, kept) for at, thread, kept in observed])
+        assert min(elapsed.values()) >= 10
+        assert receiver.verdicts(part.run) == ([PASS, REVIEW] if previous else [REVIEW])

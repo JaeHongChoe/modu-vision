@@ -2,6 +2,7 @@ import { expect, it } from 'vitest';
 import { createHttpApi } from './api/http';
 import { withWithdrawals, withdrawalBook } from './api/withdrawalWarnings';
 import { place, shownAt } from './domain/withdrawal';
+import { servedCopies } from './testCopies';
 
 const copy = '사본을 확인하십시오.';
 const notice = '통보를 확인하십시오.';
@@ -28,7 +29,10 @@ function desk() {
       await api.decideInspection('p', 'r', 21, 'NG', { revision: 1, policyRevision: 'x' });
     },
     async read(issues: object | null, warning = true) {
-      answer = { passCopyIssues: issues, passCopyWarning: warning ? copy : null };
+      answer = {
+        passCopyIssues: issues && servedCopies(issues),
+        passCopyWarning: warning ? copy : null,
+      };
       await api.operationsStatus('p');
     },
     at: (id = 21) => shownAt(book.snapshot(), place.photo('p', 'r', id)).sentences,

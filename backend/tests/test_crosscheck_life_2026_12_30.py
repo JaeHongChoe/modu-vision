@@ -2388,11 +2388,15 @@ def ninth_installation(tmp_path):
     from backend.tests import test_upgrade_return_2026_12_22 as upgrades
 
     site = upgrades.Installation(tmp_path)
-    assert not subprocess.check_output(["ss", "-Hltn", "sport", "=", str(site.port)])
     try:
         # No outgoing hook is needed for the two ledgers here.
         site.run("deploy/teamctl", "start")
         assert site.health() == 200
+        # Only the process started by this controller may listen on the port that answered.
+        port = site.address.rsplit(":", 1)[1]
+        pid = int(site.pid.read_text())
+        listeners = subprocess.check_output(["ss", "-Hltnp", "sport", "=", port], text=True).splitlines()
+        assert len(listeners) == 1 and f"pid={pid}," in listeners[0]
         site.before = site.records()
         yield site
     finally:

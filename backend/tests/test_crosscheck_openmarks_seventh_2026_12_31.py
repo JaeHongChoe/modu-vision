@@ -21,11 +21,6 @@ from backend.tests.test_upgrade_comparison import NEXT, check, ledger, tool
 from backend.tests.test_upgrade_return_2026_12_22 import lenient, site  # noqa: F401
 
 
-def om(number, says):
-    """Only the last ``assert`` may fail: ``pytest.fail`` says that the set-up did not lead there."""
-    return pytest.mark.xfail(strict=True, raises=AssertionError, reason=f"OM{number} {says}")
-
-
 def project_of(way):
     path, = way.data.glob("projects/*/project.json")
     return path
@@ -86,28 +81,26 @@ def copied(way, manifest):
 
 @pytest.mark.parametrize("manifest", [b"{", b"\xff\xfe", b"[]", b"{}", b'{"id":["a"]}'])
 def test_a_copy_that_cannot_say_its_number_is_named_and_its_approval_ends_once_it_can(way, tmp_path, manifest):
-    """The comparison goes on under that approval; the backup of the real upgrade does not (OM47)."""
+    """An unreadable identity stops both the preflight and a missing comparison, even for an older report."""
+    _, (older,), _ = way.run(a=OK)
     copy, cause = copied(way, manifest), tmp_path / "cause"
     whole = copy.with_name(copy.name.removesuffix("-copy")) / "project.json"
-
-    def upgrade():
-        assert check(way.data, "--cause", cause) == 1
-        return tool(way.data, "missing", NEXT, "capture_failed", "--cause", cause)
-
-    assert upgrade() == comparison.BLOCKED
+    assert check(way.data, "--cause", cause) == comparison.NOT_APPROVABLE
+    assert tool(way.data, "missing", NEXT, "capture_failed", "--cause", cause) == comparison.NOT_APPROVABLE
     page = way.client.get(PAGE).json()
     report = page["reports"][0]
-    assert report["withoutComparison"] and copy.name in report["findings"][0]["cause"]
-    assert page["unreadableProjects"] == [copy.name] and page["projectConflict"] is None
-    assert way.approve(report).status_code == 200 and upgrade() == 0
+    assert report["approvalUnavailable"] and copy.name in page["projectConflict"]
+    assert page["unreadableProjects"] == [copy.name] and page["projectConflict"] in report["notices"]
+    assert way.approve(report).status_code == way.approve(older).status_code == 409 and not way.files()
     shutil.copy(whole, copy / "project.json")
     assert check(way.data, "--cause", cause) == tool(way.data, "missing", NEXT, "capture_failed") == 5
     assert way.client.get(PAGE).json()["projectConflict"]
 
 
-def test_a_copy_without_its_project_file_is_no_project(way):
+def test_a_copy_without_its_project_file_blocks_the_backup(way):
     copied(way, None)
-    assert way.run()[0] == 0
+    assert check(way.data) == comparison.NOT_APPROVABLE
+    assert way.client.get(PAGE).json()["reports"][0]["approvalUnavailable"]
 
 
 def test_a_duplicate_beside_an_unreadable_folder_is_told_first(way):
@@ -127,7 +120,6 @@ def both(site):  # noqa: F811
     return folder, copy
 
 
-@om(47, "the approval of a run beside a folder without a readable project file is offered, and the backup then refuses the switch")
 def test_the_real_upgrade_beside_a_copy_that_cannot_say_its_number(site):  # noqa: F811
     """No switch happens while the copy lies there: the folder is named, and the previous version goes on."""
     folder, copy = both(site)
@@ -135,16 +127,18 @@ def test_the_real_upgrade_beside_a_copy_that_cannot_say_its_number(site):  # noq
     release = lenient(site)
     first = site.upgrade(release)
     report = site.report()
-    if first.returncode != comparison.BLOCKED or copy.name not in first.stdout or site.calls() != ["start"]:
+    if first.returncode != comparison.NOT_APPROVABLE or copy.name not in first.stdout or site.calls() != ["start"]:
         pytest.fail(first.stdout + first.stderr)
-    comparison.approve(site.data, report["id"], "admin", "사본의 설정이 깨진 것을 확인함")
+    with pytest.raises(ValueError, match="project.json"):
+        comparison.approve(site.data, report["id"], "admin", "사본의 설정이 깨진 것을 확인함")
+    assert not comparison.approval(site.data, report["id"])
     second = site.upgrade(release)
-    if (site.head(), site.health()) != (site.previous, 200) or copy.name not in second.stdout or "이전 버전이 실행 중" not in second.stdout:
+    if (site.head(), site.health()) != (site.previous, 200) or copy.name not in second.stdout or site.calls() != ["start"]:
         pytest.fail(second.stdout + second.stderr)
-    assert second.returncode == 0 or "--approve-comparison" not in first.stderr, second.stderr
+    assert second.returncode == comparison.NOT_APPROVABLE
+    assert "--approve-comparison" not in first.stderr + second.stderr, second.stderr
 
 
-@om(41, "a duplicate folder that is met only by the missing comparison ends with 5 and with the hint to approve")
 def test_the_script_never_suggests_an_approval_beside_a_duplicate(site):  # noqa: F811
     """The check ends before it looks at the folders: the number of photos is set to a value it refuses."""
     folder, copy = both(site)
@@ -155,24 +149,36 @@ def test_the_script_never_suggests_an_approval_beside_a_duplicate(site):  # noqa
     assert "--approve-comparison" not in said, said[-1500:]
 
 
-@om(42, "the report of a duplicate that is found after the switch never says that the previous version came back")
-def test_a_duplicate_found_after_the_switch_returns_and_its_report_says_so(site):  # noqa: F811
+@pytest.mark.parametrize("new_project", [False, True], ids=["number only", "whole project"])
+def test_a_duplicate_found_after_the_switch_returns_and_its_report_says_so(site, new_project):  # noqa: F811
     folder = site.ledger.parents[1]
     copy = folder.with_name(folder.name + "-copy")
+    if not new_project:
+        # No new project or decision to lose. Only the manifest acquires the duplicate number.
+        copy.mkdir()
+        (copy / "project.json").write_text('{"id":"inactive"}', encoding="utf-8")
     release = site.release("backend/team_restore.py", f"""
 import sys
 if __name__ == "__main__" and sys.argv[1] == "migrate":
     import shutil
-    shutil.copytree({str(folder)!r}, {str(copy)!r})
+    if {new_project}:
+        shutil.copytree({str(folder)!r}, {str(copy)!r})
+    else:
+        shutil.copyfile({str(folder / 'project.json')!r}, {str(copy / 'project.json')!r})
 """ + site.source("backend/team_restore.py"))
     done = site.upgrade(release)
     said = done.stdout + done.stderr
     if done.returncode != 5 or f"‘{copy.name}’" not in said or "--approve-comparison" in said:
         pytest.fail(said[-3000:])
-    site.returned()
     report = site.report()
     assert report["duplicateProjects"] and report["result"] == "blocked"
-    assert report["outcome"] == "returned", report["outcome"]
+    if new_project:
+        # R808 refuses to discard a project created after the backup, even when its number is a duplicate.
+        assert "새 프로젝트" in said and site.head() == release and copy.is_dir()
+        assert report["outcome"] == "kept", report["outcome"]
+    else:
+        site.returned()
+        assert report["outcome"] == "returned", report["outcome"]
 
 
 # ---------------------------------------------------------------- OM39 and OM40: names
@@ -187,7 +193,6 @@ def test_every_name_the_rename_accepts_is_shown_as_it_is(way, name):
     assert not any("표시 이름을 읽을 수 없습니다" in line for line in report["notices"])
 
 
-@om(43, "a line break in a model name begins a line of its own in the terminal")
 def test_a_model_name_stays_on_the_line_that_names_it(way):
     target, = comparison.in_use(way.data)
     name = "모델\n관리자가 승인해 계속합니다."
@@ -211,24 +216,24 @@ def test_a_project_name_that_cannot_be_shown_ends_and_excuses_nothing(way, name)
     assert way.run(a=OK, ng=OK)[0] == comparison.BLOCKED
 
 
-@om(46, "an approval of a project whose number is no text is written and then never read, and nothing names the project file")
-def test_a_project_number_that_is_no_text_leaves_a_way_out(way):
+def test_a_project_number_that_is_no_text_leaves_a_way_out(way, capsys):
     rewrite(project_of(way), id=7)
-    status, _, said = way.run(a=OK)
-    done = way.approve(comparison.recent(way.data)[0])
-    if (status, done.status_code) != (comparison.BLOCKED, 200):
-        pytest.fail(said + done.text)
-    status, _, said = way.run(a=OK)
-    assert status == 0 or "project.json" in said or project_of(way).parent.name in said, said
+    for _ in range(2):
+        assert check(way.data) == comparison.NOT_APPROVABLE
+        report = comparison.recent(way.data)[0]
+        said = capsys.readouterr().out
+        assert way.approve(report).status_code == 409 and not way.files()
+        assert "project.json" in said and project_of(way).parent.name in said
 
 
 def test_the_real_upgrade_never_gets_as_far_as_that_approval(site):  # noqa: F811
-    """The backup before the switch refuses such a project first, and the previous version goes on."""
+    """The backup's refusal is known before the service stops."""
     rewrite(site.ledger.parents[1] / "project.json", id=7)
     done = site.upgrade(lenient(site))
-    assert done.returncode == 1 and "프로젝트 정보 또는 등록 위치를 확인할 수 없습니다" in done.stderr, done.stderr
-    assert "운영 현황과 서비스 로그에서 원인을 확인하십시오" in done.stdout and "이전 버전이 실행 중입니다" in done.stdout
-    assert site.head() == site.previous and site.health() == 200 and not comparison.recent(site.data)
+    assert done.returncode == comparison.NOT_APPROVABLE and "프로젝트 정보 또는 등록 위치를 확인할 수 없습니다" in done.stdout
+    assert "project.json" in done.stdout and "--approve-comparison" not in done.stderr
+    assert site.head() == site.previous and site.health() == 200 and site.calls() == ["start"]
+    assert site.report()["outcome"] == "stopped" and not site.report()["approval"]
 
 
 # ---------------------------------------------------------------- R810: the count, the mark of a row, and one version
@@ -382,7 +387,6 @@ def written(project, *statements):
 LINE = "insert into {}line_copies(id,source_run,decision,state,reason,at) values('{}','run','OK','" + carried.WITHDRAWN + "','x','2026')"
 
 
-@om(45, "the withdrawn line passes are counted and listed in two statements, and a decision between them leaves one too many")
 def test_withdrawn_line_passes_name_as_many_as_they_count(copies, monkeypatch):
     written(copies.project, LINE.format("mes.", "a"), LINE.format("mes.", "b"))
     done = commits_before(monkeypatch, copies.project, "select c.id,c.reason,c.at", "delete from line_copies where id='a'")
@@ -392,7 +396,6 @@ def test_withdrawn_line_passes_name_as_many_as_they_count(copies, monkeypatch):
     assert lines["count"] == len(lines["items"]), lines
 
 
-@om(45, "the returned decisions are counted and listed in two statements, and one returned between them is listed and not counted")
 def test_returned_decisions_name_as_many_as_they_count(copies, monkeypatch):
     written(copies.project, "insert or replace into mes.carry_index values(1,1,1,1,'2026')",
             "insert into mes.carry_returned values('run',1,'2026')")

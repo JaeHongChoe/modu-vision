@@ -248,8 +248,9 @@ def test_e_project_positions_do_not_hide_a_lost_or_reordered_project(compared, t
     urls = json.loads((tmp_path / "before/urls").read_text(encoding="utf-8"))
     for path in (PROJECT, MODEL + "/evaluation-charts", MODEL + "/results"):
         twin = path.replace("project1", "project2")
-        answers[twin] = answers[path]
-        (tmp_path / f"before/{len(urls)}").write_text(json.dumps(ANSWERS["before"][path]), encoding="utf-8")
+        own = dict(id="project2") if path == PROJECT else {}   # the project says the number that the list gives it
+        answers[twin] = answers[path] | own
+        (tmp_path / f"before/{len(urls)}").write_text(json.dumps(ANSWERS["before"][path] | own), encoding="utf-8")
         (tmp_path / f"before/{len(urls)}.status").write_text("200", encoding="utf-8")
         urls.append("/api/v2" + twin)
     (tmp_path / "before/urls").write_text(json.dumps(urls), encoding="utf-8")

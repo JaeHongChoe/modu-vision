@@ -368,3 +368,25 @@ it('변경이 저장된 뒤 목록만 읽지 못했으면 저장되었다고 말
   );
   expect([says, offers]).toEqual([board.listUnread, READ_LIST]);
 });
+
+it.each(['slow', 'incomparable'] as const)(
+  'SV29 접수 내역이 비어 있으면 새 선택의 %s 상태에서 중복을 경고하지 않는다',
+  (state) => {
+    const choice = {
+      old: '양품으로',
+      destination: '불량으로',
+      reason: state === 'slow' ? upload.comparingStill : upload.cannotCompare,
+      [state]: true,
+      checking: false,
+      remaining: 2,
+      photos: 2,
+      saved: [],
+      uncertain: false,
+    };
+    const panel = read(
+      <UploadPanel allowance={false} uploader={{ choice } as unknown as Uploader} />,
+    );
+    expect(panel.says).not.toContain('중복될 수 있습니다');
+    expect(panel.offers[0]).toContain('이어서 보내기');
+  },
+);

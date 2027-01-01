@@ -284,7 +284,7 @@ def test_a_page_does_not_wait_for_the_first_figures(team, monkeypatch):  # noqa:
             assert began.wait(LONG)
             row, _, told = asked(api, "home", pid)
             assert row is None and told == ["uncounted"]
-            assert asked(api, "today", pid)[2] == "records_preparing"
+            assert asked(api, "today", pid)[2] == "page_not_in_time"
             row, _, told = asked(api, "projects", pid)
             assert row["name"] and told is None
             go.set()

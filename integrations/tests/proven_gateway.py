@@ -24,6 +24,8 @@ def evidence(self, part):
 
 def stand_in():
     """For a gateway in its own process. MODU_TEST_SLOW_RECORD="2:1.5": the disk takes 1.5 s for the record of part 2."""
+    from modbus_trace import watch_registers
+    watch_registers()
     gateway.Inspector.evidence = evidence
     slow = os.environ.get("MODU_TEST_SLOW_RECORD")
     if slow:

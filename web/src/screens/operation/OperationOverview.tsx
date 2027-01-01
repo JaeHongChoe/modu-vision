@@ -990,7 +990,9 @@ function Todo({
         </div>
       )}
       {linePreparing || secondPreparing ? (
-        <PreparingRecords />
+        <PreparingRecords
+          error={linePreparing ? line.query.failureReason : second.query.failureReason}
+        />
       ) : (
         (linePending || secondPending || removed.isPending) &&
         !runs.isPending && (

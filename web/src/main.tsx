@@ -17,10 +17,20 @@ import { createFakeAssistant, parseFakeAssistantOptions } from './assistant/fake
 import { createHttpAssistant } from './assistant/http';
 import './styles/index.css';
 
+const queryClient = new QueryClient({ defaultOptions: queryDefaults });
 const api =
   import.meta.env.VITE_API === 'http'
     ? createHttpApi({
         fetch: ownFetch,
+        // 현재 열린 조회만 갱신한다. 여기서 받은 목록으로 이 요청의 접수 여부를 정하지 않는다.
+        refreshViews: async (path) => {
+          const project = /^\/projects\/([^/]+)\//.exec(path)?.[1];
+          const scope = project ? decodeURIComponent(project) : 'upgradeReadiness';
+          await queryClient.refetchQueries(
+            { type: 'active', predicate: (query) => query.queryKey.includes(scope) },
+            { cancelRefetch: false },
+          );
+        },
         // 시험 빌드만 작은 묶음으로 여러 번 보내게 한다 (e2e-http/global-setup.ts).
         ...(import.meta.env.VITE_UPLOAD_BATCH_FILES
           ? { uploadBatch: { files: Number(import.meta.env.VITE_UPLOAD_BATCH_FILES) } }
@@ -35,7 +45,6 @@ const assistant =
     : import.meta.env.VITE_API === 'http'
       ? null
       : createFakeAssistant(parseFakeAssistantOptions(window.location.search), api);
-const queryClient = new QueryClient({ defaultOptions: queryDefaults });
 trackReads(queryClient.getQueryCache());
 
 // 저장되지 않은 변경이 있으면 화면 안의 링크와 브라우저의 뒤로 가기를 함께 보호한다.

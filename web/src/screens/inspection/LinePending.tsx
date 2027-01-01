@@ -82,7 +82,7 @@ export function LinePending({
         </div>
       )}
       {preparingRecords(query.failureReason) ? (
-        <PreparingRecords />
+        <PreparingRecords error={query.failureReason} />
       ) : query.isPending ? (
         <LoadingBlock />
       ) : (

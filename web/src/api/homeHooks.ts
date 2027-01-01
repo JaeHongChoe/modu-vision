@@ -3,7 +3,8 @@ import { queryOptions, useQueryClient } from '@tanstack/react-query';
 import { useQueries, useQuery } from './cacheWrite';
 import { useApi, useCapabilities } from './context';
 import { keys } from './hooks';
-import { preparingRecords, waitForRecords } from './recordPreparation';
+import { askAgainIn, isOver, useKeptBounds } from './keptFigures';
+import { notInTime, preparingRecords, waitForRecords } from './recordPreparation';
 import { useRelease } from './release';
 import { isOpenRun, type InspectionRun } from './inspection';
 import type { HomeOverview, HomeProject } from './gpu';
@@ -32,6 +33,8 @@ export interface ReviewEntry {
   trialCount: number;
   /** 재검이 남은 검사 수. 서버 요약에서는 알 수 없어 null */
   runs: number | null;
+  /** 지금의 수가 아니면 읽은 시각 */
+  readAt?: string;
 }
 
 /** 서버 요약의 다음 할 일 (이어하기 줄의 문장과 여는 곳) */
@@ -112,6 +115,8 @@ export interface HomeState {
   summarized: boolean;
   loading: boolean;
   preparing?: boolean;
+  /** 기다리는 까닭이 기록 정리가 아니라 모자란 시간이다 */
+  late?: boolean;
   failed: boolean;
   unreachable: boolean;
   retry: () => void;
@@ -138,7 +143,8 @@ export function homeQuery(site: Api['site']) {
     // 브라우저가 오프라인이어도 구내 서버와 실제로 통신할 수 있는지 확인한다.
     // 조회를 일시 중지하면 마지막으로 본 자동 합격 표시가 그대로 남는다.
     networkMode: 'always',
-    refetchInterval: 15_000,
+    refetchInterval: ({ state }) =>
+      askAgainIn(15_000, state.data?.items.map((item) => item.readAt) ?? [], state.dataUpdatedAt),
     refetchOnWindowFocus: true,
   });
 }
@@ -239,7 +245,9 @@ export function useHome(projects: ProjectSummary[] | undefined): HomeState {
   const preparing = summary.isFetching && preparingRecords(summary.failureReason);
   const current =
     !preparing && summary.isFetchedAfterMount && summary.isSuccess ? summary.data : undefined;
-  useProjectChanges(current, summary.dataUpdatedAt);
+  const receivedAt = summary.dataUpdatedAt;
+  useProjectChanges(current, receivedAt);
+  useKeptBounds(current?.items.map((item) => item.readAt) ?? [], receivedAt);
   const fallback = !site?.getHome;
   const refresh = summary.refetch;
   useEffect(() => {
@@ -295,6 +303,10 @@ export function useHome(projects: ProjectSummary[] | undefined): HomeState {
         if (!named.has(p.id)) uncounted.push({ projectId: p.id, name: p.name });
       }
     }
+    // 조금 전에 읽은 수는 기한이 지나면 세지 못한 것으로 본다.
+    for (const item of current?.items ?? [])
+      if (isOver(item.readAt, receivedAt))
+        uncounted.push({ projectId: item.projectId, name: item.name });
     const unknown = new Set(uncounted.map((p) => p.projectId));
     for (const item of current?.items ?? []) {
       if (unknown.has(item.projectId)) continue;
@@ -351,6 +363,7 @@ export function useHome(projects: ProjectSummary[] | undefined): HomeState {
         total: item.awaitingReviewCount,
         trialCount: item.trialReviewCount ?? 0,
         runs: null,
+        ...(item.readAt && { readAt: item.readAt }),
       });
     }
     const order = new Map((projects ?? []).map((p, i) => [p.id, i]));
@@ -374,6 +387,7 @@ export function useHome(projects: ProjectSummary[] | undefined): HomeState {
       summarized: Boolean(current),
       loading: !summary.isFetchedAfterMount || summary.isPending,
       preparing,
+      late: notInTime(summary.failureReason),
       failed: !preparing && summary.isFetchedAfterMount && summary.isError,
       unreachable: summary.error instanceof ApiError && summary.error.code === 'unreachable',
       retry: () => void summary.refetch({ cancelRefetch: false }),

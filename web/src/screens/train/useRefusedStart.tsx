@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from 'react';
-import { ConfirmationRequired, type TrainingOptions } from '../../api/types';
+import { ApiError, ConfirmationRequired, type TrainingOptions } from '../../api/types';
 import { DesignationBlockerNote, StartConfirmation } from './StartChecks';
 
 /**
@@ -11,18 +11,23 @@ export function useRefusedStart(error: Error | null): {
   confirmations: TrainingOptions['confirmations'];
 } {
   const [agreed, setAgreed] = useState<Error | null>(null);
-  if (!(error instanceof ConfirmationRequired)) return { note: null, confirmations: undefined };
-  const confirmed = agreed === error;
+  const earlier = error instanceof ApiError && error.code === 'outcome_unknown' ? error : null;
+  const refusal = earlier ? earlier.cause : error;
+  if (!(refusal instanceof ConfirmationRequired)) return { note: null, confirmations: undefined };
+  const confirmed = agreed === refusal;
   return {
     note: (
-      <DesignationBlockerNote blocker={error.blocker}>
-        <StartConfirmation
-          titled
-          confirmed={confirmed}
-          onConfirm={(value) => setAgreed(value ? error : null)}
-        />
-      </DesignationBlockerNote>
+      <>
+        {earlier && <p role="alert">{earlier.message}</p>}
+        <DesignationBlockerNote blocker={refusal.blocker}>
+          <StartConfirmation
+            titled
+            confirmed={confirmed}
+            onConfirm={(value) => setAgreed(value ? refusal : null)}
+          />
+        </DesignationBlockerNote>
+      </>
     ),
-    confirmations: confirmed ? [error.blocker.code] : undefined,
+    confirmations: confirmed ? [refusal.blocker.code] : undefined,
   };
 }

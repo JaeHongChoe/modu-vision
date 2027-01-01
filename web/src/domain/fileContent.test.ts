@@ -1,4 +1,5 @@
-import { expect, it } from 'vitest';
+import { REREAD_LIMIT_MS } from './within';
+import { expect, it, vi } from 'vitest';
 import { contentKey, copiedFrom, noteSent, sameContent } from './fileContent';
 
 const photo = (body: string, name = 'a.png') => new File([body], name, { lastModified: 1 });
@@ -52,4 +53,21 @@ it('경로를 붙인 사본을 보냈으면 처음 고른 파일의 내용으로
   noteSent([copy]);
   file.arrayBuffer = () => Promise.reject(new Error('gone'));
   expect(await sameContent(file, photo('one'))).toBe(true);
+});
+
+it('SV23 응답이 없는 파일 뒤에 등록한 사진도 비교할 수 있다', async () => {
+  vi.useFakeTimers();
+  try {
+    const blocked = Object.assign(photo('bad'), {
+      arrayBuffer: () => new Promise<ArrayBuffer>(() => undefined),
+    });
+    const good = photo('two');
+    noteSent([blocked]);
+    noteSent([good]);
+    await vi.advanceTimersByTimeAsync(REREAD_LIMIT_MS + 1);
+    expect(await sameContent(good, photo('two'))).toBe(true);
+    expect(await sameContent(blocked, photo('bad'))).toBe(false);
+  } finally {
+    vi.useRealTimers();
+  }
 });

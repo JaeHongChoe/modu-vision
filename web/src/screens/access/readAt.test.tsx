@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { MemoryRouter } from 'react-router-dom';
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiProvider, type Api, type ProjectSummary } from '../../api';
 import { keys } from '../../api/hooks';
 import { ToastProvider } from '../../components/Toast';
@@ -56,7 +56,13 @@ const counted = (id: string, more: object = {}) => ({
   ...more,
 });
 
-function home(listed: ProjectSummary[], summary: object, today: object) {
+/** `later`: 답을 받은 뒤 화면을 그릴 때까지 지난 시간 */
+function home(
+  listed: ProjectSummary[],
+  summary: object,
+  today: object,
+  { later = 0, access = {} as object | null } = {},
+) {
   const cache = new QueryClient({
     defaultOptions: { queries: { refetchOnMount: false, retryOnMount: false, retry: false } },
   });
@@ -69,9 +75,10 @@ function home(listed: ProjectSummary[], summary: object, today: object) {
   set(['review-queue', 'today', listed.map((p) => p.id)], today);
   const api = {
     capabilities: { teamSettings: true },
-    projectAccess: {},
+    projectAccess: access,
     site: { getHome: vi.fn() },
   } as unknown as Api;
+  if (later) vi.setSystemTime(Date.now() + later);
   const html = renderToStaticMarkup(
     <QueryClientProvider client={cache}>
       <ApiProvider api={api}>
@@ -117,4 +124,46 @@ it('지금 읽은 답에는 시각이 없고, 확인하지 못했다고 적지 �
   expect(html).toContain('이름 p');
   expect(html).not.toContain('읽은 내용');
   expect(html).not.toContain('확인하지 못했습니다');
+});
+
+describe('기한', () => {
+  const ago = (ms: number) => new Date(Date.now() - ms).toISOString();
+  const waiting = (more: object) =>
+    counted('p', { reviewRunId: 'run', awaitingReviewCount: 17, ...more });
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('읽은 지 10초가 지나면 장수와 항목 대신 다시 확인한다고 알린다', () => {
+    const shown = (later: number) =>
+      home(
+        [project('p'), project('q')],
+        { items: [waiting({ readAt: ago(6000) }), counted('q')] },
+        {
+          groups: { p: [{ kind: 'photo', id: 'photo/1', photoId: '1', name: '사진' }], q: [] },
+          unavailable: {},
+          readAt: { p: ago(6000) },
+        },
+        { later },
+      );
+    expect(shown(3000)).toContain('data-read-at="p"');
+    expect(shown(3000)).not.toContain('10초가 지나');
+    const late = shown(5000);
+    expect(late).toContain('읽은 지 10초가 지나 이전 내용을 표시하지 않습니다.');
+    expect(late).toContain('남은 확인 장수와 자동 합격 상태를 확인하지 못했습니다.');
+    expect(late).not.toContain('읽은 내용을 표시합니다');
+    expect(late).not.toContain('home-labels');
+  });
+
+  it('확인 목록이 없는 서버에서도 장수 옆에 읽은 시각이 있다', () => {
+    const readAt = ago(3000);
+    const show = (more: object) =>
+      home([project('p')], { items: [waiting(more)] }, {}, { access: null });
+    const row = /<li[^>]*review-item.*?<\/li>/;
+    expect(row.exec(show({ readAt }))![0]).toContain(`${formatSecondOfDay(readAt)}에 읽은 내용`);
+    expect(row.exec(show({}))![0]).not.toContain('읽은 내용');
+  });
 });

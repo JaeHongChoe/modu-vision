@@ -405,3 +405,18 @@ def test_removal_card_counts_from_the_list_that_the_deletion_walks(session, prel
     submit(client, rid, card).raise_for_status()
     wait(client, rid, "done", "failed")
     assert client.get(base).status_code == 404 and not root.exists()
+
+
+def test_a_list_without_time_asks_to_read_again_without_suggesting_a_write(session, monkeypatch):  # noqa: F811
+    from backend.api.v2 import routes
+    from backend.api.v2.errors import page_not_in_time
+
+    def late(*args):
+        raise page_not_in_time()
+
+    monkeypatch.setattr(routes, "_listed_projects", late)
+    rid, _ = start_journey(session, "프로젝트 목록을 보여 주십시오.", [("list_projects", {})])
+    last = wait(session[1], rid, "failed")["events"][-1]
+    assert (last["status"], last["reason"]) == (503, "assistant_page_not_in_time")
+    assert "바뀐 내용은 없습니다" in last["text"] and "잠시 뒤" in last["text"]
+    assert "작업 기록" not in last["text"] and "정리" not in last["text"]

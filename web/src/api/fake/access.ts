@@ -163,16 +163,21 @@ export function fakeProjectAccess(
     },
     async secondCheck(id, settings) {
       manage();
-      percentages.set(id, settings.secondCheckPercent);
+      // 서버처럼: 읽은 값이 그 사이에 바뀌었으면 아무것도 저장하지 않는다.
+      const now = await api.checkSettings!(id);
+      const seen = Object.entries(settings.expected ?? {});
+      if (seen.some(([name, value]) => value != null && now[name as keyof typeof now] !== value))
+        throw new ApiError(
+          'review_settings_changed',
+          '다른 담당자가 기준을 변경했습니다. 화면을 새로 고친 뒤 변경할 값을 다시 입력하십시오.',
+        );
+      if (typeof settings.secondCheckPercent === 'number')
+        percentages.set(id, settings.secondCheckPercent);
       if (typeof settings.secondCheckBlind === 'boolean')
         blindChecks.set(id, settings.secondCheckBlind);
       if (typeof settings.partCheckAllowed === 'boolean')
         partChecks.set(id, settings.partCheckAllowed);
-      return {
-        ...settings,
-        secondCheckBlind: blindChecks.get(id) ?? true,
-        partCheckAllowed: partChecks.get(id) ?? true,
-      };
+      return api.checkSettings!(id);
     },
     async checkSettings(id) {
       manage();

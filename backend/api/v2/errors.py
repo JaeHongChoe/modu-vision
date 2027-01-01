@@ -46,6 +46,13 @@ def record_in_use():
                       "잠시 후 다시 시도하십시오. 계속되면 관리자가 서버에서 이 파일을 사용하는 프로그램을 확인하십시오.")
 
 
+def page_not_in_time():
+    """No page of all projects came of this request: no place was free for it, or what it rests on changed again and again. That
+    says nothing of the records of any project."""
+    return ApiV2Error(503, "page_not_in_time",
+                      "서버가 제한된 시간 안에 이 화면의 내용을 읽지 못했습니다. 잠시 뒤 다시 시도하십시오.")
+
+
 def not_found(what: str = "요청한 항목") -> ApiV2Error:
     return ApiV2Error(404, "not_found", f"{josa(what, '을/를')} 이 프로젝트에서 찾을 수 없습니다.")
 

@@ -20,6 +20,11 @@ import sqlite3
 from typing import NamedTuple
 from urllib.parse import urlsplit
 
+if __package__:
+    from .team_upgrade_precheck import shown_name
+else:
+    from team_upgrade_precheck import shown_name
+
 CHANGED, UNREAD = "change", "unread"
 READING = (sqlite3.Error, OSError, ValueError, TypeError, KeyError, AttributeError, IndexError)
 NOTHING = "없음"
@@ -212,7 +217,7 @@ class Unread(Exception):
 
 def plain(value, limit=160):
     """Names come from people and machines. A terminal must show them, not obey them."""
-    text = "".join(ch if ch.isprintable() else "?" for ch in str(value))
+    text = shown_name(str(value))
     return text if len(text) <= limit else text[:limit] + "…"
 
 

@@ -2,6 +2,7 @@ import { expect, it } from 'vitest';
 import { createHttpApi } from './api/http';
 import { withWithdrawals, withdrawalBook } from './api/withdrawalWarnings';
 import { place } from './domain/withdrawal';
+import { servedCopies } from './testCopies';
 
 const warning = { passCopyWarning: '사본을 확인하십시오.' };
 const photo = place.photo('p', 'r', 1);
@@ -31,7 +32,8 @@ const one = { ...empty, waiting: 1, inPassFolder: 1, items: [waiting(1)] };
 const byHand = (state: string, place: string | null = null) => ({
   ...empty,
   [state]: 1,
-  items: [{ run: 'r', photoId: 1, state, inPassFolder: false, place }],
+  inPassFolder: Number(state === 'released' || state === 'unconfirmed' || place === '합격'),
+  items: [{ run: 'r', photoId: 1, state, place }],
 });
 const plan = (photoId: number) => ({ ...waiting(photoId), target: null, inPassFolder: false });
 
@@ -41,7 +43,8 @@ function tab() {
   const book = withdrawalBook(api);
   return {
     async status<T extends { inPassFolder: number }>(issues: T) {
-      answer = { passCopyIssues: issues, ...(issues.inPassFolder ? warning : {}) };
+      const passCopyIssues = servedCopies(issues);
+      answer = { passCopyIssues, ...(passCopyIssues.warnsPhoto ? warning : {}) };
       await api.operationsStatus('p');
     },
     async write(onlyPhoto = false) {
@@ -84,7 +87,7 @@ it.each([
   await d.write();
   await d.status(issues);
   expect(d.marks().filter(([, origin]) => origin === 'act')).toEqual(writes);
-  expect(d.count()).toBe(0);
+  expect(d.count()).toBe(issues.inPassFolder);
   await d.status(empty);
   expect(d.marks()).toEqual([]);
 });
@@ -116,10 +119,11 @@ it('미발견 종류가 정해지면 다른 사진의 쓰기 표시는 거두고
     inPassFolder: false,
   }));
   await d.status({ ...empty, missing: 21, items, next: 20 });
-  expect(d.marks()).toEqual(writes);
+  expect(d.marks().filter(([, from]) => from === 'act')).toEqual(writes);
   await d.status({ ...empty, missing: 20, items });
   // 같은 검사의 다른 사진이므로 검사 표시도 남는다.
-  expect(d.marks()).toEqual(writes.slice(1));
+  expect(d.marks().filter(([, from]) => from === 'act')).toEqual(writes.slice(1));
+  expect(d.marks().filter(([, from]) => from === 'read')).toHaveLength(20);
   await d.status(empty);
   expect(d.marks()).toEqual([]);
 });
@@ -158,73 +162,70 @@ async function readThenStatus(state: string, place: string | null = null) {
   const first = tab(),
     later = tab();
   const item = byHand(state, place);
+  const items = Array.from({ length: 20 }, (_, i) => ({ ...item.items[0], photoId: i + 2 }));
+  await first.read();
+  await first.status(item);
+  await later.read();
+  await later.status({
+    ...item,
+    [state]: 21,
+    inPassFolder: item.inPassFolder * 21,
+    items,
+    next: 20,
+  });
+  expect(later.marks().filter(([at]) => at !== photo)).toHaveLength(20);
+  return [first.marks(), later.marks().filter(([at]) => at === photo)];
+}
+
+it('WP1 등록 해제 뒤 사람이 꺼내야 하는 같은 사진의 읽기 표시를 지킨다', async () => {
+  expect(await readThenStatus('released')).toEqual([read, read]);
+});
+it('WP2 원래 폴더를 확인할 수 없는 같은 사진의 읽기 표시를 지킨다', async () => {
+  expect(await readThenStatus('unconfirmed')).toEqual([read, read]);
+});
+it('WP3 합격 폴더에서 발견한 파일이 그대로인 동안 같은 사진의 읽기 표시를 지킨다', async () => {
+  expect(await readThenStatus('found', '합격')).toEqual([read, read]);
+});
+it('WP4 합격 폴더가 사라져 사본을 찾지 못한 경우에도 확인 전까지 읽기 표시를 지킨다', async () => {
+  expect(await readThenStatus('missing')).toEqual([read, read]);
+});
+
+it('WP7 이전 서버의 대기가 둘째 쪽에만 있어도 첫 쪽으로 취소한 사진의 쓰기 표시를 거두지 않는다', async () => {
+  const d = tab();
+  await d.write(true);
   const items = Array.from({ length: 20 }, (_, i) => ({
     state: 'missing',
     run: 'r',
     photoId: i + 2,
-    inPassFolder: false,
   }));
-  await first.read();
-  await first.status(item);
-  await later.read();
-  await later.status({ ...item, missing: state === 'missing' ? 21 : 20, items, next: 20 });
-  return [first.marks(), later.marks()];
-}
-
-it.fails('WP1 등록 해제 뒤 사람이 꺼내야 하는 같은 사진의 읽기 표시를 지킨다', async () => {
-  expect(await readThenStatus('released')).toEqual([read, read]);
+  await d.status({
+    ...empty,
+    warnsPhoto: undefined,
+    missing: 20,
+    waiting: 1,
+    items,
+    next: 20,
+  });
+  expect(d.marks()).toContainEqual([photo, 'act']);
 });
-it.fails('WP2 원래 폴더를 확인할 수 없는 같은 사진의 읽기 표시를 지킨다', async () => {
-  expect(await readThenStatus('unconfirmed')).toEqual([read, read]);
+
+it('WP8 합격 폴더를 떠난 발견 행만 남으면 라인과 양품 감시의 사본 표시를 거둔다', async () => {
+  const d = tab();
+  await d.write();
+  await d.status(byHand('found', '재검'));
+  const moved = d.marks();
+  await d.status(empty);
+  await d.write();
+  await d.status({
+    ...empty,
+    waiting: 1,
+    folderChanged: 1,
+    items: [
+      { ...waiting(1), inPassFolder: false, place: null, folderChanged: true, target: '합격' },
+    ],
+  });
+  expect([moved, d.marks()]).toEqual([[], []]);
 });
-it.fails(
-  'WP3 합격 폴더에서 발견한 파일이 그대로인 동안 같은 사진의 읽기 표시를 지킨다',
-  async () => {
-    expect(await readThenStatus('found', '합격')).toEqual([read, read]);
-  },
-);
-it.fails(
-  'WP4 합격 폴더가 사라져 사본을 찾지 못한 경우에도 확인 전까지 읽기 표시를 지킨다',
-  async () => {
-    expect(await readThenStatus('missing')).toEqual([read, read]);
-  },
-);
-
-it.fails(
-  'WP7 이전 서버의 대기가 둘째 쪽에만 있어도 첫 쪽으로 취소한 사진의 쓰기 표시를 거두지 않는다',
-  async () => {
-    const d = tab();
-    await d.write(true);
-    const items = Array.from({ length: 20 }, (_, i) => ({
-      state: 'missing',
-      run: 'r',
-      photoId: i + 2,
-    }));
-    await d.status({ ...empty, missing: 20, waiting: 1, items, next: 20 });
-    expect(d.marks()).toContainEqual([photo, 'act']);
-  },
-);
-
-it.fails(
-  'WP8 합격 폴더를 떠난 발견 행만 남으면 라인과 양품 감시의 사본 표시를 거둔다',
-  async () => {
-    const d = tab();
-    await d.write();
-    await d.status(byHand('found', '재검'));
-    const moved = d.marks();
-    await d.status(empty);
-    await d.write();
-    await d.status({
-      ...empty,
-      waiting: 1,
-      folderChanged: 1,
-      items: [
-        { ...waiting(1), inPassFolder: false, place: null, folderChanged: true, target: '합격' },
-      ],
-    });
-    expect([moved, d.marks()]).toEqual([[], []]);
-  },
-);
 
 it('첫 쪽이 게시 미확인뿐이면 대기 행의 버전을 판별하지 못하고 받은 합계를 쓴다', async () => {
   for (const flag of [false, undefined]) {
@@ -259,10 +260,10 @@ it('첫 쪽 한계는 같은 목록을 더 읽어도 남고, 사진 자체의 �
 it('다른 종류가 있어도 첫 쪽에 다 실리지 않은 합격 폴더 수와 제목의 생략을 구분한다', async () => {
   const d = tab();
   const items = [
-    { ...waiting(100), state: 'released', inPassFolder: false },
+    { ...waiting(100), state: 'missing', inPassFolder: false },
     ...Array.from({ length: 19 }, (_, i) => waiting(i + 3)),
   ];
-  const first = { ...empty, released: 1, waiting: 20, inPassFolder: 20, items, next: 20 };
+  const first = { ...empty, missing: 1, waiting: 20, inPassFolder: 20, items, next: 20 };
   await d.read(1);
   await d.read(2);
   await d.status(first);

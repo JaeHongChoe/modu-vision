@@ -1111,6 +1111,19 @@ export const overview = {
   },
   passCopy: {
     title: '합격을 거둔 사진의 사본을 확인하십시오',
+    titleMissingFolder: '합격 폴더를 찾지 못했습니다. 다시 연결한 뒤 사본을 확인하십시오',
+    titleMissingUnknown: '합격 폴더에서 사본을 찾지 못했습니다. 폴더 연결과 부품을 확인하십시오',
+    checking: '사본 수 확인 중',
+    refreshFailed: (when: string | null) =>
+      `뒤 목록을 다시 읽지 못해 ${when}에 읽은 사본 목록을 표시합니다.`,
+    checkingBody: '사본 수를 다시 확인하고 있습니다.',
+    stateMissingFolder: '합격 폴더를 찾지 못함',
+    stateMissingUnknown: '합격 폴더에서 사본을 찾지 못함',
+    missingFolder: (count: number) =>
+      `합격 판정을 거둔 사진의 사본 ${num(count)}개는 합격 폴더를 찾지 못해 위치를 확인하지 못했습니다. 다시 연결하면 사본이 그 안에 있을 수 있습니다. 사본이 있으면 직접 꺼내고 해당 부품을 확인하십시오.`,
+    missingUnknown: (count: number) =>
+      `합격 판정을 거둔 사진의 사본 ${num(count)}개를 합격 폴더에서 찾지 못했습니다. 폴더가 연결되지 않았다면 다시 연결해 확인하고 사본이 있으면 직접 꺼내십시오. 폴더가 연결되어 있었다면 다음 공정에서 이미 가져갔을 수 있으니 해당 부품을 확인하십시오.`,
+    acknowledgeUnlocated: (count: number) => `찾지 못한 사본 ${num(count)}개 한꺼번에 기록`,
     titleUnclear: '합격 사본이 만들어졌는지 확인하십시오',
     /** 합격을 거둔 사본은 없고, 서버가 폴더를 확인하다가 합격 폴더에서 합격 기록이 없는 사본을 찾았을 때 */
     titleFound: '합격 폴더에 합격 기록이 없는 사본이 있었습니다',
@@ -1236,6 +1249,9 @@ export const overview = {
     /** 옮기지 못한 사본이 지금 있는 폴더와 옮길 폴더. 아직 찾아보지 못했으면 지금 있는 폴더를 모른다 */
     way: (place: string | null | undefined, target: string) =>
       place ? `지금 ${place} 폴더, 옮길 곳 ${target} 폴더` : `옮길 곳 ${target} 폴더`,
+    /** 합격 폴더에 남아 있을 수 있다고 서버가 세었지만 지금 있는 자리는 모르는 사본 */
+    placeUnknown: (target: string | null | undefined) =>
+      `지금 있는 자리를 알 수 없음. 합격 폴더에 남아 있을 수 있음${target ? ` · 옮길 곳 ${target} 폴더` : ''}`,
     item: (name: string | null, folder: string, when: string | null) =>
       `${name ?? '이름 없는 사진'} · ${folder}${when ? ` · ${when}` : ''}`,
     itemFolder: (folder: string, when: string | null) => `${folder}${when ? ` · ${when}` : ''}`,
@@ -1260,16 +1276,28 @@ export const overview = {
       count === 1
         ? `${names[0]}의 사본에 대해 확인한 내용을 기록합니다.`
         : `${names.slice(0, 3).join(', ')}${count > 3 ? ' 등' : ''}의 사본 ${num(count)}개에 대해 확인한 내용을 기록합니다.`,
+    /** 서버가 만든 사본이라고 할 수 없는 행이 있는 때. 사본이라고 하지 않고 행에 보이는 파일을 말한다. */
+    targetFiles: (things: string[]) =>
+      `${things.slice(0, 3).join(', ')}${things.length > 3 ? ' 등' : ''}${
+        things.length > 1 ? ` 항목 ${num(things.length)}건` : ''
+      }에 대해 확인한 내용을 기록합니다.`,
+    thing: {
+      copy: (name: string) => `${name}의 사본`,
+      file: (file: string) => `파일 ‘${file}’`,
+      unlisted: (place: string) => `‘${place}’에 있는 기록에 없는 파일`,
+      stage: (place: string) => `준비 폴더 ‘${place}’에 있는 파일`,
+      beside: (file: string, other: string) => `이름이 같았던 두 파일 ‘${file}’, ‘${other}’`,
+    },
     noteLabel: '확인한 내용',
     noteHint:
-      '해당 부품이나 파일을 어떻게 조치했는지 입력하십시오. 입력한 사람과 시각이 프로젝트 접근 이력에 함께 남으며, 기록하면 이 사본은 알림에서 빠집니다.',
+      '해당 부품이나 파일을 어떻게 조치했는지 입력하십시오. 입력한 사람과 시각이 프로젝트 접근 이력에 함께 남으며, 기록하면 이 항목은 알림에서 빠집니다.',
     noteRequired: '확인한 내용을 입력하십시오.',
     submit: '기록',
     saved: '확인한 내용을 기록했습니다.',
     cancel: '취소',
     saving: '기록하는 중입니다.',
     failed: '확인 내용을 기록하지 못했습니다. 잠시 후 다시 시도하십시오.',
-    changed: '사본의 상태가 달라졌습니다. 목록을 다시 읽었으니 확인한 뒤 다시 기록하십시오.',
+    changed: '항목의 상태가 달라졌습니다. 목록을 다시 읽었으니 확인한 뒤 다시 기록하십시오.',
   },
   upgradedCopies: {
     title: '업데이트하면서 합격 폴더의 사본을 정리했습니다',

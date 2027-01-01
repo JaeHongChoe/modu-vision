@@ -1275,7 +1275,7 @@ def left_by_receipts(project, *, offset=0):
         return None
     return dict(missing=0, waiting=len(left), moved=0, acknowledged=0, settingsUnreadSince=None,
                 folderChanged=sum(copy["detail"] == PLACE_CHANGED for copy in left),
-                inPassFolder=len(left), warnsPhoto=len(left), items=[
+                inPassFolder=len(left), warnsPhoto=len(left), passFolderMissing=0, items=[
                     dict(run=copy["run"], photoId=copy["pid"], publication=copy["snapshot"], name=copy["photo"], folder=copy["folder"],
                          state="waiting", at=copy["at"], file=_file(copy["name"], copy["snapshot"]), target=REVIEW,
                          place=None if copy["detail"] == PLACE_CHANGED else PASS, folderChanged=copy["detail"] == PLACE_CHANGED,
@@ -1354,7 +1354,7 @@ def _rejected_since(body, stops):
 
 
 def _only_a_moment(body, why, stops):
-    """Nothing ends this pass but that the drift watch cannot answer for a moment (``pass_stops.Stops.momentary``)."""
+    """Nothing ends this pass but that the drift watch, or its inspection, cannot answer for a moment (``pass_stops.Stops.momentary``)."""
     try:
         return stops.momentary(json.loads(body), why)
     except (TypeError, ValueError, AttributeError, KeyError):
@@ -1643,8 +1643,11 @@ def _queue(db, copy, now, reason, actor, *, upgrade=False, leaving=False, again=
         db.execute("update mes.copy_files set depends=? where run=? and pid=? and snapshot=?", (int(now.depends), *_key(copy)))
         db.execute(f"update mes.live_copy_returns set target=? where {_ROW} and target is not ?", (now.label, *_key(copy), now.label))
         return False
-    if state == MISSING or (state, detail) == (GONE, REPLACED):   # reported: only looked for again
-        return bool(again and db.execute(f"update mes.live_copy_returns set recheck=1 where {_ROW}", _key(copy)).rowcount)
+    if state == MISSING or (state, detail) == (GONE, REPLACED):
+        # Keep the observation and its acknowledgement, but only a current withdrawal warns.
+        db.execute(f"update mes.live_copy_returns set target=?,recheck=max(recheck,?) where {_ROW}",
+                   (now.label, int(again), *_key(copy)))
+        return again
     _put(db, copy, copy["label"], now, published=copy["published"], entering=copy["entering"])
     at = datetime.now(timezone.utc).isoformat()
     facts = dict(run=copy["run"], pid=copy["pid"], publication=copy["snapshot"], snapshot=copy["snapshot"] or None, name=copy["name"], photo=copy["photo"], folder=copy["folder"],
@@ -1792,8 +1795,10 @@ def _compare(project, state, where, values=(), *, again=False, listed=(), actor=
                 continue
             if copy["label"] == now.label == PASS and _key(copy) in open_findings:
                 passes.append(copy)   # found while the settings could not be read: it was a pass all along
-            if state is not None and _key(copy) not in listed and _only_a_moment(row[-1], now.why, stops):
-                continue   # the drift watch says nothing for a moment: what lies in the pass folder stays until it does
+            if state is not None and _key(copy) not in listed and _only_a_moment(row[-1], now.why, but or stops):
+                # The drift watch says nothing for a moment, or somebody writes the inspection just now: what lies in the
+                # pass folder stays until they can be asked.
+                continue
             if now.quiet and row[-2] == now.label and not again and not _rejected_since(row[-1], stops):
                 continue   # taken from the pass folder, and looked for since the project holds it
             if row[-3] == RELEASED and row[-2] == now.label and not again:
@@ -1821,7 +1826,7 @@ def _compare(project, state, where, values=(), *, again=False, listed=(), actor=
                 return 0
             copy, now = current[0], _asked_again(project, db, current[0], checking)
             if now is None:
-                return 0   # only the check of the photo orientations is open
+                return 0   # only the check of the photo orientations is open, or the inspection is being written
         if now is None:
             return _settled(db, copy, FOUND)
         # Only an earlier version put the file of such a pass into the pass folder. The receiver has the number of these
@@ -1843,8 +1848,13 @@ def _asked_again(project, db, copy, checking):
     try:
         state = _settings(project)
         stops, but = (pass_stops.Stops(project, state, db) if state is not None else None for _ in range(2))
-        return _now(project, db, state, copy["run"], copy["pid"], stops, None, but if checking else None,
-                    snapshot=copy["snapshot"])
+        row = db.execute("select body from mes.decisions where id=?", (f"{copy['run']}-{copy['pid']}",)).fetchone()
+        now = _now(project, db, state, copy["run"], copy["pid"], stops, None, but if checking else None,
+                   snapshot=copy["snapshot"])
+        if now is not None and now.why == record_recovery.UNAVAILABLE and row and _only_a_moment(
+                row[0], now.why, but if checking and but else stops):
+            return None   # somebody writes the inspection just now: the next comparison asks it
+        return now
     except Exception:   # what cannot be asked is no pass
         return Now(REVIEW, pass_stops.UNREADABLE, depends=True, quiet=True)
 
@@ -3075,6 +3085,8 @@ def _move(project, row, known_pass):
                     if moved := _went_out(project, row, output, fd, name):
                         return moved
                 places = _places(fd, name, target)
+                if original and PASS in places and row.get("seen") is not None:
+                    row["seen"]["in_pass"] = True
                 if original is False and PASS not in places and row.get("seen") is not None:
                     row["seen"]["absent"] = True
                 # What a later attempt can decide waits for it. What was never recorded nobody but a person can say.
@@ -3688,6 +3700,21 @@ def _withdraw_first(project, row, stop):
     return FAILED, None, None
 
 
+def _reappeared(db, row):
+    """An acknowledgement of an absence does not cover a file found in the original pass folder."""
+    db.execute(f"""update mes.live_copy_returns set state=?,detail=null,recheck=0,settledAt=null,
+                   ackAt=null,ackBy=null,ackNote=null,leftAt=null,leaves=null,leftFile=null
+                   where {_ROW} and state=? and target is not ?""", (PENDING, *_key(row), MISSING, PASS))
+
+
+def _plan_exit(db, way):
+    row, folder, goes = way
+    if row["state"] == MISSING:
+        _reappeared(db, row)
+    db.execute(f"update mes.live_copy_returns set leaves=?,leftAt=null,leftFile=null where {_ROW}",
+               (f"{folder}/{goes}", *_key(row)))
+
+
 def _leave(project, retry):
     """THE FILES OF ENDED PASSES LEAVE THE PASS FOLDER FIRST: all that wait, by renames, before any of them is read, compared or
     recorded. Whoever takes files from that folder in the meantime takes them as passes.
@@ -3727,8 +3754,7 @@ def _leave(project, retry):
         if not plans:
             break
         # No file is moved before all parts are stored: a stop between two of them leaves every file in the pass folder.
-        _in_parts(directory, [(f"{folder}/{goes}", *_key(row)) for ways in plans.values() for row, folder, goes in ways],
-                  lambda db, way: db.execute(f"update mes.live_copy_returns set leaves=?,leftAt=null,leftFile=null where {_ROW}", way) and 0)
+        _in_parts(directory, (way for ways in plans.values() for way in ways), _plan_exit)
         again = {}
         for group, ways in plans.items():
             done, refused = _go_out(project, groups[group][0], ways)
@@ -4072,6 +4098,8 @@ def _record(project, db, root, row, moved, known_pass):
 
     if replaced := (row.get("seen") or {}).pop("replaced", None):
         _tell_replaced(project, db, row, *replaced)
+    if row.get("state") == MISSING and (row.get("seen") or {}).get("in_pass"):
+        _reappeared(db, row)  # the individual move can also be the first to see it
     queued = db.execute(f"select state,detail,place,ackAt from mes.live_copy_returns where {_ROW}", _key(row)).fetchone()
     if queued is None:
         return False
@@ -4217,6 +4245,9 @@ def _enter(project, db, root, row, known_pass, now):
     from . import drift_gate
 
     _put(db, row, row["label"], now, entering=1)
+    # The old unconfirmed destination was needed to find the source. Once the new
+    # rename starts, it can no longer say where the file is, even after a stop.
+    db.execute(f"update mes.live_copy_returns set detail=null where {_ROW} and detail like '{NOT_FLUSHED}%'", _key(row))
     if root is None:
         db.commit()
         db.execute("begin immediate")
@@ -5697,7 +5728,7 @@ _SHOWN_AS = f"""case when q.ackAt is not null and (q.state in ('{MISSING}','{UNC
 # ('recording': the file is out of the pass folder and where it belongs; what became of it is written down in its turn.)
 # A move into PASS can reach the disk before its receipt. Until a confirmed exit,
 # entering stays evidence of a possible pass file even when the next try loses the drive.
-_STILL_IN_PASS = f"""{_SHOWN_AS}='waiting' and q.target!='{PASS}' and q.leftAt is null and c.run is not null
+_STILL_IN_PASS = f"""{_SHOWN_AS}='waiting' and q.target!='{PASS}' and q.leftAt is null
     and (q.detail='{NOT_FLUSHED}{PASS}' or ({_MAY_HAVE_PASSED}
          and (q.detail is null or q.detail not like '{NOT_FLUSHED}%')))"""
 _FOR_A_PERSON = (MISSING, "released", "unconfirmed", UNCLEAR, FOUND, ELSEWHERE, FOREIGN, REPLACED, UNLISTED, NOTED)
@@ -5706,14 +5737,17 @@ _OPEN_FINDINGS = "f.settledAt is null and f.ackAt is null and f.went is not null
 
 
 # A higher priority takes precedence across publications, photos and pages.
+# A replaced file has just one finding. Warn on it only if the original was missing too
+# (gone/replaced), not when the original was found beside the replacement.
 _WARNINGS = (None, WITHDRAW_WARNING, MISSING_WARNING, REMOVE_WARNING)
 _COPY_ROWS = f"""
     select *, case when in_pass_folder then case when shown='waiting' then 1 else 3 end
-                   when leftAt is null and shown='{MISSING}' and may_have_passed
-                       then case when detail='{NO_PASS_FOLDER}' then 3 else 2 end end as warning
+                   when leftAt is null and shown in ('{MISSING}','{REPLACED}') and target is not '{PASS}' and may_have_passed
+                       then case when pass_folder_missing then 3 else 2 end end as warning
     from (
-      select *, (waiting_in_pass or (shown='{FOUND}' and label='{PASS}')
-                  or (leftAt is null and shown in ('released','unconfirmed'))) as in_pass_folder
+      select *, (shown='{MISSING}' and detail is '{NO_PASS_FOLDER}') as pass_folder_missing,
+                (waiting_in_pass or (shown='{FOUND}' and label='{PASS}')
+                  or (leftAt is null and target is not '{PASS}' and shown in ('released','unconfirmed'))) as in_pass_folder
       from (
         select q.run,q.pid,q.photo,q.folder,{_SHOWN_AS} shown,q.at,q.name,q.place,q.detail,q.publication,
                q.snapshot,c.label,q.target,null finding,null other,case when q.leftAt is not null then q.leaves end as out,
@@ -5722,7 +5756,11 @@ _COPY_ROWS = f"""
         left join mes.copy_files c on c.run=q.run and c.pid=q.pid and c.snapshot=q.publication
         union all
         select f.run,f.pid,f.photo,f.folder,f.kind,coalesce(f.movedAt,f.foundAt),f.name,null,f.reason,f.publication,
-               f.publication,f.went,case when f.kind='{ELSEWHERE}' then '{PASS}' end,f.id,f.other,null,0,0,null
+               f.publication,f.went,case when f.kind='{ELSEWHERE}' then '{PASS}' end,f.id,f.other,null,0,
+               case when f.kind='{REPLACED}' then exists(
+                   select 1 from mes.live_copy_returns lost
+                   where lost.run=f.run and lost.pid=f.pid and lost.publication=f.publication
+                     and lost.state='{GONE}' and lost.detail='{REPLACED}' and lost.target is not '{PASS}') end,null
         from mes.copy_findings f where {_OPEN_FINDINGS}
       )
     )"""
@@ -5822,13 +5860,14 @@ def issues(project, *, paths=False, offset=0, summary=None):
     def read(db):
         # A per-verdict copy's file is shown with the watch copies: it is a pass file that left or has to leave.
         counts = {}
-        inside = warned = priority = 0
-        for state, count, in_pass, warnings, highest in db.execute(
-                f"""select shown,count(*),sum(in_pass_folder),count(warning),max(warning)
+        inside = warned = priority = folders_missing = 0
+        for state, count, in_pass, warnings, highest, absent in db.execute(
+                f"""select shown,count(*),sum(in_pass_folder),count(warning),max(warning),sum(pass_folder_missing)
                     from ({_COPY_ROWS}) group by shown"""):
             counts[state] = count
             inside += in_pass or 0
             warned += warnings
+            folders_missing += absent
             priority = max(priority, highest or 0)
         interrupted = db.execute(f"select count(*) {open_since}", (left,)).fetchone()[0]
         counts["waiting"] = counts.get("waiting", 0) + interrupted
@@ -5843,42 +5882,36 @@ def issues(project, *, paths=False, offset=0, summary=None):
                              (FAILED, PLACE_CHANGED)).fetchone()[0]
         rows = db.execute(f"""select * from (
                               select run,pid,photo,folder,shown,at,name,place,detail,publication,snapshot,label,target,
-                                     finding,other,out,in_pass_folder,warning from ({_COPY_ROWS})
+                                     finding,other,out,in_pass_folder,warning,pass_folder_missing from ({_COPY_ROWS})
                               union all select c.run,c.pid,c.photo,c.folder,'waiting',c.at,c.name,null,null,c.snapshot,c.snapshot,
-                                               c.label,null,null,null,null,0,null {open_since})
+                                               c.label,null,null,null,null,0,null,0 {open_since})
                               where shown='waiting' or shown in ({marks})
                               order by case when in_pass_folder then 0 when warning is not null then 1 else 2 end,
                                        case when shown!='waiting' then 0 when target!='{PASS}' then 1 else 2 end,
                                        at desc, run, pid, publication, finding limit ? offset ?""",
                           (left, *_FOR_A_PERSON, SHOWN, offset)).fetchall()
         return dict({state: counts.get(state, 0) for state in (*_FOR_A_PERSON, "waiting", "acknowledged")},
-                    folderChanged=changed, inPassFolder=inside, warnsPhoto=warned, moved=counts.get(MOVED, 0),
+                    folderChanged=changed, inPassFolder=inside, warnsPhoto=warned, passFolderMissing=folders_missing,
+                    moved=counts.get(MOVED, 0),
                     settingsUnreadSince=unread, notCompared=not_compared,
                     next=offset + len(rows) if rows and offset + len(rows) < total else None,
                     items=[dict(run=run, photoId=pid, publication=publication, name=photo, folder=folder, state=state, at=at,
                                 file=name if state in (UNLISTED, NOTED) and detail != TAKEN else _file(name, snapshot, label if finding else None),
                                 path=path if paths else None, inPassFolder=bool(counted), warnsPhoto=bool(warning),
                                 folderChanged=state == "waiting" and detail == PLACE_CHANGED,
+                                **(dict(passFolderMissing=bool(absent)) if state == MISSING else {}),
                                 **(dict(reason=_reason(detail)) if state in (NOTED, "waiting") else {}),
                                 **(dict(cause=detail) if state == "waiting" and detail in _CAUSES else {}),
                                 **(dict(place=_lies_now(label, detail, out, counted=counted), target=target)
                                    if state == "waiting" or finding else {}),
                                 **(dict(finding=finding, other=other) if finding else {}))
                            for run, pid, photo, folder, state, at, name, path, detail, publication, snapshot, label, target,
-                           finding, other, out, counted, warning in rows]), _WARNINGS[priority]
+                           finding, other, out, counted, warning, absent in rows]), _WARNINGS[priority]
 
-    # The ledger uses a rollback journal. A read transaction across these queries
-    # would hold up a writer's commit. Only publish a page from one unchanged version.
-    with decision_records.connection(directory) as db:
-        for _ in range(3):
-            version = db.execute("pragma mes.data_version").fetchone()
-            page, warning = read(db)
-            if db.execute("pragma mes.data_version").fetchone() == version:
-                if warning and summary is not None:
-                    summary["passCopyWarning"] = warning
-                return page
-    from .errors import record_in_use
-    raise record_in_use()
+    page, warning = decision_records.consistent_read(directory, read)
+    if warning and summary is not None:
+        summary["passCopyWarning"] = warning
+    return page
 
 
 def away(project, run, photos):
@@ -6014,6 +6047,23 @@ def short_round(app, stop, seconds):
     decision_records.background(app, thread)
 
 
+def _met_a_writer(project):
+    """The passes that could not be asked because somebody wrote their inspection (``unstarted.busy``) do not wait for the
+    turn of all others: how long one stands unconfirmed does not depend on the size of the project."""
+    from . import unstarted
+
+    if met := unstarted.busy_photos(project):
+        with unstarted.logged(store.v2_dir(project), "The passes whose inspection was being written could not be compared"):
+            queued = _compare(project, _settings(project), f"{_PASSES} and c.run||'-'||c.pid in (select value from json_each(?))",
+                              (json.dumps(met),))
+            unstarted.forget_photos(project)
+            return bool(queued)
+    else:
+        with unstarted.logged(store.v2_dir(project), "The photos whose inspection was being written could not be looked through"):
+            unstarted.forget_photos(project)
+    return False   # (the round goes on in any case, and the next one looks at them again)
+
+
 def retry_waiting(project):
     """From the follow-up loop (carried.follow_up): try again the copies whose output folder could not be reached.
 
@@ -6028,6 +6078,8 @@ def retry_waiting(project):
     with _guard:
         if (mine := _passes.get(key)) and mine["held"]:
             _go_on(dict(project), mine)   # every other project had its turn since
+    if _met_a_writer(project):
+        return settle(project, wait=ROUND_SECONDS)
     if time.monotonic() < _retry_at.get(key, 0):
         return retry_withdrawals(project)
     _retry_at[key] = time.monotonic() + RETRY_SECONDS

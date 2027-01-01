@@ -1208,7 +1208,8 @@ UPDATED = {
     # Earlier acceleration approvals do not activate a runtime. The page reports session reuse instead.
     MODEL + "/acceleration": ".applied- .usage- .lastFallback-",
     SERVER + "/inspection-folders": ".orderRevision",  # now includes folder permissions
-    PROJECT + "/training/catalogue": ".models[].defaults.epochs .models[].typicalUse",
+    PROJECT + "/training/catalogue": (".models[].defaults.epochs .models[].typicalUse "
+                                      ".models[].defaults.patience .models[].ranges.patience[]"),  # catalogue_says
     PROJECT + "/training/estimate": ".basis .estimatedSeconds .trainingDevice",  # next training, new default recipe
     # An additional alert for a 30-day certificate or for a receiver excluded from the backup.
     SERVER + "/admin-summary": ".alerts.projectsWithIssues",
@@ -2015,6 +2016,18 @@ def revised(now, was, *_):
     return type(now) is int and now > (was if type(was) is int else 0)
 
 
+def carries_the_mark(model):
+    """Could the learning of this model not be checked (finished_model.require_learned)? Asked of the data folder itself, and not of
+    an answer of the server. Only the photos of such a model may wait for ``pass_stops.LEARNING_UNCHECKED``."""
+    mark = product("pass_stops").finished_model.CHECK_FAILED
+    return bool(model) and any(Path(os.environ["MV_DATA"]).glob(f"projects/*/models/{model}/{mark}"))
+
+
+def rightly_unchecked(code, model):
+    """A reason is the one of an unchecked model only where the model is one. Every other reason has its own rule."""
+    return code != product("pass_stops").LEARNING_UNCHECKED or carries_the_mark(model() if callable(model) else model)
+
+
 def same_reasons(now, was, kept, sent):
     """The same reasons in the same order, each with the fields it had. Only the sentence can be another one."""
     before = [dict(code=code) for code in sent.get("reasons") or ()] if was is ABSENT else was
@@ -2026,7 +2039,8 @@ def held_reasons(now, was, kept, sent):
     """Why a pass is held, by codes that the product has a sentence for. None of them is why it had passed."""
     reasons = product("decision_reasons")
     return (isinstance(now, list) and bool(now) and all(map(text, now)) and "OK" not in now and not {*now} & {*(kept.get("reasons") or ())}
-            and all(product("pass_stops").shown(one)["message"] != reasons.reason_message("") for one in now))
+            and all(product("pass_stops").shown(one)["message"] != reasons.reason_message("") for one in now)
+            and all(rightly_unchecked(one, kept.get("modelId")) for one in now))
 
 
 def held_details(now, was, kept, sent):
@@ -2994,12 +3008,36 @@ def workload_says(left, right, policy, calibration):
     return says
 
 
+def detection_network(catalogue, model):
+    return catalogue.get("task") == "detection" and model["model"] not in product("training_options").PATCH_MODELS
+
+
+def patience_with_weights(value, was, now, url):
+    """The published waiting time of a detector, also when this release offers a start from nothing first."""
+    old = was["defaults"].get("patience")
+    return same(value, old if detection_network(now[-1], was) and number(old) else None)
+
+
 def catalogue_says(left, right):
-    """The recipes of this release where weights are installed: the feature classifier is the default for any number of
-    names, and a network that can start from an installed file is offered that way first."""
+    """A detector from nothing waits all its rounds. Where weights are installed the feature classifier is the default
+    for any number of names, and a network that can start from an installed file is offered that way first."""
     # The share of a part without photos: 0 in the published program, 0.0 since splits.default_ratios. The same number.
     says = {("models", i, "defaults", "splitRatios", part): 0. for i, model in enumerate(left["models"])
             for part, share in enumerate(model["defaults"].get("splitRatios") or ()) if type(share) is int and share == 0}
+    for i, model in enumerate(left["models"]):
+        # training_options.bounds and training_catalogue. The rotated RF-DETR has no patience setting.
+        detector = detection_network(left, model)
+        if "patience" in model.get("ranges", {}):
+            says["models", i, "ranges", "patience"] = (at(right, ("models", i, "ranges", "epochs"))
+                                                       if detector else model["ranges"]["patience"])
+        if "patience" in model["defaults"]:
+            old = model["defaults"]["patience"]
+            # ADDED reads a new field only when it is present.
+            weighted = ("models", i, "patienceWithWeights")
+            if detector and number(old) and at(right, weighted) is ABSENT:
+                says[weighted] = old
+            scratch = detector and at(right, ("models", i, "defaults", "pretrained")) is False
+            says["models", i, "defaults", "patience"] = at(right, ("models", i, "defaults", "epochs")) if scratch else old
     if not any(model["model"] == "frozen_resnet18" and model["engineAvailable"] for model in left["models"]):
         return says
     says["default",] = "frozen_resnet18"
@@ -3623,7 +3661,7 @@ def copies_told(value, was, now, url):
     if step != "compare" or model_of(now, url)[0] != journeyed():
         return value is None
     return holds(**dict.fromkeys(("missing", "waiting", "released", "unconfirmed", "unclear", "found", "elsewhere", "foreign", "replaced",
-                                  "noted", "folderChanged", "inPassFolder", "warnsPhoto", "moved", "acknowledged"), zero),
+                                  "noted", "folderChanged", "inPassFolder", "warnsPhoto", "passFolderMissing", "moved", "acknowledged"), zero),
                  unlisted=exactly(1), settingsUnreadSince=none, notCompared=none, next=none, items=each(UNLISTED))(
         value, was, now, url) and [one["file"] for one in value["items"]] == [
         json.loads((root / "copy").read_text(encoding="utf-8"))[1] + "/합격"]
@@ -3907,7 +3945,8 @@ BACKUP = {".alertAfterSeconds": UNKNOWN_COUNT, ".intervalSeconds": UNKNOWN_COUNT
           ".files": holds(count=count, bytes=count, keptCount=count, keptBytes=count, nextFits=either(none, flag),
                           upgradesToRemove=quiet, withoutRecord=quiet, damaged=quiet)}
 NOTED = either(none, holds(status=exactly("noted"), canReevaluate=flag, evaluatedAt=either(none, moment), notedAt=moment, reevaluatedAt=none))
-CATALOGUE = {".models[].fromNothing": none, ".models[].passLineNotice": none, ".searchRefusal": none}
+CATALOGUE = {".models[].fromNothing": none, ".models[].passLineNotice": none, ".models[].patienceWithWeights": none,
+             ".searchRefusal": none}
 ADDED = {
     CAPABILITIES: {".automaticPass": holds(offered=exactly(False), message=exactly(PASS_CLOSED)),
                    ".line": holds(offered=exactly(False), message=exactly(LINE_CLOSED)),
@@ -3944,7 +3983,7 @@ ADDED = {
     RUN + "/results.csv": within(".items[]", {".당시 판정": quiet, ".지금 합격으로 내보내지 않는 이유": quiet, ".검토 시각(UTC)": like("검토 시각")}),
     RUN + "/photos/*/view": {".photoContent": original_of, ".region": none},
     PROJECT + "/models": within(".items[]", {
-        ".inspectionRefusal": none, ".learningCheckFailed": exactly(False), ".recordedMissesLeftOut": either(none, zero), ".modelUse": usable,
+        ".inspectionRefusal": none, ".learningCheckFailed": lambda value, was, *_: value is carries_the_mark(was["id"]), ".recordedMissesLeftOut": either(none, zero), ".modelUse": usable,
         ".metrics.val.misclassifiedDefects": called_good("val"), ".metrics.val.missed": counted_again("missed"), ".metrics.val.wrong": called_wrong("val"),
         ".metrics.test.misclassifiedDefects": called_good("test"), ".metrics.test.wrong": called_wrong("test"),
         ".metrics.test.earlierMissed": like("missed")}),
@@ -3995,6 +4034,7 @@ ADDED = {
     PROJECT + "/report-jobs/*": {".issuedAt": either(none, moment)},
     PROJECT + "/training/catalogue": {
         ".searchRefusal": none, ".models[].passLineNotice": either(none, text),
+        ".models[].patienceWithWeights": patience_with_weights,
         ".models[].fromNothing": either(none, holds(**dict.fromkeys(("batchSize", "labels", "minimumSteps", "photos", "rounds"), count))),
         ".models[].defaults.splitRatios": split_shares, ".models[].ranges.splitRatios": exactly([0, 1])},
     PROJECT + "/training/estimate": {
@@ -4028,6 +4068,8 @@ ADDED = {
 # An addition that this release says only where there is something to say. Every other one is in every answer of this release.
 SOMETIMES = {".firstAnswer", ".handoutStop", ".kind", ".readAt", ".recordedVerdict", ".rejectSample", ".testCounts", ".undoneToRecheck", ".passLineNotice",
              ".fromNothing"}
+# The same of one page only: a detector that waits has it (``catalogue_says`` asks for it there), and no other model.
+SOMETIMES_ON = {PROJECT + "/training/catalogue": {".models[].patienceWithWeights"}}
 
 
 def lacking(group, left, right):
@@ -4053,7 +4095,7 @@ def lacking(group, left, right):
                 return
             new = {name for name in names if name[1:] not in one}
             here = {name for name in new if name[1:] in other}
-            due = new - SOMETIMES
+            due = {name for name in new - SOMETIMES if path + name not in SOMETIMES_ON.get(group.partition("?")[0], ())}
             if here & due or not due & TOGETHER_WITH.get((group.partition("?")[0], path), set()):
                 found.update(f"{path}{name}" for name in due - here)
     for above, names in tree.items():
@@ -4852,7 +4894,8 @@ def another_photo(earlier, row, url, rules=None):
             inner[place[-1]] = value
     stop = row.get("handoutStop")
     named_again = step == "continue" and alone(earlier) and isinstance(stop, dict) and stop.keys() == {"code", "message"} and all(
-        map(text, stop.values())) and (stop["code"] != STOP["code"] or same(stop, STOP)) and [row.get("reasonCode"), row.get("reasonMessage")] == [stop["code"], stop["message"]]
+        map(text, stop.values())) and (stop["code"] != STOP["code"] or same(stop, STOP)) and [row.get("reasonCode"), row.get("reasonMessage")] == [stop["code"], stop["message"]] and rightly_unchecked(
+        stop["code"], lambda: get(url.removeprefix("/api/v2").removesuffix("/photos"))["modelId"])
     rules = PHOTO_ROW if rules is None else rules
     whole = "reasonCode" in earlier   # an answer that gives reasons says all of ``due``
     for key in earlier.keys() | row.keys() | (due.keys() if whole else set()):

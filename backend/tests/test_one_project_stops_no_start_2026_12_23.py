@@ -497,8 +497,19 @@ def test_a_stopped_project_is_one_notice_for_every_reader_on_every_page(plant, m
     mine = {newest: "More 103", plant.odd.project["id"]: "Odd"}
 
     def read(client):
+        end = time.monotonic() + 60
         until(lambda: client.get("/api/v2/home", params=dict(limit=100, offset=100)).status_code == 200, 60)
-        pages = pages_of_home(client, 100)
+        while True:
+            try:
+                pages = pages_of_home(client, 100)
+                break
+            except httpx.HTTPStatusError as exc:
+                # Startup writes can change the settings revision during all three walks of the first page.
+                # Ask again as the screen does. Only a complete response can supply a notice.
+                if (exc.response.status_code != 503 or exc.response.json().get("code") != "page_not_in_time"
+                        or time.monotonic() + 5 >= end):
+                    raise
+                time.sleep(5)
         assert len(pages) == 2
         items = [item["projectId"] for page in pages for item in page["items"]]
         assert len(items) == len(set(items))

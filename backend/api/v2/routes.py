@@ -481,8 +481,12 @@ def _list_card(request, project, actor, *, brief=False):
 
 @router.get("/projects", responses=output.json_response(output.ProjectListResponse), openapi_extra=policy('read'))
 def list_projects(request: Request, limit: Limit = 100, offset: Offset = 0):
+    from fastapi.encoders import jsonable_encoder
+    from fastapi.responses import JSONResponse
+
     return shared_cards.one_answer(request, ("projects", limit, offset), LIST_WAIT_SECONDS,
-                                   lambda: _listed_projects(request, limit, offset), ahead=True)
+                                   lambda: _listed_projects(request, limit, offset), ahead=True,
+                                   render=lambda value: JSONResponse(jsonable_encoder(value)).body)
 
 
 def _late_card(page, request, project, actor):
@@ -492,7 +496,7 @@ def _late_card(page, request, project, actor):
     try:
         return page.ask(project, read)[0]
     except shared_cards.NotInTime:
-        return read()
+        return page.alone(project, read)
 
 
 def _listed_projects(request, limit, offset):
@@ -513,7 +517,7 @@ def _listed_projects(request, limit, offset):
             if view:
                 rows.append(view)
                 seen.append(project)
-        except (*unstarted.UNREADABLE, OSError) as exc:
+        except (*unstarted.UNREADABLE, OSError, shared_cards.NotInTime) as exc:
             unstarted.say(store.v2_dir(project), "The project list goes on without a project", exc)
             unstarted.leave_out(request, project)
         if len(rows) == limit:
@@ -1128,6 +1132,7 @@ def delete_project(project_id: str, request: Request, expectedName: str | None =
         # First an atomic rename to a hidden name, so a half-removed folder is never listed or opened as a project.
         tombstone = root / f".deleted-{project['id']}-{uuid.uuid4().hex[:8]}"
         from .inspection import actor
+        from . import unstarted
         from .project_removal import guard_removal, write_record
         covered = settle_removal(project, removed, corrections, state=state)
         with guard_removal(project) as review:
@@ -1156,6 +1161,7 @@ def delete_project(project_id: str, request: Request, expectedName: str | None =
                     raise ApiV2Error(503, "storage_unavailable",
                                      "삭제 기록을 저장하지 못해 프로젝트를 지우지 않았습니다. 저장 공간을 확인한 뒤 다시 시도하십시오.") from exc
             os.replace(folder, tombstone)
+        unstarted.removed(project)
         write_record(root, project, actor(request), removed, work, holds, request=number)
         shutil.rmtree(tombstone, ignore_errors=True)
         leftover = tombstone.exists()
@@ -4857,8 +4863,8 @@ def reevaluate(project_id: str, model_id: str, request: Request,
                 if report.get("requestDigest") == number:
                     one_press.check(report["inputDigest"], fingerprint)
                     evaluation_jobs.require_models(project, [model_id])
-                    return dict({k: v for k, v in report.items() if k not in ("requestDigest", "inputDigest")},
-                                idempotentReplay=True)
+                    told = {k: v for k, v in report.items() if k not in ("requestDigest", "inputDigest")}
+                    return dict(inspection_region.history_record(project, told), idempotentReplay=True)
             if pending is not None:
                 return pending
         return evaluation_jobs.run(project, "reevaluation", _reevaluate, request, project, model_id,
@@ -4980,7 +4986,8 @@ def _reevaluate(request, project, model_id, expected_region_revision=None):
     # The saved evaluation is a fact a stored release or gate was given for: bring the stored policy in line.
     from . import designation
     designation.reconcile_pass_policy(project)
-    return report
+    # The answer of its creation tells an evaluation as every later reading does. What is stored stays as measured (R820).
+    return inspection_region.history_record(project, report)
 
 
 @router.get("/projects/{project_id}/models/{model_id}/evaluations", response_model=list[output.ManifestEvaluation],

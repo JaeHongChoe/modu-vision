@@ -27,7 +27,17 @@ export function UploadPanel({
   const quota = allowance ? <AllowanceLine kind="uploads" /> : null;
   const { state, choice } = uploader;
   if (choice) {
-    const { old, destination, saved, remaining, checking, uncertain, photos: n } = choice;
+    const {
+      old,
+      destination,
+      saved,
+      remaining,
+      checking,
+      uncertain,
+      incomparable,
+      slow,
+      photos: n,
+    } = choice;
     return (
       <div className="upload warn" role="alert">
         <p>
@@ -36,34 +46,34 @@ export function UploadPanel({
         {saved.map(([dest, count]) => (
           <p key={dest}>{M.savedUnder(dest, count)}</p>
         ))}
-        {checking ? (
-          <p>{M.checkEarlier}</p>
-        ) : (
-          <>
-            {uncertain && <p>{M.stillUnknown}</p>}
-            {remaining > 0 && <p>{M.remaining(old, remaining)}</p>}
-            {!n && <p>{M.allStored}</p>}
-            <div className="acts">
-              {remaining > 0 && (
-                // 앞의 것이 저장되었는지 모르면, 두 번 들어가지 않는 이어서 보내기를 앞세운다.
-                <Button
-                  size="sm"
-                  variant={uncertain ? 'primary' : undefined}
-                  onClick={uploader.resume}
-                >
-                  {M.previousDrop(old)}
+        {checking && <p>{M.checkEarlier}</p>}
+        {!checking && uncertain && <p>{M.stillUnknown}</p>}
+        {!uncertain && (slow || incomparable) && saved.length > 0 && <p>{M.duplicateRisk}</p>}
+        {!checking && remaining > 0 && <p>{M.remaining(old, remaining)}</p>}
+        {!checking && !n && <p>{M.allStored}</p>}
+        <div className="acts">
+          {remaining > 0 && (
+            <Button size="sm" variant="primary" onClick={uploader.resume}>
+              {M.previousDrop(old)}
+            </Button>
+          )}
+          {!checking && (
+            <>
+              {n > 0 && (incomparable || slow) && (
+                <Button size="sm" onClick={uploader.dismiss}>
+                  {M.dismiss}
                 </Button>
               )}
               <Button
                 size="sm"
-                variant={uncertain && remaining > 0 ? undefined : 'primary'}
+                variant={remaining > 0 ? undefined : 'primary'}
                 onClick={uploader.replace}
               >
                 {n ? M.newDrop(destination, n) : M.dismiss}
               </Button>
-            </div>
-          </>
-        )}
+            </>
+          )}
+        </div>
       </div>
     );
   }

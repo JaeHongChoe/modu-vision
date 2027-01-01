@@ -1,17 +1,19 @@
 """Sixth reading of the notices: what the repairs of W22 to W27 let through, and the counts of a removal at every place.
-From part 6 on the seventh reading: what the repairs of W28 to W33 let through.
-Report: docs/rebuild/crosscheck-notices-2026-12-30.md, "Sixth reading" and "Seventh reading"."""
+From part 6 on the seventh reading: what the repairs of W28 to W33 let through. From part 9 on the eighth: W37 to W46.
+Report: docs/rebuild/crosscheck-notices-2026-12-30.md, "Sixth reading", "Seventh reading" and "Eighth reading"."""
 from __future__ import annotations
 
 import contextlib
 import json
 import sqlite3
 import threading
+from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
 
-from backend.api.v2 import carried, decision_records, project_removal
+from backend.api.v2 import carried, decision_records, operation_trends, project_removal, store
 from backend.tests import test_crosscheck_notices_2026_12_30 as reading
 from backend.tests import test_one_verdict_at_every_exit as exits
 from backend.tests.assistant_every_tool import BASE
@@ -450,3 +452,255 @@ def test_only_a_request_without_any_number_needs_no_set(at_rest, reviewers, monk
         assert reading.approved(case, **request).status_code == 409, request
     assert reading.approved(case).raise_for_status().json()["removed"]["correctionIds"] == names
     assert reading.recorded(case)["correctionIds"] == names
+
+
+# ------------------------------------------------------------------ 9. eighth reading: the decisions that cannot be verified
+
+def _index(case, name):
+    """The root page of one index as a failed disk leaves it. Its table and every other page can be read."""
+    file = case.receiver.directory / decision_records.FILE
+    with contextlib.closing(sqlite3.connect(file)) as db:
+        db.execute("pragma wal_checkpoint(truncate)")
+        size, = db.execute("pragma page_size").fetchone()
+        page, = db.execute("select rootpage from sqlite_master where type='index' and name=?", (name,)).fetchone()
+    for end in ("-wal", "-shm"):
+        file.with_name(file.name + end).unlink(missing_ok=True)
+    with open(file, "r+b") as stream:
+        stream.seek((page - 1) * size)
+        stream.write(b"\xee" * size)
+    decision_records.forget(case.receiver.directory)
+
+
+def _rebuilt(case):
+    """One byte of the stored decision was damaged. The comparison kept its text and wrote the row again."""
+    spoil(case.project, case.id)
+    operation_trends._fill_step(case.receiver.directory.parent, threading.Event(), {})
+    carried.require_ready(case.project)
+    with decision_records.connection(case.receiver.directory) as db:
+        assert db.execute("select id from mes.damaged_decisions where restored is not null").fetchall() == [(case.id,)]
+
+
+@pytest.mark.parametrize("receiver", ["off", "on"])
+@pytest.mark.parametrize("damaged", [False, pytest.param(True, marks=_finding("W47"))])
+def test_a_told_pass_that_cannot_be_verified_keeps_its_number(at_rest, reviewers, monkeypatch, damaged, receiver):  # noqa: F811
+    """The receiver has a pass, and the decision was written again after a damage: the dialog names it as one that could
+    not be verified. ``damaged``: the index that says so cannot be read. The number is still known and is left out."""
+    case = exits.Case(reviewers, monkeypatch).by_person()
+    assert exits.notice(case) == exits.PASS
+    if receiver == "off":
+        assert _off(case) == 200
+    _rebuilt(case)
+    assert case.id in reading.seen_before(case)["correctionMessage"]
+    if damaged:
+        _index(case, "sqlite_autoindex_damaged_decisions_1")
+    shown = reading.seen_before(case)
+    assert reading._confirmed(case, shown).status_code == 200 and not case.root.exists()
+    kept = reading.recorded(case)
+    for said in (shown, kept):
+        assert said["undeliveredCorrections"] is None
+        if case.id not in said["correctionIds"] + said.get("unverifiedDecisionIds", []):
+            raise Finding(shown["correctionMessage"], kept)
+
+
+@pytest.mark.parametrize("rebuilt", [False, pytest.param(True, marks=_finding("W48"))])
+def test_a_reject_that_can_be_read_is_handed_over_as_a_correction(at_rest, reviewers, monkeypatch, rebuilt):  # noqa: F811
+    """The receiver has a pass and a person rejected the photo. The row was damaged once and is whole again: every list
+    says 불합격, and the dialog says that the record cannot be read and that nobody knows whether the pass is wrong."""
+    case = reading.owed_without_receiver(exits.Case(reviewers, monkeypatch))
+    if rebuilt:
+        _rebuilt(case)
+    with decision_records.connection(case.receiver.directory) as db:
+        assert json.loads(db.execute("select body from mes.decisions where id=?", (case.id,)).fetchone()[0])["verdict"] == exits.REJECT
+    shown = reading.seen_before(case)
+    assert case.id in shown["correctionMessage"]
+    if "변경된 판정을 수신처에 직접 알려 주십시오." not in shown["correctionMessage"]:
+        raise Finding(shown["correctionIds"], shown["correctionMessage"])
+
+
+# ------------------------------------------------------------------ 10. the preview without the project's lock
+
+def _during(case, monkeypatch, where, name, act):
+    """The answer of the dialog when ``act`` happens in the middle of its reading, which stops where ``name`` begins."""
+    opened, go, real, met = threading.Event(), threading.Event(), getattr(where, name), []
+
+    def held(*given, **named):
+        met.append(threading.current_thread())
+        if len(met) == 1:
+            opened.set()
+            assert go.wait(60)
+        return real(*given, **named)
+    monkeypatch.setattr(where, name, held)
+    answers = []
+
+    def look():
+        with contextlib.closing(TestClient(case.api.app, base_url=ORIGIN, raise_server_exceptions=False)) as browser:
+            browser.headers.update(case.api.headers)
+            browser.cookies.update(case.api.cookies)
+            answers.append(browser.get(case.base + "/removal-holds?includeProject=true"))
+    looking = threading.Thread(target=look)
+    looking.start()
+    try:
+        assert opened.wait(30)
+        act()
+    finally:
+        go.set()
+        looking.join(60)
+    return answers[0]
+
+
+@pytest.mark.parametrize("receiver, words, code", [
+    ("off", ("NG",), 409),        # a correction that the dialog did not name
+    ("off", ("NG", "OK"), 200),   # the pass of the receiver stands again
+    ("on", ("NG",), 200),         # the deletion itself sends the reject
+])
+def test_a_decision_during_the_preview(at_rest, reviewers, monkeypatch, receiver, words, code):  # noqa: F811
+    """The rows are read, the work is not counted yet, and a person decides."""
+    case = _told(exits.Case(reviewers, monkeypatch), 2)
+    if receiver == "off":
+        assert _off(case) == 200
+    seen = _during(case, monkeypatch, project_removal, "_open_work", lambda: [case.say(1, word) for word in words]).raise_for_status().json()
+    assert seen["undeliveredCorrections"] == 0 and seen["correctionIds"] == []
+    answer = reading._confirmed(case, seen)
+    assert answer.status_code == code
+    if code == 409:
+        assert "1건 추가" in answer.json()["message"] and "다시 여십시오" in answer.json()["message"]
+        assert reading.seen_before(case)["correctionIds"] == [f"{case.root.name}-1"]
+        assert reading._steps(case, 1) == []
+    assert not case.root.exists()
+    assert [n["verdict"] for n in case.receiver.sent][2:] == ([exits.REJECT] if receiver == "on" else [])
+
+
+@_finding("W53")
+def test_a_preview_that_outlives_its_project_counts_nothing(at_rest, reviewers, monkeypatch):  # noqa: F811
+    """One correction is owed. Another administrator deletes the project while the dialog is being read."""
+    case = reading.owed_without_receiver(exits.Case(reviewers, monkeypatch))
+    shown = reading.seen_before(case)
+    assert shown["undeliveredCorrections"] == 1
+    answer = _during(case, monkeypatch, decision_records, "corrections_on_removal",
+                     lambda: reading._confirmed(case, shown).raise_for_status())
+    assert reading.approved(case).status_code == 404 and not case.root.exists()
+    if answer.status_code == 200:
+        raise Finding(answer.json()["undeliveredCorrections"], answer.json()["name"])
+
+
+# ------------------------------------------------------------------ 11. a folder out of reach, a count that is unknown
+
+@pytest.mark.parametrize("fault", ["deleted", "no answer", pytest.param("share away", marks=_finding("W49"))])
+def test_only_a_deleted_project_is_not_found(at_rest, reviewers, monkeypatch, fault):  # noqa: F811
+    """A save waits for the project. ``share away``: the folder of all projects is not mounted for a moment."""
+    import errno
+
+    case = _told(exits.Case(reviewers, monkeypatch), 1)
+    folder = Path(case.project["project_dir"])
+    moved, stat, answers = folder.parent if fault == "share away" else folder, Path.stat, []
+    away = moved.with_name(moved.name + "-away")
+
+    def save():
+        with contextlib.closing(TestClient(case.api.app, base_url=ORIGIN, raise_server_exceptions=False)) as browser:
+            browser.headers.update(case.api.headers)
+            browser.cookies.update(case.api.cookies)
+            answers.append(browser.put(case.base + "/retention", json=dict(keepRecentModels=3)))
+    waiting = threading.Thread(target=save)
+    with store.project_lock(case.project):
+        waiting.start()
+        waiting.join(2)
+        assert waiting.is_alive(), "the save did not wait"
+        moved.rename(away)
+
+        def silent(self, *given, **named):
+            if self == folder:
+                raise OSError(errno.ESTALE, "stale")
+            return stat(self, *given, **named)
+        if fault == "no answer":
+            monkeypatch.setattr(Path, "stat", silent)
+    waiting.join(60)
+    monkeypatch.setattr(Path, "stat", stat)
+    away.rename(moved)
+    answer, = answers
+    if fault == "deleted":
+        assert answer.status_code == 404
+    elif answer.status_code != 503:
+        assert reading.seen_before(case)["name"]   # nothing was deleted
+        raise Finding(fault, answer.status_code, answer.json()["message"])
+
+
+@pytest.mark.parametrize("damaged", [False, pytest.param(True, marks=_finding("W51"))])
+def test_the_assistant_says_why_it_does_not_switch_off(at_rest, session, monkeypatch, damaged):  # noqa: F811
+    """The failed alerts cannot be read, so their number is null. Nothing was changed by anybody."""
+    from backend.tests.test_assistant_decision_preview import start_journey
+    from backend.tests.test_team_assistant import wait
+
+    app, api = session
+    monkeypatch.setattr(decision_records.webhook_transport, "destination", lambda url: None)
+    pid = api.post("/api/v2/projects", json={"name": "통보 대상"}).raise_for_status().json()["id"]
+    path = f"/api/v2/projects/{pid}/decision-webhook"
+    api.put(path, json={"url": "https://old.example/api"}).raise_for_status()
+    folder = next(Path(app.state.core.state.project_dir).glob(f"*-{pid}")) / "v2"
+    if damaged:
+        reading._page(SimpleNamespace(receiver=SimpleNamespace(directory=folder)), "failed_alerts")
+        assert api.get(path).raise_for_status().json()["failedCount"] is None
+    rid, _ = start_journey(session, "통보를 끄십시오.", [("configure", {"project_id": pid, "body": {"url": None}}), ("final", {"text": "끝"})],
+                           project=pid)
+    end = wait(api, rid, "approval", "failed")["events"][-1]
+    if end["type"] != "approval":
+        assert damaged and "바뀌었습니다" in end["text"], end
+        raise Finding(end["status"], end["text"])
+
+
+# ------------------------------------------------------------------ 12. a deletion that is cut off behind the rename
+
+@_finding("W54")
+def test_a_deletion_that_failed_behind_the_rename_is_not_unknown(at_rest, reviewers, monkeypatch):  # noqa: F811
+    """The folder is put aside and a later step fails. The page keeps the numbers of its dialog on screen after a 5xx or a
+    lost answer. After a 404 it shows one short notice, although this very request took the project."""
+    case = reading.owed_without_receiver(exits.Case(reviewers, monkeypatch))
+    shown = reading.seen_before(case)
+    assert shown["correctionIds"] == [case.id]
+
+    def fails(*given, **named):
+        raise OSError(5, "input/output error")
+    monkeypatch.setattr(project_removal, "write_record", fails)
+    answer = reading._confirmed(case, shown)
+    assert not case.root.exists()
+    if answer.status_code < 500:
+        raise Finding(answer.status_code, answer.json()["message"])
+
+
+def test_a_server_that_stops_behind_the_rename_starts_without_the_project(opened_release, team, tmp_path, monkeypatch):  # noqa: F811
+    """The folder is put aside and the server stops before the deletion is written down."""
+    from backend.team_server import make_app
+    from backend.tests.test_team_server import login
+
+    class Stopped(BaseException):
+        pass
+
+    def stops(*given, **named):
+        raise Stopped
+    app, client = team
+    headers = login(client, "admin")
+    body = dict(json={"name": "중단", "task": "classification"}, headers={**headers, "Idempotency-Key": "a1" * 16})
+    pid = client.post("/api/v2/projects", **body).raise_for_status().json()["id"]
+    base = f"/api/v2/projects/{pid}"
+    key = client.post(base + "/inference-keys", headers=headers, json={"name": "입고 라인"}).raise_for_status().json()["key"]
+
+    def photo(browser):
+        return browser.post(base + "/models/operating/infer?partId=1", headers={"Authorization": "Bearer " + key},
+                            files={"file": ("x.png", png(dot=9), "image/png")})
+    root = Path(app.state.core.state.project_dir)
+    with monkeypatch.context() as patch:
+        patch.setattr(project_removal, "write_record", stops)
+        with pytest.raises(BaseException) as end:
+            client.delete(base, headers=headers)
+        assert end.group_contains(Stopped) if isinstance(end.value, BaseExceptionGroup) else end.type is Stopped
+    assert list(root.glob(f".deleted-{pid}-*")) and not list(root.glob(f"*-{pid}"))
+    for _ in range(2):   # and after one more start
+        with TestClient(make_app(tmp_path, tmp_path / "dist", ORIGIN), base_url=ORIGIN) as browser:
+            headers = login(browser, "admin")
+            assert browser.get(base).status_code == 404
+            assert pid not in browser.get("/api/v2/projects").raise_for_status().text
+            again = browser.post("/api/v2/projects", json=body["json"], headers={**headers, "Idempotency-Key": "a1" * 16})
+            assert (again.status_code, again.json()["code"]) == (410, "request_item_deleted")
+            browser.cookies.clear()
+            answer = photo(browser)
+            assert answer.status_code in (401, 404) and "verdict" not in answer.json()
+    print("AFTER THE STOP", answer.status_code, answer.json(), sorted(path.name for path in root.iterdir()))

@@ -1,12 +1,19 @@
 import { useEffect, useRef } from 'react';
-import { useQueryClient, type QueryClient } from '@tanstack/react-query';
+import {
+  focusManager,
+  hashKey,
+  useQueryClient,
+  type Query,
+  type QueryClient,
+} from '@tanstack/react-query';
 import { periodicRead, useRefreshAtMidnight } from './siteRefresh';
 import { useApi } from './context';
 import { routing } from '../messages.routing';
-import { beginRequest, storeRead, useQuery } from './cacheWrite';
+import { beginRequest, settleReads, storeRead, useQuery } from './cacheWrite';
+import { bookOf } from './readOrder';
 import { ApiError } from './types';
 import type { RoutingForecast } from './generated';
-import type { Api, Project, Reevaluation } from './types';
+import type { Api, Project, Reevaluation, Results } from './types';
 
 /**
  * 지금 설정이 사람에게 보내는 양과 자동 합격에 아직 없는 근거.
@@ -107,7 +114,11 @@ const basisRead = {
   notifyOnChangeProps: ['data', 'isError', 'error'] as ('data' | 'isError' | 'error')[],
 } as const;
 
-/** 이 창이 마지막으로 결과를 읽은 근거. 다른 창이 바꾼 것을 알게 되면 그 결과와 모델 목록도 다시 읽는다. */
+/**
+ * 이 창이 마지막으로 결과를 읽은 근거. 다른 창이 바꾼 것을 알게 되면 그 결과와 모델 목록도 다시 읽는다. 그때 가고 있던 읽기는
+ * 바뀌기 전의 상태를 담고 올 수 있어 마지막 답이 되지 않는다 (V49): 바뀐 것을 알려 준 읽기보다 먼저 시작했으면 끝내고 새로 읽고,
+ * 나중에 시작했으면 그 답을 받은 뒤 한 번 더 읽는다.
+ */
 const resultsRead = new WeakMap<QueryClient, Map<string, string>>();
 function rereadResults(qc: QueryClient, projectId: string, modelId: string, present: Present) {
   if (present.settings === undefined || present.evaluation === undefined) return;
@@ -117,15 +128,87 @@ function rereadResults(qc: QueryClient, projectId: string, modelId: string, pres
   const now = JSON.stringify(present);
   const last = seen.get(id);
   seen.set(id, now);
-  if (last === undefined || last === now) return;
+  if (last === now) return;
+  const book = bookOf(qc);
+  const told = Math.max(
+    ...[projectKey(projectId), evaluationsKey(projectId, modelId)].map(
+      (key) => book.kept.get(hashKey(key))?.from ?? Infinity,
+    ),
+  );
+  // 처음 안 근거에는 견줄 앞의 것이 없다. 이력보다 먼저 읽기 시작한 본문이 이력의 가장 새 평가를 모를 때만 다시 읽는다.
+  const behind = ({ queryKey: [, , kind, id], queryHash, state }: Query) => {
+    const body = state.data as Results | undefined;
+    return (
+      (kind === 'model' ? id === modelId : body?.selection?.modelId === modelId) &&
+      body?.currentEvaluation?.id !== present.evaluation &&
+      !((book.kept.get(queryHash)?.from ?? 0) > told)
+    );
+  };
+  const own = (query: Query) => query.queryKey[2] !== 'routing-forecast';
+  const going = (query: Query) => own(query) && query.state.fetchStatus !== 'idle';
+  if (last === undefined) {
+    if (present.evaluation === null) return;
+    const queryKey = ['results', projectId];
+    const check = () =>
+      void qc.invalidateQueries(
+        { queryKey, predicate: (query) => own(query) && behind(query) },
+        { cancelRefetch: false },
+      );
+    const first = qc.getQueryCache().findAll({ queryKey, predicate: going });
+    for (const { promise } of first) void promise?.catch(() => undefined).then(check);
+    if (!first.length) check();
+    return;
+  }
   for (const queryKey of [
     ['results', projectId],
     ['models', projectId],
-  ])
-    void qc.invalidateQueries(
-      { queryKey, predicate: (query) => query.queryKey[2] !== 'routing-forecast' },
-      { cancelRefetch: false },
+  ]) {
+    settleReads(
+      qc,
+      { queryKey },
+      (query) => going(query) && !((book.began.get(query.queryHash) ?? 0) > told),
     );
+    for (const { promise, queryKey: exact } of qc
+      .getQueryCache()
+      .findAll({ queryKey, predicate: going }))
+      void promise
+        ?.catch(() => undefined)
+        .then(() =>
+          qc.invalidateQueries({ queryKey: exact, exact: true }, { cancelRefetch: false }),
+        );
+    void qc.invalidateQueries({ queryKey, predicate: own }, { cancelRefetch: false });
+  }
+}
+
+/**
+ * 창으로 돌아오면 결과 본문도 다시 읽는다. 설정과 평가 이력의 읽기가 시작한 바로 뒤에 시작하므로, 이력이 새 평가를 알려 줄 때 새
+ * 본문도 함께 온다.
+ */
+function useResultsOnReturn(qc: QueryClient, projectId: string, on: boolean) {
+  useEffect(() => {
+    if (!on) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const stop = focusManager.subscribe((focused) => {
+      clearTimeout(timer);
+      if (focused)
+        timer = setTimeout(
+          () =>
+            void qc.refetchQueries(
+              {
+                queryKey: ['results', projectId],
+                type: 'active',
+                predicate: (query) => query.queryKey[2] !== 'routing-forecast',
+              },
+              { cancelRefetch: false },
+            ),
+          0,
+        );
+    });
+    return () => {
+      clearTimeout(timer);
+      stop();
+    };
+  }, [qc, projectId, on]);
 }
 
 /**
@@ -135,10 +218,16 @@ function rereadResults(qc: QueryClient, projectId: string, modelId: string, pres
 export const dropRoutingForecast = (qc: QueryClient, projectId: string) =>
   void qc.resetQueries({ queryKey: ['results', projectId, 'routing-forecast'] });
 
-export function useRoutingForecast(projectId: string, modelId: string | null | undefined) {
+/** ask가 false이면 서버에 묻지 않고 다른 자리가 이미 읽은 지금의 답만 쓴다. 후보마다 묻지 않는 목록이 쓴다 (V46). */
+export function useRoutingForecast(
+  projectId: string,
+  modelId: string | null | undefined,
+  ask = true,
+) {
   const api = useApi();
   const cache = useQueryClient();
   const id = modelId ?? 'none';
+  const asks = Boolean(ask && modelId && api.routingForecast);
   const queryKey = routingForecastKey(projectId, id);
   const {
     data,
@@ -149,14 +238,15 @@ export function useRoutingForecast(projectId: string, modelId: string | null | u
   } = useQuery<RoutingForecast>({
     queryKey,
     queryFn: () => askRoutingForecast(api, cache, projectId, id),
-    enabled: Boolean(modelId && api.routingForecast),
+    enabled: asks,
     retry: false,
     ...periodicRead,
   });
-  useRefreshAtMidnight(refetch, Boolean(modelId && api.routingForecast));
+  useRefreshAtMidnight(refetch, asks);
+  useResultsOnReturn(cache, projectId, asks);
   // 설정과 평가 이력은 물을 때 한 번 읽는다. 그 뒤에는 여기서 이어 읽어, 다른 창에서 바뀐 것을 간격 안에 안다.
   const known = (queryKey: readonly unknown[]) =>
-    Boolean(modelId && api.routingForecast && cache.getQueryData(queryKey) !== undefined);
+    asks && cache.getQueryData(queryKey) !== undefined;
   const settings = useQuery<Project>({
     queryKey: projectKey(projectId),
     queryFn: () => api.getProject(projectId),
@@ -170,7 +260,8 @@ export function useRoutingForecast(projectId: string, modelId: string | null | u
     ...basisRead,
   });
   const present = presentOf(cache, projectId, id);
-  const { settings: revision, evaluation } = present;
+  // 묻지 않는 자리는 근거가 바뀐 것을 따라 읽지도 않는다
+  const { settings: revision, evaluation }: Partial<Present> = ask ? present : {};
   useEffect(
     () => rereadResults(cache, projectId, id, { settings: revision, evaluation }),
     [cache, projectId, id, revision, evaluation],
@@ -190,8 +281,8 @@ export function useRoutingForecast(projectId: string, modelId: string | null | u
   const again = outdated && !asking;
   useEffect(() => {
     // 한 화면의 여러 자리가 이 답을 함께 쓴다. 먼저 보낸 물음이 있으면 그것을 같이 기다린다.
-    if (again) void refetch({ cancelRefetch: false });
-  }, [again, refetch]);
+    if (again && asks) void refetch({ cancelRefetch: false });
+  }, [again, asks, refetch]);
   const isFetching = outdated || (asking && shown.current !== key);
   return {
     data: isFetching || isError ? undefined : data,

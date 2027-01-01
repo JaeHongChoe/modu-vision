@@ -121,6 +121,10 @@ backend/tests/test_m12_e2e_integration.py::TestM12Stage6RuntimeExporter::test_st
 backend/tests/test_acceptance_disk_faults.py::test_a_write_that_fails_part_way_keeps_every_record_true[operation-full]
 backend/tests/test_acceptance_disk_faults.py::test_a_write_that_fails_part_way_keeps_every_record_true[training-full]
 
+# Measures what an idle server costs, four samples of two minutes: run by hand with MEASURE_BUSY_IDLE=1.
+[opt in to four two-minute idle samples]
+backend/tests/test_crosscheck_busyfile_2026_12_31.py::test_idle_cost
+
 # Needs a Mac: no lane has one.
 [Darwin metadata integration]
 backend/tests/test_local_location_identity.py::test_real_darwin_metadata_on_disposable_directory

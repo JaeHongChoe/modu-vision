@@ -1,5 +1,6 @@
 import { countWaiting } from '../../domain/waitingCount';
-import { PreparingRecords, preparingRecords } from './recordPreparation';
+import { isOver, useKeptBounds } from '../../api/keptFigures';
+import { PreparingRecords, notInTime, preparingRecords } from './recordPreparation';
 import { todayQuery } from '../../api/todayQuery';
 import { usePersonName } from '../TeamSession';
 import { useState } from 'react';
@@ -208,10 +209,15 @@ export interface QueueRows {
   leftOut: { project: ProjectSummary; inspections: number; photos: number }[];
   modelStops?: { project: ProjectSummary; stop: ModelStop }[];
   preparingProjects?: ProjectSummary[];
+  lateProjects?: ReadonlySet<string>;
   fileWarnings?: ProjectSummary[];
   /** 검사가 파일을 쓰고 있어 조금 전에 읽은 항목을 표시하는 프로젝트 */
   earlier?: { project: ProjectSummary; time: string }[];
+  /** 조금 전에 읽은 항목의 기한이 지나 표시하지 않는 프로젝트 */
+  overdue?: ProjectSummary[];
   preparing?: boolean;
+  /** 기다리는 까닭이 기록 정리가 아니라 모자란 시간이다 */
+  late?: boolean;
   pending: boolean;
 }
 
@@ -231,17 +237,27 @@ export function useQueueRows(projects: ProjectSummary[]): QueueRows {
   const preparing = preparingRecords(query.failureReason);
   const pending = ids.length > 0 && query.isPending;
   const data = !pending && !preparing && query.isSuccess ? query.data : undefined;
+  const times = data ? ids.map((id) => data.readAt?.[id]) : [];
+  useKeptBounds(times, query.dataUpdatedAt);
+  const past = new Set(ids.filter((_, i) => isOver(times[i], query.dataUpdatedAt)));
+  const overdue: ProjectSummary[] = [];
   const rows: QueueRows['rows'] = [];
   const missing: QueueRows['missing'] = [];
   const modelStops: NonNullable<QueueRows['modelStops']> = [];
   const preparingProjects: ProjectSummary[] = [];
+  const lateProjects = new Set<string>();
   const fileWarnings: ProjectSummary[] = [];
   const earlier: NonNullable<QueueRows['earlier']> = [];
   const named = new Map(targets.map((p) => [p.id, p]));
   if (data) {
     for (const stop of data.modelStops ?? []) {
       const project = named.get(stop.projectId);
-      if (project && Array.isArray(data.groups[project.id]) && !data.unavailable[project.id])
+      if (
+        project &&
+        Array.isArray(data.groups[project.id]) &&
+        !data.unavailable[project.id] &&
+        !past.has(project.id)
+      )
         modelStops.push({ project, stop });
     }
   }
@@ -250,7 +266,8 @@ export function useQueueRows(projects: ProjectSummary[]): QueueRows {
       const items = data?.groups[project.id];
       const error = data?.unavailable[project.id];
       // 권한 변경·조회 실패로 빠진 프로젝트를 남은 일 0건으로 표시하지 않습니다.
-      if (error === 'records_preparing') {
+      if (error === 'records_preparing' || error === 'page_not_in_time') {
+        if (error === 'page_not_in_time') lateProjects.add(project.id);
         preparingProjects.push(project);
       } else if (!Array.isArray(items) || error) {
         missing.push({
@@ -258,6 +275,8 @@ export function useQueueRows(projects: ProjectSummary[]): QueueRows {
           noPhoto: error === 'review_origin_missing',
           checking: error === 'upgrade_check_running',
         });
+      } else if (past.has(project.id)) {
+        overdue.push(project);
       } else {
         if (data?.modelWarnings?.[project.id] === 'model_files_unconfirmed')
           fileWarnings.push(project);
@@ -272,16 +291,22 @@ export function useQueueRows(projects: ProjectSummary[]): QueueRows {
     modelStops,
     total: ids.length,
     preparingProjects,
+    lateProjects,
     fileWarnings,
     earlier,
-    loaded: pending || preparing ? 0 : ids.length - missing.length - preparingProjects.length,
+    overdue,
+    late: notInTime(query.failureReason),
+    loaded:
+      pending || preparing
+        ? 0
+        : ids.length - missing.length - preparingProjects.length - overdue.length,
     retry: () => void query.refetch(),
     rows,
     failed: missing.length > 0,
     missing,
     leftOut: targets.flatMap((project) => {
       const out = data?.leftOut?.[project.id];
-      return out ? [{ project, ...out }] : [];
+      return out && !past.has(project.id) ? [{ project, ...out }] : [];
     }),
     pending,
   };
@@ -470,7 +495,8 @@ export function TodayQueue({ covered = false, ...props }: TodayQueueProps) {
     <>
       {props.queue.preparingProjects?.map((project) => (
         <p key={project.id} className="small muted" role="status">
-          <bdi>{project.name}</bdi> · {formatShortId(project.id)} · {M.preparing}
+          <bdi>{project.name}</bdi> · {formatShortId(project.id)} ·{' '}
+          {props.queue.lateProjects?.has(project.id) ? M.notInTime : M.preparing}
         </p>
       ))}
       {props.queue.fileWarnings?.map((project) => (
@@ -485,6 +511,11 @@ export function TodayQueue({ covered = false, ...props }: TodayQueueProps) {
       {props.queue.earlier?.map(({ project, time }) => (
         <p key={project.id} className="small muted" data-read-at={project.id}>
           <bdi>{project.name}</bdi> · {H.readAtWhy(time)}
+        </p>
+      ))}
+      {props.queue.overdue?.map((project) => (
+        <p key={project.id} className="small muted">
+          <bdi>{project.name}</bdi> · {formatShortId(project.id)} · {M.overdue}
         </p>
       ))}
       {props.queue.modelStops?.map(({ project, stop }) => (
@@ -512,7 +543,7 @@ function PhotoQueues({
   const orphan = (shown: readonly string[]) =>
     failure && !shown.includes(failure.block) && <FormError>{failure.message}</FormError>;
   if (!rows.length) {
-    if (queue.preparing) return <PreparingRecords />;
+    if (queue.preparing) return <PreparingRecords late={queue.late} />;
     if (!failed && !pending) return orphan([]);
     const excluded = new Set([
       ...queue.missing.map(({ project }) => project.id),
@@ -539,6 +570,7 @@ function PhotoQueues({
             <p className="small muted">
               {M.totalsOnly} {H.review.count(total)}
               {trial > 0 && ` · ${O.trial.count(trial)}`}
+              <ReadAt entries={known} />
             </p>
           )}
         </div>
@@ -553,7 +585,7 @@ function PhotoQueues({
   const labelList = askedQuestion(state) ? key : 'labels';
   return (
     <>
-      {queue.preparing && <PreparingRecords />}
+      {queue.preparing && <PreparingRecords late={queue.late} />}
       {orphan(
         [
           review.length > 0 && 'home-review',
@@ -606,6 +638,17 @@ function PhotoQueues({
       )}
     </>
   );
+}
+
+/** 장수 옆에 적는 읽은 시각. 여러 곳의 합이면 가장 먼저 읽은 때이고, 모두 지금의 수이면 없다. */
+export function ReadAt({ entries }: { entries: readonly ReviewEntry[] }) {
+  const time = formatSecondOfDay(
+    entries
+      .map((entry) => entry.readAt)
+      .filter((at) => !!at)
+      .sort()[0],
+  );
+  return time ? <> · {H.readAt(time)}</> : null;
 }
 
 function QueueNotice({ queue }: { queue: QueueRows }) {
@@ -705,7 +748,9 @@ function QueueBlock({
   const kinds = ORDER.filter((k) => rows.some((r) => r.item.kind === k));
   const active = kind && kinds.includes(kind) ? kind : '';
   const groups = groupRows(active ? rows.filter((r) => r.item.kind === active) : rows);
-  const { asked, preparing } = useAskedQuestion(rows.some((r) => r.item.kind === 'expert'));
+  const { asked, preparing, failureReason } = useAskedQuestion(
+    rows.some((r) => r.item.kind === 'expert'),
+  );
   const busy = mutation.isPending || queue.preparing || preparing;
   const isAsked = (g: Group) => g.kind === 'expert' && g.project.id === asked?.project;
   const askedAt = groups.findIndex(isAsked);
@@ -728,7 +773,7 @@ function QueueBlock({
       <div className="home-head">
         <h2 id={id}>{title}</h2>
         <QueueNotice queue={queue} />
-        {preparing && !queue.preparing && <PreparingRecords />}
+        {preparing && !queue.preparing && <PreparingRecords error={failureReason} />}
         {inspection && shared && <p className="small muted">{note}</p>}
         <HeldLine
           projects={passProjects(rows)}

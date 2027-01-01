@@ -1,11 +1,12 @@
-import { useEffect, useRef, useSyncExternalStore } from 'react';
+import { useEffect, useMemo, useRef, useSyncExternalStore } from 'react';
 import { focusManager, useQueryClient } from '@tanstack/react-query';
 import { useQuery } from './cacheWrite';
 import { place, shownAt, type WithdrawalBook } from '../domain/withdrawal';
 import { useApi } from './context';
 import { leaveStatus, readStatusNow, statusQuery, statusReads } from './statusReads';
+import type { PassCopyIssues } from './generated';
 import type { Api } from './types';
-import { withdrawalBook } from './withdrawalWarnings';
+import { firstLists, followed, listsOf, remaining, withdrawalBook } from './withdrawalWarnings';
 
 /** 보이는 탭이 프로젝트의 경고를 다시 읽는 간격. 사본의 이동과 수신 확인은 서버가 알려 주지 않는다. */
 export const WITHDRAWAL_READ_MS = 30_000;
@@ -27,8 +28,80 @@ export function usePassFolderCopies(api: Api, projectId: string) {
         book.copies(projectId) !== 0 &&
         shownAt(book.snapshot(), place.project(projectId)).sentences.length > 0,
     ),
-    firstListOnly: useBook(book, () => book.firstListOnly(projectId)),
+    limit: useBook(book, () => book.listLimit(projectId)),
   };
+}
+
+/**
+ * 알림이 그릴 사본의 목록: 첫 목록과 이어 읽은 목록, 남은 수. 책에 적힌 답이 지금 그리는 답과 다르면 곧 새 답을 그리므로, 그때까지
+ * 앞 답의 남은 수와 다음 목록의 자리를 말하지 않는다.
+ */
+export function useCopyLists(api: Api, projectId: string, issues: PassCopyIssues) {
+  const book = withdrawalBook(api);
+  const held = useBook(book, () => listsOf(book, projectId));
+  const relisting = useBook(book, () => book.sumsStale(projectId));
+  const first = useMemo(() => firstLists(issues), [issues]);
+  const same = held?.key === first.key;
+  const lists = held && (same || held.replacing) ? held : first;
+  const stale = relisting || !!lists.replacing || (held !== null && !same);
+  return {
+    stale,
+    items: lists.rows,
+    failedAt: lists.failed ? lists.readAt : undefined,
+    next: stale ? null : lists.next,
+    rest: remaining(lists, stale),
+  };
+}
+
+/**
+ * 현황을 새로 받으면 사람이 펼쳤던 범위까지만 차례로 다시 읽는다. 이미 읽은 자리라서
+ * followed가 현재 목록의 끝에 붙이지 않는다. 새 범위를 다 받기 전에는 보이는 행을 바꾸지 않는다.
+ */
+export function useRefreshCopies(
+  api: Api,
+  project: string,
+  issues: PassCopyIssues | null | undefined,
+  updated: number,
+) {
+  const book = withdrawalBook(api);
+  const stale = useBook(book, () => book.sumsStale(project));
+  // 같은 첫 쪽이 더 빨리 다시 와도 진행 중인 뒷장 조회를 매번 처음으로 돌리지 않는다.
+  const reading = useRef<ReturnType<typeof listsOf>>(null);
+  useEffect(
+    () => () => {
+      reading.current = null;
+    },
+    [api, project],
+  );
+  useEffect(() => {
+    if (!issues || book.sumsStale(project)) return;
+    const prior = listsOf(book, project);
+    const first = firstLists(issues);
+    if (!prior || prior.key !== first.key || prior.rows.length <= first.rows.length) return;
+    if (reading.current === prior) return;
+    reading.current = prior;
+    const refresh = async () => {
+      let held = first;
+      while (held.next !== null && held.rows.length < prior.rows.length) {
+        let page: PassCopyIssues | null;
+        try {
+          page = await api.listPassCopies(project, held.next);
+        } catch {
+          if (reading.current === prior) book.refreshed(project, prior, 'failed');
+          return;
+        }
+        if (reading.current !== prior || book.lists(project) !== prior) return;
+        const joined = followed(held, page);
+        if (!joined) return book.refreshed(project, prior, null);
+        held = joined;
+      }
+      book.refreshed(project, prior, held);
+    };
+    void refresh().finally(() => {
+      if (reading.current === prior) reading.current = null;
+    });
+  }, [api, book, project, issues, updated]);
+  return stale;
 }
 
 /**

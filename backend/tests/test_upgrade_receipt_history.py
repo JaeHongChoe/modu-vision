@@ -211,3 +211,126 @@ def test_an_uncertain_withdrawal_without_a_queue_is_offered_again(floor, monkeyp
     told.send()
     assert told.receiver.verdicts(told.part.run) == ["합격", "재검", "재검"]
     assert told.warned() == [False] * 3
+
+
+def confirm_offer(directory, monkeypatch, expected):
+    """Exercise the sender on a published ledger without a catalogue. No current record here is a pass."""
+    from backend.api.v2 import notice_follow, pass_stops
+
+    monkeypatch.setattr(pass_stops, "settings_lost", lambda project: True)
+    heard = []
+
+    def receive(url, payload, headers):
+        notice = json.loads(payload)
+        if notice.get("decisionId") == "run-1":
+            heard.append(notice["verdict"])
+            return 503 if len(heard) == 1 else 204
+        return 204
+
+    monkeypatch.setattr(decision_records.webhook_transport, "post", receive)
+    for attempt in (1, 2):
+        for _ in range(10):
+            with decision_records.connection(directory) as db:
+                db.execute("update mes.outbox set due=0")
+            decision_records.deliver(directory)
+            if len(heard) == attempt:
+                break
+        assert heard == [expected] * attempt
+        assert warnings(directory) == (["run-1"] if attempt == 1 else [])
+    notice_follow._seen.pop(str(directory), None)
+    decision_records.deliver(directory)
+    assert heard == [expected, expected]
+
+
+@pytest.mark.parametrize("word", [None, "A"])
+def test_old_sorting_offers_what_the_list_shows(tmp_path, monkeypatch, word):
+    from backend.tests.test_crosscheck_longlocks_fourth_2026_12_31 import published, record, run_file
+
+    body = record("재검", *([word] if word else []), model=None, first_release=True,
+                  prediction="A", reasons=["no_verdict"])
+    published(tmp_path, body, first_release=True)
+    run_file(tmp_path, "sorting")
+    assert warnings(tmp_path) == ["run-1"]
+    decision_records.restore_sorting(body, tmp_path, {})
+    assert body["verdict"] == "분류 · A"
+    confirm_offer(tmp_path, monkeypatch, body["verdict"])
+
+
+def test_a_finished_comparison_cannot_take_back_a_record(tmp_path):
+    from backend.api.v2 import notice_follow
+
+    earlier(tmp_path, [("합격", ["OK"])], receiver=True)
+    with decision_records.connection(tmp_path) as db:
+        change = notice_follow.CHANGES[0]
+        db.execute("update mes.notice_changes set done=1 where change=?", (change,))
+        db.execute("delete from mes.notice_change_items where change=?", (change,))
+        notice_follow._open(db, change)
+        assert not db.execute("select 1 from mes.notice_change_items where change=?", (change,)).fetchone()
+
+
+@pytest.mark.parametrize("act", ["agreement", "good label", "pass criterion", "exclude", "remove inspection"])
+def test_the_comparison_only_counts_the_upgrade(opened_release, floor, monkeypatch, act):  # noqa: F811
+    """Hold the comparison from the instant its list exists to after a person's act."""
+    from backend.api.v2 import notice_follow, store
+    from backend.tests.test_api_v2 import imported, photos
+    from backend.tests.test_carried_decisions import ledger
+    from backend.tests.test_crosscheck_verdict import allow_exception, model_pass, stand_in
+    from backend.tests.test_waiting_pass_outputs_2026_12_22 import Receiver, percent
+
+    deliver = decision_records.deliver
+    monkeypatch.setattr(decision_records, "deliver", lambda directory: False)
+    if act == "exclude":
+        imported(floor.api, floor.project["id"], per_label=2)
+        photo = photos(floor.api, floor.project["id"])["items"][0]
+    if act == "agreement":
+        percent(floor.api, floor.base, 100)
+    elif act != "remove inspection":
+        stand_in(monkeypatch, model_pass)
+        allow_exception(floor.api, floor.base).raise_for_status()
+    receiver = Receiver(monkeypatch, floor.project)
+    part = floor.copied("sorted")
+    key = f"{part.id}-{part.pid}"
+    if act in ("agreement", "remove inspection"):
+        floor.say(part, "OK")
+
+    def drain():
+        for _ in range(40):
+            with decision_records.connection(receiver.directory) as db:
+                db.execute("update mes.outbox set due=0")
+            deliver(receiver.directory)
+            with decision_records.connection(receiver.directory) as db:
+                if (receiver.verdicts(part.run) and not db.execute("select 1 from mes.outbox").fetchone()
+                        and not db.execute("select 1 from mes.notice_changes where done=0").fetchone()):
+                    return
+            time.sleep(.1)
+        raise AssertionError(receiver.verdicts(part.run))
+
+    drain()
+    before = "재검" if act == "agreement" else "합격"
+    assert receiver.verdicts(part.run)[-1] == before
+    change = "compare-before-a-person-acts"
+    monkeypatch.setattr(notice_follow, "CHANGES", (*notice_follow.CHANGES, change))
+    with monkeypatch.context() as hold:
+        hold.setattr(notice_follow, "first_start", lambda directory, change: False)
+        with decision_records.connection(receiver.directory) as db:
+            db.execute("begin immediate")
+            notice_follow._open(db, change)
+            db.commit()
+        if act == "agreement":
+            floor.second(part, "OK")
+        elif act == "exclude":
+            floor.api.post(floor.base + "/photos/exclude", json=dict(ids=[photo["id"]])).raise_for_status()
+        elif act == "remove inspection":
+            floor.api.post(part.run + "/archive", json={}).raise_for_status()
+            floor.api.delete(part.run).raise_for_status()
+        else:
+            with store.transaction(floor.project) as state:
+                name = "normalRevision" if act == "good label" else "passRuleRevision"
+                state[name] = state.get(name, 0) + 1
+        after = ledger(floor.api, floor.base)[key]["verdict"]
+        assert after == ("재검" if act in ("good label", "pass criterion") else "합격")
+    drain()
+    assert receiver.verdicts(part.run)[-1] == after
+    assert not warnings(receiver.directory)
+    with decision_records.connection(receiver.directory) as db:
+        assert db.execute("select ended,standing from mes.notice_changes where change=?", (change,)).fetchone() == (0, 0)

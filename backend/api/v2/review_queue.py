@@ -30,7 +30,7 @@ from .field_settings import FieldSettings, FieldSettingsChange
 from . import access, carried, decision_records, display_names, held_now, history_entries, inspection, label_quality, label_requests, line_inference, line_originals, line_stops, moves, opinions, pass_stops, photo_pages, prelabel, review_claims, routes, shown, store, verdicts
 from . import live_copies, model_binding, pass_releases, second_check_raise, seen_values, stored_values, unstarted, waiting_order, waiting_records, who_can_end
 from .decision_reasons import LINE_SAMPLE_UNREADABLE, SAMPLE_UNREADABLE, SOURCE_WAITING, reason_message
-from .errors import ApiV2Error
+from .errors import ApiV2Error, page_not_in_time
 from .inspection_contract import SettlementState
 from .legacy_inputs import require_readable
 
@@ -164,7 +164,7 @@ class ReviewQueueView(BaseModel):
     # Only a Today summary includes the other visible projects. An empty list
     # means no work, a missing project or an explicit error never means zero.
     otherProjects: dict[str, list[ReviewItem]] = Field(default_factory=dict)
-    unavailable: dict[str, Literal["review_origin_missing", "upgrade_check_running", "records_preparing", "unavailable"]] = Field(
+    unavailable: dict[str, Literal["review_origin_missing", "upgrade_check_running", "records_preparing", "page_not_in_time", "unavailable"]] = Field(
         default_factory=dict)
     # In a Today summary, by project: when its items were read, if that is not now (its files are busy). Absent: all of now.
     readAt: dict[str, str] | None = None
@@ -189,6 +189,35 @@ class Settings(BaseModel):
     # of on the photo (``shown.require_part``); that of an inspected photo never does. On unless a manager turns it off.
     # Absent in a request: left as it is.
     partCheckAllowed: bool | None = None
+
+
+class SettingsRead(BaseModel):
+    """What the sender read of these settings before the change: at least the ones that the request changes."""
+    secondCheckPercent: int | None = Field(default=None, ge=0, le=100)
+    secondCheckBlind: bool | None = None
+    partCheckAllowed: bool | None = None
+
+
+class SettingsChange(BaseModel):
+    """Only what is named changes. A setting that somebody else changed since ``expected`` was read refuses the whole save."""
+    secondCheckPercent: int | None = Field(default=None, ge=0, le=100, description="0: off. 100: every person's pass waits for "
+                                           "a second person who agrees. No other value is accepted. Absent: left as it is.")
+    secondCheckBlind: bool | None = None
+    partCheckAllowed: bool | None = None
+    expected: SettingsRead | None = None
+
+
+def require_seen(now: Settings, values, expected):
+    """Refuse a save that was made on another state of these settings than the one in force.
+
+    Together with other settings an off of the two-person check says nothing about what its sender meant: it can be the old
+    value of a page that was opened before somebody turned the check on. Such a save has to name what it read. The check
+    alone, by its own name, is the change itself."""
+    seen = expected.model_dump(exclude_none=True) if expected else {}
+    turned_off = now.secondCheckPercent and values.get("secondCheckPercent") == 0
+    if (any(getattr(now, key) != value for key, value in seen.items())
+            or turned_off and len(values) > 1 and "secondCheckPercent" not in seen):
+        raise ApiV2Error(409, "review_settings_changed", policy_controls.CHANGED)
 
 
 def require_check_value(value):
@@ -513,7 +542,7 @@ def _read_ahead(db, state, whole, deadline):
         if record_wait.gone():
             raise shared_cards.Gone
         if time.monotonic() > deadline:
-            raise ApiV2Error(503, "records_preparing", held_now.PREPARING)
+            raise page_not_in_time()
         _review_items(db, state, "id IN (SELECT value FROM json_each(?)) AND", (json.dumps(names[start:start + PART]),),
                       into="INSERT INTO ahead" if start else "CREATE TEMP TABLE ahead AS")
         db.commit()
@@ -1068,7 +1097,7 @@ def entries(project, state, request, *, photos=None, catalog=None, only_line=Fal
                     break
                 db.rollback()
                 if time.monotonic() > deadline or again == MOMENTS - 1:
-                    raise ApiV2Error(503, "records_preparing", held_now.PREPARING)
+                    raise page_not_in_time()
             groups, rechecks, indexed = found
             yield   # the ledger is let go of, and nothing was counted as passed over yet
             unavailable = inspection.deleted_run_ids(state).union(routes.unlinked_inspections(request, project))
@@ -1388,7 +1417,8 @@ def review_queue(project_id:str, request:Request, limit: Limit = 100, offset: Of
                 or offset or limit != 100):
             raise ApiV2Error(422, "invalid_request", "오늘의 확인 목록은 개인별 전체 요약으로만 조회할 수 있습니다.")
         return shared_cards.one_answer(request, ("today", project["id"]), WAIT_SECONDS, lambda: _today(project, request),
-                                       shared_cards.today_walk)
+                                       shared_cards.today_walk, render=lambda value: ReviewQueueView.model_validate(
+                                           value).model_dump_json(by_alias=True, exclude_unset=True))
     return _read_queue(project, request, limit=limit, offset=offset, includeClaimed=includeClaimed,
                        claimedOnly=claimedOnly, summary=summary, kind=kind, focus=focus, source=source, rejects=rejects,
                        without=frozenset(without))
@@ -1443,16 +1473,22 @@ def _today(primary, request):
         except shared_cards.Gone:
             raise
         except shared_cards.NotInTime:
-            code = "records_preparing"   # what is counted is kept, so the next page goes on from there
+            code = "page_not_in_time"
         except ApiV2Error as exc:
             # The Today response names this project as unknown, even when
             # it is the primary one. A single-project list still propagates 503.
-            code = exc.code if exc.code in ("review_origin_missing", carried.CHECK_RUNNING, "records_preparing") else "unavailable"
+            code = exc.code if exc.code in ("review_origin_missing", carried.CHECK_RUNNING, "records_preparing",
+                                             "page_not_in_time") else "unavailable"
         except (OSError, sqlite3.Error, ValueError, KeyError, TypeError) as exc:
             record_wait.remember(store.v2_dir(project), exc)
-            code = "unavailable"
+            code = "page_not_in_time" if record_wait.busy(exc) else "unavailable"
         # One damaged catalogue must not hide work in other projects. Do not
         # expose local paths, photo names or low-level errors in the response.
+        if page.actor and not page.actor["administrator"]:
+            settings = unstarted.roles(project)
+            if not access.role(settings, page.actor):
+                return None
+            shared_cards.named(project, page.actor, settings)
         unavailable[project["id"]] = code
         return dict(items=[], counts={})
 
@@ -1661,30 +1697,40 @@ def review_settings_raise(project_id: str, request: Request,
     return RaisePreview(secondCheckPercent=percent, current=review_claims.percent(state), **found)
 
 
-@router.put("/settings",openapi_extra=policy("write",Settings))
-def review_settings(project_id:str,request:Request,body:Settings) -> Settings:
+def settings_in_force(state) -> Settings:
+    return Settings(secondCheckPercent=review_claims.percent(state), secondCheckBlind=blind_second_check(state),
+                    partCheckAllowed=shown.part_check_allowed(state))
+
+
+@router.put("/settings",openapi_extra=policy("write",SettingsChange))
+def review_settings(project_id:str,request:Request,body:SettingsChange) -> Settings:
     project = routes._project(request)
+    values = body.model_dump(exclude_none=True, exclude={"expected"})
     with field_reviews.transaction(project) as state:
         if access.role(state, getattr(request.state, "team_actor", None)) not in ("admin", "manager"):
             raise ApiV2Error(403, "forbidden", "관리 담당자만 두 사람 확인 설정을 변경할 수 있습니다.")
-        require_check_value(body.secondCheckPercent)
-        require_accounts(request, state, body.secondCheckPercent)
-        before = review_claims.percent(state)
-        access.audit(state, request, "second_check_percent", previous=state.get("secondCheckPercent", 0),
-                     current=body.secondCheckPercent)
-        if body.secondCheckBlind is not None and body.secondCheckBlind != blind_second_check(state):
-            access.audit(state, request, "second_check_blind", previous=blind_second_check(state),
-                         current=body.secondCheckBlind)
-        if body.partCheckAllowed is not None and body.partCheckAllowed != shown.part_check_allowed(state):
-            access.audit(state, request, "part_check_allowed", previous=shown.part_check_allowed(state),
-                         current=body.partCheckAllowed)
-        state.update(body.model_dump(exclude_none=True))
-        if review_claims.percent(state) != before:
+        if not values:
+            raise ApiV2Error(422, "invalid_request", "변경할 설정을 하나 이상 보내십시오.")
+        percent = values.get("secondCheckPercent")
+        if percent is not None:
+            require_check_value(percent)
+            require_accounts(request, state, percent)
+        now = settings_in_force(state)
+        require_seen(now, values, body.expected)
+        before = now.secondCheckPercent
+        if percent is not None:
+            access.audit(state, request, "second_check_percent", previous=state.get("secondCheckPercent", 0), current=percent)
+        if values.get("secondCheckBlind", now.secondCheckBlind) != now.secondCheckBlind:
+            access.audit(state, request, "second_check_blind", previous=now.secondCheckBlind, current=body.secondCheckBlind)
+        if values.get("partCheckAllowed", now.partCheckAllowed) != now.partCheckAllowed:
+            access.audit(state, request, "part_check_allowed", previous=now.partCheckAllowed, current=body.partCheckAllowed)
+        state.update(values)
+        after = settings_in_force(state)
+        changed = after.secondCheckPercent != before
+        if changed:
             # The follow-up is stored with the change that causes it (R6-9): what cannot be reached now is retried.
             state[second_check_raise.FOLLOW] = dict(at=datetime.now(timezone.utc).isoformat(),
                                                     actor=(getattr(request.state, "team_actor", None) or {}).get("username"))
-        blind, part_check = blind_second_check(state), shown.part_check_allowed(state)
-        changed = review_claims.percent(state) != before
     if changed:
         # Turned on: a pass one person gave is no pass from now on. Turned off: it stands. Its copies follow at once,
         # out of the pass folder or into it (``second_check_raise``).
@@ -1693,7 +1739,7 @@ def review_settings(project_id:str,request:Request,body:Settings) -> Settings:
         except Exception:
             # The setting is stored, and with it what follows from it: the minute loop carries that out.
             logging.getLogger(__name__).exception("The copies follow the change of the second check later")
-    return Settings(secondCheckPercent=body.secondCheckPercent, secondCheckBlind=blind, partCheckAllowed=part_check)
+    return after
 
 
 @router.get("/field-settings", openapi_extra=policy("read"))

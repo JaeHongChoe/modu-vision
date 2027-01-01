@@ -120,6 +120,7 @@ const issue = {
   state: 'waiting',
   folderChanged: false,
   inPassFolder: true,
+  warnsPhoto: true,
 };
 const image = partImage(201, true);
 
@@ -145,7 +146,7 @@ test('W23 합격 취소와 함께 온 게시 미확인 사본을 다른 검사�
   await page.route(api(p) + '/operations-status', async (route) => {
     await first.wait;
     // 게시 도중 멈춘 계획은 대기 중이지만 합격 취소가 아니다.
-    const planned = { ...issue, run: id, target: null, inPassFolder: false };
+    const planned = { ...issue, run: id, target: null, inPassFolder: false, warnsPhoto: false };
     await route.fulfill({
       json: {
         ...status,
@@ -154,6 +155,7 @@ test('W23 합격 취소와 함께 온 게시 미확인 사본을 다른 검사�
           missing: 0,
           waiting: 2,
           inPassFolder: 1,
+          warnsPhoto: 1,
           items: [issue, planned],
           next: null,
         },
@@ -226,6 +228,7 @@ test('W25 한 답에 사본 경고가 두 사진에 있으면 프로젝트 전�
           missing: 0,
           waiting: items.length,
           inPassFolder: items.length,
+          warnsPhoto: items.length,
           items,
           next: null,
         },
@@ -331,4 +334,106 @@ test('W22 화면을 옮기지 않아도 61초 걸리는 조회 한 번과 30초 
   later.release();
   await expect(page.getByText(COPY)).toHaveCount(1);
   expect(early).toBe(true);
+});
+
+test('WP21 현황 조회가 실패해도 검사 목록이 알린 경고는 틀과 그 검사 행에만 보인다', async ({
+  page,
+}) => {
+  const p = await project(page);
+  await page.route(api(p) + '/inspections?*', (route) =>
+    route.fulfill({
+      json: {
+        items: [
+          { ...run, passCopyWarning: COPY },
+          { ...run, id: 'a'.repeat(32) },
+        ],
+        unreadable: [],
+        nextCursor: null,
+      },
+    }),
+  );
+  await page.route(api(p) + '/operations-status', (route) => route.abort('failed'));
+  await page.goto(path(p) + 'inspect');
+  await expect(page.getByText(W.readFailed)).toBeVisible();
+  await expect(page.locator('.project-warnings')).toContainText(COPY);
+  const table = page.locator('.inspector-runs');
+  await expect(table.getByText(W.mark)).toHaveCount(1);
+  await expect(
+    table.locator('tr').filter({ has: page.locator('a[href$="/' + id + '"]') }),
+  ).toContainText(W.mark);
+});
+
+test('WP24 같은 검사 목록과 현황의 답 열 번에 틀의 문장과 높이가 그대로다', async ({ page }) => {
+  await page.clock.install();
+  const p = await project(page);
+  const urgent = '사본을 직접 꺼내십시오.';
+  const other = 'a'.repeat(32);
+  const answer = {
+    ...status,
+    passCopyWarning: urgent,
+    passCopyIssues: {
+      missing: 0,
+      waiting: 2,
+      warnsPhoto: 2,
+      inPassFolder: 2,
+      next: null,
+      items: [id, other].map((run, i) => ({
+        run,
+        photoId: i + 1,
+        state: 'waiting',
+        inPassFolder: true,
+        warnsPhoto: true,
+        target: '불합격',
+      })),
+    },
+  };
+  const list = {
+    items: [
+      { ...run, passCopyWarning: COPY },
+      { ...run, id: other, passCopyWarning: urgent },
+    ],
+    unreadable: [],
+    nextCursor: null,
+  };
+  const requests = { list: 0, status: 0 };
+  let next = gate();
+  await page.route(api(p) + '/inspections?*', async (route) => {
+    await route.fulfill({ json: list });
+    requests.list++;
+  });
+  await page.route(api(p) + '/operations-status', async (route) => {
+    await next.wait;
+    await route.fulfill({ json: answer });
+    requests.status++;
+  });
+  await page.goto(path(p) + 'inspect');
+  const frame = page.locator('.project-warnings');
+  await expect(frame).toContainText(urgent);
+  next.release();
+  await expect.poll(() => requests.status).toBe(1);
+  await expect(frame.locator('b')).toContainText('2');
+  const measure = async () => {
+    await page.clock.runFor(100);
+    return frame.evaluate((element) => ({
+      sentences: [...element.querySelectorAll('.warn p')].map((p) => p.textContent),
+      height: element.getBoundingClientRect().height,
+    }));
+  };
+  const initial = await measure();
+  expect(initial.sentences).toContain(urgent);
+  const seen = [];
+  for (let i = 2; i <= 6; i++) {
+    next = gate();
+    await page.clock.fastForward(31_000);
+    await expect.poll(() => requests.list).toBe(i);
+    seen.push(await measure());
+    next.release();
+    await expect.poll(() => requests.status).toBe(i);
+    seen.push(await measure());
+  }
+  console.log(
+    'WP24 열 번의 문장 수와 높이',
+    JSON.stringify(seen.map((x) => [x.sentences.length, x.height])),
+  );
+  expect(seen).toEqual(Array(10).fill(initial));
 });

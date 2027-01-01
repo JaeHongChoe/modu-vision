@@ -14,8 +14,8 @@ from types import SimpleNamespace
 import pytest
 from fastapi.testclient import TestClient
 
-from backend.api.v2 import (carried, decision_records, field_evidence, held_now, inspection, lifecycle, live_copies, operations_status,
-                            photo_pages, store, unstarted)
+from backend.api.v2 import (carried, decision_records, field_evidence, held_now, inspection, lifecycle, live_copies, notice_follow,
+                            operations_status, photo_pages, store, unstarted)
 from backend.tests.test_acceptance_route_matrix import served
 from backend.tests.test_carried_decisions import photo, run_id
 from backend.tests.test_copy_folders_follow_2026_12_23 import PASS, REVIEW
@@ -626,6 +626,133 @@ def test_a_locked_inspection_file_is_no_damaged_project(plant, monkeypatch):  # 
         held.execute("rollback")
         held.close()
     not_now(plant, ends)
+
+
+@contextmanager
+def being_written(plant, monkeypatch):  # noqa: F811
+    """Another connection writes the inspection file of the first project. Nobody waits long for it."""
+    connect = sqlite3.connect
+    writer = connect(inspection.home(plant.odd.project) / run_id(plant.odd.run) / "run.sqlite", isolation_level=None)
+    with monkeypatch.context() as patch:
+        patch.setattr(sqlite3, "connect", lambda path, *args, **kwargs: connect(
+            path, *args, **(dict(kwargs, timeout=.2) if "run.sqlite" in str(path) else kwargs)))
+        writer.execute("begin exclusive")
+        try:
+            yield
+        finally:
+            writer.execute("rollback")
+            writer.close()
+
+
+@contextmanager
+def no_other_look(plant, monkeypatch):  # noqa: F811
+    """The comparison of what the receivers hold looks at the photo as well. Here only the case looks."""
+    came = []
+    with monkeypatch.context() as patch:
+        patch.setattr(notice_follow, "follow", came.append)
+        until(lambda: store.v2_dir(plant.odd.project) in came, 30)   # so the look that was under way is over
+        yield
+
+
+def an_hour_later(project):
+    """As if the looks that met a writer until now had been an hour ago."""
+    for kept in unstarted._busy[str(store.v2_dir(project))].values():
+        kept[0] -= 3600
+        kept[2] -= 3600
+
+
+def test_a_file_that_is_being_written_ends_no_pass_until_that_lasts(plant, told, by_hand, monkeypatch):  # noqa: F811
+    """R800: the copy lay in the review folder for as long as somebody wrote the inspection. Two looks that met a writer,
+    an hour apart, are two writers. The third in a row says that nobody can confirm the pass."""
+    odd, before = plant.odd, len(told.verdicts(plant.odd.run))
+    monkeypatch.setattr(unstarted, "LOOK_APART", 60)   # a round can take longer than a second here
+    with being_written(plant, monkeypatch):
+        with no_other_look(plant, monkeypatch):
+            for _ in range(2):
+                by_hand.round()
+                by_hand.round()   # at once: the same writer
+                assert plant.folder(odd) == PASS
+                (first, looks, last), = unstarted._busy[str(store.v2_dir(odd.project))].values()
+                an_hour_later(odd.project)
+            assert looks == 2 and told.verdicts(odd.run)[before:] == []
+            by_hand.round()
+            assert plant.folder(odd) == REVIEW
+        until(lambda: told.verdicts(odd.run)[before:] == [REVIEW], 30)
+    by_hand.gate.open = True
+    until(lambda: plant.folder(odd) == PASS and told.verdicts(odd.run)[before:] == [REVIEW, PASS], 30)
+    plant.works(odd)
+
+
+def test_a_notice_waits_while_the_inspection_is_being_written(plant, told, monkeypatch):  # noqa: F811
+    """R797: the receiver heard first that the file of the inspection is lost, and that a backup is to be restored."""
+    directory, identifier = store.v2_dir(plant.odd.project), run_id(plant.odd.run) + "-1"
+    with decision_records.connection(directory) as db:
+        notice = json.loads(db.execute("select body from mes.decisions where id=?", (identifier,)).fetchone()[0])
+    monkeypatch.setattr(live_copies, "retry_waiting", lambda project: 0)
+    with no_other_look(plant, monkeypatch):
+        with being_written(plant, monkeypatch):
+            for _ in range(2):
+                assert decision_records._published(directory, notice) is None
+                an_hour_later(plant.odd.project)
+        assert decision_records._published(directory, notice)["verdict"] == PASS
+        assert not unstarted._busy.get(str(directory))   # that look found the file free: the next writer is another one
+        with being_written(plant, monkeypatch):
+            for _ in range(2):
+                assert decision_records._published(directory, notice) is None
+                an_hour_later(plant.odd.project)
+            late = decision_records._published(directory, notice)
+            assert (late["verdict"], late["reasons"]) == (REVIEW, ["inspection_unavailable"])
+
+
+def test_the_limit_of_a_busy_file_is_not_started_again_by_a_retry(plant, told, by_hand, monkeypatch):  # noqa: F811
+    """Each look meets a writer, and between the looks nobody writes."""
+    odd, before, looks = plant.odd, len(told.verdicts(plant.odd.run)), 0
+    monkeypatch.setattr(unstarted, "BUSY_SECONDS", 3)
+    with no_other_look(plant, monkeypatch):
+        began = time.monotonic()
+        while plant.folder(odd) == PASS:
+            assert time.monotonic() - began < 30
+            with being_written(plant, monkeypatch):
+                by_hand.round()
+            looks += 1
+            time.sleep(.3)
+    assert time.monotonic() - began >= 3 and looks > 2
+    by_hand.gate.open = True
+    until(lambda: plant.folder(odd) == PASS and told.verdicts(odd.run)[-1:] == [PASS], 30)
+    assert told.verdicts(odd.run)[before:] in ([], [REVIEW, PASS])   # the receiver may have been asked for in a pause
+
+
+def test_a_photo_met_while_it_was_written_is_looked_at_in_every_round(plant, told, by_hand, monkeypatch):  # noqa: F811
+    """The passes of a large project are compared in turns that can lie far apart. One that could not be asked does not wait
+    for its turn: how long it stands unconfirmed does not depend on the size of the project."""
+    odd, key = plant.odd, str(store.v2_dir(plant.odd.project))
+    with no_other_look(plant, monkeypatch), being_written(plant, monkeypatch):
+        by_hand.round()
+        assert plant.folder(odd) == PASS and unstarted.busy_photos(odd.project) == [run_id(odd.run) + "-1"]
+        for looks in (2, 3):
+            an_hour_later(odd.project)
+            live_copies._met_a_writer(odd.project)
+            assert [kept[1] for kept in unstarted._busy[key].values()] == [looks]
+    by_hand.gate.open = True
+    until(lambda: plant.folder(odd) == PASS and not unstarted.busy_photos(odd.project), 30)
+
+
+LOST = {"no file": lambda file: file.unlink(), "no database": lambda file: file.write_bytes(b"no database" * 1000)}
+
+
+@pytest.mark.parametrize("old", (False, True), ids=("", "an old record of the model"))
+@pytest.mark.parametrize("what", LOST)
+def test_a_lost_or_damaged_file_is_not_taken_for_a_busy_one(plant, told, monkeypatch, what, old):  # noqa: F811
+    """An old record of the model does not say what judged it, so the file is opened for that already (BF2)."""
+    directory, identifier = store.v2_dir(plant.odd.project), run_id(plant.odd.run) + "-1"
+    with decision_records.connection(directory) as db:
+        if old:
+            assert db.execute("""update mes.decisions set body=json_remove(json_set(body,'$.humanVerdict',null),'$.passBasis')
+                                 where id=?""", (identifier,)).rowcount == 1
+        notice = json.loads(db.execute("select body from mes.decisions where id=?", (identifier,)).fetchone()[0])
+    LOST[what](inspection.home(plant.odd.project) / run_id(plant.odd.run) / "run.sqlite")
+    said = decision_records._published(directory, notice)
+    assert (said["verdict"], said["reasons"]) == (REVIEW, ["inspection_unavailable"]) and not unstarted._busy.get(str(directory))
 
 
 def test_the_log_has_what_a_comparison_raised_after_the_start_stopped_waiting_for_it(plant, monkeypatch):  # noqa: F811

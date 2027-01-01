@@ -80,10 +80,10 @@ describe('운영 현황을 읽는 차례', () => {
     await d.answer(0, warned);
     expect(d.state().data).toEqual(warned);
     expect(d.said()).toEqual([COPY]);
-    // 이 요청은 앞의 경고가 도착하기 전에 보냈으므로 경고를 거두지 않는다. 다음 요청이 거둔다.
+    // WP22 같은 프로젝트를 직접 읽은 두 답은 나중에 물은 답을 따른다.
     await d.answer(1, quiet);
     expect(d.state().data).toEqual(quiet);
-    expect(d.said()).toEqual([COPY]);
+    expect(d.said()).toEqual([]);
     void d.again();
     await d.settle();
     await d.answer(2, quiet);

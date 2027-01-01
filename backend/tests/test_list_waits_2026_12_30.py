@@ -154,6 +154,37 @@ def test_a_request_cannot_complete_the_lookup_before_the_facts(plant, monkeypatc
         assert not trends.lookup_ready(db)
 
 
+@pytest.mark.parametrize("times", [1, 10 ** 6], ids=["once", "to the end"])
+def test_a_ledger_that_does_not_open_for_the_help_ends_no_page(inspection, monkeypatch, times):
+    """R801: the page has the ledger open. That a second opening fails once (no file number left, for one) says nothing
+    about the records, and nobody is told to put a backup back."""
+    import sqlite3
+
+    case, met = inspection, []
+    write(case, [photo(1, "합격"), photo(2, "재검")])
+    with ledger.connection(case.directory) as db:
+        db.execute("update mes.trend_lookup_fill set last=0,done=0")
+    connect = sqlite3.connect
+    full = f"file:{case.directory / 'no-folder' / 'ledger'}?mode=rw"   # SQLite's own error for a file it cannot open
+
+    class Short(ledger.record_wait.Ledger):
+        def execute(self, sql, *given):
+            if "mode=rw" in str(given) and len(met) < times:
+                met.append(sql)
+                given = ((full,),)
+            return super().execute(sql, *given)
+
+    monkeypatch.setattr(trends, "record_wait", SimpleNamespace(**{**vars(ledger.record_wait), "Ledger": Short}))
+    monkeypatch.setattr(trends, "FILL_SECONDS", 1)
+    monkeypatch.setattr(trends.line_flights, "any_request", lambda: False)
+    answer = case.api.get(case.base + "/operation-trends", params=dict(days=30))
+    assert met
+    if times == 1:
+        assert answer.status_code == 200 and answer.json()["preparing"] is None, answer.text
+    else:   # it never opened: the cause is told, not that something is being prepared
+        assert (answer.status_code, answer.json()["code"]) == (503, "record_file_unreadable"), answer.text
+
+
 def test_two_refills_share_the_wait_and_leave_a_third_project_visible(server, monkeypatch):  # noqa: F811
     from backend.tests.test_v2_operation_trends import seed
 
@@ -192,3 +223,25 @@ def test_removal_counts_both_line_spellings(plant, word, total):  # noqa: F811
 
     write(plant, [line("one", word, model_verdict="NG" if not total else "OK")])
     assert project_removal.open_work(plant.project) == (0, total)
+
+
+def test_read_ahead_without_time_is_no_index_preparation(monkeypatch):
+    records = review_queue.waiting_records
+    monkeypatch.setattr(records, "ready", lambda db: True)
+    monkeypatch.setattr(records, "photo_candidates", lambda *args: None)
+    monkeypatch.setattr(review_queue.waiting_order, "last", lambda db: (0, 0))
+    rows = [(i,) for i in range(review_queue.AHEAD + 1)]
+    db = SimpleNamespace(execute=lambda sql: SimpleNamespace(fetchall=lambda: rows))
+    with pytest.raises(review_queue.ApiV2Error) as failure:
+        review_queue._read_ahead(db, {}, set(), 0)
+    assert (failure.value.status, failure.value.code) == (503, "page_not_in_time")
+
+
+def test_a_snapshot_held_too_long_does_not_claim_to_be_building_an_index(plant, monkeypatch):  # noqa: F811
+    files(plant, 1)
+    write(plant, [photo(1, "REVIEW")])
+    path = plant.base + "/review"
+    assert plant.api.get(path).raise_for_status().json()["items"]
+    monkeypatch.setattr(review_queue, "HOLD_SECONDS", -1)
+    response = plant.api.get(path)
+    assert (response.status_code, response.json().get("code")) == (503, "page_not_in_time")

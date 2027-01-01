@@ -299,7 +299,8 @@ export function ReviewAssignment({
   if (onPhoto) return null;
   const place = (card: ReactNode) => (expertHost ? createPortal(card, expertHost.node) : card);
   const assignmentName = editing?.photoName && <bdi className="mono">{editing.photoName}</bdi>;
-  if (editing && preparingRecords(claim.failureReason)) return place(<PreparingRecords />);
+  if (editing && preparingRecords(claim.failureReason))
+    return place(<PreparingRecords error={claim.failureReason} />);
   if (editing && (claim.isError || !claim.data)) {
     if (claim.isPending)
       return place(

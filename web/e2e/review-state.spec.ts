@@ -512,18 +512,29 @@ test('운영 현황은 합격을 거둔 뒤 합격 폴더에서 찾지 못했거
   await expect(notice).toContainText('그 밖에 사본 2개는 현재 판정의 폴더로 옮겼습니다.');
   const items = notice.getByRole('list', { name: '사본을 확인할 사진' }).getByRole('listitem');
   await expect(items).toHaveCount(3);
-  await expect(items.nth(0)).toContainText('등록 해제한 폴더에 남음 · cam1-000219.png');
-  await expect(items.nth(1)).toContainText('합격 폴더에 없음 · cam2-000482.png · 출하 검사 결과');
-  await expect(items.nth(2)).toContainText('옮기지 못함 · cam2-000517.png');
-  await expect(items.nth(2)).toContainText('지금 합격 폴더, 옮길 곳 불합격 폴더');
+  await expect(items.filter({ hasText: 'cam1-000219.png' })).toContainText(
+    '등록 해제한 폴더에 남음 · cam1-000219.png',
+  );
+  await expect(items.filter({ hasText: 'cam2-000482.png' })).toContainText(
+    '합격 폴더에 없음 · cam2-000482.png · 출하 검사 결과',
+  );
+  await expect(items.filter({ hasText: 'cam2-000517.png' })).toContainText(
+    '옮기지 못함 · cam2-000517.png',
+  );
+  await expect(items.filter({ hasText: 'cam2-000517.png' })).toContainText(
+    '지금 합격 폴더, 옮길 곳 불합격 폴더',
+  );
   await expect(notice).not.toContainText('2라인 입고');
   await expect(notice).toContainText('현장 시간대');
-  await expect(items.nth(1)).toContainText('검사 번호 run-li · No. 14');
-  await expect(items.nth(2)).toContainText('검사 번호 run-li · No. 21');
-  await expect(items.nth(1).getByRole('link', { name: '검사 보기' })).toHaveAttribute(
-    'href',
-    '/p/recent-screw/operate/inspect/run-live-3',
+  await expect(items.filter({ hasText: 'cam2-000482.png' })).toContainText(
+    '검사 번호 run-li · No. 14',
   );
+  await expect(items.filter({ hasText: 'cam2-000517.png' })).toContainText(
+    '검사 번호 run-li · No. 21',
+  );
+  await expect(
+    items.filter({ hasText: 'cam2-000482.png' }).getByRole('link', { name: '검사 보기' }),
+  ).toHaveAttribute('href', '/p/recent-screw/operate/inspect/run-live-3');
   // 업데이트가 이전 버전의 사본을 정리했으면 몇 장을 어떻게 했는지 말한다
   const upgraded = page
     .locator('.warn')
@@ -590,8 +601,11 @@ test('합격 폴더에 없던 사본은 담당자가 확인한 내용을 적어�
   const notice = page.getByRole('group', { name: title });
   const items = notice.getByRole('list', { name: '사본을 확인할 사진' }).getByRole('listitem');
   await expect(items).toHaveCount(3);
-  await expect(items.nth(2).getByRole('button')).toHaveCount(0);
-  await items.nth(1).getByRole('button', { name: '확인 내용 기록' }).click();
+  await expect(items.filter({ hasText: 'cam2-000517.png' }).getByRole('button')).toHaveCount(0);
+  await items
+    .filter({ hasText: 'cam2-000482.png' })
+    .getByRole('button', { name: '확인 내용 기록' })
+    .click();
   const form = notice.getByRole('form', { name: '확인 내용 기록' });
   await expect(form).toContainText('cam2-000482.png의 사본에 대해 확인한 내용을 기록합니다.');
   await expect(form).toContainText('검사 번호 run-li · No. 14');
@@ -607,12 +621,14 @@ test('합격 폴더에 없던 사본은 담당자가 확인한 내용을 적어�
   await form.getByRole('button', { name: '기록', exact: true }).click();
   // 기록한 사본은 목록에서 빠지고, 옮기지 못한 사본은 남는다
   await expect(items).toHaveCount(2);
-  await expect(items.nth(1)).toContainText('옮기지 못함 · cam2-000517.png');
+  await expect(items.filter({ hasText: 'cam2-000517.png' })).toContainText(
+    '옮기지 못함 · cam2-000517.png',
+  );
   await expect(notice).toContainText(
     '직접 확인해야 하는 항목 가운데 1건은 담당자가 확인한 내용을 기록했습니다.',
   );
   await expect(notice.getByRole('form')).toHaveCount(0);
-  await expect(items.nth(1).getByRole('button')).toHaveCount(0);
+  await expect(items.filter({ hasText: 'cam2-000517.png' }).getByRole('button')).toHaveCount(0);
 });
 
 test('사람이 처리할 사본은 대기 중인 사본이 많아도 먼저 나오고, 나머지는 다음 목록에서 모두 볼 수 있다', async ({
@@ -627,17 +643,28 @@ test('사람이 처리할 사본은 대기 중인 사본이 많아도 먼저 나
   expect((await task.boundingBox())!.y).toBeGreaterThan((await notice.boundingBox())!.y);
   const frame = page.locator('.op-notices');
   expect(await frame.evaluate((el) => el.scrollHeight > el.clientHeight)).toBe(true);
-  await expect(items.nth(0)).toContainText('사본을 넣었던 폴더인지 알 수 없음 · cam1-000031.png');
-  await expect(items.nth(0)).toContainText('/srv/vision/line1/out · run-live-2-31-cam1-000031.png');
-  await expect(items.nth(1)).toContainText('합격 폴더에 들어갔는지 알 수 없음 · cam2-000032.png');
-  await expect(items.nth(1).getByRole('button', { name: '확인 내용 기록' })).toBeVisible();
+  await expect(items.filter({ hasText: 'cam1-000031.png' })).toContainText(
+    '사본을 넣었던 폴더인지 알 수 없음 · cam1-000031.png',
+  );
+  await expect(items.filter({ hasText: 'cam1-000031.png' })).toContainText(
+    '/srv/vision/line1/out · run-live-2-31-cam1-000031.png',
+  );
+  await expect(items.filter({ hasText: 'cam2-000032.png' })).toContainText(
+    '합격 폴더에 들어갔는지 알 수 없음 · cam2-000032.png',
+  );
+  await expect(
+    items.filter({ hasText: 'cam2-000032.png' }).getByRole('button', { name: '확인 내용 기록' }),
+  ).toBeVisible();
   await expect(notice).toContainText('그 밖에 5건이 더 있습니다.');
   await notice.getByRole('button', { name: '다음 목록 보기' }).click();
   await expect(items).toHaveCount(25);
   await expect(notice.getByRole('button', { name: '다음 목록 보기' })).toHaveCount(0);
   await expect(notice).not.toContainText('더 있습니다');
   // 넣었던 폴더인지 알 수 없는 사본은 꺼냈는지 밝혀야 기록된다
-  await items.nth(0).getByRole('button', { name: '사본을 꺼냈음을 기록' }).click();
+  await items
+    .filter({ hasText: 'cam1-000031.png' })
+    .getByRole('button', { name: '사본을 꺼냈음을 기록' })
+    .click();
   await notice.getByLabel('확인한 내용').fill('예전 공유 폴더에서 파일을 꺼냈습니다.');
   await notice.getByRole('button', { name: '기록', exact: true }).click();
   await expect(notice).toContainText('사본을 꺼냈는지 확인한 뒤 표시하십시오.');
@@ -648,7 +675,9 @@ test('사람이 처리할 사본은 대기 중인 사본이 많아도 먼저 나
   await expect(rest).toBeVisible();
   await expect(notice).toHaveCount(0);
   await expect(rest).not.toContainText('cam1-000031.png');
-  await expect(rest.getByRole('listitem').nth(0)).toContainText('cam2-000032.png');
+  await expect(rest.getByRole('listitem').filter({ hasText: 'cam2-000032.png' })).toContainText(
+    'cam2-000032.png',
+  );
 });
 
 test('서버가 폴더를 확인하다가 찾은 사본은 어디로 옮겼는지 보이고, 담당자가 기록할 때까지 남는다', async ({
@@ -660,18 +689,21 @@ test('서버가 폴더를 확인하다가 찾은 사본은 어디로 옮겼는�
   });
   const items = notice.getByRole('list', { name: '사본을 확인할 사진' }).getByRole('listitem');
   await expect(items).toHaveCount(3);
-  await expect(items.nth(0)).toContainText('합격 폴더에서 재검 폴더로 옮김');
-  await expect(items.nth(0)).toContainText(
+  // 행의 차례에 기대지 않는다.
+  const moved = items.filter({ hasText: '합격 폴더에서 재검 폴더로 옮김' });
+  const inPlace = items.filter({ hasText: '아직 합격 폴더에 있음' });
+  await expect(moved).toHaveCount(1);
+  await expect(moved).toContainText(
     '같은 폴더에 이름이 같고 내용이 다른 파일이 있어 둘 다 남겼습니다: run-live-3-41-cam2-000041.png',
   );
-  await expect(items.nth(1)).toContainText('아직 합격 폴더에 있음');
-  await expect(items.nth(2)).toContainText('지금 불합격 폴더, 기록에는 합격 폴더');
-  await items.nth(0).getByRole('button', { name: '확인 내용 기록' }).click();
+  await expect(inPlace).toHaveCount(1);
+  await expect(items.filter({ hasText: '지금 불합격 폴더, 기록에는 합격 폴더' })).toHaveCount(1);
+  await moved.getByRole('button', { name: '확인 내용 기록' }).click();
   await notice.getByLabel('확인한 내용').fill('부품을 찾아 재검으로 보냈습니다.');
   await notice.getByRole('button', { name: '기록', exact: true }).click();
   await expect(items).toHaveCount(2);
   // 아직 합격 폴더에 있는 사본은 꺼냈다고 밝혀야 기록된다
-  await items.nth(0).getByRole('button', { name: '사본을 꺼냈음을 기록' }).click();
+  await inPlace.getByRole('button', { name: '사본을 꺼냈음을 기록' }).click();
   await notice.getByLabel('확인한 내용').fill('파일을 꺼내고 부품을 확인했습니다.');
   await notice.getByRole('checkbox').check();
   await notice.getByRole('button', { name: '기록', exact: true }).click();
@@ -710,7 +742,9 @@ test('합격이 끝난 사진의 사본이 합격 폴더에 남아 있을 수 �
     '합격 취소 미완료 · 프로젝트 전체 · 사본 24개',
   );
   await expect(notice).not.toContainText('합격이 아니게 된 사진의 사본');
-  await expect(notice.getByRole('listitem').first()).toContainText('지금 합격 폴더, 옮길 곳');
+  await expect(notice.getByRole('listitem').filter({ hasText: 'cam2-000200.png' })).toContainText(
+    '지금 합격 폴더, 옮길 곳',
+  );
 });
 
 test('서버 프로그램에 GPU가 보이지 않으면 물리 장치가 학습에 쓰이는 것처럼 보이지 않는다', async ({

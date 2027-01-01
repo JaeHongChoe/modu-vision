@@ -74,6 +74,7 @@ const issue = {
   state: 'waiting',
   folderChanged: false,
   inPassFolder: true,
+  warnsPhoto: true,
 };
 const image = partImage(201, true);
 
@@ -81,7 +82,14 @@ const copies = rows.map((row) => ({ ...issue, run: id, photoId: row.id }));
 const summary = (items: typeof copies, count = items.length) => ({
   ...status,
   passCopyWarning: COPY,
-  passCopyIssues: { waiting: items.length, missing: 0, inPassFolder: count, items, next: null },
+  passCopyIssues: {
+    waiting: items.length,
+    missing: 0,
+    inPassFolder: count,
+    warnsPhoto: count,
+    items,
+    next: null,
+  },
 });
 const table = async (page: Page, p: string, hold = () => Promise.resolve()) => {
   const url = api(p) + '/inspections/' + id;
@@ -225,6 +233,7 @@ test('W28 다른 사진에 취소가 남아도 새 합격의 게시 여부만 �
               missing: 0,
               unclear: 1,
               inPassFolder: 1,
+              warnsPhoto: 1,
               next: null,
               items: [unclear, copies[0]],
             },

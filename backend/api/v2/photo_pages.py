@@ -8,7 +8,7 @@ from contextlib import closing, contextmanager
 from contextvars import ContextVar
 from pathlib import Path
 
-from . import at_rest, record_wait
+from . import at_rest, record_wait, shared_cards
 from . import duplicate_labels, legacy_inputs, read_form, review_claims, store
 
 PIXELS = "json_extract(body,'$.pixelSha256')"
@@ -485,6 +485,7 @@ def metadata(db):
     state.directory = getattr(db, "directory", None) or (Path(file).parent if file else None)
     review_claims.reconcile_label_claims(db, state)
     state.setdefault("teamDefaultRole", DEFAULT_ROLE)
+    shared_cards.settings_read(state.directory, state)
     counts = json.loads(counts)
     # Derived on every read. The revision trigger drops it on settings-only writes.
     state["photoLabels"] = store.photo_labels(counts)

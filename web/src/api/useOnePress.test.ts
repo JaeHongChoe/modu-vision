@@ -1,3 +1,5 @@
+import { QueryClient, QueryObserver } from '@tanstack/react-query';
+import { inspectionStartError, keys, reevaluationError } from './hooks';
 import { afterEach, expect, it, vi } from 'vitest';
 import { ApiError } from './types';
 import { REREAD_LIMIT_MS } from '../domain/within';
@@ -81,3 +83,92 @@ it('명시적인 거절은 반복하지 않고 다음 작업에는 새 번호를
     refused.mock.calls[0]?.[0],
   );
 });
+
+it('SV22 초안의 재전송만 거절되면 먼저 읽고 직접 다시 누를 때도 같은 번호를 보낸다', async () => {
+  vi.useFakeTimers();
+  const send = creationRequests();
+  const keys: string[] = [];
+  const read = vi.fn(async () => undefined);
+  const create = () =>
+    send(
+      '초안 만들기가',
+      '/label-drafts/similar',
+      {},
+      async (key) => {
+        keys.push(key);
+        if (keys.length === 1) throw new ApiError('unreachable', '');
+        if (keys.length <= 3) throw new ApiError('disk_nearly_full', '공간 부족');
+        return 'draft';
+      },
+      read,
+    );
+  const unknown = {
+    code: 'outcome_unknown',
+    message: expect.stringMatching(/공간 부족.*확인하지 못했습니다/),
+  };
+  const first = expect(create()).rejects.toMatchObject(unknown);
+  await vi.advanceTimersByTimeAsync(1000);
+  await first;
+  await expect(create()).rejects.toMatchObject(unknown);
+  expect(read.mock.calls).toEqual([[keys[0]], [keys[0]]]);
+  expect(await create()).toBe('draft');
+  expect(new Set(keys).size).toBe(1);
+  await create();
+  expect(keys[4]).not.toBe(keys[0]);
+});
+
+it('SV22 번호로 접수 내역을 읽으면 그 답으로 끝내고 다음 검사에 새 번호를 준다', async () => {
+  vi.useFakeTimers();
+  const send = creationRequests();
+  const submit = vi.fn(async (key: string) => {
+    throw new ApiError('refused', key);
+  });
+  submit.mockRejectedValueOnce(new ApiError('unreachable', ''));
+  const read = vi.fn(async (key: string) => key);
+  const first = send<string>('검사가', '/upload', {}, submit, read);
+  await vi.advanceTimersByTimeAsync(1000);
+  const stored = await first;
+  expect(read.mock.calls).toEqual([[submit.mock.calls[0]![0]]]);
+  expect(stored).toBe(submit.mock.calls[1]![0]);
+  expect(await send('검사가', '/upload', {}, async (key) => key)).not.toBe(stored);
+});
+
+it.each(['inspection_policy_changed', 'model_not_designated', 'normal_label_changed'])(
+  'SV28 첫 답을 잃고 %s로 거절되면 미확인으로 두고 표시 중인 기준을 다시 읽는다',
+  async (code) => {
+    vi.useFakeTimers();
+    const qc = new QueryClient();
+    const queryKey = keys.project('p');
+    const read = vi.fn(async () => ({ revision: 2 }));
+    const view = new QueryObserver(qc, {
+      queryKey,
+      initialData: { revision: 1 },
+      staleTime: Infinity,
+      queryFn: read,
+    });
+    const stop = view.subscribe(() => {});
+    try {
+      const press = creationRequests();
+      const refusal = new ApiError(code, '기준 변경');
+      const start = vi.fn(async () => {
+        throw refusal;
+      });
+      start.mockRejectedValueOnce(new ApiError('unreachable', ''));
+      const result = press('시작이', '/start', { revision: 1 }, start).catch(
+        (error: unknown) => error,
+      );
+      await vi.advanceTimersByTimeAsync(1000);
+      const error = await result;
+      expect(error).toMatchObject({ code: 'outcome_unknown', cause: { code } });
+      if (code === 'normal_label_changed') reevaluationError(qc, 'p', error);
+      else await inspectionStartError(qc, 'p', error);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(start).toHaveBeenCalledTimes(2);
+      expect(read).toHaveBeenCalledTimes(1);
+      expect(view.getCurrentResult().data).toEqual({ revision: 2 });
+    } finally {
+      stop();
+      qc.clear();
+    }
+  },
+);

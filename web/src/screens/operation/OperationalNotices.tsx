@@ -1,9 +1,10 @@
+import { useRefreshCopies } from '../../api/withdrawalHooks';
 import { RestoredPasses } from './RestoredPasses';
 import { LedgerLossNotice } from './LedgerLossNotice';
 import { ModelInputHold } from '../result/ModelInputHold';
 import { useRejectSafetyNotice } from './RejectSafetyNotice';
 import { UnlinkedRejectNotice } from './UnlinkedRejectNotice';
-import { PassCopyNotice, PassFolderLine, passCopyTitle, passCopyCount } from './PassCopyNotice';
+import { PassCopyNotice, passCopyTitle, passCopyCount, usePassFolderLine } from './PassCopyNotice';
 import { useLineOriginalsNotice } from './LineOriginalsNotice';
 import {
   DisplacedRejectNotice,
@@ -102,6 +103,8 @@ export function OperationalNotices({
   const upgrade = upgradeNotices(current);
   const changes = current?.passesChanged;
   const copies = current?.passCopyIssues;
+  const recounting = useRefreshCopies(api, project.id, copies, status.dataUpdatedAt);
+  const passFolderLine = usePassFolderLine(project.id, copies);
   const previous = current?.upgradedPassCopies;
   const line = current?.upgradedLinePasses;
   const legacy = current?.legacyHistoryHeld;
@@ -242,8 +245,8 @@ export function OperationalNotices({
     copies && {
       key: 'copies',
       title: passCopyTitle(copies),
-      count: passCopyCount(copies) || 1,
-      lead: <PassFolderLine project={project} issues={copies} />,
+      count: recounting ? null : passCopyCount(copies) || 1,
+      lead: passFolderLine,
       render: (compact) => (
         <PassCopyNotice
           hideTitle={compact}

@@ -58,7 +58,7 @@ class Installation(rollback.Site):
 
     @contextmanager
     def browser(self):
-        origin = f"https://localhost:{self.port}"
+        origin = self.address
         with httpx.Client(base_url=origin, verify=rollback.ssl.create_default_context(cadata=self.certificate.decode()),
                           headers={"Origin": origin}, trust_env=False, timeout=60) as client:
             client.post("/api/session/login", json={"username": "admin", "password": rollback.PASSWORD}).raise_for_status()

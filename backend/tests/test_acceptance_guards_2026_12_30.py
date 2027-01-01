@@ -198,6 +198,81 @@ def catalogue(**model):
     return dict(models=[dict(dict(model="efficientnet_b0", engineAvailable=False, pretrainedChoices=[False], defaults={}, ranges={}), **model)])
 
 
+def patience_catalogues():
+    def entry(model, epochs, patience, limit, pretrained):
+        return dict(model=model, engineAvailable=True, pretrainedChoices=[pretrained],
+                    defaults=dict(epochs=epochs, patience=patience, pretrained=pretrained, warmStart=None),
+                    ranges=dict(epochs=[1, 200], patience=[1, limit]))
+
+    old = {
+        P + "/training/catalogue": dict(task="detection", models=[
+            entry("yolox_tiny", 36, 10, 50, False), entry("yolox_s", 36, 10, 50, True),
+            entry("patch_resnet18", 36, 6, 30, True),
+            dict(model="rfdetr_nano_obb", defaults=dict(epochs=8, pretrained=True), ranges=dict(epochs=[1, 200]))]),
+        "/projects/c/training/catalogue": dict(task="classification", models=[entry("efficientnet_b0", 40, 5, 50, False)]),
+        P + "/enhancement/catalogue": dict(task="image_enhancement", models=[
+            dict(model="restoration", defaults=dict(epochs=8), ranges=dict(epochs=[1, 50]))]),
+    }
+    new = deepcopy(old)
+    # Only the enhancement route serializes the shared response class, including its nulls.
+    new[P + "/enhancement/catalogue"]["models"][0]["patienceWithWeights"] = None
+    scratch, weighted = new[P + "/training/catalogue"]["models"][:2]
+    for detector in (scratch, weighted):
+        detector["patienceWithWeights"] = 10
+        detector["ranges"]["patience"] = [1, 200]
+    scratch["defaults"].update(epochs=42, patience=42)
+    weighted["defaults"]["epochs"] = 42
+    return old, new
+
+
+@pytest.mark.parametrize("step", ["compare", "restore-1", "restore-2"])
+def test_catalogue_patience_after_update(tmp_path, compare, step):  # noqa: F811
+    old, new = patience_catalogues()
+    (tmp_path / "compare").mkdir()
+    for i, answer in enumerate(new.values()):
+        (tmp_path / f"compare/{i}").write_bytes(blob(answer))
+        (tmp_path / f"compare/{i}.status").write_text("200")
+    assert compare(old, new, step=step) == []
+
+
+def test_catalogue_patience_uses_the_published_number(compare):  # noqa: F811
+    old, new = patience_catalogues()
+    path = P + "/training/catalogue"
+    old[path]["models"][0]["defaults"]["patience"] = 7
+    new[path]["models"][0]["patienceWithWeights"] = 7
+    assert compare(old, new) == []
+    new[path]["models"][0]["patienceWithWeights"] = 10
+    assert compare(old, new)
+
+
+@pytest.mark.parametrize("path, index, field, wrong", [
+    (P + "/training/catalogue", 0, "patienceWithWeights", 42),
+    (P + "/training/catalogue", 0, "patienceWithWeights", life.ABSENT),
+    (P + "/training/catalogue", 0, "defaults", 10),
+    (P + "/training/catalogue", 1, "defaults", 42),
+    (P + "/training/catalogue", 1, "ranges", [1, 50]),
+    (P + "/training/catalogue", 2, "patienceWithWeights", 6),
+    (P + "/training/catalogue", 2, "ranges", [1, 200]),
+    (P + "/training/catalogue", 3, "patienceWithWeights", 10),
+    ("/projects/c/training/catalogue", 0, "patienceWithWeights", 5),
+    ("/projects/c/training/catalogue", 0, "defaults", 40),
+    (P + "/enhancement/catalogue", 0, "patienceWithWeights", 10),
+], ids=["other-weight", "missing", "scratch", "weighted", "range", "patch", "patch-range", "rotated",
+        "classifier", "class-default", "enhancement"])
+def test_catalogue_patience_rejects_one_wrong_value(compare, path, index, field, wrong):  # noqa: F811
+    old, new = patience_catalogues()
+    assert compare(old, new) == []
+    model = new[path]["models"][index]
+    if wrong is life.ABSENT:
+        del model[field]
+    elif field == "patienceWithWeights":
+        model[field] = wrong
+    else:
+        model[field]["patience"] = wrong
+    errors = compare(old, new)
+    assert any(f".models[].{field}" in error for error in errors), errors
+
+
 @pytest.mark.parametrize("step", ["compare", "restore-1", "restore-2"])
 @pytest.mark.parametrize("shares, right", [
     ([.75, .25, 0.], True), ([.75, .25, 0], True), ([.75, .25, .01], False), ([.7, .3, 0.], False), ([.75, .25, False], False),
@@ -774,7 +849,7 @@ def test_the_copy_that_no_record_names_is_told_once(tmp_path, monkeypatch):
                 at="2026-12-30T01:00:00Z", file="copies/합격", folder="검사", place="합격", cause=None, name=None,
                 other=None, path=None, reason=None, target=None)
     numbers = dict.fromkeys(("missing", "waiting", "released", "unconfirmed", "unclear", "found", "elsewhere", "foreign", "replaced", "noted",
-                             "folderChanged", "inPassFolder", "warnsPhoto", "moved", "acknowledged"), 0)
+                             "folderChanged", "inPassFolder", "warnsPhoto", "passFolderMissing", "moved", "acknowledged"), 0)
     told = dict(numbers, unlisted=1, settingsUnreadSince=None, notCompared=None, next=None, items=[item])
 
     def right(value, project=P):
@@ -784,6 +859,8 @@ def test_the_copy_that_no_record_names_is_told_once(tmp_path, monkeypatch):
     assert not right(told | dict(items=[item | dict(inPassFolder=True)]))
     assert not right(told | dict(items=[item | dict(warnsPhoto=True)]))
     assert not right(told | dict(warnsPhoto=1))
+    assert not right(told | dict(passFolderMissing=1))
+    assert not right(told | dict(items=[item | dict(passFolderMissing=False)]))
     for wrong in (dict(unlisted=2), dict(missing=1), dict(items=[]), dict(items=[item, item]), dict(items=[item | dict(file="other/합격")])):
         assert not right(told | wrong), wrong
     monkeypatch.setattr(life, "step", "restore-1", raising=False)

@@ -17,6 +17,14 @@ function signature(input: unknown) {
   });
 }
 
+/** 접수가 불확실해도 나중 요청의 거절 사유에 따라 화면의 기준은 갱신해야 한다. */
+export function refusalCode(error: unknown) {
+  if (!(error instanceof ApiError)) return undefined;
+  return error.code === 'outcome_unknown' && error.cause instanceof ApiError
+    ? error.cause.code
+    : error.code;
+}
+
 export type Press = { key: string; retry: boolean };
 
 /** shared: 같은 일의 단추가 화면의 다른 자리로 옮겨 가도 이어지는 요청. 없으면 이 단추만의 것이다. */
@@ -70,6 +78,8 @@ function sender(
   return async function send<T>(
     input: unknown,
     submit: (request: Press) => Promise<T>,
+    // 번호로 읽은 접수만 결과를 정한다. null은 접수 없음, undefined는 확인할 수 없음이다.
+    read?: (key: string) => Promise<NoInfer<T> | null | undefined>,
   ): Promise<T> {
     const value = signature(input);
     const last = current.current;
@@ -84,8 +94,8 @@ function sender(
     try {
       if (again) setChecking(true);
       for (let attempt = 0; ; attempt++) {
+        const until = end ?? (attempt ? performance.now() + REREAD_LIMIT_MS : null);
         try {
-          const until = end ?? (attempt ? performance.now() + REREAD_LIMIT_MS : null);
           const result = await answerOf(until, () =>
             submit({ key: act.key, retry: !!prior || attempt > 0 }),
           );
@@ -93,6 +103,25 @@ function sender(
           return result;
         } catch (error) {
           if (!isUnknownOutcome(error)) {
+            if (again || attempt > 0) {
+              // 나중 요청의 거절은 첫 요청의 결과가 아니다. 같은 번호의 접수가 확인될 때까지 보관한다.
+              const remaining = until === null ? REREAD_LIMIT_MS : until - performance.now();
+              if (read && remaining > 0) {
+                const saved = await within(remaining, () => read(act.key)).catch(() => undefined);
+                if (saved !== undefined) {
+                  if (current.current === act) current.current = null;
+                  if (saved === null) throw error;
+                  return saved;
+                }
+              }
+              const reason = error instanceof Error ? error.message : common.serverUnreachable;
+              const unknown = new ApiError(
+                'outcome_unknown',
+                onePress.refusedLater(subject, reason),
+              );
+              unknown.cause = error;
+              throw unknown;
+            }
             if (current.current === act) current.current = null;
             throw error;
           }
@@ -129,15 +158,16 @@ export function useCheckingAction() {
   );
 }
 
-export function creationRequests() {
+export function creationRequests(refresh?: (path: string) => Promise<void>) {
   const pending = new Map<string, Intent>();
   return async function create<T>(
     subject: string,
     path: string,
     body: unknown,
     submit: (key: string) => Promise<T>,
+    read?: (key: string) => Promise<NoInfer<T> | null | undefined>,
   ) {
-    const scope = path + JSON.stringify(body);
+    const scope = path + signature(body);
     const act = pending.get(scope) ?? { input: signature(body), key: newIdempotencyKey() };
     pending.set(scope, act);
     const current = { current: act as Intent | null };
@@ -147,7 +177,22 @@ export function creationRequests() {
       for (const listener of listeners) listener();
     };
     try {
-      return await sender(subject, current, tell, () => true)(body, ({ key }) => submit(key));
+      return await sender(
+        subject,
+        current,
+        tell,
+        () => true,
+      )(
+        body,
+        ({ key }) => submit(key),
+        read ??
+          (refresh
+            ? async () => {
+                await refresh(path);
+                return undefined;
+              }
+            : undefined),
+      );
     } finally {
       if (!current.current && pending.get(scope) === act) pending.delete(scope);
     }

@@ -281,13 +281,13 @@ H의 20분 측정에서는 CPU 3개를 사용했습니다. 부하 20.92에서 �
 
 | 확인 대상 | 12월 4일판과 17일판의 근거 및 처리 |
 |---|---|
-| LL21 수신처 | 두 판의 주소·등록자(`hook_actor`)·발송 시도·대기열과 17일판의 주소 변경 번호를 봅니다. **한계**로 4일판에서 주소를 지운 뒤 백업을 복원하면 마지막 등록자까지 사라져 처음부터 수신처가 없던 경우와 구분할 수 없습니다. |
+| LL21 수신처 | 두 판의 주소·등록자(`hook_actor`)·발송 시도·대기열과 17일판의 주소 변경 번호를 봅니다. 복원한 장부에서 이 근거를 쓸 때의 두 가지 한계는 아래 LL28에 적었습니다. |
 | 사람과 라인의 판정 | 두 판 모두 모든 `overrideHistory`의 `previous`와 `decision`, 현재·승계된 판정을 봅니다. 라인은 첫 수정 전에 판정을 따로 둡니다(`line_inference.py` 296/527행). 수정 전에는 저장한 라인 응답이 첫 통보입니다. 1차 불합격과 2차 취소까지 불합격·재검뿐인 사진에는 경고가 없습니다. |
 | LL19·20 모델 판정 | 4일판은 `initialVerdict`가 없어 `modelVerdict`를 봅니다. 17일판도 취소가 첫 판정을 바꿀 수 있어 둘 다 봅니다. 17일판 `decision_records.py` 139~171행은 통보 없이 예측을 철회합니다. 검사 파일의 `withdrawn_records` 원문과 이후 사람의 판정을 모두 확인합니다. 원문을 기다리지 않고 읽지 못한 경우, 두 판정이 모두 없는 경우, 모르는 형식은 미확인입니다. 손상 본문은 `damaged_decisions`로도 셉니다. |
 | LL22 승계된 불합격 | 두 판 `inspection.py` 357~377/711~740행이 먼저 이전 불합격을 적용합니다. `decision_records.py` 98/251행이 그 말을 모델보다 먼저 택합니다. 출처가 남고 이력이 비어 있으며 지금도 승계된 불합격이면 첫 통보부터 불합격입니다. |
 | LL23 확인과 재전송 | 두 판 `decision_records.py` 75/124행은 수신처가 있으면 저장할 때 통보를 넣습니다. 332~335/827~836행의 주소 변경은 대기열과 시도를 지웁니다. 374~381/952~974행에서 판정은 2xx 때만 빠집니다. 17일판의 횟수·기한 만료는 경보에만 적용됩니다. 시도 또는 발송 예약이 남은 합격도 확인합니다. |
 
-대기열이 비어도 주소가 바뀌거나 늦게 도착한 합격이 있을 수 있습니다. 주소·등록자가 있고 복원·무통보 철회가 없으며 사람의 수정 이력이 있는 건에서, 발송 번호 1부터 순서대로 첫 시도에 전부 2xx를 받은 기록이 적어도 두 건 있고 마지막 번호와도 맞아야 정정을 확인한 것으로 봅니다. 시도는 20건만 남습니다. 증거가 부족하면 `_differing`이 현재 판정을 다시 제안하고 수신 확인 뒤 경고를 지웁니다. 주소가 없으면 다시 등록해야 보낼 수 있습니다.
+두 번째 수정에서는 번호 1부터 끊김 없는 발송 확인을 근거로 삼았습니다. 복원한 장부에는 이 조건을 적용할 수 없어 세 번째 수정에서 없앴습니다(LL24). 주소가 없으면 다시 등록해야 보낼 수 있습니다.
 
 LL12는 업데이트 대조 중 사람의 새 판정까지 집계해 발송 전에 확인된 것으로 표시했습니다. `a907586cb1`에서도 두 경우 모두 재현됐습니다. 라벨을 바꾸면 수신처에는 합격만 남고, 불합격은 전달돼도 집계와 중복됐습니다. `5c99a4038a`에서 사진·영역·라인의 실제 판정과 같은 트랜잭션으로 미완료 대조에서 해당 건만 뺍니다. `test_a_withdrawal_while_the_upgrade_count_waits_has_its_own_receipt`는 대조 목록을 연 뒤 멈춰 503 거절과 204 확인의 실제 수신 내용, 세 화면의 경고, 집계 제외를 확인합니다.
 
@@ -369,3 +369,67 @@ LL12는 업데이트 대조 중 사람의 새 판정까지 집계해 발송 전�
 </details>
 
 백엔드 전체와 별도 웹·브라우저 시험, 실제 고객 장비는 실행하지 않았습니다. 서버에서 시작한 시험은 모두 끝났고 작업 폴더에서 확인용 셸 외에 남은 프로세스는 없었습니다. `mvr --drop`으로 정리했습니다.
+
+### R799 세 번째 수정 · LL24~28과 R827
+
+- **LL24** · 12월 4일판은 복원했는지 표시하지 않습니다. 발송 시도가 순서대로 모두 성공해도 백업 시점의 기록일 수 있어 `_confirmed`를 없앴습니다. 이전 장부에서 합격을 배제할 수 없는 건은 현재 판정을 다시 통보합니다. 네 번째 교차 확인의 LL23 사례(수정 전 209~216행)는 처음부터 경고가 없다는 조건을 바꿨습니다. 처음에는 경고가 있습니다. 불합격을 통보해 503을 받으면 경고가 남고 다시 보내 204를 받으면 사라집니다. 같은 파일의 다른 변경은 LL24 두 건, LL25 두 건, LL26 세 건의 예상 실패 표시 제거뿐입니다.
+- **LL25** · 12월 4일판 `run_record` 94~129행은 분류 표시와 예측 이름을 저장하지 않았고, 분류 결과도 재검으로 통보했습니다. `test_the_first_sorting_writer_left_an_ordinary_review`는 당시 함수로 기록을 만들고 검사 파일에서 분류 방식을 확인합니다. 현재 목록과 같은 값(사람이 이름을 붙였으면 ‘분류 · A’, 이름이 없으면 ‘재검’)을 보내며 확인을 받아야 경고가 끝납니다. 예측 이름이 남은 형식도 `test_old_sorting_offers_what_the_list_shows`로 확인했습니다.
+- **LL26** · 시작 대조 자체의 재작성은 집계에 남깁니다. 그 뒤 새로 내린 판정과 동의·취소는 통보를 넣는 트랜잭션에서 `decided`로 미완료 집계에서 뺍니다. 같은 사진에 내린 다른 판정은 사진 식별값으로, 두 사람 확인 설정은 그 설정을 적용하는 묶음에서 처리합니다. 별도 파일에 쓰는 설정은 대조를 시작한 시점의 설정과 집계 직전의 설정을 같은 장부 쓰기 안에서 대조합니다. 원 판정 대조가 끝난 뒤 처리하는 승계 합격의 재검 전환도 업데이트 작업이므로 `carried.upgrading_notice`가 그 한 건을 구분합니다. 기존 `notice_changes`에 내부 열 `opening`만 추가했고 통보·응답 필드, 표, 파일은 늘지 않았습니다.
+- `test_the_comparison_only_counts_the_upgrade`에서 두 번째 동의는 합격을 통보했고, 양품 이름표 또는 합격 기준의 수정 번호를 올리면 모델 합격을 재검으로 바꿔 개별 통보했습니다. 이름표를 유지한 채 사진 한 장을 제외하거나 사람이 합격시킨 검사를 삭제한 경우에는 기존 합격이 유지됐습니다. 다섯 경우 모두 업데이트 집계는 0건입니다. 다른 제외·삭제 조건까지 일반화하지 않았습니다.
+- **LL27** · 전체 회귀의 백엔드 단계(`ci.yml`)에서 기존 공개판과 12월 두 판을 깊이 1로 가져옵니다. 두 판의 시험은 건너뜀 목록에 없습니다. 목록 시험은 개발 서버에서도 해당 단계와 같은 이력(현재 커밋과 공개판 세 개)으로 하위 시험을 실행합니다. 실제로 가져오기에 실패했고 해당 커밋이 없을 때만 그 사유로 건너뛸 수 있습니다. `c896b65202`에서 공개 저장소로부터 세 커밋을 받아 전체 이력과 깊이 1에서 각각 목록 파일 174건, 공개판 4건, LL24 두 건이 모두 통과했습니다. 별도 시험에서 로컬 저장소에 연결할 수 없게 하자 목록 시험 1건 통과, 공개판 4건은 가져오기 실패로 건너뛰었습니다. 공개 회귀 결과를 합칠 때는 실행되지 않은 시험을 계속 알립니다.
+- **LL28** · 12월 4일판에서 주소를 지우거나 바꾼 뒤 전송 시도 없이 12월 17일판 이상에서 백업하면 주소와 등록자가 빠집니다. 이 백업을 복원하고 주소를 다시 등록하기 전에 업데이트하면 과거 수신처의 존재를 알 수 없습니다. 또 모든 이력 판단은 복원하지 않은 장부를 전제로 합니다. 복원한 장부에는 백업 뒤 발송한 합격이 없을 수 있습니다. 두 한계와 새 주소로의 정정, 발송 속도를 설치 안내와 사용 한계에 적었습니다. 속도는 네 번째 교차 확인 1b 4절의 개발 서버 측정값입니다. 부하가 따로 적혀 있지 않으며 다시 재지 않았습니다.
+- `test_a_finished_comparison_cannot_take_back_a_record`는 끝난 대조에 판정이 다시 들어가지 않는지 확인합니다. R821은 시험에서만 20회 연속 시도 대신 60초 한도로 확인을 기다립니다.
+- **R827** · 개발 서버에서 장부 교체 사례는 `2e90769fb5`에서 10/10 통과, `d7775fd2af`에서 10/10 실패, 준비를 고친 `70231ec527`에서 10/10 통과했습니다(시작 부하 25.90, 28.27, 30.80). 실패할 때마다 60회에 집계 한 건과 현장 평가용 임시 기록 97건 중 59건을 통보했습니다. 그다음 38건도 수신이 확인돼 대기열이 비었습니다. 전송 속도 때문에 생긴 실패가 아닙니다. 공개판의 불합격 기록에 있던 출처와 판정을 준비할 때 채웠고 대기 횟수와 단언은 유지했습니다. `test_a_replaced_ledger_still_offers_an_uncertain_correction`은 실제로 과거 합격이 하나 있으면 정정을 한 번 보내고 확인 후 경고가 사라지는지도 확인합니다.
+
+**개발 서버 실행 결과** · `mvr`에서 파일별 마지막 전체 실행을 한 번씩 셌습니다. 제품 코드 `09042bdc72`에서 12개 파일은 703건 통과, 1건 실패, 예상 실패 4건입니다. 통보 추적 파일은 단독 실행했습니다(부하 21.70→24.45, 나머지 11개 파일 19.13→38.25). 실행 목록 관련 4개 파일은 `c896b65202`, 공통 검사 4개는 `d7775fd2af`에서 실행했습니다. 총 20개 파일에서 **1,064건 통과, 1건 실패, 예상 실패 5건, 건너뜀 0건**입니다. 깊이 1 대조, 가져오기 실패 재현과 반복 시험은 합계에서 뺐습니다.
+
+남은 실패는 `backend/tests/test_release_lock_exits.py::test_the_lock_is_the_last_condition_and_is_about_the_models_own_pass_only`입니다. 합류한 코드에서 마지막 조건이 `release` 대신 `completion_signal`이었습니다. 플러그인을 빼도 같았고 다른 작업에서 수정 중이므로 여기서는 바꾸지 않았습니다.
+
+<details>
+<summary>파일별 결과와 수정 전 실패</summary>
+
+| backend/tests 파일 | 통과 | 실패 | 예상 실패 | 건너뜀 |
+|---|---:|---:|---:|---:|
+| `test_copy_waiting_receipt` | 48 | 0 | 0 | 0 |
+| `test_crosscheck_late_eighth_2026_12_31` | 9 | 0 | 0 | 0 |
+| `test_crosscheck_late_ninth_2026_12_31` | 30 | 0 | 1 | 0 |
+| `test_crosscheck_late_seventh_2026_12_30` | 9 | 0 | 0 | 0 |
+| `test_crosscheck_longlocks_2026_12_30` | 48 | 0 | 0 | 0 |
+| `test_crosscheck_longlocks_fourth_2026_12_31` | 64 | 0 | 0 | 0 |
+| `test_crosscheck_longlocks_second_2026_12_30` | 38 | 0 | 0 | 0 |
+| `test_crosscheck_longlocks_third_2026_12_31` | 43 | 0 | 3 | 0 |
+| `test_joined_outcomes_2026_12_30` | 174 | 0 | 0 | 0 |
+| `test_notice_follow_2026_12_23` | 179 | 0 | 0 | 0 |
+| `test_opened_server` | 4 | 0 | 0 | 0 |
+| `test_published_receipts` | 4 | 0 | 0 | 0 |
+| `test_release_gate` | 59 | 0 | 0 | 0 |
+| `test_release_lock_copies` | 15 | 0 | 0 | 0 |
+| `test_release_lock_exits` | 110 | 1 | 1 | 0 |
+| `test_service_text_encoding` | 5 | 0 | 0 | 0 |
+| `test_site_time_guard` | 71 | 0 | 0 | 0 |
+| `test_upgrade_changes_2026_12_23` | 101 | 0 | 0 | 0 |
+| `test_upgrade_receipt_history` | 18 | 0 | 0 | 0 |
+| `test_upgrade_return_2026_12_22` | 35 | 0 | 0 | 0 |
+
+`ae129942ce`에서 예상 실패 표시를 무시하고 네 번째 교차 확인을 실행했습니다(부하 29.98). 57건이 통과하고 아래 7건이 실패했습니다. 수정 후 64건이 모두 통과했습니다.
+
+- `backend/tests/test_crosscheck_longlocks_fourth_2026_12_31.py::test_a_pass_that_was_told_after_the_backup_that_was_restored[entered after the backup]`
+- `backend/tests/test_crosscheck_longlocks_fourth_2026_12_31.py::test_a_pass_that_a_person_ends_while_the_upgrade_compares[the second check is switched on]`
+- `backend/tests/test_crosscheck_longlocks_fourth_2026_12_31.py::test_every_entry_is_offered[sorting-a person named the class]`
+- `backend/tests/test_crosscheck_longlocks_fourth_2026_12_31.py::test_every_entry_is_offered[sorting-nobody decided]`
+- `backend/tests/test_crosscheck_longlocks_fourth_2026_12_31.py::test_a_pass_that_a_person_ends_while_the_upgrade_compares[the agreement is taken back]`
+- `backend/tests/test_crosscheck_longlocks_fourth_2026_12_31.py::test_a_pass_that_a_person_ends_while_the_upgrade_compares[the picture is rejected elsewhere]`
+- `backend/tests/test_crosscheck_longlocks_fourth_2026_12_31.py::test_a_pass_that_was_told_after_the_backup_that_was_restored[in the backup]`
+
+`70231ec527`에서 통보 추적 176건 통과, 3건 실패였습니다. 플러그인을 뺀 대조 6건에서도 아래 세 건이 실패했습니다. 시작 시 승계 합격을 재검으로 바꾸는 마지막 저장까지 업데이트로 구분한 뒤 179건 모두 통과했습니다.
+
+- `backend/tests/test_notice_follow_2026_12_23.py::test_after_the_number_each_record_is_told_again`
+- `backend/tests/test_notice_follow_2026_12_23.py::test_what_an_upgrade_changes_is_told_with_one_number[with every record compared again-True]`
+- `backend/tests/test_notice_follow_2026_12_23.py::test_what_an_upgrade_changes_is_told_with_one_number[with every record compared again-False]`
+
+- LL27 · `backend/tests/test_joined_outcomes_2026_12_30.py::test_every_test_on_the_list_is_there_and_is_skipped`는 전체 이력에서 공개되지 않은 두 커밋까지 읽어 R808의 두 경우가 실행되면서 실패했습니다. 목록을 바꾸지 않고 하위 시험에서만 공개 회귀와 동일한 이력을 사용했습니다. 전체와 얕은 이력에서 각각 180건이 통과했습니다. 공개판을 가져오지 못한 경우에만 허용하는 사유는 `Could not fetch the published notice writers from the public repository`입니다.
+- R827 · `backend/tests/test_release_lock_copies.py::test_what_a_running_server_knew_of_a_ledger_is_not_said_of_another_one_in_its_place`의 이전 버전 대조는 처음에 배포용 묶음에 빠진 시험용 파일 때문에 10건 모두 준비에 실패했습니다. 해당 버전의 파일을 복구해 다시 실행한 결과로 위의 통과 수를 냈습니다.
+
+</details>
+
+백엔드 전체와 웹·브라우저 시험, 실제 장비, 호스팅 환경의 고객 운용 시나리오는 이 작업에서 실행하지 않았습니다. 고객 운용 시나리오는 합류 후 확인합니다. 서버에서 시작한 시험은 모두 끝났고 작업 폴더에는 확인용 셸만 남았습니다. `mvr --drop`으로 정리했습니다.

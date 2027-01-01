@@ -999,3 +999,125 @@ Web units gave 232 passed, 0 failed, 0 expected failures, 0 skipped. `Correction
 Temporary Chromium checks on the team test server used simulated 200-ID replies and a null failure count. The first run had 3 passes and 3 failures. “오늘 화면 arrives 1366” and “오늘 화면 arrives 1920” used a five-ID preview in place of a full reply. “admin arrives 1920” timed out. The second run had 7 passes and 1 failure, “admin arrives 1920”. The probe clicked the wide panel toggle before reading its state. With the journey's toggle check and the proper full reply, 8 passed, 0 failed, 0 expected failures, 0 skipped. I inspected the deletion row, received and lost replies, assistant receipt, webhook settings and disconnect confirmation at 1366×768 and 1920×1080. Long IDs wrap in the dock. The clipboard and downloaded file included number 200. The browser did not send a webhook.
 
 The final checks used only the development server. The temporary timing probe passed once before and once after. The earlier exploratory approval probe started the concurrent requests on the refresh and was discarded. All test clients, browsers and test servers ended. No listener or test process remained when checked. No whole backend suite, long every-exit file, hosted run, real disk failure or production receiver. Run the hosted assistant set on the joined head because the removal answer changed.
+
+# Eighth reading: W37 to W46 after the repair
+
+Read at the local stack 5779dd9366 with the author's commits e8fc43ba5b, 944522ca54 and 649cbdf513. Strict marks in `backend/tests/test_crosscheck_notices_sixth_2026_12_31.py`, parts 9 to 11, and in `web/src/assistant/crosscheckRemoval.test.ts`.
+
+**Not signed.** W47 holds the signature: with one unreadable index page a deletion is approved, and recorded, without the number of a told pass that the server could not verify and still knows. The seventh round named it. W48 also weakens a correction that is known.
+
+## 1. Closed or not
+
+| No. | State | The case that failed before and passes now |
+|---|---|---|
+| W37 | closed | `test_a_project_that_goes_on_inspecting_can_be_deleted[True]` |
+| W38 | closed for passes on readable pages; its repair brings W47 and W48 | `test_a_pass_that_stands_is_not_named_as_a_correction[True]` |
+| W39 | closed | `test_nothing_waits_for_a_receiver_that_was_switched_off` (3) |
+| W40 | closed | `test_a_restore_that_waits_is_not_called_unreadable` (2) |
+| W41 | closed; W49 is its other side | `test_a_save_during_a_deletion_learns_of_the_deletion` |
+| W42 | closed | two cases of `crosscheckRemoval.test.ts` |
+| W43 | closed for the window that approved | one case of `crosscheckRemoval.test.ts` |
+| W44 | closed for the switch; W50 and W51 are left | `test_the_settings_page_can_switch_off_a_receiver_that_is_gone[failed_alerts]` |
+| W45 | closed | `test_the_two_refusals_do_not_send_the_person_in_a_circle[tables1]` |
+| W46 | closed; W53 is new with it | `test_a_decision_during_the_preview` (3) |
+
+The first nine carried strict marks at cad79bf6f6 and failed there. They pass without the marks now. The case of W46 fails with e8fc43ba5b taken out of the server copy and passes with it. In the same comparison the cases of W47, W48, W49, W53 and W54 passed: these five came with this round. W51 was hidden by the 503 of W44.
+
+## 2. The preview without the lock
+
+Each event was put between the reading of the rows and the counting of the work.
+
+| During the preview | Receiver off | Receiver on |
+|---|---|---|
+| a person rejects a told pass | page 409, assistant 412, both "1건 추가", pause and open again; the next approval goes through | approval goes through and the reject is sent |
+| the same, and then passes it again | goes through, nothing is owed | goes through, nothing is owed |
+| a pass is told | not possible | goes through, the pass stands |
+| a new inspection ends | shown count already holds it, goes through | the same |
+| a re-check is decided | page goes through, assistant 412 | page goes through |
+| another administrator deletes | 200 with zeros for a project that is gone (W53), then 404 | the same |
+
+No deletion lost a correction that was not named. The page still does not say that a verdict which owes no correction was given meanwhile; it never named the number of decisions, before this round either. The assistant refuses then, without a number, because no correction was added. For a decision that is revised and not added both sentences only say that something changed.
+
+## 3. Who waits behind the approval
+
+Fourteen requests waited and got 404 `not_found`, "프로젝트를 찾을 수 없습니다.": a verdict, retention, name, review settings, an upload, an import, a line photo with and without a request key, the report of a pass that was not delivered, a second deletion, a second preview, the holds, the project. The archive of an inspection got 404 with its own sentence. No folder of the project came back. Requests that need only the ledger (the switch of the notice, its settings, a new line key, the decisions) were answered at once.
+
+The line's client gets HTTP 404 and no verdict. The SDK makes of it `재검` with the reason `http_404` and the refusal `not_found` and does not send again. No part can be passed on it. The author's 6.5 s are for 200,003 decisions in a ledger of 898 MB without photos and without a pending send. I did not measure again.
+
+## 4. The new 404
+
+| The folder | A waiting save | The next request |
+|---|---|---|
+| deleted | 404 | 404 |
+| renamed by hand | 404 | 404, as before this round |
+| its share answers with an error | 503 | not changed |
+| the folder of all projects is away | 404 (W49) | 500 for the project, 503 for the list |
+
+`removed()` asks only for the project's folder. It does not ask whether the folder above it is there, or whether `deleted-projects.jsonl` names the project.
+
+## 5. Decisions that cannot be read
+
+The title says what they are, the approval is bound to the names and to the group, and both receipts and the record keep them. If such a decision can be read again before the approval, the approval is refused once (409) whether it is a pass that stands or a correction, with the receiver on and off. The next dialog says 0, or names it as a correction, and that approval goes through. With the receiver on the reject is sent. The same holds in the other direction, when a page breaks after the dialog. The two exceptions are W47 and W48.
+
+## 6. The pages, by reading
+
+Both lists are complete on the receipt, with copy and a text file, until the window is closed; the sentence names `deleted-projects.jsonl`. Without a secure connection the copy fails and the sentence leads to the file. While the deletion runs the row says 삭제 중… and every row menu is off in that window; another window shows nothing and gets 404. After a lost answer the list is read again (W52). With an unknown number of failed alerts the switch-off is offered with a true sentence. The shared dialog is used, no new style is written into an element, and the Korean is formal.
+
+## 7. The pairs
+
+The author's sweep asserts for each of the 91 pairs, in all four ways, that the project is gone, that a first refusal names the switch and the switch answers 200, and that the correction was sent or its number stands in the dialog and in the record. It only prints how many pairs needed the switch (0, 0, 10, 10), not which, and it accepts the number in either group. So a known correction in the wrong group stays green (W48). It damages root pages of tables and no index page (W47).
+
+## 8. `failedCount` null
+
+The route is `GET /api/v2/projects/{p}/decision-webhook`. The page takes null. The assistant does not (W51). `customer_api.py` compares the field like any other: it is no added field, so it needs no rule in `ADDED`, and it is null only in a damaged ledger, which the life does not have. The life does not ask for `removal-holds` and does not read `unverifiedDecisionIds`. `docs/rebuild/api-v2.md` does not name either change.
+
+## 9. The changed tests
+
+The marks in my file came off without another change. `test_removal_correction_set.py` is stronger. In `test_removal_notices.py` one place is weaker: `fields()` still compares only `correctionIds`, which is now empty there, so the case no longer compares the list of numbers between dialog, receipt and record, only the sentence.
+
+## 10. Findings
+
+**W47, HIGH, holds the signature (a removal that covers something the person was not shown).** `decision_records._individual_receipts`. A told pass whose record was damaged once and written again is named in the dialog as not verified. If the page of `sqlite_autoindex_damaged_decisions_1` cannot be read, the lookup answers "not damaged", the rebuilt pass counts as one that stands, and its number is in neither list. The dialog says only that the number of corrections is unknown. The approval goes through, and the receipt and the record name nothing. An unreadable lookup must put the decision into the group that could not be verified. Case: `test_a_told_pass_that_cannot_be_verified_keeps_its_number[True-off]`, `[True-on]`.
+
+**W48, HIGH, a correction that is weakened.** `_removal_losses`, `confirmed = pending.keys() - uncertain`. The receiver has a pass, a person rejected the photo, the record was damaged once and is whole again. Every list says 불합격. The dialog says that the record cannot be read and that it could not be checked whether a wrong pass is left, and the sentence "변경된 판정을 수신처에 직접 알려 주십시오." is gone. After the deletion nobody can compare any more. The current verdict is known, so the number belongs to the corrections. With the receiver on the reject is sent. I count this under the first stop as well. If a number under a wrong title is enough for you, it is MEDIUM. Case: `test_a_reject_that_can_be_read_is_handed_over_as_a_correction[True]`.
+
+**W49, MEDIUM.** `errors.removed` and `line_inference._infer`. The folder of all projects is not mounted for a moment while a save or a line photo waits. The answer is 404, the project is not found, and nothing was deleted. The SDK repeats a 503 and not a 404. Case: `test_only_a_deleted_project_is_not_found[share away]`.
+
+**W50, MEDIUM.** `WebhookPanel.tsx`. With an unreadable table of failed alerts no address can be saved, and the sentence names no step. Before this round the settings showed the sentence of the server, which names the backup. The operations status still answers with it, so this is no state without a way out. Case: `W50` in `crosscheckRemoval.test.ts`.
+
+**W51, MEDIUM.** `backend/assistant/runtime.py`, `configure`. The same damage: the assistant refuses the switch-off with "통보 설정이나 전송 대기 내역이 바뀌었습니다". Nothing changed, and the same request ends the same way each time. The settings page can switch off. Case: `test_the_assistant_says_why_it_does_not_switch_off[True]`.
+
+**W52, MINOR.** `StartScreen.tsx`. After a lost answer the list is read once. While the deletion still runs it says "다시 읽은 목록에 프로젝트가 있습니다." and the list is not read again, so a deletion that succeeds a moment later looks refused. Case: `W52` in `crosscheckRemoval.test.ts`.
+
+**W53, MINOR.** `lifecycle.removal_holds`. One correction is owed. A second administrator opens the dialog, and the first one deletes the project while it is read. The second dialog says 0 corrections for a project that is gone. Its approval gets 404, so nothing is lost. Case: `test_a_preview_that_outlives_its_project_counts_nothing`.
+
+**W54, MEDIUM (from R829).** `errors.removed`, called for the deletion itself. The folder is put aside and a later step of the same request fails with an `OSError` or an SQLite error. The answer was a 500 and is now 404 "프로젝트를 찾을 수 없습니다." The page treats only a 5xx or a lost answer as an unknown result and then keeps the numbers of the dialog on screen. After the 404 it shows one short notice, so the person loses the list of a deletion that took place. The usual write errors of `write_record` are caught there, so this needs a rarer fault. The new 404 should not apply to the request that deletes. Case: `test_a_deletion_that_failed_behind_the_rename_is_not_unknown`.
+
+## 11. A stop behind the rename (R829)
+
+`test_a_server_that_stops_behind_the_rename_starts_without_the_project` stops the server between the rename and the record. After the next start and the one after it the project answers 404 and is not in the list, a line photo gets 404 and no verdict, and the same request number gets 410 `request_item_deleted`. The red case of `test_late_requests_2026_12_30.py` fails only because the exception now becomes the 404 of W54. No start writes such a deletion down: the set-aside folder stays, and `deleted-projects.jsonl` has no line for it, although the page names that file. By reading, this is older than this round.
+
+## Runs of the eighth reading
+
+Development server, load 25 to 38.
+
+| File | Passed | Failed | Expected failures | Skipped |
+|---|---:|---:|---:|---:|
+| test_crosscheck_notices_2026_12_30.py | 117 | 0 | 0 | 0 |
+| test_crosscheck_notices_sixth_2026_12_31.py | 53 | 0 | 7 | 0 |
+| test_removal_correction_set.py | 20 | 0 | 0 | 0 |
+| test_removal_notices.py | 58 | 0 | 0 | 0 |
+| test_removal_pairs.py | 8 | 0 | 0 | 0 |
+| test_notices_third_2026_12_30.py | 27 | 0 | 0 | 0 |
+| test_assistant_project_removal.py | 16 | 0 | 0 | 0 |
+| together | 299 | 0 | 7 | 0 |
+
+The sixth file ran in parts: 43 old cases, 15 new ones, and the two of R829 afterwards. In an earlier run of it four cases of W47 failed by a mistake in my own setup, which is corrected. After that a control assertion of W47 was reworded and its four cases ran again.
+
+Added for R829: `test_late_requests_2026_12_30.py`, 22 passed, 1 failed (`test_a_project_whose_deletion_was_cut_off_stays_deleted`), 0 expected failures, 0 skipped.
+
+Web unit `crosscheckRemoval.test.ts`: 7 passed, 0 failed, 2 expected failures, 0 skipped. TypeScript, ESLint and Prettier passed.
+
+## Not checked in the eighth reading
+
+`test_one_verdict_at_every_exit`, the whole backend suite, the hosted lane, browser cases, the times of the author, a real unmounted share, index pages of other tables, W47 and W48 through the assistant, and how long a share that does not answer holds the error handler.

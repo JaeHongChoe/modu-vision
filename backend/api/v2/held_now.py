@@ -483,7 +483,7 @@ MODEL_PAGE = {
     "model_not_designated": "model", "pass_rule_changed": "settings",
     "normal_label_required": "settings", "normal_label_changed": "settings",
     "inspection_region_hidden": "region", "inspection_region_changed": "region", "inspection_region_unreadable": "region",
-    "model_files_changed": "model", "model_files_unconfirmed": "model",
+    "model_files_changed": "model", "model_files_unconfirmed": "model", pass_stops.LEARNING_UNCHECKED: "model",
     "pass_candidate_held": "evidence", "label_added_after_training": "evidence",
 }
 
@@ -504,7 +504,7 @@ def model_stops(held, db, state, present, count_rows=None):
         return []
     stops = pass_stops.Stops(held.project, state, db)
     checks = [condition for condition in pass_stops.CONDITIONS if condition.name in (
-        "settings", "inspection_region", "model_files", "stored_evaluation", "region_evaluated")]
+        "settings", "inspection_region", "model_files", "learning_check", "stored_evaluation", "region_evaluated")]
 
     def reason(record):
         basis = record.get("passBasis")

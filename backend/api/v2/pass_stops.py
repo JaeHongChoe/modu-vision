@@ -49,7 +49,7 @@ from pathlib import Path
 from typing import Callable
 
 from backend import release_gate
-from backend.engine import model_files
+from backend.engine import finished_model, model_files
 
 from . import (
     designation, drift_watch, field_evidence, field_reviews, inspection_region, localization_gate, model_binding, photo_history, record_recovery, record_wait, store, stored_values, verdicts,
@@ -69,6 +69,7 @@ RECHECK = {"OK": "REVIEW", "합격": "재검"}   # an inspection's words and the
 SECOND_PERSON = "second_check_pending"
 UNMATCHED = record_recovery.UNMATCHED
 NOT_CARRIED = "carried_pass_ended"
+LEARNING_UNCHECKED = "learning_check_failed"
 
 MODEL_FILES = "model_files"
 LINE, PHOTO = "line", "photo"                             # where the pass was given: a line answer, an inspected photo
@@ -233,7 +234,9 @@ class Stops:
         # What ``_rejected`` found out about the other photos of a picture. It is filled while passes are asked about, so it is
         # no answer to compare at the end (``once``, ``asked_again``).
         self.others = {}
-        self._originals = None
+        self._originals, self._read_photos = None, []   # and the photos that were asked, for ``unstarted`` (``originals``)
+        self._lost = set()   # the inspections whose file cannot be read for another reason
+        self._busy = {}   # the inspections whose file somebody was writing when it was asked, and what that says of a photo
 
     @property
     def unread(self):
@@ -252,6 +255,8 @@ class Stops:
         ``to_line``: the line that sent the photo asks. It gets a person's pass only while nothing changed since the photo
         arrived (``Condition.to_line``). The record then keeps that it was refused (``line_answers.keep_refusal``), and the
         entry ``refused`` says the same at every exit."""
+        from . import unstarted
+
         if record.get("verdict") in stored_values.PASS and (
                 view := stored_values.record(record))["verdict"] not in stored_values.PASS:
             return stored_values.UNREADABLE if stored_values.marks(view) else next(iter(view["reasons"]), stored_values.UNREADABLE)
@@ -273,12 +278,34 @@ class Stops:
                 # of a folder came in, asked once of each inspection and kept (``_way_of_intake``).
                 return self._first(replace(self._given(record, kept=False), unread=False), to_line)
             with self.originals():
-                given = self._given(record)
-                stop = self._first(given, to_line)
-                if not stop and given.source == PHOTO:
-                    return self._original_stop(record)
+                try:
+                    given = self._given(record)
+                    stop = self._first(given, to_line)
+                    if given.source == PHOTO and (not stop or self._moment(stop)):
+                        stop = self._original_stop(record) or stop
+                except sqlite3.DatabaseError:   # its inspection does not open, busy or not. An old record needs it for its basis
+                    if self._run(record) not in self._busy and self._run(record) not in self._lost:
+                        raise
+                    given, stop = self._given(record, kept=False), record_recovery.UNAVAILABLE
+                if stop == record_recovery.UNAVAILABLE and self._run(record) in self._busy:
+                    stop = self._without_the_file(record)
+                    if stop is None or self._moment(stop):
+                        return record_recovery.UNAVAILABLE   # of two moments that of the file, which has a limit of its own
+                    self._read_photos.append((unstarted.no_pass, self._photo(record)))   # whatever the file says
+                elif given.source == PHOTO:
+                    self._read_photos.append((unstarted.not_busy, given.photo))
+                    if not stop and unstarted.unsteady(self.project, *given.photo):
+                        return record_recovery.UNAVAILABLE   # it ended because its file was busy, and the file is not free for long
                 return stop
         return self._asked(check)
+
+    def _without_the_file(self, record):
+        """Somebody writes the inspection just now. What ends this pass all the same, because it needs nothing of that file:
+        it does not wait for the writer, and it is the reason that is told. What the photo was judged by is part of its
+        record, and only of an old one does it stand in the inspection alone."""
+        given = self._given(record, kept=False)
+        return self._first(given, leaving=OF_THE_FILE if given.judged is not None or given.by == PERSON else
+                           OF_THE_FILE | OF_WHAT_JUDGED)
 
     def watch_closed(self, state, gate):
         """Asked by an exit that hands out many passes at once, right before it does, while neither the settings
@@ -303,11 +330,41 @@ class Stops:
     def momentary(self, record, why):
         """Is ``why`` only the drift watch without an answer for a moment, or the field evidence that is being counted with
         other settings (``field_reviews.recounting``), so that what was given of this pass stays (``drift_watch.momentary``)?
+        Or that its inspection could not be read here because somebody was writing it (``unstarted.busy``)?
         Not where a person rejected the picture elsewhere, for a photo and a line answer alike:
         ``CONDITIONS`` names the watch first, and a person's reject never waits for it. Not for a record that is no pass, whatever its reason was."""
-        return (record.get("verdict") == verdicts.LABEL["OK"]
-                and (why == field_evidence.CHECK_RUNNING or drift_watch.momentary(self.state, why))
+        if record.get("verdict") != verdicts.LABEL["OK"]:
+            self.no_pass(record)
+            return False
+        return ((self._moment(why)
+                 or why == record_recovery.UNAVAILABLE and self._being_written(record))
                 and not self.rejected(record))
+
+    def no_pass(self, record):
+        """A person or a newer answer ended the pass: nobody waits for the file of its inspection any more."""
+        from . import unstarted
+
+        if self.project is not None:
+            unstarted.no_pass(self.project, *self._photo(record))
+
+    @staticmethod
+    def _photo(record):
+        run, _, pid = str(record.get("decisionId") or "").rpartition("-")
+        return record.get("runId") or run, int(pid) if pid.isascii() and pid.isdecimal() else 0
+
+    def _run(self, record):
+        return self._photo(record)[0]
+
+    def _being_written(self, record):
+        from . import unstarted
+
+        run, pid = self._photo(record)
+        if run not in self._busy:
+            return False
+        known = self._busy[run]   # one look, however often it is asked
+        if pid not in known:
+            known[pid] = unstarted.busy(self.project, run, pid)
+        return known[pid]
 
     def inspection(self, run):
         """What is wrong with the file of an inspection, or None. It holds every pass that was given there."""
@@ -365,14 +422,15 @@ class Stops:
         return SECOND_PERSON if waiting else self._asked(lambda: _answered(self, photo)[1])
 
     def _first(self, given, to_line=False, leaving=frozenset()):
-        """The first condition that objects, of all but those named in ``leaving``."""
+        """The first condition that objects, of all but those named in ``leaving``. One whose ground is only a moment (``_moment``)
+        hides none behind it: the pass ends now for a ground that lasts, and stands for the moment only where there is none."""
         ending = None
         for condition in CONDITIONS:
             if condition.name in leaving or not ((given.source, given.by) in condition.asked_of
                                                  or to_line and condition.to_line and given.by == PERSON):
                 continue
-            found = self._asked(condition.ask, self, given) if self.lasting else condition.ask(self, given)
-            if found and not (self.lasting and found in ENDING):
+            found = self._asked(condition.ask, self, given) if self.lasting or ending else condition.ask(self, given)
+            if found and not (found in ENDING if self.lasting else self._moment(found) or ending and found == UNREADABLE):
                 break
             ending = ending or found
         else:
@@ -382,6 +440,10 @@ class Stops:
                     given.intake and json.dumps(given.intake, sort_keys=True))
             self.standing.setdefault(kind, replace(given, photo=("", 0), pixels=None))
         return found
+
+    def _moment(self, why):
+        """Is this ground only that the drift watch or the count of the field evidence cannot answer just now (``momentary``)?"""
+        return why == field_evidence.CHECK_RUNNING or drift_watch.momentary(self.state, why)
 
     def _asked(self, question, *facts):
         try:
@@ -477,6 +539,10 @@ class Stops:
             self._originals = None
             for db, _ in opened.values():
                 db.close()
+            # After the files are closed: no writer waits for this.
+            noted, self._read_photos = self._read_photos, []
+            for note, photo in noted:
+                note(self.project, *photo)
 
     def _original_stop(self, record, *, required=True):
         from . import inspection
@@ -500,7 +566,7 @@ class Stops:
         return None
 
     def _original(self, run, pid):
-        from . import inspection
+        from . import inspection, unstarted
 
         opened = self._originals
         if run not in opened:
@@ -518,6 +584,10 @@ class Stops:
                 db.close()
                 if record_wait.busy(exc):
                     record_wait.later(path)
+                    self._busy.setdefault(run, {})
+                elif isinstance(exc, sqlite3.DatabaseError):
+                    unstarted.inspection_unreadable(self.project, run, exc)
+                    self._lost.add(run)
                 raise
             while len(opened) >= OPEN_ORIGINALS:
                 opened.pop(next(iter(opened)))[0].close()
@@ -600,6 +670,7 @@ def _inspection(stops, run):
         from . import carried, inspection, unstarted
 
         if run in stops.once("deleted", lambda: inspection.deleted_run_ids(stops.state)):
+            unstarted.inspection_gone(stops.project, run)   # there is no file to wait for any more
             return None
         root = store.v2_dir(stops.project) / "inspections" / run
         if unstarted.unreadable(stops.project, run):
@@ -609,8 +680,12 @@ def _inspection(stops, run):
             if exc := unstarted.does_not_open(root):
                 unstarted.inspection_unreadable(stops.project, run, exc)
             return record_recovery.UNAVAILABLE
+        number = unstarted.look()
         found = carried.follows(stops.project, run, stops.ledger, opened=stops._opened,
-                                waits=() if "behind" in stops._known else (.02, .1))
+                                waits=() if "behind" in stops._known else (.02, .1),
+                                busy=lambda: stops._busy.setdefault(run, {}))
+        if found != record_recovery.UNAVAILABLE and stops._opened is None:   # (what a report opened is an earlier state of it)
+            unstarted.file_answered(stops.project, run, number)
         if found == record_recovery.BEHIND:
             stops.once("behind", lambda: True)   # a ledger that was put back differs from many: waited for once
         return found
@@ -730,6 +805,21 @@ def _model_files(stops, given):
     active = stops.state.get("activeModelId")
     return model_binding.pass_stop(stops.state, judged_by, active and stops.once(
         MODEL_FILES, lambda: model_binding.fingerprint(stops.project, active)))
+
+
+def learning_unchecked(project, model_id):
+    """``LEARNING_UNCHECKED`` for a model whose end check could not be made (``finished_model.require_learned``), or None.
+    Nobody knows whether it tells a defect from a good part, and no evidence of the field says it. Only a new training
+    ends that, so the answer rests on the mark alone. A folder that cannot be read raises: that is no "no mark"."""
+    try:
+        os.stat(Path(project["models_dir"]) / model_id / finished_model.CHECK_FAILED)
+    except FileNotFoundError:
+        return None
+    return LEARNING_UNCHECKED
+
+
+def _learning(stops, given):
+    return stops.once(("learning", given.model), lambda: learning_unchecked(stops.project, given.model))
 
 
 def _change_watch(stops, given):
@@ -939,6 +1029,8 @@ CONDITIONS = (
     # After ``line_basis``, which names another operating model or a changed criterion first.
     Condition(MODEL_FILES, _of(LINE, PHOTO, by=(OWN,)), _model_files, to_line=True, every=True,
               ends=frozenset({model_binding.UNCONFIRMED})),
+    # Before every question about evidence (``line``, ``stored_evaluation``, ``field_evidence``): more of it does not help here.
+    Condition("learning_check", _of(LINE, PHOTO, by=(OWN,)), _learning, every=True, ends=LASTS),
     Condition("line", _of(LINE, by=(OWN,)), _line, every=True, ends=LASTS),   # before the hold: it names a confirmed miss, for one
     Condition("change_watch", _of(LINE, PHOTO, by=(OWN,)), _change_watch, to_line=True, every=True,
               # A hold lasts until a person ends it, and still holds the passes given before it then. That the watch cannot
@@ -957,6 +1049,11 @@ CONDITIONS = (
     Condition("line_offered", _of(LINE, by=(OWN, REPEATED, PERSON)), _line_offered, to_line=True, every=False,   # it has no file
               ends=LASTS),
 )
+
+# What needs the file of the inspection, and what needs what the photo was judged by (``Pass.judged``, ``Pass.intake``). While
+# somebody writes the file, every other condition is asked all the same (``Stops._without_the_file``).
+OF_THE_FILE = frozenset({"inspection_there", "actions_read"})
+OF_WHAT_JUDGED = frozenset({"basis", "settings", "inspection_region", MODEL_FILES, "change_watch", "completion_signal"})
 
 # The answers that end by themselves, with the one that any question gives when something cannot be read now.
 ENDING = frozenset({UNREADABLE}).union(*(condition.ends or () for condition in CONDITIONS))
@@ -979,6 +1076,7 @@ REASONS = {
         inspection_region.HIDDEN_REASON, inspection_region.CHANGED_REASON, inspection_region.UNREADABLE_REASON,
         *field_evidence.DRIFT_REASONS, field_evidence.REENTRY_REASON,           # the change watch: a hold, or it cannot vouch
         model_binding.REASON, model_binding.UNCONFIRMED,                        # the files of the operating model
+        LEARNING_UNCHECKED,                                                     # its training was never checked
         release_gate.AUTOMATIC_PASS_CODE,                                       # what this release opens at all
         "pass_candidate_held", "label_added_after_training",                    # evaluation and labels
         *field_evidence.MODEL_STOPS, "miss_bound_exceeded", "unverifiable_inputs",   # what was found in the field since

@@ -1,6 +1,8 @@
+import type { Page } from 'playwright';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import {
+  focusManager,
   QueryClient,
   QueryClientProvider,
   QueryObserver,
@@ -20,7 +22,10 @@ import {
   type ModelListItem,
   type InspectionRun,
 } from './api';
-import { openPage, useWaitingQuery } from './api/cacheWrite';
+import { appendPage } from './domain/datasetPages';
+import type { DetectionDataset, DatasetPage } from './api/types';
+import { trackReads } from './api/readOrder';
+import { extendRead, openPage, useWaitingQuery } from './api/cacheWrite';
 import { evalCharts } from './messages.evalcharts';
 import { countOutcomes } from './domain/thresholdPreview';
 import { useRunRows } from './screens/inspection/useRunRows';
@@ -30,6 +35,8 @@ import { ModelStanding } from './components/ModelStanding';
 import { useSaveAnnotation, useReevaluate } from './api/hooks';
 import { askRoutingForecast, routingForecastKey, useRoutingForecast } from './api/routingForecast';
 import type { CandidateValidation } from './api/training';
+import { settingsChange } from './assistant/settingsApproval';
+import type { ApprovalItem } from './assistant/timeline';
 import { comparisonSummary } from './assistant/modelSummary';
 import { orderComparison, fewestMarks, comparisonConclusion } from './domain/comparisonOrder';
 import { summarizeWindow } from './domain/drift';
@@ -369,6 +376,7 @@ const probe = vi.hoisted(() => ({
   result: null as unknown,
   history: null as unknown,
   effects: null as React.EffectCallback[] | null,
+  focus: null as React.EffectCallback[] | null,
   refs: [] as { current: unknown }[],
   index: 0,
 }));
@@ -379,6 +387,8 @@ vi.mock('react', async (load) => {
     useEffect(fn: React.EffectCallback, deps?: React.DependencyList) {
       if (probe.effects && deps?.length === 5 && deps[1] === 'p' && deps[2] === 'm')
         probe.effects.push(fn);
+      if (probe.focus && deps?.length === 3 && deps[1] === 'p' && deps[2] === true)
+        probe.focus.push(fn);
       return react.useEffect(fn, deps);
     },
     useRef(initial: unknown) {
@@ -1072,6 +1082,7 @@ it('V24 N1의 보류 장수 검사가 보류 60장도 6장으로 받아들이지
 if (process.env.PAGE_READ_PORT) {
   describe('저장 직전 재조회와 설정 반영 사이의 변경', () => {
     let saved = -1;
+    const shownAfterSwitch: boolean[] = [];
     beforeAll(async () => {
       const { createServer } = await import('vite');
       const { chromium } = await import('playwright');
@@ -1100,6 +1111,7 @@ if (process.env.PAGE_READ_PORT) {
                 await save(id,{secondCheckPercent:100});
                 document.body.dataset.before=String((await controls.checkSettings(id)).secondCheckPercent);
               }
+              if(input.secondCheckBlind===true)await save(id,{secondCheckPercent:0});
               const result=await save(id,input);
               document.body.dataset.after=String((await controls.checkSettings(id)).secondCheckPercent);
               return result;
@@ -1119,6 +1131,23 @@ if (process.env.PAGE_READ_PORT) {
           expect(await page.locator('body').getAttribute('data-before')).toBe('100');
           saved = Number(await page.locator('body').getAttribute('data-after'));
           console.log('switch percent', saved);
+          const on = page.getByRole('radio', { name: '모든 합격을 두 사람이 확인' });
+          await page.getByRole('status').filter({ hasText: '표시하도록 바꿨습니다' }).waitFor();
+          shownAfterSwitch.push(await on.isChecked());
+          // 다시 연결해 켜진 값을 확인한다. 이번에는 다른 창이 그 사이에 끈다.
+          await page.evaluate(() => {
+            window.dispatchEvent(new Event('offline'));
+            window.dispatchEvent(new Event('online'));
+          });
+          await vi.waitFor(async () => expect(await on.isChecked()).toBe(true), { timeout: 8000 });
+          await blind.check();
+          await page
+            .getByRole('status')
+            .filter({ hasText: '표시하지 않도록 바꿨습니다' })
+            .waitFor();
+          expect(await page.locator('body').getAttribute('data-after')).toBe('0');
+          shownAfterSwitch.push(await on.isChecked());
+          console.log('두 사람 확인 표시', shownAfterSwitch);
         } finally {
           await browser.close();
         }
@@ -1126,9 +1155,11 @@ if (process.env.PAGE_READ_PORT) {
         await server.close();
       }
     }, 60000);
-    it.fails('V53 의견 표시만 바꾸어도 다른 창이 방금 켠 두 사람 확인이 꺼지지 않는다', () =>
-      expect(saved).toBe(100),
+    it.fails('V64 의견 표시 저장의 응답에서 두 사람 확인도 서버가 돌려준 현재 값으로 보인다', () =>
+      expect(shownAfterSwitch).toEqual([true, false]),
     );
+    it('V53 의견 표시만 바꾸어도 다른 창이 방금 켠 두 사람 확인이 꺼지지 않는다', () =>
+      expect(saved).toBe(100));
   });
 }
 
@@ -1196,14 +1227,280 @@ if (process.env.PAGE_READ_PORT) {
         await server.close();
       }
     }, 60000);
-    it.fails('V56 제안의 답이 거절보다 늦게 도착해도 거절한 박스가 다시 생기지 않는다', () =>
-      expect(returned).toBe(0),
+    it('V56 제안의 답이 거절보다 늦게 도착해도 거절한 박스가 다시 생기지 않는다', () =>
+      expect(returned).toBe(0));
+  });
+}
+
+// 여섯 번째 검토. 창에 보이는 실제 카드와 편집 영역의 사각형만 재고 그림은 남기지 않는다.
+async function measurePage(page: Page, selector: string, name: string) {
+  const target = page.locator(selector).first();
+  await target.waitFor();
+  for (const [width, height] of [
+    [1366, 768],
+    [1920, 1080],
+  ] as const) {
+    await page.setViewportSize({ width, height });
+    for (const colorScheme of ['light', 'dark'] as const) {
+      await page.emulateMedia({ colorScheme });
+      await page.evaluate(() => document.fonts.ready.then(() => true));
+      await page.waitForTimeout(400);
+      const rect = await target.evaluate((node) => {
+        const r = node.getBoundingClientRect();
+        return {
+          x: Math.round(r.left),
+          y: Math.round(r.top),
+          w: Math.round(r.width),
+          h: Math.round(r.height),
+          overflow: document.documentElement.scrollWidth - window.innerWidth,
+          dark: matchMedia('(prefers-color-scheme: dark)').matches,
+        };
+      });
+      console.log('page-box', name, width, colorScheme, JSON.stringify(rect));
+      expect(rect.dark).toBe(colorScheme === 'dark');
+      expect(rect.w).toBeGreaterThan(0);
+      expect(rect.h).toBeGreaterThan(0);
+      expect(rect.x).toBeGreaterThanOrEqual(-1);
+      expect(rect.x + rect.w).toBeLessThanOrEqual(width + 1);
+      expect(rect.overflow).toBeLessThanOrEqual(1);
+    }
+  }
+}
+
+if (process.env.PAGE_READ_PORT) {
+  describe('분류의 뒤늦은 쓰기와 결과 화면의 실제 크기', () => {
+    let said = '';
+    beforeAll(async () => {
+      const { createServer } = await import('vite');
+      const { chromium } = await import('playwright');
+      const server = await createServer({
+        server: { port: Number(process.env.PAGE_READ_PORT), strictPort: true },
+        logLevel: 'error',
+      });
+      try {
+        await server.listen();
+        const browser = await chromium.launch();
+        try {
+          const page = await browser.newPage({ baseURL: server.resolvedUrls!.local[0] });
+          page.setDefaultTimeout(15000);
+          await page.goto('/p/recent-screw/result?fake=fast');
+          await measurePage(page, '[data-testid="decision-strip"]', '결과');
+          await page.locator('[data-testid="threshold-fold"] > summary').click();
+          await measurePage(page, '[data-testid="threshold-preview"]', '기준');
+          await page.goto('/p/sample-detection/operate/model?fake=fast&record=dense-moderate');
+          const choices = page.getByRole('checkbox', { name: /비교에 넣기/ });
+          await choices.nth(0).check();
+          await choices.nth(1).check();
+          await page.getByRole('button', { name: '선택한 모델 비교' }).press('Enter');
+          await measurePage(page, '.comparison-summary', '비교');
+          await page.goto('/p/recent-bracket/data?fake=fast');
+          await measurePage(page, '.stage[aria-busy="false"]', '박스');
+          // 불량으로 옮긴 답을 기다리는 사이, 다른 사람이 같은 사진을 양품으로 돌려놓은 목록이 도착한다.
+          await page.route('**/src/main.tsx*', async (route) => {
+            const response = await route.fetch();
+            await route.fulfill({
+              response,
+              body:
+                (await response.text()) +
+                `
+              const move=api.movePhotos.bind(api);
+              api.movePhotos=async (...args)=>{
+                const [id,ids]=args;
+                const answer=await move(...args);
+                await move(id,ids,'L1');
+                await queryClient.refetchQueries({queryKey:['dataset',id],exact:true});
+                const now=queryClient.getQueryData(['dataset',id]);
+                document.body.dataset.fresh=String(now.labels[0].photoIds.includes(ids[0]));
+                return answer;
+              };
+            `,
+            });
+          });
+          await page.goto('/?fake=fast');
+          await page.getByRole('button', { name: '샘플로 시작' }).click();
+          const photo = page.locator('#bin-L1 button.thumb').first();
+          await photo.click();
+          const id = await photo.getAttribute('data-photo');
+          await page
+            .getByRole('region', { name: '선택한 사진' })
+            .getByRole('button', { name: '→ 불량' })
+            .click();
+          await page.locator('body[data-fresh="true"]').waitFor();
+          await page.locator('#bin-L1 [data-photo="' + id + '"]').waitFor();
+          await page.waitForTimeout(400);
+          said = await page.locator('body').innerText();
+          console.log('분류', said.match(/이름표 변경 완료[^\n]*/)?.[0]);
+        } finally {
+          await browser.close();
+        }
+      } finally {
+        await server.close();
+      }
+    }, 90000);
+    it('양품으로 되돌아온 목록이 남는다', () => expect(said).toContain('양품'));
+    it.fails(
+      'V57 분류에서 더 새 이름표를 읽은 뒤 앞선 불량 변경을 그대로 완료했다고 하지 않는다',
+      () => expect(said).not.toContain('이름표 변경 완료 · 불량'),
     );
   });
 }
 
+// 첫 저장은 서버에 닿았지만 그 답을 잃는다. 다시 읽은 첫 저장의 픽셀보다 둘째 저장의 목록을 먼저 보낸다.
+async function lostMask(
+  page: Page,
+  way: '늦은 답' | '다시 불러오기' | '앞선 저장' | '바로 읽기' | '둘째 읽기',
+) {
+  const { api: send, upload } = await import('../e2e-http/site-helpers');
+  const { png } = await import('../e2e-http/images');
+  const { id } = await send<{ id: string }>('/projects', {
+    task: 'segmentation',
+    name: '앞선 저장 ' + way,
+  });
+  const base = '/projects/' + id;
+  await send(base + '/labels', { name: '선' });
+  await upload(id, [{ name: 'part.png', buffer: png(240, () => [120, 90, 75], 160) }]);
+  const photos = async () =>
+    (await send<{ items: { id: string; revision: number }[] }>(base + '/photos')).items[0]!;
+  const path = base + '/photos/' + (await photos()).id + '/mask';
+  const replaceMask = () =>
+    send(
+      path,
+      {
+        revision: 1,
+        reviewed: false,
+        base: 'empty',
+        strokes: [
+          {
+            kind: 'rectangle',
+            cls: '선',
+            points: [
+              [200, 5],
+              [235, 40],
+            ],
+          },
+        ],
+      },
+      'PUT',
+    );
+  await page.goto('/p/' + id + '/data');
+  const area = page.getByRole('application', { name: /마스크 편집 영역/ });
+  await vi.waitFor(async () => expect(await area.getAttribute('aria-busy')).toBe('false'), {
+    timeout: 12000,
+  });
+  if (way === '늦은 답')
+    await measurePage(page, '[role="application"][aria-label*="마스크 편집 영역"]', '마스크');
+  const paint = async (x: number) => {
+    const b = (await area.boundingBox())!;
+    await page.mouse.move(b.x + b.width * x, b.y + b.height * 0.3);
+    await page.mouse.down();
+    await page.mouse.move(b.x + b.width * x, b.y + b.height * 0.7, { steps: 5 });
+    await page.mouse.up();
+    if (x === 0.32) await page.getByText('저장 전 1획', { exact: true }).waitFor();
+  };
+  const colored = () =>
+    area
+      .locator('canvas')
+      .first()
+      .evaluate((node: HTMLCanvasElement) => {
+        const at = (x: number, y: number) =>
+          node
+            .getContext('2d')!
+            .getImageData(Math.round(node.width * x), Math.round(node.height * y), 1, 1).data[3]! >
+          0;
+        return [at(0.32, 0.5), at(0.9, 0.1)];
+      });
+  await paint(0.32);
+  const wait = until<void>();
+  let held = false,
+    delivered = false;
+  let puts = 0,
+    gets = 0;
+  const skip = way === '다시 불러오기' || way === '둘째 읽기' ? 2 : way === '앞선 저장' ? 1 : 0;
+  await page.route('**' + path + '*', async (route) => {
+    if (route.request().method() === 'PUT' && ++puts === 1) {
+      expect((await route.fetch()).ok()).toBe(true);
+      return route.abort('connectionreset');
+    }
+    if (
+      route.request().method() === 'GET' &&
+      new URL(route.request().url()).searchParams.get('expectedRevision') === '1'
+    ) {
+      if (++gets <= skip) return route.abort('connectionreset');
+      const response = await route.fetch();
+      expect(response.ok()).toBe(true);
+      held = true;
+      await wait.promise;
+      await route.fulfill({ response });
+      delivered = true;
+      return;
+    }
+    await route.fallback();
+  });
+  const line = page.locator('.save-line');
+  try {
+    await page.getByRole('button', { name: '저장', exact: true }).click();
+    if (skip) {
+      const retry = line.getByRole('button', { name: '다시 저장' });
+      await retry.waitFor();
+      if (way === '앞선 저장') {
+        await page.keyboard.press('Control+z');
+        await page.waitForTimeout(250);
+        await paint(0.52);
+      }
+      await retry.click();
+      if (way === '둘째 읽기') {
+        await line.getByRole('button', { name: '다시 불러오기' }).waitFor();
+        await replaceMask();
+        await line.getByRole('button', { name: '다시 불러오기' }).click();
+        await page
+          .getByText(/최신 마스크를 다시 불러왔습니다/)
+          .first()
+          .waitFor();
+        await page.waitForTimeout(1800);
+        const pixels = await colored();
+        const text = await line.innerText();
+        console.log('둘째 읽기', pixels, text);
+        expect((await photos()).revision).toBe(2);
+        return { pixels, text, warning: true, restore: false };
+      }
+      if (way === '다시 불러오기')
+        await line.getByRole('button', { name: '다시 불러오기' }).click();
+    }
+    await vi.waitFor(() => expect(held).toBe(true), { timeout: 10000 });
+    if (way === '늦은 답') await line.getByRole('button', { name: '다시 저장' }).waitFor();
+    await replaceMask();
+    expect((await photos()).revision).toBe(2);
+    const next = page.waitForResponse(
+      (r) => r.request().method() === 'GET' && new URL(r.url()).pathname.endsWith(base + '/photos'),
+    );
+    await page.evaluate(() => {
+      window.dispatchEvent(new Event('offline'));
+      window.dispatchEvent(new Event('online'));
+    });
+    await (await next).finished();
+    await page.waitForTimeout(400);
+    expect(await colored()).toEqual([way !== '앞선 저장', false]);
+  } finally {
+    wait.finish();
+  }
+  await vi.waitFor(() => expect(delivered).toBe(true), { timeout: 5000 });
+  await page.waitForTimeout(1500);
+  const pixels = await colored();
+  const text = await line.innerText();
+  const body = await page.locator('body').innerText();
+  const warning =
+    /다른 곳에서 이 사진의 마스크|다른 곳에서 마스크|최신 마스크를 다시 불러왔습니다/.test(body);
+  const restore = await page.getByRole('button', { name: '획 복원', exact: true }).isVisible();
+  const notices = await page.locator('.toast').allInnerTexts();
+  console.log('재확인', way, { pixels, text, warning, restore, puts, gets, notices });
+  expect(puts).toBe(skip ? 2 : 1);
+  await page.unrouteAll({ behavior: 'wait' });
+  return { pixels, warning, restore, text };
+}
+
 if (process.env.PAGE_READ_HTTP) {
   describe('실제 HTTP 결과 화면', () => {
+    const masks = new Map<string, Awaited<ReturnType<typeof lostMask>>>();
     let afterOld = -1;
     let asks = -1;
     let stale = '',
@@ -1377,13 +1674,48 @@ if (process.env.PAGE_READ_HTTP) {
           await reader.reload();
           await fixed.waitFor();
           console.log('afterOld', afterOld, 'reload', await fixed.count());
+          for (const way of [
+            '늦은 답',
+            '바로 읽기',
+            '앞선 저장',
+            '다시 불러오기',
+            '둘째 읽기',
+          ] as const) {
+            const page = await browser.newPage({ baseURL });
+            page.setDefaultTimeout(15000);
+            try {
+              masks.set(way, await lostMask(page, way));
+            } finally {
+              await page.close();
+            }
+          }
         } finally {
           await browser.close();
         }
       } finally {
         await close();
       }
-    }, 150000);
+    }, 240000);
+    it('기다림이 끝난 뒤 늦은 답이 와도 저장 여부 미확인과 그린 획은 남는다', () => {
+      expect(masks.get('늦은 답')!.pixels).toEqual([true, false]);
+      expect(masks.get('늦은 답')!.text).toContain('다시 저장');
+    });
+    for (const [id, way] of [
+      ['V58', '바로 읽기'],
+      ['V59', '앞선 저장'],
+      ['V60', '다시 불러오기'],
+    ] as const) {
+      if (way !== '바로 읽기')
+        it(way + ' 경로에서 둘째 저장이 현재의 마스크다', () =>
+          expect(masks.get(way)!.pixels).toEqual([false, true]),
+        );
+      it.fails(id + ' ' + way + ' 경로에서 다른 곳의 저장을 알리고 둘째 마스크를 보인다', () =>
+        expect(masks.get(way)).toMatchObject({ warning: true, pixels: [false, true] }),
+      );
+    }
+    it.fails('V61 새 마스크를 불러왔다고 하면 실제로 그 마스크가 보인다', () =>
+      expect(masks.get('둘째 읽기')!.pixels[1]).toBe(true),
+    );
     it('V17 다른 창에서 판정 기준을 저장한 뒤 새 답까지 확인 중이다', () => expect(asks).toBe(1));
     it('V29 다른 창의 저장 전 시작한 일반 결과 첫 조회도 같은 모델의 최신 판단을 표시한다', () =>
       expect(stale).toBe(fresh));
@@ -2094,7 +2426,7 @@ async function twoPhotos() {
 }
 it('확인된 두 장은 모두 목록에 남는다', async () =>
   expect(Object.keys((await twoPhotos()).data!.annotations)).toEqual(['a', 'b']));
-it.fails('V45 먼저 보낸 박스 저장의 응답이 뒤에 확인한 다른 사진의 수를 빼지 않는다', async () => {
+it('V45 먼저 보낸 박스 저장의 응답이 뒤에 확인한 다른 사진의 수를 빼지 않는다', async () => {
   const { data, invalidated } = await twoPhotos();
   expect(invalidated || data?.readiness.reviewed === 2).toBe(true);
 });
@@ -2117,9 +2449,8 @@ function candidate() {
   return [at(p), at({ ...p, activeModelId: null })];
 }
 it('같은 후보의 개별 결과에 가림 보류가 있다', () => expect(candidate()[1]).toContain('확인 필요'));
-it.fails('V46 같은 모델의 가림 보류를 이미 읽었으면 후보 행에 초록 통과가 없다', () =>
-  expect(candidate()[0]).not.toContain('pill ok'),
-);
+it('V46 같은 모델의 가림 보류를 이미 읽었으면 후보 행에 초록 통과가 없다', () =>
+  expect(candidate()[0]).not.toContain('pill ok'));
 
 const samplePreview = {
   task: 'classification',
@@ -2137,7 +2468,7 @@ it('분류 기준 1에서 확신도 1의 양품은 보류하고 불량은 모델
   expect(countOutcomes(samplePreview, 1, false)).toMatchObject({ reviewGood: 0, reviewDefect: 1 });
   expect(countOutcomes(samplePreview, 1, true)).toMatchObject({ reviewGood: 1, reviewDefect: 1 });
 });
-it.fails('V47 기준 미리 보기는 보류한 양품까지 더한 수를 재검이라고 부르지 않는다', () => {
+it('V47 기준 미리 보기는 보류한 양품까지 더한 수를 재검이라고 부르지 않는다', () => {
   const counts = countOutcomes(samplePreview, 1, true);
   expect(evalCharts.lockNote(counts.review, counts.total)).not.toContain('재검은 2장');
 });
@@ -2174,12 +2505,9 @@ async function beforeSwitch() {
     client.clear();
   }
 }
-it.fails(
-  'V48 열기 전 0개라는 답으로 두 사람 확인을 끌 때 기다리는 이름표가 없다고 하지 않는다',
-  async () => {
-    expect(await beforeSwitch()).not.toContain('기다리는 이름표가 없습니다');
-  },
-);
+it('V48 열기 전 0개라는 답으로 두 사람 확인을 끌 때 기다리는 이름표가 없다고 하지 않는다', async () => {
+  expect(await beforeSwitch()).not.toContain('기다리는 이름표가 없습니다');
+});
 
 // 화면과 같은 effect만 실행한다. 결과를 다시 읽는 중에 다른 창에서 최신 평가를 읽은 경우다.
 async function resultsInFlight() {
@@ -2224,25 +2552,22 @@ async function resultsInFlight() {
 }
 it('새 평가를 알면 결과를 무효로 표시한다', async () =>
   expect((await resultsInFlight()).invalidated).toBe(true));
-it.fails(
-  'V49 앞선 결과 조회가 진행 중에 다른 창의 최신 평가를 알아도 이전 결과로 끝나지 않는다',
-  async () => {
-    expect((await resultsInFlight()).value).not.toBe('old');
-  },
-);
+it('V49 앞선 결과 조회가 진행 중에 다른 창의 최신 평가를 알아도 이전 결과로 끝나지 않는다', async () => {
+  expect((await resultsInFlight()).value).not.toBe('old');
+});
 
-it.fails('V50 합계만 있는 비교 행을 모델이 확신하지 못한 수의 최솟값으로 쓰지 않는다', () => {
+it('V50 합계만 있는 비교 행을 모델이 확신하지 못한 수의 최솟값으로 쓰지 않는다', () => {
   const rows = orderComparison([row('known', 7, { modelReview: 4, heldPasses: 3 }), b], none);
   expect(comparisonConclusion(rows, none, (id) => id, null)).not.toContain(
     '확신하지 못한 사진은 ‘b’에서 3장',
   );
 });
-it.fails('V51 분류 판정 기준의 안내가 같은 확신도의 불합격도 설명한다', () => {
+it('V51 분류 판정 기준의 안내가 같은 확신도의 불합격도 설명한다', () => {
   const guide = [evalCharts.direction.higher, evalCharts.lockNote(2, 3)].join(' ');
   expect(guide).toMatch(/불합격/);
 });
 
-it.fails('V52 두 사람 확인 때 모든 불합격이 표본이라는 문장에 비운영 검사 예외가 있다', () => {
+it('V52 두 사람 확인 때 모든 불합격이 표본이라는 문장에 비운영 검사 예외가 있다', () => {
   const manual = readFileSync(
     resolve(import.meta.dirname, '../../docs/manual/auto-pass.md'),
     'utf8',
@@ -2297,9 +2622,7 @@ print(json.dumps([cover.kpis[1].detail,sum(n for bar in cover.charts[0].bars for
       chart = total;
       console.log('chart named', chart);
     }, 15000);
-    it.fails('V54 평가 표지 막대의 재검이 합계 61장을 뜻하지 않는다', () =>
-      expect(chart).not.toBe(61),
-    );
+    it('V54 평가 표지 막대의 재검이 합계 61장을 뜻하지 않는다', () => expect(chart).not.toBe(61));
   });
 }
 
@@ -2334,7 +2657,168 @@ it('검사 목록에서 열기 전 빈 합격 쪽과 함께 읽은 불합격 행
   expect(html(client, <Rows />)).toBe('<b>3</b>');
 });
 
-it.fails('V55 도우미의 비교도 기록한 재검 2장과 보류한 합격 후보 5장을 모두 말한다', () => {
+it('V55 도우미의 비교도 기록한 재검 2장과 보류한 합격 후보 5장을 모두 말한다', () => {
   const old = row('a', 7, { recordedReview: 2, heldPasses: 5 });
   expect(comparison([compact(old), compact(b)])[1]).toContain('재검 2 + 보류한 합격 후보 5');
 });
+
+// 이어 받기의 첫 쪽과 끝 쪽 사이에 다른 창에서 같은 수의 사진을 교체했다.
+// 첫 쪽의 끝 사진과 커서는 그대로여서, 과거의 끝 쪽도 같은 목록에 붙는다.
+async function duplicateAfterRead() {
+  const client = cache();
+  trackReads(client.getQueryCache());
+  const key = ['dataset', 'p'];
+  const tail = ['datasetMore', 'p', 'name:a'];
+  const head = (copies: number) =>
+    ({
+      kind: 'detection',
+      duplicateCount: copies,
+      photos: [{ id: 'a' }],
+      annotations: {},
+      more: { cursor: 'name:a', total: 2, fresh: 1 },
+      readiness: { reviewed: 1 },
+    }) as unknown as DetectionDataset;
+  const old = until<DatasetPage>();
+  try {
+    await client.fetchQuery({ queryKey: key, queryFn: () => head(0) });
+    const fetching = client.fetchQuery({ queryKey: tail, queryFn: () => old.promise });
+    await client.fetchQuery({ queryKey: key, staleTime: 0, queryFn: () => head(1) });
+    old.finish({
+      dataset: {
+        kind: 'detection',
+        photos: [{ id: 'b' }],
+        annotations: {},
+        duplicateCount: 0,
+        readiness: { reviewed: 0 },
+      },
+      total: 2,
+      next: null,
+    } as unknown as DatasetPage);
+    const page = await fetching;
+    extendRead<DetectionDataset>(client, key, tail, (value, latest) =>
+      appendPage(value, 'name:a', page, latest),
+    );
+    return client.getQueryData<DetectionDataset>(key)!;
+  } finally {
+    client.clear();
+  }
+}
+it('이어 받기보다 새 첫 쪽의 확인 수를 보존한다', async () =>
+  expect((await duplicateAfterRead()).readiness?.reviewed).toBe(1));
+it.fails('V62 앞서 물은 마지막 쪽의 중복 수 0으로 새 목록의 중복 1장을 숨기지 않는다', async () =>
+  expect((await duplicateAfterRead()).duplicateCount).toBe(1),
+);
+
+// 복귀 직전에 읽기 시작한 본문 한 건. 각 응답은 한 차례씩 걸린다.
+// 첫 본문을 받은 직후 복귀 때 요청한 이력이 도착하고 두 번째 본문은 그 다음 차례에 도착한다.
+async function bodyOnReturn() {
+  const client = cache();
+  trackReads(client.getQueryCache());
+  const key = ['results', 'p'];
+  const history = ['reevaluations', 'p', 'm'];
+  const before = until<string>(),
+    after = until<string>();
+  const local = {
+    ...api,
+    routingForecast: async () => ({}),
+    evaluations: { list: async () => [] },
+  } as unknown as Api;
+  const draw = () => {
+    probe.effects = [];
+    try {
+      html(
+        client,
+        <ApiProvider api={local}>
+          <OperatingState project={project()} modelId="m" item={item} />
+        </ApiProvider>,
+      );
+      for (const effect of probe.effects) effect();
+    } finally {
+      probe.effects = null;
+    }
+  };
+  const read = (id: string) =>
+    client.fetchQuery({ queryKey: history, queryFn: () => [{ id }], staleTime: 0 });
+  await client.fetchQuery({
+    queryKey: ['project', 'p'],
+    queryFn: () => ({ ...project(), settingsRevision: '1' }),
+  });
+  await read('first');
+  await client.fetchQuery({ queryKey: key, queryFn: () => 'first' });
+  let calls = 0;
+  const body = new QueryObserver(client, {
+    queryKey: key,
+    staleTime: Infinity,
+    queryFn: () => (++calls === 1 ? before : after).promise,
+  });
+  const stop = body.subscribe(() => {});
+  const was = focusManager.isFocused();
+  const clean: Array<() => void> = [];
+  try {
+    probe.focus = [];
+    draw();
+    for (const effect of probe.focus as React.EffectCallback[]) {
+      const cleanup = effect();
+      if (cleanup) clean.push(cleanup);
+    }
+    probe.focus = null;
+    const prior = body.refetch();
+    focusManager.setFocused(false);
+    focusManager.setFocused(true);
+    await new Promise((done) => setTimeout(done, 20));
+    before.finish('first');
+    // 복귀 때 따로 요청했다면 새 본문도 같은 한 차례 안에 도착한다.
+    if (calls > 1) after.finish('second');
+    await prior;
+    if (calls > 1) await client.getQueryCache().find({ queryKey: key })?.promise;
+    await read('second');
+    draw();
+    const atOne = body.getCurrentResult().data;
+    after.finish('second');
+    await client.getQueryCache().find({ queryKey: key })?.promise;
+    return { atOne, final: client.getQueryData(key), subscribed: clean.length, calls };
+  } finally {
+    probe.focus = null;
+    for (const undo of clean) undo();
+    focusManager.setFocused(was);
+    stop();
+    client.clear();
+  }
+}
+it('복귀 전 본문과 복귀 때의 새 이력이 엇갈려도 다음 답에는 새 본문이다', async () => {
+  const state = await bodyOnReturn();
+  expect(state.subscribed).toBeGreaterThan(0);
+  expect(state.calls).toBeGreaterThanOrEqual(2);
+  expect(state.final).toBe('second');
+});
+it.fails('V63 복귀 전부터 오는 본문이 있어도 복귀 뒤 한 응답 안에 새 본문으로 바뀐다', async () =>
+  expect((await bodyOnReturn()).atOne).toBe('second'),
+);
+
+function switchApproval(withPercent: boolean) {
+  const previousSettings = {
+    secondCheckPercent: 100,
+    secondCheckBlind: false,
+    partCheckAllowed: true,
+  };
+  const requestedSettings = {
+    secondCheckBlind: true,
+    ...(withPercent ? { secondCheckPercent: 100 } : {}),
+  };
+  return settingsChange({
+    tool: 'review_settings',
+    target: {
+      previousSettings,
+      requestedSettings,
+      nextSettings: { ...previousSettings, ...requestedSettings },
+      waitingChecks: { labels: 0, inspections: 0 },
+      checkChange: { added: 0, unreadable: 0, lines: 0 },
+      otherSamplePercent: 10,
+    },
+  } as unknown as ApprovalItem);
+}
+it('도우미가 비율을 함께 보낸 가림 변경을 표시한다', () =>
+  expect(switchApproval(true)?.join(' ')).toContain('첫 확인자의 이름과 의견 표시 안 함'));
+it.fails('V65 도우미가 비율을 그대로 둔 가림 변경도 승인 카드에 표시한다', () =>
+  expect(switchApproval(false)).toEqual(switchApproval(true)),
+);

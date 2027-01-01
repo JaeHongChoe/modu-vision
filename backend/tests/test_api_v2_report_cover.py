@@ -447,6 +447,14 @@ def test_anomaly_report_separates_test_overcalls_from_rejected_good_photos(named
         assert "사람이 확인할 사진 2장(재검 1 + 보류한 합격 후보 1) / 평가 3장 · 현장 표본 확인 전" in doc
         assert "정답별 운영 판정 구성 · 표본 확인 전" in doc
         assert "운영 판정 (표본 확인 전)" in doc
+    # The bars by truth count the same two photos under the name of the sum, never 재검 beside a line that separates them (V54).
+    named = {name: sum(n for bar in report.cover.charts[0].bars for word, n, _ in bar.segments if word == name)
+             for name in ("재검", "사람이 확인할 사진")}
+    assert named == {"재검": 0, "사람이 확인할 사진": 2}
+    assert [name for name, tone in report.cover.charts[0].legend if tone == "review"] == ["사람이 확인할 사진"]
+    assert rc.sent_name(dict(review=2, own=2, held=0)) == "재검"
+    assert rc.sent_name() == rc.sent_name(dict(review=2, own=None, held=None)) == "사람이 확인할 사진"
+    for doc in ((tmp_path / "a.html").read_text(encoding="utf-8"), sheets):
         assert "현장에서 표본으로 확인하는 합격·불합격 후보는 사람이 확인할 사진에 포함하지 않습니다." in doc
         assert doc.count(str(high)) >= 3  # cover, detailed rules and a photo at the upper edge
 

@@ -57,7 +57,7 @@ export function AfterSettlement({ projectId }: { projectId: string }) {
     mutationFn: (item: QueueItem) =>
       access!.act(projectId, { item: item.id, action: 'claim' } satisfies Action),
   });
-  if (preparingRecords(left.failureReason)) return <PreparingRecords />;
+  if (preparingRecords(left.failureReason)) return <PreparingRecords error={left.failureReason} />;
   if (left.isError)
     return (
       <ReadFailure

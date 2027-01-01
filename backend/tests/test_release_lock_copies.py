@@ -203,22 +203,30 @@ def test_a_ledger_that_counted_the_other_two_already_counts_the_lock_once(review
     assert notices.told(case, 1) == []
 
 
+def _replace_ledger(case, *, uncertain=False):
+    """Give the replacement ledger the decisions and tables of the published writer."""
+    path = store.v2_dir(case.project) / decision_records.FILE
+    older = path.with_name("older.sqlite")
+    with contextlib.closing(sqlite3.connect(path)) as db:
+        db.execute("vacuum into ?", (str(older),))
+    with contextlib.closing(sqlite3.connect(older)) as db, db:
+        for kind in ("trigger", "table"):
+            for name, in db.execute("select name from sqlite_master where type=? and name like 'notice_%'", (kind,)).fetchall():
+                db.execute(f"drop {kind} {name}")
+        assert notices.published_catches(db, book="main") == 97
+        if uncertain:   # One model pass was later rejected. The receipt of that correction is unknown.
+            db.execute("""update decisions set body=json_set(body,'$.modelVerdict','OK') where id='!000'""")
+    replace_file(older, path)
+
+
 def test_what_a_running_server_knew_of_a_ledger_is_not_said_of_another_one_in_its_place(reviewers, line, monkeypatch, earlier):  # noqa: F811
     """A ledger that an earlier version left is put in the place of the file of the running server. Its passes that ended
     with this version are counted once, like after a start, and are no change of a setting that nobody made."""
     case = notices.OWN(reviewers, line, monkeypatch)
     notices.with_mail(case)
     notices.announced(case)
-    path = store.v2_dir(case.project) / decision_records.FILE
-    older = path.with_name("older.sqlite")
     with notices.the_only_sender(case):
-        with contextlib.closing(sqlite3.connect(path)) as db:
-            db.execute("vacuum into ?", (str(older),))
-        with contextlib.closing(sqlite3.connect(older)) as db, db:
-            for kind in ("trigger", "table"):
-                for name, in db.execute("select name from sqlite_master where type=? and name like 'notice_%'", (kind,)).fetchall():
-                    db.execute(f"drop {kind} {name}")
-        replace_file(older, path)
+        _replace_ledger(case)
         earlier()
         before = len(case.receiver.sent)
         for _ in range(2):
@@ -228,6 +236,25 @@ def test_what_a_running_server_knew_of_a_ledger_is_not_said_of_another_one_in_it
     assert (number["cause"], number["ended"]) == ("upgrade", 1) and case.receiver.sent[before:] == [number]
     assert [(mail["change"], mail["cause"]) for mail in notices.mails(case) if mail["type"] == "passes_changed"] == [
         (number["change"], "upgrade")]
+
+
+def test_a_replaced_ledger_still_offers_an_uncertain_correction(reviewers, line, monkeypatch, earlier):  # noqa: F811
+    case = notices.OWN(reviewers, line, monkeypatch)
+    notices.announced(case)
+    with notices.the_only_sender(case):
+        _replace_ledger(case, uncertain=True)
+        earlier()
+        before = len(case.receiver.sent)
+        for _ in range(2):
+            carried.ensure(case.project)
+            notices.drain(case)
+    number, = notices.numbers(case)
+    assert (number["cause"], number["ended"]) == ("upgrade", 1)
+    assert [(n["decisionId"], n["verdict"]) for n in case.receiver.sent[before:] if "decisionId" in n] == [
+        ("!000", "불합격")]
+    with decision_records.connection(case.receiver.directory) as db:
+        assert db.execute("select id, sure from mes.notice_told where id like '!%'").fetchall() == [("!000", 1)]
+        assert not db.execute("select 1 from mes.notice_corrections where id='!000'").fetchone()
 
 
 def _renamed_at_once(tmp_path, monkeypatch, count):

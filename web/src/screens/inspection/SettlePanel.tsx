@@ -172,7 +172,8 @@ function Held({ projectId, photo }: { projectId: string; photo: string }) {
     enabled: Boolean(access),
     refetchInterval: 30_000,
   });
-  if (preparingRecords(claims.failureReason)) return <PreparingRecords />;
+  if (preparingRecords(claims.failureReason))
+    return <PreparingRecords error={claims.failureReason} />;
   const until = claims.data?.items.find((item) => holds(item, photo))?.claimExpiresAt;
   return <p role="status">{M.settle.held(until ? formatTimeOfDay(until) : null)}</p>;
 }

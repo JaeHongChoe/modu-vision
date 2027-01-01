@@ -46,7 +46,7 @@ import { Card } from '../../components/Card';
 import { CheckIcon } from '../../components/icons';
 import { ZoomStage } from '../../components/ZoomStage';
 import { photoRenditions } from '../../domain/photoRenditions';
-import { firstEditorPhoto, nextEditorPhoto } from '../../domain/editorPhotos';
+import { detectionStripLabel, firstEditorPhoto, nextEditorPhoto } from '../../domain/editorPhotos';
 import { photoPixels } from '../../domain/pixels';
 import { displayPoint } from '../../domain/detectionGeometry';
 import { DetectionClasses } from './DetectionClasses';
@@ -57,7 +57,7 @@ import { goneKinds, KIND_GONE } from '../../domain/boxKinds';
 import { usualShape } from '../../domain/boxShape';
 import { usePageToast } from '../../components/Toast';
 import { WarningBox } from '../../components/Warning';
-import { detectionReadiness, detectionWarnings } from '../../domain/checks';
+import { detectionReadiness, detectionWarnings, editorDuplicateWarning } from '../../domain/checks';
 import { KEYBOARD_BOX, rectFromDrag, type Corner, type Point, type Rect } from '../../domain/boxes';
 import {
   boxCss,
@@ -79,6 +79,7 @@ import { proposalBox } from '../../domain/prelabel';
 import { RotatedControls, ShapePicker } from './RotatedControls';
 import { BoxCaption, CornerHandles, HeadArrow } from './RotatedParts';
 import { rotated as RM } from '../../messages.rotated';
+import { proposals as N } from '../../messages.proposals';
 import { ProposalLayer, ProposalSide } from '../prelabel/ProposalViews';
 import {
   useProposalReview,
@@ -238,12 +239,15 @@ export function DetectionEditor({
           : E.previousReview(positionOf(dataset, cur), reason),
       ),
     // 사전 박스 검수를 보내기 전에 이 사진의 박스 변경을 저장한다 (같은 리비전으로 보내게).
-    settle: async () => {
+    settle: async (action) => {
       if (!photo) return { ok: false };
       // 화면에 보이는 박스가 아직 저장되지 않았거나 그리는 중이면 제안 검수로도 사진을 확인하지 않는다.
       if (unfinished()) return { ok: false };
       const had = edits.hasChanges(photo.id);
       const ok = await edits.flush(photo.id);
+      // 화면에 있는 내 박스보다 새로운 것이 서버에 있다. 말하고 보인 뒤, 다시 누를 때 정한다.
+      if (ok && showNewer(photo.id, action === 'confirm' ? N.boxesDiffer : M.conflict))
+        return { ok: false };
       if (!had || !ok) return { ok };
       // 사진 이동 후에도 저장한 사진의 리비전을 쓴다. 화면의 refetch는 다음 사진을 가리킬 수 있다.
       const data = cache.getQueryData<Dataset>(keys.dataset(projectId));
@@ -254,6 +258,21 @@ export function DetectionEditor({
     },
     rules: confirmRules,
     stagePx: stageSize.read,
+  });
+  /** 내 저장 뒤에 다른 사람이 바꾼 사진이면 그렇다고 말하고 바뀐 박스를 보인다. 그 박스를 본 뒤의 누름만 센다. */
+  const showNewer = (id: string, why: string) => {
+    if (!edits.behind(id)) return false;
+    toast(currentPhoto.current === id ? why : E.previousReview(positionOf(dataset, cur), why));
+    edits.showStored(id);
+    act.changed(id);
+    return true;
+  };
+  // 사진을 새로 열면 서버에 있는 박스를 보인다.
+  const { showStored } = edits;
+  const openedId = useRef<string>();
+  useLayoutEffect(() => {
+    if (openedId.current !== photo?.id && photo) showStored(photo.id);
+    openedId.current = photo?.id;
   });
   const offer = useBoxOffer(
     projectId,
@@ -384,7 +403,7 @@ export function DetectionEditor({
   useClaimedPhoto(photo?.id, {
     shown: image.ready,
     unsaved: edits.pending || editingProposal,
-    revision: (photo && annotations[photo.id]?.revision) ?? 0,
+    revision: (photo && edits.revisionOf(photo.id)) ?? 0,
   });
   const locked = stageLocked || editingProposal;
   // 그리는 사이에 이름표 확인 요청이 열려 저장이 거절되면, 고칠 수는 없어도 거절된 변경은 되돌릴 수 있다.
@@ -434,7 +453,7 @@ export function DetectionEditor({
     },
     reviewed: photo ? reviewed(photo.id) : false,
     settle: async () => {
-      if (!photo || !(await edits.flush(photo.id))) return null;
+      if (!photo || !(await edits.flush(photo.id)) || showNewer(photo.id, M.conflict)) return null;
       const d = cache.getQueryData<Dataset>(keys.dataset(projectId));
       return d?.kind === 'detection' ? (d.annotations[photo.id]?.revision ?? 0) : null;
     },
@@ -821,7 +840,12 @@ export function DetectionEditor({
     const number = positionOf(dataset, cur);
     const say = (n: number) => toast(n ? L.confirmedBoxes(number, n) : board.markedNone(number));
     // 이미 확인한 사진은 다시 보내지 않는다. 옆 칸을 접었으면 그 상태를 말하는 곳이 없어 한 줄로 답한다.
-    if (review.view?.photo.reviewed && review.batch.confirmedAt && !edits.hasChanges(id)) {
+    if (
+      review.view?.photo.reviewed &&
+      review.batch.confirmedAt &&
+      !edits.hasChanges(id) &&
+      !edits.behind(id)
+    ) {
       if (panels.side === 'closed') say(review.view.photo.boxes.length);
       return;
     }
@@ -846,7 +870,8 @@ export function DetectionEditor({
     const id = photo.id;
     const next = nextEditorPhoto(list, listIndex, unreviewedOnly ? reviewed : undefined);
     void edits.confirm(id, 'boxes').then((ok) => {
-      if (!ok || currentPhoto.current !== id) return;
+      // 내 확인 뒤에 다른 사람이 바꾼 사진은 그 사람의 확인으로 넘기지 않는다.
+      if (!ok || currentPhoto.current !== id || edits.behind(id)) return;
       const data = cache.getQueryData<Dataset>(keys.dataset(projectId));
       const saved = data?.kind === 'detection' ? data.annotations[id] : undefined;
       // 저장하는 동안 박스를 또 바꿨으면 아직 확인 전이다. 이 사진에 머문다.
@@ -874,7 +899,7 @@ export function DetectionEditor({
     // 제안 유무와 관계없이 확인을 저장한 뒤에만 다음 사진으로 이동한다.
     const save = review.batch ? review.confirm() : edits.confirm(id, 'none');
     void save.then((ok) => {
-      if (!ok || currentPhoto.current !== id) return;
+      if (!ok || currentPhoto.current !== id || edits.behind(id)) return;
       const saved = cache.getQueryData<Dataset>(keys.dataset(projectId));
       if (
         !review.batch &&
@@ -943,6 +968,7 @@ export function DetectionEditor({
   const readiness = dataset.inputIssues
     ? { ready: false, reason: W.format.blocked(dataset.inputIssues.total) }
     : (server ?? detectionReadiness(dataset));
+  const duplicate = server && editorDuplicateWarning(dataset);
   const warnings = server
     ? server.warnings.map(({ cls: c, count }) => ({
         id: c,
@@ -1082,10 +1108,9 @@ export function DetectionEditor({
                 <span className="unconfirmed">{a.boxes.length}</span>
               ) : undefined;
             }}
-            ariaLabel={(p: Photo) => {
-              const n = annotations[p.id]?.boxes.length;
-              return `${p.file}${reviewed(p.id) ? M.reviewedAria : n ? L.openBoxesAria(n) : ''}`;
-            }}
+            ariaLabel={(p) =>
+              detectionStripLabel(p, reviewed(p.id), annotations[p.id]?.boxes.length)
+            }
             label={M.photoList}
           />
         )}
@@ -1116,14 +1141,17 @@ export function DetectionEditor({
             photo={photo}
             viewKey={'detection-editor:' + photo.id}
             classes={classes}
-            revision={annotations[photo.id]?.revision ?? 0}
+            revision={edits.revisionOf(photo.id) ?? 0}
             label={cls}
             allowed={canLabel}
             active={assisting}
             acceptPending={assist.pending}
             note={assist.note}
             changed={edits.hasChanges(photo.id)}
-            onMode={setArmed}
+            onMode={(on) => {
+              if (on) showNewer(photo.id, M.conflict);
+              setArmed(on);
+            }}
             onBusy={setAssistBusy}
             disabled={Boolean(locked || edits.pending || review.batch)}
             onRefused={(cause) => {
@@ -1535,6 +1563,9 @@ export function DetectionEditor({
               <DraftBar state={drafts} host={draftHost} />
             )}
             <div className="warns" hidden={assisting}>
+              {duplicate && (
+                <WarningBox tone="warn" title={duplicate.title} body={duplicate.body} />
+              )}
               {warnings.map((w) => (
                 <WarningBox key={w.id} tone={w.tone} title={w.title} body={w.body} />
               ))}

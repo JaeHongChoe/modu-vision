@@ -75,10 +75,10 @@ fi
     return root, env, tmp_path
 
 
-def run(site, script, *args, extra=None, timeout=60):
+def run(site, script, *args, extra=None, timeout=60, pass_fds=()):
     root, env, _ = site
     return subprocess.run(["bash", str(root / "deploy" / script), *args], cwd=root, capture_output=True, text=True,
-                          env={**env, **(extra or {})}, timeout=timeout, stdin=subprocess.DEVNULL)
+                          env={**env, **(extra or {})}, timeout=timeout, stdin=subprocess.DEVNULL, pass_fds=pass_fds)
 
 
 def free_port():
@@ -452,13 +452,25 @@ def test_a_service_that_ends_at_once_is_no_success(site):
     assert "접속 주소: https://" not in reply.stdout
 
 
+# The installer first refuses any existing listener. Bind now and make that very
+# socket listen only on enable. The parent's descriptor keeps it open for /dev/tcp.
+LISTEN = f"""'{sys.executable}' -c 'import os, socket
+socket.socket(fileno=int(os.environ["SERVICE_FD"])).listen()'"""
+
+
+def install_answering_service(site, manager, **extra):
+    stand_in(site, "systemctl", manager)
+    with socket.socket() as service:
+        service.bind(("127.0.0.1", 0))
+        port = str(service.getsockname()[1])
+        done = run(site, "install-service", "--port", port, "--self-signed", pass_fds=(service.fileno(),),
+                   extra={**extra, "SERVICE_FD": str(service.fileno())})
+    return port, done
+
+
 def test_a_service_that_answers_is_a_success(site):
     run(site, "install").check_returncode()
-    port = free_port()
-    listen = (f"{sys.executable} -c 'import socket, time; s = socket.create_server((\"127.0.0.1\", {port})); time.sleep(20)'"
-              " > /dev/null 2>&1 &")
-    stand_in(site, "systemctl", MANAGER.format(started=listen, state="active", step=0))
-    reply = run(site, "install-service", "--port", port, "--self-signed")
+    port, reply = install_answering_service(site, MANAGER.format(started=LISTEN, state="active", step=0))
     assert reply.returncode == 0, reply.stderr
     assert "서버가 응답합니다." in reply.stdout and f"접속 주소: https://localhost:{port}" in reply.stdout
 

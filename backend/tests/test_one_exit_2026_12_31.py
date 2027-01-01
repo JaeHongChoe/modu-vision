@@ -183,7 +183,7 @@ def test_a_page_is_made_again_when_the_moment_of_one_project_comes_meanwhile(clo
     if ends:   # it never ends: nothing that is over is given away
         with pytest.raises(shared_cards.ApiV2Error) as refused:
             shared_cards.one_answer(request, "q", LONG, compute)
-        assert (refused.value.status, refused.value.code) == (503, "records_preparing") and len(made) == shared_cards.ROUNDS
+        assert (refused.value.status, refused.value.code) == (503, "page_not_in_time") and len(made) == shared_cards.ROUNDS
     else:
         assert shared_cards.one_answer(request, "q", LONG, compute) == made[1] and len(made) == 2
     assert not shared_cards._answers
@@ -289,7 +289,8 @@ def test_a_page_waits_for_a_place_no_longer_than_it_has(monkeypatch, comes):
         assert served and not sent
     else:
         assert not served and sent[0]["status"] == 503
-        assert json.loads(sent[1]["body"]) == dict(code="records_preparing", message=held_now.PREPARING)
+        told = json.loads(sent[1]["body"])   # which says nothing of the records of any project
+        assert told["code"] == "page_not_in_time" and told["message"] != held_now.PREPARING
 
 
 def test_a_round_that_fails_forgets_what_was_found_before(case, monkeypatch):

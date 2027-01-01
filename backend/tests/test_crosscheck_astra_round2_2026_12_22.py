@@ -55,8 +55,9 @@ def test_late_policy_cannot_be_answered_by_an_older_card(session, inspection_pro
             if change == "rule":
                 peer.patch(base, json=dict(missRateTarget=.01)).raise_for_status()
             else:
-                peer.put(url, json=dict(secondCheckPercent=0 if change == "sampling" else 100,
-                                        secondCheckBlind=change != "blind")).raise_for_status()
+                # An off that names another setting beside it has to say what it read, so each change names itself only.
+                peer.put(url, json=dict(secondCheckPercent=0) if change == "sampling" else
+                         dict(secondCheckBlind=False)).raise_for_status()
 
         seen = interleaved(app, monkeypatch, "review_inspection", edit)
         end = finish(client, rid, card, visibleMs=800)

@@ -89,6 +89,8 @@ def test_every_write_binds_each_displayed_value_to_the_dispatched_payload(server
             target = {"previousSettings": previous, "requestedSettings": requested, "nextSettings": requested}
             if tool == "field_settings":
                 expected["body"]["expected"] = previous
+            elif tool == "review_settings":   # compared before the card is shown; the write is bound by the project's revision
+                del expected["body"]["expected"]
         if tool == "review_inspection":
             target["review"] = {k: args["body"][k] for k in ("revision", "policyRevision")}
         review = approval_values.ReviewedWrite.prepare(tool, schema, args, target)

@@ -30,15 +30,23 @@ interface Place {
 
 /**
  * 상태의 입력을 만드는 하나뿐인 곳. 제목, 모델 안내, 목록의 줄, 비교표와 카드가 모두 이것을 쓴다 (V44).
- * 지금의 보류는 운영 모델과 결과 화면이 보이는 모델만 묻는다. 후보마다 묻지는 않는다: 목록의 다른 줄은 저장한 평가의 판단이다.
+ * 지금의 보류는 운영 모델과 결과 화면이 보이는 모델만 묻는다. 후보마다 묻지는 않는다: 그 모델의 결과 화면이 이미 읽은 지금의
+ * 답이 있으면 같이 쓰고, 없으면 저장한 평가의 판단이라고 적는다 (V46).
  */
 export function useStandingInput({ project, modelId, item, operating }: Place): StandingInput {
   const asked = operating || modelId === (project.activeModelId ?? project.latestModelId ?? null);
-  const query = useRoutingForecast(project.id, asked ? modelId : null);
+  const query = useRoutingForecast(project.id, modelId, asked);
   return {
     model: item ?? null,
     needs: { goodLabel: !!project.normalLabelRequired },
-    holds: query.isError ? 'failed' : query.isFetching ? 'loading' : (query.data ?? 'unasked'),
+    holds: !asked
+      ? (query.data ?? 'unasked')
+      : query.isError
+        ? 'failed'
+        : query.isFetching
+          ? 'loading'
+          : (query.data ?? 'unasked'),
+    asked,
     operating,
     stopped: operating && (operatingStopped(project) || !!item?.filesUnreadable),
   };

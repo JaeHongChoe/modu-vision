@@ -18,6 +18,11 @@
 | 12. `test_a_stop_is_said_where_people_look` | The same lines as R781 | Product, caused by R755 | The same repair. The case is as it was | 12 of 12 before the merge, 12 of 12 after it, once each with the files held back |
 | 13. `test_decision_summary` · ten pages | 10,000 records were written past the index and no server runs in the case. A request helps for 4 s at most, then answers 503 | Case. The product is right | It waits until the records are read, then one request has to answer | 26 of 26 in the file, 1 of 1 with the help of a request cut to .3 s, where the old case failed |
 | 14. R790 · `test_a_repaired_project_costs_a_look_at_one_file` | The case moved the project folder while the server's notice loop was writing the ledger | Case. The project answers again by itself after about 5 s | The folder is exchanged only while no thread has a database in it open | Joint head: 2 of 20 runs red. Repaired: 20 of 20 |
+| 15. R797 · `test_a_photo_that_lay_in_the_folder_is_copied_as_a_re_check_until_a_person_passes_it` and R800 · `test_a_locked_inspection_file_is_no_damaged_project` | An inspection file that was only being written was answered as one that is lost | **Product** | A first notice waits, and a told pass and its copy stay, until three looks in a row over 10 s met a writer | Before 4 of 40 and 8 of 60 red. After 84 of 84 and 91 of 91 green |
+| 16. R804 · `test_two_told_passes_when_the_first_comparison_never_finishes_successfully` | The case read the second notice before it had arrived | Case | It waits until both receivers have heard something | 32 of 32 |
+| 17. R798 · the history of the decision records | One failed read in the background took the table and the open history away | **Product** | What was read stays, and the failure is told above it | Forced failure: old page red 1 of 1, new page 7 of 7 |
+| 18. R801 · "unable to open database file" | Why the opening failed in the rehearsal is not shown. Beside it: the help of a request that did not open once ended the page | **Product** | The help is tried again while the page waits | Forced failure: old product red, new product green |
+| 19. The pair of cases about reads of the assistant | Two files of others changed: the maintenance round and the clock of the session | Case | None new. Both were repaired earlier | 18 of 18, reversed 18 of 18, after a neighbour 30 of 30 |
 
 ## 1. One number and no message each, and finding B
 
@@ -249,8 +254,301 @@ The new case passes before and after the repair, because the product was right. 
 
 **What stays true for a customer.** A folder that is exchanged while the server runs can meet the same moment, and a copy taken during a write contains that write's open journal. If the old connection deletes this journal before it is rolled back, the copy can keep half a write. That was not seen here and is by reading only. Nothing of the kind can happen while the service is stopped, and the manual asks for that when a backup is taken.
 
+## 15. R797 and R800 · an inspection file that is only being written
+
+Measured on the development server. "Before" is the joint head a907586cb1, "after" is this branch with 7eaebbeef7 merged.
+
+**Cause, one for both.** While a connection commits, SQLite locks the inspection file for a few milliseconds. `carried.follows` answered `inspection_unavailable` to whoever asked in that moment, the same word as for a file that is lost. Three places acted on it: the notice that is being sent, the comparison of the copies, and the correction of notices that were sent.
+
+| | R797 | R800 |
+|---|---|---|
+| What the case saw | Two held photos after the restore instead of one | The copy of a passed photo in the 재검 folder |
+| What had happened | The first notice of a photo that had just been passed was 재검. 합격 followed 1.2 to 1.3 s later. The backup was made in between | The comparison took the copy out of the pass folder while the file was locked and put it back when the lock was gone, .3 to .4 s after the case looked |
+| Untrue for the customer | Yes. The receiver read "이 사진의 검사 파일이 없거나 읽을 수 없어 합격으로 두지 않습니다. 부품을 새로 검사하거나 서버 관리자에게 백업 복원을 요청하십시오." Nothing was wrong with the file | The sentence on the first page was right in every run: it never called the project damaged. The folder was wrong for that moment. The receiver heard nothing |
+| Trace | 2 of 28 first notices were 재검, both with the only reason `inspection_unavailable` | `_carry_out` → `_compare_due` → `_compare_passes` → `_compare` queued the move in 9 of 13 traced runs |
+
+The two held photos themselves were true. The restored server knew only 재검 for that photo, so it holds the pass until a person decides, and the page says so. What was untrue is the notice before the backup.
+
+**Repair (product).** The test files' existing cases are unchanged.
+
+- *One function says what busy is:* `record_wait.busy`, the database's own answers "busy" and "locked". A missing file, a file that is no database and one that does not open are not busy and act at once, as before.
+- *A first notice waits.* It is asked again after 5 s, like that of a project that is being changed. Nothing is told as a pass that was not read.
+- *A pass that was told, and its copy, stay.*
+- *Until three looks in a row have met a writer and the first of them is 10 s old* (`unstarted.BUSY_LOOKS`, `BUSY_SECONDS`), counted for each photo over all paths together. Looks less than 1 s apart count once. A look at the same photo that finds the file free ends the count, a retry does not. So two writers an hour apart end no pass. After the limit the pass is taken back as before.
+- *Such a photo is looked at again in every round*, by the copies and by the correction of notices. Without this the next look would have come with the turn of all copies (60 s, longer in a large project). If the ledger is locked when these photos are asked for, that is written to the log and the round of the project goes on.
+- *A person's reject acts at once*, as before.
+
+| During the busy time | Before | Now, up to the limit | After the limit |
+|---|---|---|---|
+| Receiver, first notice | 재검 with the sentence above | Nothing yet | 재검, as before |
+| Receiver, pass already told | Nothing in the traced runs | Nothing | 재검, then 합격 when the file is free |
+| Copy | 재검 folder, then back | Pass folder | 재검 folder, then back |
+
+**How often each path looks at one photo.** The file was kept locked, with the product's own intervals:
+
+| Path | Next look | Pass taken back after the first look | Measured |
+|---|---|---|---|
+| First notice | 5 s, at the next pass of the sender | At its third look, 10 to 15 s | 재검 told 12.4 s after the lock |
+| Told pass, correction of the notice | 2 s | 10 to 12 s | 재검 told 12.9 s after the lock |
+| Copy in the pass folder | First look with the turn of all copies, 60 s. Then 5 s | 10 to 15 s, and at most one round for the move | Out 15.2 and 15.3 s after the lock with a receiver. Without one the first look came after 54.7 s and the copy was out 65.6 s after the lock |
+
+So a pass stands at most about 15 s after the first look that could not confirm it. Counted from the start of the lock it is about 75 s for a copy without a receiver. The 60 s before the first look are not new: a file that is lost is noticed no earlier. When the file was free again the copy was back after .4 to .7 s.
+
+**Rate.**
+
+| | Before | After |
+|---|---|---|
+| R797 | 4 red of 40, load about 25 | 84 of 84 green, 22 of them on the final version, load 23 to 33 |
+| R800 | 8 red of 60, load about 25 | 91 of 91 green, 25 of them on the final version, load 23 to 33 |
+
+**New cases** in `test_unreadable_files_2026_12_24.py`: two looks that met a writer an hour apart move no copy and tell nobody anything, and the third does; the first notice waits; a file that is busy at every look, with pauses between, ends at the limit; a photo that met a writer is looked at in every round; a lost file and one that is no database are taken for lost at once.
+
+**What stays.** After the limit the receiver still reads the sentence of a lost file, also when the file is only locked for that long. While a file is busy, another reason that would end the pass is not looked at, so such a reason can act up to about 15 s later. A person's reject is excepted.
+
+## 16. R804 · the second of two told passes
+
+**Not the fault of section 15.** The case makes the comparison of a project fail on purpose. The project then counts as not started, no pass of it stands, and both receivers have to hear 재검: `heard == [["재검"], ["재검"]]`. A red run shows one 재검 and one empty list, in either order. The empty list is a notice that had not arrived yet.
+
+Measured in 38 runs, load 23 to 35: every 재검 carried the reason `pass_unconfirmed`, which `decision_records._published` gives while the settings count as lost. The busy answer and `inspection_unavailable` were not met once. In 25 of these runs the case was held open at the moment it looks. In 3 of them the second notice was still missing and came 4.1 to 4.3 s later, while the comparison went on failing.
+
+**Repair (case).** It waited for the folder of one photo and then read both receivers once. Now it waits, while the comparison still fails, until each has heard something new, whatever that is. The last check is unchanged, so a 합격 or a second notice is still red.
+
+**Rate.** Before, by the coordinator: 1 red of 6 on a0a14abe4e, none of 6 on each of two newer heads. After: 32 of 32 green, load 24 to 33. With a wrong word in the last check it is red (1 of 1).
+
+## 17. R798 · the history that goes while it is open
+
+**Cause (product).** The page of the decision records reads the day and the list again in the background, when the window gets the focus and at intervals. One failed answer was enough to take the table away, and with it the open history, the photo and the words being typed. The focus had no button to return to. The red run ends with exactly that: `toBeFocused`, "element(s) not found".
+
+**Repair (product).** What was read stays. The failure is told above it, with "아래에는 마지막으로 읽은 결정 기록을 표시합니다." Whoever has lost the right to the project (403, 404) still sees nothing of it.
+
+**Rate.** The failure is forced in the new case `web/e2e-http/records-stay.spec.ts`: old page red 1 of 1, new page green 7 of 7. How often a background read fails by itself in the rehearsal I did not measure.
+
+## 18. R801 · a ledger that does not open once
+
+**What was found.** The page of the operation trends has the ledger open and, while its index is not complete, opens it a second time to help. If this second opening failed once, the page ended with 503 `record_file_unreadable`, whose sentence asks for a backup to be put back. The records were in order.
+
+**Repair (product).** The help that did not open is tried again while the page waits. Only if it never opened is that error told.
+
+**What I could not show.** Why the opening failed in the rehearsal. Its log is no longer there. About 70,000 openings beside commits and rollbacks gave only "locked". With no file number left the same words appear, but I have no proof that this was the case there. The one line of the log had no failed request beside it, which points to the background fill. That one tries again after 5 s, so probably no page said anything untrue.
+
+**Rate.** The failure is forced in the new case in `test_list_waits_2026_12_30.py`: with the old product the variant "once" is red, with the new one it is green.
+
+## 19. The pair of cases about reads of the assistant
+
+**Cause.** Two files changed while only reads were asked. `resource_leases` belongs to the maintenance round of a neighbour's server, and no read writes a row there. The account file followed the clock of the session (R664).
+
+**Repair: none new.** Both were repaired earlier: each case has its own stores (`58f9367142`, on the joint head with `e27fa3b655`), and the clock of the session stands still.
+
+**Rate.** Before I looked further 10 of 10 green. On this branch the whole file has 18 passed in its order, 18 reversed, and 30 with the neighbour `test_a_lost_evaluation_starts_one_job` before it.
+
+## 20. The questions about R797 and R800, BF3, BF6 and R813
+
+### What was asked about this repair
+
+**1. A line record whose present answer is a non-pass.** The state "the notice of a line record waits for a busy inspection file" cannot occur. `line_inference.current_answer` is asked for records with source `api` only (`decision_records._answered`). `pass_stops` makes such a record a pass of the kind LINE, and `inspection_unavailable` comes from one condition, `inspection_there`, which is asked of inspected photos only. No condition of a line opens an inspection file, and neither does `current_answer`. The case `test_a_line_pass_never_asks_the_file_of_an_inspection` shows it. `_published` is unchanged for the busy file.
+
+**2. What becomes of a photo in `unstarted._busy`.**
+
+| | Who removes it |
+|---|---|
+| The limit ended the pass and the file never reads again | The entry stays while the file is busy and is compared in every round. It goes with the first look that finds the file free, or after 10 minutes without a look |
+| The inspection is deleted (it has to be archived first) | The next comparison of its copy or its notice, which finds no file to wait for |
+| A person or a newer answer ended the pass, or another condition does | The same two comparisons, and the next round of the follow-up loop (BF3) |
+| The record is gone (BF3) | The next round of the follow-up loop, 5 s: `unstarted.forget_photos` |
+| Neither a copy nor a receiver holds the photo any more | The same function, after 10 minutes without a look |
+| The project is removed | The removal itself (`unstarted.removed`) |
+
+An idle project ends with no entry. `test_an_idle_project_keeps_no_photo` counts 101 before one round of the loop and 0 after it: one photo that can be asked again and 100 whose records are gone.
+
+I had taken photos out of the rounds once their pass had ended at the limit, and took that back. When the look for the notice reached the limit first, the copy was not asked in the next round and stayed in the pass folder for more than 60 s (`test_wall_clock_default_threads[True]` of the reader, red once). `test_a_limit_that_another_look_reached_ends_the_copy_in_the_next_round` holds this now. Without an entry a round costs one look into a dictionary.
+
+**3. An inspection that is written for minutes.** One photo whose pass was told, five minutes, the product's own intervals:
+
+| How the file is written | Notices before the repair | Notices now | Moves of the copy before | Moves now |
+|---|---|---|---|---|
+| Held all the time by another program | 1 | 1 | 1 | 1 |
+| Commit after commit (about 4,400) | 1 | 1 | 7 | 1 and 3 |
+| 12 s held, 3 s free | 38, 40 and 40 | 0 | 6, 6 and 10 | 0 |
+| 20 s held, 3 s free | 26 | 0 | 10 | **24** |
+| 45 s held, 15 s free | Not measured | 10 (5 re-checks, 5 passes) | Not measured | 10 |
+
+Measured before BF4. The numbers after it are in section 21.
+
+- *Photos:* every told or copied pass of that inspection that is looked at meanwhile stands in `_busy`, in the measurement all 100 of 100. They stay there until their file is free.
+- *One round:* .02 to .045 s of processor time for 100 photos, in the comparison of the copies (every 5 s) and in that of the notices each. It grows with the number of photos and lasts as long as the file is busy. By calculation 10,000 passes would need 2 to 4.5 s for one look; I did not measure that.
+- *It can alternate.* A pass that ended at the limit comes back with the first look that finds the file free, and can end again 10 s later. The hold has to be longer than the limit, again and again. The copy does this more often now than before the repair, because a photo that met a writer is looked at more often.
+- *The rule against it* is BF4, in section 21.
+
+**4. `but or stops` in `live_copies._compare`.** While the check of the photo orientations runs, the comparison asks its questions with `but`, a second set that leaves this check out. Which inspection met a writer is known only to the set that asked. So with `stops` a busy file would have ended the pass while that check runs. About the drift watch both sets have the same settings and the same ledger and give the same answer. Shown by `test_a_moment_of_the_watch_is_one_while_the_photo_orientations_are_checked_too`: the file stays for the first silent round and leaves in the second.
+
+**5. What does not wait for the writer.** `inspection_there` stands early in the list, so everything after it waited too. Now all conditions are asked while the file is busy, except those that need it:
+
+| Condition | Needs the file | While it is busy |
+|---|---|---|
+| `inspection_there`, `actions_read` | Yes | Wait |
+| `ledger_agrees` | Its first half (does the ledger follow the file). What the record itself says does not | First half waits, second half is asked |
+| `basis`, `settings`, `inspection_region`, `model_files`, `change_watch`, `completion_signal` | Only for an old record that does not say what judged it | Asked. For such an old record they wait |
+| `not_repeated`, `second_person`, `unlinked_reject`, `stored_evaluation`, `region_evaluated`, `field_evidence`, `rejected_elsewhere`, `release` | No | Asked |
+
+What ends the pass is then also the reason that is told, not the busy file.
+
+**A gap in my first version, found by reading for point 5.** The file is opened twice: once for its change mark, once for the photo. A writer that came between the two gave `pass_unconfirmed`, which is no moment, and the copy left at once. An old record without its basis met this at every busy look. Both count as busy now.
+
+### BF6 · a late answer does not end the wait for a later writer
+
+A reader that had read the file, and said so only after another look had met a writer, removed that newer entry. The wait began again and the re-check came up to 5 s late. A photo that could be asked is noted only after its inspection file is closed, so no writer waits for that. Now each look at a file takes a number before it opens the file, and an entry goes only if the file was read by a look with a higher number than the newest one that met a writer. I took numbers and not times, because a clock can give two looks the same time. The number is taken before the file is opened, so in doubt the entry stays for one look more. The first lookup of an entry is under the guard as well.
+
+### R813 · a line answer that is a non-pass while the drift watch is silent
+
+Asked ground by ground, with the watch silent and the stored record a pass:
+
+| Why the answer is no pass | Reason that is told | When the notice left, without the change |
+|---|---|---|
+| The first answer was a reject | That of the first answer | In the same turn |
+| A person rejected it | `operator_decision` | In the same turn, with a new number |
+| Nobody knows the first answer | `legacy_history` | The same |
+| It is not proven which part the photo shows | `capture_unproven` | The same |
+| A stored value that nobody can read | `stored_unreadable` | In the same turn |
+| An answer with a reason of its own on a record that still says pass (forced: the first answer is made unknown) | `stop_unconfirmed` | **Held until the watch answers or is lost** |
+
+The first four are stored on the record by `current_answer`, so the record is no pass any more when `_published` reads it. The fifth ends the pass before the watch is asked. A repeat whose source changed raises an error in `current_answer`, and its own notice replaces this one. `current_answer` does not ask the drift watch, so no answer says no pass because of its silence. **So I found no real record whose notice waited.** The gap was in the code: only the way the answers are stored kept it closed.
+
+**Repair (product).** In `decision_records._published`, if the answer has another reason than the stop itself, the moment of the watch does not hold the notice. An unreadable project and a pass with a silent watch wait as before. The two forced cases failed without the change and pass with it.
+
+**How long it could have waited:** 129.7 s, measured once with a forced answer. The moment lasts two rounds of 60 s, and the held notice is asked again after 2, 4, 8, 16, 32 and 64 s. **Other exits:** only the outbox. A line record has no copy, and a resend of the line gets the answer at once.
+
+### Four servers that stayed on the development server
+
+Both came from my own measurement for R798. It ran the browser specs under `timeout 200`. The setup starts its test server in a process group of its own, and Playwright does not call the clean-up when it is ended by a signal. So the server and its folder stayed. I ended both by their numbers. `web/e2e-http/global-setup.ts` now cleans up on SIGTERM and SIGHUP as well.
+
+**Correction: there were four.** Each of the two runs had also left the second server of the setup, the one with the opened release (`web.e2e-line.serve_opened`). I found them at the end of the next round, about 15 hours after their start, and ended both by their numbers. The clean-up of the setup ends both servers, and no later run left one.
+
+## 21. BF1, BF2, BF4 and BF5
+
+| Finding | Cause | Commit | Red before | Now |
+|---|---|---|---|---|
+| BF1 | The conditions are asked in the order of a list and the first ground ends the search, also one that is only a moment | `96514038bd` for the busy file, `2c826d9ac6` for the drift watch and the recount | The reader's three `test_known_stop_during_busy` | 3 passed, and 5 cases of mine |
+| BF2 | An old record of the model has its basis only in the inspection. The busy file was met there before it was counted | `96514038bd`, and `2c826d9ac6` for a damaged file | `test_old_model_pass_without_basis`, and `test_a_lost_or_damaged_file_is_not_taken_for_a_busy_one[no database-an old record of the model]` | 1 and 1 passed |
+| BF4 | A pass that ended at the limit came back with the first look that found the file free | `aef5c936b9` | `test_five_minutes_running_watch` | 1 passed |
+| BF5 | `notice_follow._beside` asked its page and the noted pictures, not the photos of the busy list | `33642f7a24` | `test_notice_while_orientation_check_runs` | 1 passed |
+
+### BF1 · what stands behind a moment
+
+A moment is a ground that only says that nobody can answer just now. There are three. The table names the conditions that stand behind each one in the list. Before, none of them was asked in that turn.
+
+| Moment | Photo, the model's pass | Photo, a person's pass | Line, the model's pass |
+|---|---|---|---|
+| The file is being written (`inspection_there`) | All that follow. Asked now, except `actions_read`, and `basis`, `settings`, `inspection_region`, `model_files`, `change_watch` and `completion_signal` for an old record without its basis | `ledger_agrees`, `unlinked_reject`, `rejected_elsewhere`. Asked now. `actions_read` needs the file | Cannot occur: no condition of a line opens that file |
+| The watch is silent (`change_watch`) | `stored_evaluation`, `region_evaluated`, `field_evidence`, `rejected_elsewhere`, `release`, `completion_signal` | Cannot occur: the watch is not asked | `being_written`, `rejected_elsewhere`, `release`, `line_offered` |
+| The evidence is recounted (`field_evidence`) | `rejected_elsewhere`, `release`, `completion_signal` | Cannot occur | Cannot occur |
+
+- **The rule.** `Stops._first` goes on behind a moment. If a condition behind it objects with a ground that is none, that ground ends the pass in this turn, for the copy and the notice. Only where nothing else objects does the pass stand for the moment. `rejected_elsewhere` was asked beside the list already.
+- **Every cell has a case.** `test_a_moment_hides_no_condition_behind_it` reads the conditions from the list itself, lets each one object and expects its ground. It does not depend on where `completion_signal` stands (R812).
+- **The example of the ruling.** The release closes while the watch is silent for its first round. Copy and receiver get the re-check in that turn, with `automatic_pass_not_offered`. After the second silent round nothing changes, and no second notice is sent (`test_a_release_closed_while_the_watch_is_silent_ends_the_pass_in_that_turn`).
+- **Two moments at once.** A silent watch does not end the wait for a busy file. The limit of the file counts (`test_a_silent_watch_does_not_end_the_wait_for_a_busy_file`).
+
+### BF2 · an old record without its basis
+
+At 0 and 5 s the receiver has the pass and the file lies in the pass folder. At 10, 60 and 300 s the receiver has one re-check and the file lies in the review folder. They agree at every look.
+
+**A second gap.** If the file of such a record was damaged and not busy, the answer was "nobody can say", and the receiver kept the pass. It hears the re-check `inspection_unavailable` now, like for any other record.
+
+### BF4 · one re-check and one pass
+
+A pass that ended at the limit comes back only after its file answered for 10 s without a look that met a writer. Such a look starts the 10 s again. The photo stays on the list exactly that long. With the reader's schedule of five minutes the receiver hears one re-check, and one pass when the writing is over. `docs/manual/limits.md`, item 41, says so.
+
+Five minutes with the intervals of the product, one run each on the development server, load 20 to 26:
+
+| How the file is written | Notices before BF4 | Notices now | Moves of the copy before | Moves now |
+|---|---|---|---|---|
+| 12 s held, 3 s free | 0 | 0 | 0 | 0 |
+| 20 s held, 3 s free | 0 | 1 re-check while it is written, 1 pass 41 s after | 24 | 1, after 14 s |
+| 45 s held, 15 s free | 5 re-checks, 5 passes | 5 re-checks, 5 passes | 10 | 1, after 15 s |
+
+**The last pattern still alternates for the receiver**, as the ruling allows: the file answers for longer than 10 s between two holds.
+
+- The pass is now given 10 s later than before, also after a single long hold.
+- The copy and the notice are looked at one after the other. The first of them that finds the 10 s over ends the entry, and the other follows in its ordinary turn: up to 60 s for a copy, 2 s for every 50 told photos for a notice. Until then it says re-check.
+- A restart starts the count again.
+
+**How long we hold the file ourselves.** A second process opened every inspection file about every millisecond without waiting. Development server, load 29 to 41:
+
+| What was written | Refused | Longest | Together |
+|---|---|---|---|
+| Inspecting 100 photos (28.5 s and 20.5 s) | 103 and 101 times | 364 and 381 ms | 18.6 and 18.9 s |
+| 20 decisions of a person | 20 times | 416 ms | 4.0 s |
+| 40 decisions carried to another inspection | 40 times | 319 ms | 8.1 s |
+| Comparison at the start, 200 photos | None | | |
+| Rebuilding, 200 photos | 2 times | 47 ms | .1 s |
+| One decision in an inspection of 10,000 photos | Once | 188 ms | .2 s |
+| Comparison at the start, 2 × 10,000 photos (26.8 s) | 2 times | 203 ms | .4 s |
+| Rebuilding, 2 × 10,000 photos (5.5 s) | 2 times | 171 ms | .3 s |
+
+The process that asked so often also kept the writer waiting, so these times are upper bounds. The longest is 416 ms, a twenty-fourth of the limit. A restore runs while the service is stopped, so no reader meets it. What follows it is the comparison at the start.
+
+**But a running inspection writes again and again**, so several looks in a row can each meet another write. Measured with the shipped intervals:
+
+| Inspection | Looks that met a writer | Passes taken back |
+|---|---|---|
+| Live inspection with copies, 200 s, 92 photos told | 297 of 2,619 | 0 |
+| 500 uploaded photos, 169 s, 199 photos told | 8 of 3,114 | 0 |
+
+So our own inspections did not take back a pass here. One run each, at a load of 27 to 38. On a much slower disk I did not measure it.
+
+### The idle server
+
+The reader's `test_idle_cost`, once, two minutes each, for 0, 1, 100 and 5,000 photos without a record: 0.945, 0.988, 0.924 and 0.957 s of processor time. The reader had 0.944, 1.006, 1.051 and 1.375 s before BF3.
+
+### The reader's file
+
+Every changed line of `backend/tests/test_crosscheck_busyfile_2026_12_31.py` against `561589b906`:
+
+| Case | Old | New | Follows |
+|---|---|---|---|
+| `test_idle_cost` | `assert len(original(project)) == size` | `assert len(original(project)) == 0` | BF3, and the coordinator's answer to the second hand-in |
+| `test_follow_without_a_copy_turn` | `roll(told)`, then `assert told.heard() == [PASS, REVIEW, PASS]` | The same at 11, 16, 20.999 and 21 s: `assert told.heard() == [PASS, REVIEW, PASS][:2 if second < 21 else 3]` | BF4: 10 s of a free file |
+| `test_copy_without_a_notice_turn` | `retry_waiting`, `settle`, then `assert told.files() == [(1, PASS)]` | The same at 11, 16 and 21 s: `assert told.files() == [(1, REVIEW if second < 21 else PASS)]` | BF4 |
+| `five_minutes`, used by `test_five_minutes_external_writer` and `test_five_minutes_running_watch` | `site.clock.now = 300`, `roll(site)` | The same two lines at 300, 305 and 310 s | BF4 |
+| `test_five_minutes_running_watch` | `assert heard == [REVIEW, PASS] * (len(heard) // 2)` and `require(heard.count(REVIEW) > 1, False)` | `require(heard, [REVIEW])` and `require(site.heard(), [PASS, REVIEW, PASS])` | BF4: one re-check while it is written, one pass after. The old first line cannot hold for a single re-check |
+| `test_old_model_pass_without_basis` | Compared at the end only | Also at every look: `assert (told.heard(), told.files()) == (([PASS], [(1, PASS)]) if second < 10 else ([PASS, REVIEW], [(1, REVIEW)]))` | BF2: receiver and folder agree at 0, 5, 10, 60 and 300 s |
+| `test_known_stop_during_busy` | Mark `xfail(strict=True)` BF1 | No mark | BF1 repaired |
+| `test_old_model_pass_without_basis` | Mark BF2 | No mark | BF2 repaired |
+| `test_no_more_work_after_record_disappears` | Mark BF3 | No mark | BF3 repaired |
+| `test_five_minutes_running_watch` | Mark BF4 | No mark | BF4 repaired |
+| `test_notice_while_orientation_check_runs` | Mark BF5 | No mark | BF5 repaired |
+| `test_reader_finishes_after_new_writer` | Mark BF6 | No mark | BF6 repaired |
+
+`test_idle_cost` stands in `scripts/ci/skipped-everywhere.txt` and its variable in `scripts/ci/nowhere.py`: no lane runs it, it takes about nine minutes by hand. The lane guard is green.
+
+## 22. R843 · the comparison without a photo to enlarge
+
+`web/e2e-http/compare-unseen.spec.ts`, the detection form. Seen twice in hosted runs, where it waited for a button '크게 보기' until its limit of 40 minutes.
+
+**It is the second of the three: the comparison ended, and there was no photo to enlarge.** On the development server it showed in 1 of 4 runs of the detection form. At the moment of the wait:
+
+- The comparison request was answered with 202, and the page read the result with 200 after 17 s.
+- The server had a result for all 60 photos and no photo that the two models answered differently. Both detectors marked nothing on any photo.
+- The page showed the table, the sentence that both models missed 30 of 30 defects, and the open list "찾은 위치나 판정이 다른 사진 0장".
+
+The hosted runs kept no page. That they had the same state follows from the line they stopped at: the table was already shown, so the comparison had ended and the page had read it.
+
+**The expectation of the test is wrong, not the page.** The list holds only photos that differ, and the page says that there are none. The test trains two detectors for some minutes without weights. In all 4 runs the second one found nothing. The test passed only when the first one had happened to learn something, 3 times of 4. The product does not offer a detector that learned nothing; the test server leaves that check out for detectors (`global-setup.ts`).
+
+**Repair.**
+
+- After both trainings `web/e2e-http/fixed_detector_fixture.py` lets the first detector mark the same place on every photo, and measures its evaluation again. The second one stays as it was trained. The training, the comparison and the page are the real ones, and no expectation was changed.
+- The waits for the result (120 s) and for the photo (30 s) have limits of their own. Past them the message says which of the three it was, with the counts of the server, the lists on the page, its text, and every answer it received with its time. The run that failed was read from this message.
+
+After it: detection 3 of 3 and segmentation 3 of 3, load 29 to 40. The segmentation form keeps two trained models. In these three runs both of its models found places, so it did not come near the state. If it ever does, the message says so.
+
 ## What a reader should try
 
+- **R798:** the second page of the records while the background read fails. A failed read after the words of the search were changed: the old list must not stand under the new words. A project that is removed while its history is open.
+- **R801:** a ledger that is really damaged, met by the help first: the page must still ask for the backup. A disk with no file number left for longer than the page waits.
+- **R797, R800:** a person's reject while the file is being written. Two writers with a free moment between that nobody looks at. A restart during the busy time: the count begins again. A project without a receiver.
+- **BF1:** the release closed, a drift hold or a person's reject, each while the watch is silent for its first round or the evidence is recounted. A line pass in the same state.
+- **BF4:** a file that is free for just under 10 s, again and again. A person's own pass given while the photo is still on the list. A restart in the 10 s. A project with thousands of told photos, where the copy and the notice come back at different times.
+- **BF3, BF6:** a record or a project deleted while its inspection file is being written.
 - **A:** a job that fails, not only one that ends well, between the look and the lock. Two pages that ask for different models at that moment. A prediction asked while the evaluation is being cancelled.
 - **B:** a ledger overwritten in place, with the same file identity. It is noticed only by its tables, and a lost setting is noticed one round late. An upgrade that adds a table must not drop the memory.
 - **C:** the doctor under another account, whose own service manager says "inactive". A collector started by hand that cannot write its status. A status file that cannot be read for longer than 2 s.
@@ -296,3 +594,100 @@ The joint head a0a14abe4e is merged into this branch. On top of it only the file
 The first run left 17 files out, because two names in my list had run together, and the second run made up for them (380 passed, 5 expected failures, 2 skipped).
 
 The seven are seven of the nine above. The two of the project removal are green since the merge. Not repeated on the merged head: the withheld files, line, web, http and team.
+
+### After R797, R800 and R804
+
+7eaebbeef7 is merged into this branch. The last product and test change is `3022c4ded9`.
+
+| Check | Where, on which commit | Passed | Failed | Expected failures | Skipped |
+|---|---|---|---|---|---|
+| 201 backend files, every one that uses what I changed | Hosted, `3022c4ded9` | 9,020 | 3 | 59 | 34 |
+| The withheld file | Development server, `3022c4ded9` | 3 | 0 | 8 | 0 |
+| The 8 cases of a busy or lost inspection, three times at once | Development server, `3022c4ded9` | 24 | 0 | 0 | 0 |
+| The file of the R804 case, whole | Development server, `4c54029e5d` | 37 | 0 | 3 | 0 |
+
+**The three failed cases do not come from this repair.**
+
+- `backend/tests/test_release_lock_exits.py::test_the_lock_is_the_last_condition_and_is_about_the_models_own_pass_only`: the exit is `completion_signal` where the case expects `release`.
+- `backend/tests/test_stored_values_2026_12_26.py::test_damaged_photos_and_records_between_readable_neighbours`: `inspection.failed` meets a stored list where it expects a word and ends with `TypeError: unhashable type: 'list'`. A page with such a damaged record is then not given, so this one looks like a fault of the product.
+- `backend/tests/test_review_verdict_third_2026_12_19.py::test_rv3_5_a_watch_copy_of_a_photo_rejected_during_the_backup_leaves_the_pass_folder_after_the_restore`: known, see above.
+
+I ran the first two on the development server with my product changes and again with `backend/api` put back to 7eaebbeef7. Both failed both times with the same messages. I repaired neither.
+
+**The hosted customer life**, run 52946015352, on `5414225d97` (the product of `3022c4ded9`). FAILED lines counted in the whole logs. The summary of the tool shows only a part of them:
+
+| Job | FAILED lines | What they are |
+|---|---|---|
+| ubuntu-22.04, A | 55 | All about the correction warning |
+| ubuntu-24.04, A | 55 | The same 55 |
+| ubuntu-22.04, B | 8 | The correction warning of photos 1 to 8 |
+| ubuntu-22.04, C | 3 | The automatic return in the step `port` |
+| ubuntu-24.04, C | 4 | The same three and `kill-install: missing recovery command in journal` |
+
+I compared them line by line with four other full runs of the same day (52916445976, 52922155484, 52933930065, 52935483223). They have the same lines in every job, except the last one, which only this run has.
+
+**The line that only this run has.** The case ends an update by force, starts the service, waits 4 s and looks once in the journal for the command that returns to the old version. That text is written by the first step of the start (`deploy/require-data`, `deploy/prepared.py`), with the standard library only and before any file of this repair is loaded, and this branch changes nothing in `deploy` or `scripts`. The return that followed worked: the old version ran again, with 5 projects and 6 rows. The step stands in 33 kept logs and the line is missing in this one alone. So the line is unsteady and not from this repair. Why it was missing is not shown, because the journal is not kept: it may have been written after the 4 s, or the journal may not have counted a process that ended at once to the service. The case is not repaired. Proposed: it waits until the text is there, with a limit.
+
+### After R798, R801, the pair about reads, BF3, BF6 and R813
+
+78a5c29e06 and 561589b906 are merged into this branch. The last product and test change is `c6a35c27c1`. All of this ran on the development server on that commit, each file in a process of its own. Nothing hosted ran on it.
+
+| Check | Passed | Failed | Expected failures | Skipped |
+|---|---|---|---|---|
+| 45 backend files: my changed ones, the 33 that name `unstarted`, the three of the release lock, `test_line_timing` and the eight that always run | 1,446 | 3 | 17 | 3 |
+| Web: types, lint, format, the whole unit suite | 428 of 428 files | 0 | 0 | 0 |
+| `web/e2e-http/records-stay.spec.ts` | 1 | 0 | 0 | 0 |
+| The browser setup ended by a signal after 60 s | No server and no folder left | | | |
+
+**The three failed cases.** None of them comes from a change of mine:
+
+- `backend/tests/test_release_lock_exits.py::test_the_lock_is_the_last_condition_and_is_about_the_models_own_pass_only`: R812, `completion_signal` stands after `release` in the list.
+- `backend/tests/test_line_timing.py::test_every_reason_of_the_product_is_placed`: the reason `no_completion_signal` is not placed in the timing. It came with 5f9e3ed23a, which is in 78a5c29e06.
+- `backend/tests/test_every_test_has_a_lane_2026_12_30.py::test_every_test_runs_in_some_lane`: `test_crosscheck_busyfile_2026_12_31.py::test_idle_cost` is asked for by `MEASURE_BUSY_IDLE` and stands in no lane. It came with 561589b906.
+
+**The reader's file.** 27 passed, 2 expected failures (BF4, BF5), 1 skipped (`test_idle_cost`). I took out the marks of BF1 (3 cases), BF2, BF3 and BF6. The cases of BF1 and BF2 were already repaired by `96514038bd`. `test_idle_cost` was not run. Its line `assert len(original(project)) == size` expects that 5,000 photos without a record stay on the list for two minutes, which is what BF3 ends. It has to say 0 there.
+
+**Not run:** the whole backend suite, the other http and team specs, and the case above.
+
+### After BF1, BF2, BF4 and BF5
+
+The last product change is `aef5c936b9`. After it only `backend/tests/test_drift_join_2026_12_23.py` and one sentence of `docs/manual/limits.md` changed (`9acf8852b2`), then this report. All of it ran on the development server; the 46 files each in a process of their own. Nothing hosted ran, and the web files are those of `c6a35c27c1`.
+
+| Check | Commit | Passed | Failed | Expected failures | Skipped |
+|---|---|---|---|---|---|
+| 46 backend files: my changed ones, the reader's, those that name `unstarted`, the three of the release lock, `test_line_timing`, the shared reasons and the files that always run | `aef5c936b9` | 1,512 | 6 | 15 | 3 |
+| `test_drift_join_2026_12_23.py`, whole | State of `9acf8852b2` | 45 | 0 | 0 | 0 |
+| `test_line_timing.py`, whole, a second time | Product of `aef5c936b9` | 80 | 1 | 0 | 0 |
+| 13 backend files: the five that read `limits.md` and the eight that always run | `9acf8852b2` | 601 | 0 | 2 | 0 |
+| `test_idle_cost`, by hand | Before the commit of BF4 | 1 | 0 | 0 | 0 |
+
+The reader's file is among the 46: 29 passed, 1 skipped (`test_idle_cost`), no mark left.
+
+**The six failures:**
+
+- `test_drift_join_2026_12_23.py::test_what_changed_while_the_watch_was_silent_is_told_when_it_answers` and `::test_the_comparison_of_a_change_goes_on_from_the_first_record_that_waited`: they contradicted BF1, see below. Changed, now passed.
+- `test_release_lock_exits.py::test_the_lock_is_the_last_condition_and_is_about_the_models_own_pass_only`: R812, not of this branch.
+- `test_line_timing.py::test_every_reason_of_the_product_is_placed`: `no_completion_signal`, not of this branch. It failed again in the second run.
+- `test_line_timing.py::test_an_evaluation_that_does_not_end_leaves_a_note_for_every_request`: failed once. The request's limit of .3 s was over before the evaluation had begun. Passed in the second whole run and 5 of 5 times alone.
+- `test_line_timing.py::test_an_inference_that_outlives_its_deadline_is_measured_to_its_end`: failed once, and passed as often as the one before. The log says `Line response notes not recorded: DatabaseError`, so one write of the notes failed and the measured time was missing from the record. **The cause is open.** This branch does not change `backend/line_timing.py` in this round. By reading, a measured time (`slot`) whose write fails is not tried again and its minute is not marked: `_write` marks only the requests.
+
+**Two cases changed for BF1.** Both let the stored evaluation refuse the model while the watch was silent, and expected that the receiver hears nothing until the watch answers. The stored evaluation stands behind the watch, so by the ruling the pass ends in that turn.
+
+| Case | Old | New |
+|---|---|---|
+| `test_what_changed_while_the_watch_was_silent_is_told_when_it_answers` | The refusal is there during the silence | What stands behind the watch objects only from the moment the watch answers (`seen_only_with_the_watch`). The expectations are the same |
+| `test_the_comparison_of_a_change_goes_on_from_the_first_record_that_waited` | The same | The same |
+
+Both still hold that a change that waited is compared later. The old situation is a case of its own with the new expectation: one re-check in the first silent round and no second notice when the watch answers (`test_what_changed_while_the_watch_is_silent_is_told_at_once_when_it_ends_the_pass`).
+
+**Not run:** the whole backend suite, the files that name only `pass_stops`, `decision_records`, `notice_follow` or `live_copies` (as told). `test_one_verdict_at_every_exit` ran only in part, before the commit of BF1: 32 passed.
+
+### After R843
+
+| Check, development server | Passed | Failed |
+|---|---|---|
+| Detection form before the repair, with the new message | 3 | 1 |
+| Detection and segmentation form after the repair, three times each | 6 | 0 |
+| Types of the web, lint and format of the changed spec | All | 0 |
+
+**Not run:** the classification form of the same file, which has no changed line, the other http specs, and anything hosted.

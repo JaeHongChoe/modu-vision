@@ -629,6 +629,41 @@ def test_a_long_reading_beside_a_decision_takes_no_project_from_a_page_unsaid(ma
     threads = [threading.Thread(target=reads), threading.Thread(target=decides)]
     threads[0].start()
     assert reading.wait(5)
+    row = f"inspection/{case.run.rsplit('/', 1)[1]}-1"   # as 오늘 names it
+    from backend.api.v2 import shared_cards
+
+    commits, snapshots, kept = [], {}, None
+    snapshot = review_queue._inspection_snapshot
+
+    def observed(db, *args, **kwargs):
+        # readAt identifies the selected computation. It may have begun before it could open the ledger.
+        note = shared_cards._note.get()
+        if note and page == "today":
+            assert db.in_transaction
+            verdict, = db.execute("select json_extract(body,'$.verdict') from mes.decisions where id=?", (case.id,)).fetchone()
+            key = datetime.fromtimestamp(note.began, timezone.utc).timestamp()
+            snapshots[key] = time.time(), verdict
+        return snapshot(db, *args, **kwargs)
+
+    case.monkeypatch.setattr(review_queue, "_inspection_snapshot", observed)
+    connection = inspection.record_wait.Ledger
+    record, finish = ledger.run_record, connection.__exit__
+
+    def mark(db, root, project_id, spec, pid, *args, **kwargs):
+        result = record(db, root, project_id, spec, pid, *args, **kwargs)
+        if root == case.root and pid == 1:
+            db.reviewed = True
+        return result
+
+    def commit(db, *exc):
+        reviewed = getattr(db, "reviewed", False) and db.in_transaction and exc[0] is None
+        result = finish(db, *exc)
+        if reviewed:
+            commits.append(time.time())
+        return result
+
+    case.monkeypatch.setattr(ledger, "run_record", mark)
+    case.monkeypatch.setattr(connection, "__exit__", commit)
     threads[1].start()
     time.sleep(.7)
     began = time.monotonic()
@@ -644,14 +679,28 @@ def test_a_long_reading_beside_a_decision_takes_no_project_from_a_page_unsaid(ma
                         "search": (case.base + "/decision-search", dict(verdict="재검"))}[page]
         answer = case.api.get(path, params=params)
         code, body, name = answer.status_code, answer.json(), case.project["id"]
+        if page == "today" and name in (body.get("readAt") or {}):
+            kept = datetime.fromisoformat(body["readAt"][name]).timestamp()   # when its figures were read
+            assert 0 <= time.time() - kept < 15 and name not in body["unavailable"], body
         said = {"home": lambda: [p["projectId"] for p in (*body["items"], *body["uncounted"], *body["stoppedProjects"])],
-                "today": lambda: [name] if case.run in str(body["items"]) else [*body["unavailable"], *(body.get("readAt") or {})]}.get(page, lambda: [name])
+                "today": lambda: [name] if any(item["id"] == row for item in body["items"]) else list(body["unavailable"])}.get(page, lambda: [name])
         named = code == 503 or name in said()
     took = time.monotonic() - began
     for thread in threads:
         thread.join(40)
     print("BESIDE", page, code, f"{took:.1f} s", "decision", answers, "project there", named, str(body)[:600])
     assert answers == [200]
+    decides_at, = commits
+    if kept and not named:
+        # The very transaction that supplied these figures must have seen the committed decision.
+        read_at, verdict = snapshots[kept]
+        assert read_at >= decides_at and verdict == "불합격", (kept, decides_at, snapshots)
+        print("READ", f"{read_at - decides_at:.1f} s after the decision was committed")
+        end = time.monotonic() + 30
+        while name in ((now := case.api.get(path, params=params).raise_for_status().json()).get("readAt") or {}) or now["unavailable"]:
+            assert time.monotonic() < end, now
+            time.sleep(.2)
+        named = all(item["id"] != row for item in now["items"])
     assert named, body
 
 

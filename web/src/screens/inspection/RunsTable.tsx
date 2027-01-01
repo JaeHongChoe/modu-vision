@@ -8,6 +8,7 @@ import { inspection as M } from '../../messages';
 import { limited as L } from '../../messages.access';
 import { lifecycle } from '../../messages.lifecycle';
 import { runStart as RS } from '../../messages.review';
+import { WithdrawalMark } from './WithdrawalWarnings';
 import { RunStatus } from './RunStatus';
 import { ReceptionFailure } from './ReceptionFailure';
 import { useReception } from './useReception';
@@ -78,6 +79,7 @@ export function RunsTable({
                 <td>{runSource(r) || '—'}</td>
                 <td>
                   <RunStatus run={r} reception={reception.of(r.id)} />{' '}
+                  <WithdrawalMark projectId={projectId} run={r.id} />{' '}
                   {r.deletedAt ? (
                     <Pill tone="bad">{M.deletedTag}</Pill>
                   ) : r.archivedAt ? (

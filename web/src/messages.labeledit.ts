@@ -126,6 +126,19 @@ export const labelEdit = {
   openPhoto: (photo: number) => `${num(photo)}번 사진 열기`,
 
   /** 사진 띠: 박스나 영역이 있지만 확인 전인 사진 */
+  boxes: (n: number) => `박스 ${num(n)}개`,
+  maskPainted: '마스크에 칠한 영역 있음',
+  maskEmpty: '마스크에 칠한 영역 없음',
+  pair: '이 쌍 확인',
+  review: (n: number) => `중복 확인 · ${num(n)}쌍`,
+  compareCopies:
+    '프로젝트 전체의 중복 사진입니다. 두 사진의 확인 상태와 저장한 내용을 대조하십시오.',
+  noTransfer: '제외한 사진의 박스나 마스크는 남은 사진으로 옮겨지지 않습니다.',
+  cannotExclude: '사진을 등록한 사람이나 프로젝트 담당자에게 제외를 요청하십시오.',
+  excludeOne: (name: string) => `‘${name}’ 제외`,
+  remaining: (n: number, total: number) => `같은 사진 ${num(total)}장 중 ${num(n)}장이 남았습니다.`,
+  noneLeft: '남은 사진이 0장입니다. ‘제외한 사진’에서 되돌리기를 선택하십시오.',
+  remainingUnknown: '남은 사진 수를 확인하지 못했습니다.',
   areaFlag: '영역',
   openBoxesAria: (boxes: number) => `, 박스 ${num(boxes)}개, 확인 전`,
   openAreasAria: ', 영역 있음, 확인 전',

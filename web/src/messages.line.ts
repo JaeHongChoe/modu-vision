@@ -663,6 +663,7 @@ export const line = {
     query: '조회',
     loading: '결정 기록을 읽는 중입니다.',
     failed: '결정 기록을 읽지 못했습니다.',
+    stale: '아래에는 마지막으로 읽은 결정 기록을 표시합니다.',
     empty: '이 기간에 기록된 결정이 없습니다.',
     time: '시각',
     name: '사진',

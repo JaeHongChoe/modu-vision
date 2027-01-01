@@ -9,7 +9,7 @@ import time
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Query, Request
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_serializer
 
 from backend import inspection_device, release_gate
 from backend.assistant.catalogue import policy
@@ -184,6 +184,7 @@ class PassCopyIssue(BaseModel):
     path: str | None = Field(None, description="where the folder a person has to look into is on the server; "
                              "managers and administrators")
     folderChanged: bool = Field(False, description="waiting: the connected folder is not the one the copy was put in")
+    passFolderMissing: bool = Field(False, description="Only for missing copies. The pass folder itself was absent.")
     warnsPhoto: bool = Field(description="This copy is a reason for a warning on the photo and its inspection.")
     inPassFolder: bool = Field(False, description="This copy is included in the inPassFolder count.")
     # Of a copy that waits: the verdict folder it lies in now (absent: not known) and the one it belongs in. Of one that was
@@ -199,6 +200,13 @@ class PassCopyIssue(BaseModel):
                                 "acknowledge it with")
     other: str | None = Field(None, description="found, elsewhere: a second, different file that had the same name and was "
                               "kept. replaced: the name the file had in the pass folder")
+
+    @model_serializer(mode="wrap")
+    def _missing_only(self, serialize):
+        data = serialize(self)
+        if self.state != "missing":
+            data.pop("passFolderMissing", None)
+        return data
 
 
 class FolderNotCompared(BaseModel):
@@ -248,6 +256,7 @@ class PassCopyIssues(BaseModel):
     unlisted: int = 0
     noted: int = 0
     folderChanged: int = Field(0, description="how many of the waiting ones have another folder in the place of theirs")
+    passFolderMissing: int = Field(0, description="Missing copies whose pass folder was absent, across all pages.")
     warnsPhoto: int = Field(description="Number of copies that warn on their photo, across all pages.")
     inPassFolder: int = Field(0, description="Number of copies of withdrawn passes that may still be in the pass folder, "
                               "including those requiring manual removal.")

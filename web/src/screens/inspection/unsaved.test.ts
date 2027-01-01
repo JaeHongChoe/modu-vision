@@ -88,10 +88,17 @@ describe('보낸 그대로 저장되었는가', () => {
     expect(storedAsSent({ ...stored, closureReason: '촬영 불가' }, sent)).toBe(false);
   });
 
-  it('사진 없이 남은 기록은 닫혔는지로 안다', () => {
-    const close = { revision: 0, choice: null };
+  it('SV20 사진 없이 남은 기록도 처리 내용이 같을 때만 이 창이 닫은 것으로 안다', () => {
+    const close = { revision: 0, choice: null, closureReason: '  별도 보관\n' };
     expect(storedAsSent(row(), close)).toBe(false);
     const handled = { note: '별도 보관', by: '검사자', at: '2026-01-01T00:00:00Z' };
     expect(storedAsSent(row({ handled }), close)).toBe(true);
+    expect(storedAsSent(row({ handled }), { ...close, closureReason: '다시 확인' })).toBe(false);
+    expect(
+      storedAsSent({ ...stored, closureReason: '가  나' }, { ...sent, closureReason: ' 가  나 ' }),
+    ).toBe(true);
+    expect(
+      storedAsSent({ ...stored, closureReason: '가 나' }, { ...sent, closureReason: '가  나' }),
+    ).toBe(false);
   });
 });

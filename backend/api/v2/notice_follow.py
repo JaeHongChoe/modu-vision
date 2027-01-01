@@ -34,6 +34,7 @@ import sqlite3
 import time
 from contextlib import closing
 from datetime import datetime, timezone
+from pathlib import Path
 
 from . import store, stored_values
 from .decision_reasons import reason_details
@@ -68,6 +69,9 @@ def schema(db):
     # The last notice in the queue before a change was compared. ``sure``: it is known to be from before the change itself, too.
     db.execute("""create table if not exists mes.notice_start(
         change text primary key, after integer not null, sure integer not null) without rowid""")
+    if (db.execute("select 1 from mes.sqlite_master where name='notice_changes'").fetchone()
+            and not db.execute("select 1 from pragma_table_info('notice_changes','mes') where name='opening'").fetchone()):
+        db.execute("alter table mes.notice_changes add column opening text")
     if db.execute("select 1 from mes.sqlite_master where name='notice_told'").fetchone():
         if not db.execute("select 1 from pragma_table_info('notice_changes','mes') where name='notices'").fetchone():
             db.execute("alter table mes.notice_changes add column notices integer")
@@ -101,7 +105,7 @@ def _create(db):
     db.execute("""create table if not exists mes.notice_changes(
         change text primary key, kind text not null, at text not null, done integer not null,
         ended integer not null default 0, standing integer not null default 0, lines integer not null default 0,
-        notices integer)""")
+        notices integer, opening text)""")
     db.execute("""create table if not exists mes.notice_change_items(
         change text not null, id text not null, before text not null, verdict text, primary key(change, id))""")
     db.execute("create index if not exists mes.notice_change_item on notice_change_items(id)")
@@ -144,6 +148,23 @@ def decided(db, identifiers):
     db.executemany("""delete from mes.notice_change_items where id=? and verdict is null
                       and change in (select change from mes.notice_changes where kind=? and done=0)""",
                    ((identifier, UPGRADE) for identifier in identifiers))
+
+
+def decided_elsewhere(db, identifiers):
+    """A person's decision also speaks for other notices of this picture.
+    Look up only their indexed pixels, and only during a first comparison.
+    The ordinary picture scan checks which receivers need a new notice.
+    """
+    if not db.execute("select 1 from mes.notice_changes where kind=? and done=0", (UPGRADE,)).fetchone():
+        return
+    for key in identifiers:
+        run, _, pid = key.rpartition("-")
+        rows = db.execute("""select id from mes.notice_told where pixels in (
+            select pixels from mes.photo_decisions where run=? and pid=?
+            union select pixels from mes.line_words where id=?
+            union select json_extract(case when json_valid(body) then body end,'$.pixels')
+                  from mes.decisions where id=?)""", (run, pid, key, key))
+        decided(db, (row[0] for row in rows))
 
 
 def queued(db, identifier, oid):
@@ -302,7 +323,7 @@ def _concerned(db, identifiers, models, differs):
 def follow(directory):
     """Compare the next records and queue what the receiver has to be told. One call is short; ``deliver`` makes it
     again and again."""
-    from . import carried, decision_records, pass_stops
+    from . import carried, decision_records, pass_stops, unstarted
 
     project = dict(project_dir=str(directory.parent))
     lost = _lost(directory)
@@ -334,8 +355,11 @@ def follow(directory):
             _held_without_address(directory, db, place["changed"])
             return
         looked = [pixels for pixels, in db.execute("select pixels from mes.notice_look limit 50")]
+        # Beside the pictures somebody spoke of: the photos whose inspection was being written when they were asked.
+        met = unstarted.busy_photos(project)
         rows = db.execute("""select t.id,t.verdict,t.sure,t.queued,d.body from mes.notice_told t left join mes.decisions d using(id)
-                             where t.pixels in (select value from json_each(?))""", (json.dumps(looked),)).fetchall() if looked else []
+                             where t.pixels in (select value from json_each(?)) or t.id in (select value from json_each(?))""",
+                          (json.dumps(looked), json.dumps(met))).fetchall() if looked or met else []
         seen = _seen.setdefault(str(directory), {})
         # A change is compared as fast as it goes, and how far it came is stored. The slow round starts anywhere.
         size = STEP if place["change"] else ROLL if time.monotonic() - seen.get("at", -ROLL_SECONDS) >= ROLL_SECONDS else 0
@@ -384,7 +408,7 @@ def _beside(directory, lost):
     """``follow`` while the check of photo orientations runs. The passes that ended for another reason are told now. How far a
     change was compared is not moved on, so that every record is compared once more after the check, and what a new version
     changed is counted then, as before."""
-    from . import decision_records
+    from . import decision_records, unstarted
 
     with decision_records.connection(directory) as db:
         opened = {change for change, in db.execute("select change from mes.notice_changes where done=1")}
@@ -394,8 +418,10 @@ def _beside(directory, lost):
         if place["change"] and not lost and not _evidence_follows(directory, db):
             return
         looked = [pixels for pixels, in db.execute("select pixels from mes.notice_look limit 50")]
+        met = unstarted.busy_photos(dict(project_dir=str(directory.parent)))   # as in ``follow``: in every round
         rows = db.execute("""select t.id,t.verdict,t.sure,t.queued,d.body from mes.notice_told t left join mes.decisions d using(id)
-                             where t.pixels in (select value from json_each(?))""", (json.dumps(looked),)).fetchall() if looked else []
+                             where t.pixels in (select value from json_each(?)) or t.id in (select value from json_each(?))""",
+                          (json.dumps(looked), json.dumps(met))).fetchall() if looked or met else []
         seen = _seen.setdefault(str(directory), {})
         # After a change every record once as fast as it goes, then the slow round.
         if seen.get("beside", (None,))[0] != place["mark"]:
@@ -554,12 +580,12 @@ def _changed(directory, change):
     return {**dict.fromkeys(back["standing"], False), **dict.fromkeys(back["ended"], True)}
 
 
-def settings_mark(directory, db):
+def settings_mark(directory, db, *, timeout=5):
     """What can concern every record: the settings, and the models that were stopped."""
     if _lost(directory):
         return UNREAD + "/"
     seen = _seen.setdefault(str(directory), {})
-    with closing(sqlite3.connect((directory / "catalog.sqlite").resolve().as_uri() + "?mode=ro", uri=True)) as catalogue:
+    with closing(sqlite3.connect((directory / "catalog.sqlite").resolve().as_uri() + "?mode=ro", uri=True, timeout=timeout)) as catalogue:
         body, counts = catalogue.execute("select body,counts from meta").fetchone()
     revision = hashlib.sha256((body + counts).encode()).hexdigest()
     if revision != seen.get("revision"):
@@ -612,7 +638,12 @@ def _differing(directory, db, rows):
             except decision_records.ODD:
                 passes, item = False, None
             _named(directory, identifier, body is not None and item is None)
-            if passes is WAITS:
+            if passes is None and item and item.get("sorting") and (not sure or verdict in PASS):
+                # The first release stored no sorting mark. Offer the class
+                # from the inspection just as the listing shows it. A refused
+                # correction remains due, an acknowledged class stays quiet.
+                found[identifier] = False
+            elif passes is WAITS:
                 waits.add(identifier)
             # (What was told can be damaged itself: then nobody knows it, and it is told again.)
             elif passes is not None and restored_passes.held(db, identifier):
@@ -655,6 +686,7 @@ def _passes(directory, item, state, stops, modes):
     from . import pass_stops, record_recovery, unstarted
 
     if not (said := _says_pass(directory, item, state, stops, modes)):
+        stops.no_pass(item)
         return said
     code = stops.reason(item)
     if code == record_recovery.UNAVAILABLE and unstarted.waited_for(stops.project, item.get("runId")):
@@ -791,12 +823,27 @@ def _on_their_way(directory, db, place, rows):
                                       for identifier, verdict, _, oid, body, _ in rows if oid in waiting])[0] or {}
 
 
+def _opening(db):
+    """Remember where the ordinary settings scan starts, even across a restart.
+    Never wait for the catalogue while creating the ledger. If it is busy,
+    prefer an individual correction over declaring the receiver informed.
+    """
+    path = next(path for _, name, path in db.execute("pragma database_list") if name == "mes")
+    if path:
+        try:
+            return settings_mark(Path(path).parent, db, timeout=0)
+        except (ApiV2Error, sqlite3.Error, OSError, TypeError, ValueError, KeyError):
+            return None
+
+
 def _open(db, change):
     """Which records have to be compared with what the new version makes of them: those the receiver was told of, and for
     the people of the project all the others that say pass. A receiver may have been registered after such a pass, or never.
     A record that ended being a pass with an earlier version is not counted again, unless somebody decided it since."""
-    db.execute("insert or ignore into mes.notice_changes(change,kind,at,done) values(?,?,?,0)",
-               (change, UPGRADE, datetime.now(timezone.utc).isoformat()))
+    if not db.execute("insert or ignore into mes.notice_changes(change,kind,at,done) values(?,?,?,0)",
+                      (change, UPGRADE, datetime.now(timezone.utc).isoformat())).rowcount:
+        return   # A finished comparison never runs again. A partial one already owns its list.
+    db.execute("update mes.notice_changes set opening=? where change=?", (_opening(db), change))
     db.execute("""insert or ignore into mes.notice_change_items(change,id,before)
                   select ?,id,verdict from mes.notice_told""", (change,))
     db.execute("""insert or ignore into mes.notice_change_items(change,id,before)
@@ -809,6 +856,35 @@ def _open(db, change):
     db.executemany("insert or ignore into mes.notice_changes(change,kind,at,done) values(?,?,?,1)",
                    ((later, UPGRADE, datetime.now(timezone.utc).isoformat())
                     for later in CHANGES[CHANGES.index(change) + 1:]))
+
+
+def _changed_since_opening(db, change, rows, differs):
+    """Settings are committed in the catalogue, never under a ledger lock.
+    Compare their mark again in the transaction that would count these rows.
+    Leave the new setting to the ordinary settings scan, except for passes
+    this release itself stops even with the settings unchanged.
+    """
+    from backend import release_gate
+    from . import carried, record_recovery
+
+    if not differs:
+        return set()
+    opening, = db.execute("select opening from mes.notice_changes where change=?", (change,)).fetchone()
+    if opening is not None and opening == _opening(db):
+        return set()
+    individual = set()
+    for identifier, *_, body in rows:
+        if identifier not in differs:
+            continue
+        item = record_recovery.readable(body)
+        if (not item or item.get("decisionSourceRun") or item.get("carriedDecision")
+                or carried.PASS_NOT_CARRIED in stored_values.reason_codes(item.get("reasons"))):
+            continue
+        if not item.get("humanVerdict") and not release_gate.automatic_pass():
+            continue
+        individual.add(identifier)
+    decided(db, individual)
+    return individual
 
 
 def first_start(directory, change):
@@ -852,7 +928,10 @@ def first_start(directory, change):
             differs, waits = _differing(directory, db, rows)
             if differs is None:
                 return False
+            individual = _changed_since_opening(db, change, rows, differs)
             for identifier, *_, body in rows:
+                if identifier in individual:
+                    continue
                 if identifier in waits:
                     continue   # counted when the drift watch answers
                 # (A restored record that no person has decided since is told as no pass: ``follow`` holds it.)

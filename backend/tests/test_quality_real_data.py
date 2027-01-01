@@ -71,6 +71,18 @@ def test_validation_policy_prioritizes_misses_and_accepts_project_override():
     assert p["selectedThreshold"] == .8501 and p["counts"]["missed"] == 0
 
 
+def test_a_threshold_of_one_sends_every_good_photo_below_it_to_a_person():
+    from backend.api.v2.verdict import called_good_counts
+    rows = [["ok", "ok", .9], ["ok", "ok", .9999], ["ok", "ok", 1.], ["ng", "ng", .9], ["ng", "ok", .9]]
+    before, after = (called_good_counts(rows, {"ok"}, line, .6) for line in (.6, 1.))
+    assert (before["review"], after["review"]) == (0, 2)
+    # At exactly 1 a good photo is not below the threshold: it is not sent.
+    assert called_good_counts([["ok", "ok", 1.]], {"ok"}, 1., .6)["review"] == 0
+    assert called_good_counts([["ok", "ok", .9999]], {"ok"}, 1., .6)["review"] == 1
+    # The defect that the model called good stays missed: a person who sees the photo is no finding of the model.
+    assert before["missed"] == after["missed"] == 1
+
+
 def test_empty_detection_pass_requires_validation():
     from backend.api.v2.verdict import detection_pass_evidence
     assert not detection_pass_evidence([], .6)["allowAutomaticPass"]
@@ -144,7 +156,15 @@ def test_finetuned_checkpoint_keeps_passes_withheld_without_crossfit(tmp_path):
         for now, before in ((moved["counts"], policy["counts"]), (moved["testCounts"], held_out)):
             # A higher ordinary threshold sends more photos to a person. It changes neither the photos nor the misses.
             assert all(now[key] == before[key] for key in ("total", "good", "defects", "missed")) and now["review"] >= before["review"]
-        assert moved["counts"]["review"] + moved["testCounts"]["review"] > policy["counts"]["review"] + held_out["review"]
+        # How sure this training is differs from one processor to the next, up to 1.0 for every photo, and then nothing
+        # moves (R818). The scores of the model itself say how many photos a person sees at each threshold.
+        scores = json.loads((model.parent / "validation_scores.json").read_text(encoding="utf-8"))
+        assert len(scores) == moved["counts"]["total"] > 0, scores   # every counted photo has a score: 0 == 0 proves nothing
+        assert all(isinstance(score, float) and 0 <= score <= 1 for _, _, score in scores), scores
+        reject = changed["effectiveDefectThreshold"]
+        for now, line in ((policy["counts"], .6), (moved["counts"], 1)):
+            assert now["review"] == sum(score < (line if called == "OK" else reject) for truth, called, score in scores
+                                        if truth == "OK" or called != "OK"), scores
         from zipfile import ZipFile
         package = api.get(base + f"/models/{job}/package")
         assert package.status_code == 200

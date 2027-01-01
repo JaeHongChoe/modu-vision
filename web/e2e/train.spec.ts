@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { designate } from './designate';
+import { look } from './look';
 
 // 만들기와 고급 학습(설정해서 학습 · 모델 목록과 비교 · 후보 시험). 가짜 어댑터 위에서 돈다.
 
@@ -224,6 +225,22 @@ test('설정해서 학습: 읽을 수 있는 이름, 한 번만 말하는 이용
   // 모델을 바꾸면 그 모델의 범위로 그린다
   await cards.nth(1).click();
   await expect(advanced(page).getByLabel('입력 크기', { exact: true })).toBeVisible();
+});
+
+test('처음부터 학습하는 검출은 최대 회차까지 기다리고, 사전 학습 가중치를 켜면 10회차를 기다린다고 보인다', async ({
+  page,
+}) => {
+  await page.goto('/p/recent-bracket/train/advanced/settings?fake=fast');
+  await advanced(page).getByText('학습 설정 바꾸기').click();
+  const patience = advanced(page).getByLabel('개선 없이 기다릴 회차');
+  const epochs = advanced(page).getByLabel('최대 회차');
+  await expect(epochs).toHaveAttribute('placeholder', '30');
+  await expect(patience).toHaveAttribute('placeholder', '30');
+  await epochs.fill('80');
+  await expect(patience).toHaveAttribute('placeholder', '80');
+  await look(page, 'detector-patience', patience);
+  await advanced(page).getByLabel('사전 학습 가중치 사용').check();
+  await expect(patience).toHaveAttribute('placeholder', '10');
 });
 
 test('범위를 벗어난 값은 보내지 않고, 서버가 GPU 메모리를 이유로 거절하면 시작하지 않았다고 알린다', async ({

@@ -5,6 +5,7 @@ import ast
 from contextlib import closing, nullcontext
 from datetime import datetime, timezone
 import json
+import os
 from pathlib import Path
 import sqlite3
 import subprocess
@@ -17,6 +18,7 @@ from backend.tests.test_upgrade_receipt_history import warnings
 
 FIRST = "1eb724fa74f1403d8def1695837ec59bdf05b1fe"
 SECOND = "9613fe3bc07bfb9f0d597f2ab9cae844ef5ed432"
+NO_FETCH = "Could not fetch the published notice writers from the public repository"
 
 
 def writers(revision, directory):
@@ -32,7 +34,11 @@ def writers(revision, directory):
         source = subprocess.run(["git", "show", f"{revision}:{path}"], cwd=Path(__file__).resolve().parents[2],
                                 capture_output=True)
         if source.returncode:
-            pytest.skip("This source snapshot does not include the published commits")
+            if os.environ.get("RECEIPT_FETCH_FAILED") == "1" and subprocess.run(
+                    ["git", "cat-file", "-e", revision + "^{commit}"], cwd=Path(__file__).resolve().parents[2],
+                    capture_output=True).returncode:
+                pytest.skip(NO_FETCH)
+            source.check_returncode()
         tree = ast.parse(source.stdout)
         tree.body = [f for f in tree.body if isinstance(f, ast.FunctionDef) and f.name in names]
         for function in tree.body:
@@ -129,3 +135,33 @@ def test_each_published_first_notice(tmp_path, monkeypatch, release):
         expected.add("line-5")
     monkeypatch.undo()
     assert set(warnings(tmp_path)) == expected
+
+
+@pytest.mark.parametrize("word, expected", [(None, "재검"), ("A", "분류 · A")])
+def test_the_first_sorting_writer_left_an_ordinary_review(tmp_path, monkeypatch, word, expected):
+    """No sorting flag, and the predicted name was not part of the ledger yet."""
+    from backend.tests.test_upgrade_receipt_history import confirm_offer
+
+    old = writers(FIRST, tmp_path)
+    root = tmp_path / "inspections" / "run"
+    root.mkdir(parents=True)
+    spec = dict(modelId="m", mode="sorting")
+    with monkeypatch.context() as writing, closing(sqlite3.connect(root / "run.sqlite")) as db, db:
+        writing.setattr(operation_trends, "schema", lambda *args: None)
+        writing.setattr(operation_trends, "record", lambda *args: None)
+        writing.setattr(inspection, "photo", lambda *a: dict(id=1, name="sample.png", verdict=None,
+                                                              decision=word, prediction="A"))
+        writing.setattr(inspection.carry, "read", lambda *a: {})
+        db.row_factory = sqlite3.Row
+        old.attach(db, tmp_path)
+        db.execute("insert into mes.hook values(1,'','')")
+        db.execute("create table run(spec text)")
+        db.execute("insert into run values(?)", (json.dumps(spec),))
+        old.run_record(db, root, "p", spec, 1)
+        first = json.loads(db.execute("select body from mes.outbox").fetchone()[0])
+        assert "sorting" not in first and "prediction" not in first and first["verdict"] == "재검"
+        db.execute("delete from mes.outbox")
+    assert warnings(tmp_path) == ["run-1"]
+    decision_records.restore_sorting(first, tmp_path, {})
+    assert first["verdict"] == expected
+    confirm_offer(tmp_path, monkeypatch, expected)

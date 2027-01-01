@@ -864,10 +864,10 @@ def test_the_enip_io_udp_port_must_be_free_too(line_pc, monkeypatch):
 
 def test_the_gateway_is_not_taken_for_stopped_when_its_status_is_fresh(line_pc, monkeypatch):
     site = line_pc.site
-    site.settings.update(mode="modbus-server", host="127.0.0.1", port=free_port())
-    site.gateway()  # running: the status file is the answer, and the port is rightly in use
     with socket.socket() as taken:
-        taken.bind(("127.0.0.1", site.settings["port"]))
+        taken.bind(("127.0.0.1", 0))
+        site.settings.update(mode="modbus-server", host="127.0.0.1", port=taken.getsockname()[1])
+        site.gateway()  # running: the status file is the answer, and the port is rightly in use
         taken.listen()
         rows, failed = site.check(monkeypatch)
     _expect(rows, "plc", "pass", "게이트웨이가 PLC와 연결되어 있고")

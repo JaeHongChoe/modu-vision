@@ -105,7 +105,7 @@ mkdir -p "$data/backups"
 stage=$(mktemp -d)  # not in the data folder: the service can write there, and tools run from here
 tools="$stage/tools"
 mkdir "$tools"
-tool_files=(site_time.py service_environment.py kept_line_photos.py data_names.py upgrade_comparison.py upgrade_changes.py restore_notices.py upgrade_return.py)
+tool_files=(site_time.py service_environment.py kept_line_photos.py data_names.py team_upgrade_precheck.py upgrade_comparison.py upgrade_changes.py restore_notices.py upgrade_return.py)
 kept="$data/.before-upgrade"
 way="$checkout/.team-previous"  # the tools of a return: the server cannot write there
 
@@ -474,8 +474,16 @@ finish() {
     exit "$status"
 }
 unverified=
-comparison_busy=
-tool_note() { [[ -z ${next:-} || -n $comparison_busy ]] || tool upgrade_comparison.py note "$data" "$next" "$1" || true; }
+tool_note() {
+    [[ -n ${next:-} ]] || return 0
+    local receipt=()
+    if [[ $mode != return ]]; then
+        # A busy check has no report. Never annotate an older attempt at this release.
+        [[ -s $stage/report-id ]] || return 0
+        receipt=(--report-id "$stage/report-id")
+    fi
+    tool upgrade_comparison.py note "$data" "$next" "$1" "${receipt[@]}" || true
+}
 trap finish EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM HUP
@@ -651,6 +659,7 @@ of_release backend.api.v2.inspection_retention "$data" ||
 if begun_earlier; then keep_running; fi  # the command that ``room`` names finds its programs there
 tool upgrade_return.py room "$data" "$checkout"
 blocked_help() {
+    (( $1 == 4 )) || return 0  # Only the tool can say that an approval would allow a switch.
     echo "전환하지 않았습니다. 원인을 해결하거나, 보고서를 확인한 관리자가 승인한 뒤 업그레이드를 다시 실행하십시오." >&2
     # The tool of this upgrade is a temporary file (docs/deploy.md); the release it belongs to is in the checkout.
     echo "  MV_DATA=$(printf %q "$data") bash <(git -C $(printf %q "$checkout") show ${next:0:12}:deploy/upgrade) --approve-comparison $(printf %q "$checkout") 보고서번호" >&2
@@ -659,13 +668,12 @@ comparison() {  # goes on with 0; a run that ends without an answer is a missing
     local kind=$1 rc=0
     shift
     rm -f -- "$stage/cause"
-    tool upgrade_comparison.py "$@" --cause "$stage/cause" || rc=$?
-    if ((rc == 5)); then return "$rc"; fi  # busy, nothing to approve
-    if ((rc != 0 && rc != 4)); then
+    tool upgrade_comparison.py "$@" --cause "$stage/cause" --report-id "$stage/report-id" || rc=$?
+    if ((rc != 0 && rc != 4 && rc != 5)); then
         rc=0
-        tool upgrade_comparison.py missing "$data" "$next" "$kind" --cause "$stage/cause" || rc=$?
+        tool upgrade_comparison.py missing "$data" "$next" "$kind" --cause "$stage/cause" --report-id "$stage/report-id" || rc=$?
     fi
-    ((rc == 0)) || blocked_help
+    blocked_help "$rc"
     return "$rc"
 }
 comparison capture_failed check "$data" "$next"
@@ -715,22 +723,18 @@ fi
 # The new release answers for itself too, before its service starts: until then no line input is open.
 compare_new() {
     PYTHONPATH="$checkout" .team-backend/bin/python "$tools/upgrade_comparison.py" compare "$data" "$stage/before.json" \
-        --cause "$stage/cause"
+        --cause "$stage/cause" --report-id "$stage/report-id"
 }
 if [[ -f $stage/before.json ]]; then
     rc=0
     rm -f -- "$stage/cause"
     compare_new || rc=$?
-    if ((rc == 5)); then
-        comparison_busy=1  # no new report: leave any earlier outcome for this release alone
-        exit "$rc"
-    fi
-    if ((rc != 0 && rc != 4)); then
+    if ((rc != 0 && rc != 4 && rc != 5)); then
         rc=0
-        tool upgrade_comparison.py missing "$data" "$next" comparison_failed --cause "$stage/cause" || rc=$?
+        tool upgrade_comparison.py missing "$data" "$next" comparison_failed --cause "$stage/cause" --report-id "$stage/report-id" || rc=$?
     fi
     if ((rc)); then
-        blocked_help
+        blocked_help "$rc"
         exit "$rc"
     fi
 fi

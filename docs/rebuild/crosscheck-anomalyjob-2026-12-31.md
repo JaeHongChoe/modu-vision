@@ -1,4 +1,6 @@
-Not signed. AJ1 meets stop 3 with the release opened for a test. AJ2 meets stop 2. Both reproduced on the development server. Neither changes the two closed values shipped in this release.
+Not signed. AJ4 reproduced a model-only pass after a failed check lost its warning and when the check never ran. This holds the signature under stop 3. Both release values remain closed as shipped.
+
+## First reading
 
 Read 2b480e01006c152f963b84f3bb967ede4263e2c5 after merging the integration stack, including 83e6f64e83. I compared the hand-in against a907586cb1. The only additions here are this reading and `backend/tests/test_crosscheck_anomalyjob_2026_12_31.py`. Test names below refer to that file unless qualified. All findings predate the hand-in. Each strict case catches only its own exception.
 
@@ -110,3 +112,134 @@ Counts are passed / failed / expected failures / skipped. Load is the one-minute
 - mvr at 23.77, b30f1d017, **22 / 0 / 0 / 0**. The complete `test_v2_synthetic_defects.py` with the development server's existing interpreters and weights, including both synthesis model records and good-only patch training.
 
 All launcher, pytest, test server and engine processes ended. No detached process was started. The checkout and temporary folder process inventory was empty, so there was no PID to stop. `mvr --drop` removed both folders. No test code changed after 7ba8d004c6.
+
+## Second reading
+
+I read 23f58d03edfb3affd9f6a52e253637402e87fde2 after merging the coordinator's stack, including 53d8a2d17d. The first reading above describes the earlier tree. The new cases are in `backend/tests/test_crosscheck_anomalyjob_second_2027_01_01.py` and `backend/tests/test_crosscheck_anomalyjob_patience_2027_01_01.py`. They use local synthetic photos. The first reading's AJ1 concerns a **present** mark. AJ4 asks what its **absence** proves.
+
+### Findings
+
+- **AJ4 · high, signature held, predates this round.** `backend/api/v2/pass_stops.py` 736–748, `inspection.py` 1141–1161, `backend/engine/model_files.py` 30–35 and 101–112. A successful check removes a file. A model from before the check, a worker skipping it and a failed check whose warning was lost have the same on-disk answer. The warning is outside the model fingerprint. Even a dangling warning path gives ENOENT. With a current binding, evaluation, designation, sufficient field evidence and both release values open, the model alone can pass a new photo. I expected a re-check until a completed check can be established. The strict cases of `test_a_new_photo` separate these histories. These are controlled models in those states, not a run of an older installation. An old pass lacking its model fingerprint has a different outcome below.
+- **AJ5 · medium, new comparison rule.** `scripts/acceptance/customer_api.py` 1657–1666, 1681, 3457 and 4298–4299. Give two project folders a model named m and put the mark only in the other project. The wildcard finds that file. The list accepts true, the held notice accepts the code, and the continued inspection accepts it in all three reason fields for the unmarked model. I expected the project and model together to identify the folder. `test_no_other_project_can_supply_the_mark` tests each rule. A controlled collision tests the comparator. I did not see one in a generated journey.
+- **AJ6 · medium, pre-existing difference in the new display path.** `backend/api/v2/training_options.py` 356–374, 493–508 and 1588–1591, `backend/engine/dense_auto.py` 31 and 112, `getitune_adapter.py` 39–45 and 170–171, `web/src/screens/train/SettingsView.tsx` 172–182 and 245–250. A GPU with the tiny pretrained weights, no larger weights and no edit in advanced settings shows 10. Empty options retain the automatic plan, which supplies 15. I expected the displayed default to describe that start. `test_unedited_settings_on_a_gpu_with_the_tiny_weights` simulates device and weight availability and reads the catalogue and recipe. No GPU work is required.
+- **AJ7 · high, older.** `backend/engine/patch_inspection.py` 101–118 and 171–178, `patch_runtime.py` 86–126, `finished_model.py` 24–26. The forward call runs out of memory on the only defective validation photo. The good photo scores .01. The patch reader converts the error to REVIEW, processing_failed and a null score. The saved row loses the reason. The check counts REVIEW versus OK as a successful distinction and leaves no warning. I expected a failed check or a failed training. `test_failed_patch_on_the_only_validation_defect` uses the runtime and evidence writer with a controlled forward call through the dense grid branch. The independent patch-family release policy still sets allowAutomaticPass to false (patch_family.py 168).
+- **AJ8 · medium, older.** `backend/engine/getitune_portable.py` 73–86, `getitune_runtime.py` 89–100 and `finished_model.py` 29–35. A nonfinite logit vector on the good photo and a finite correct defect produce first-class good with NaN confidence and second-class defect. The check reads only the class and leaves no warning. I expected the unusable prediction to stop scoring or mark the model. `test_nonfinite_classification` controls the session output.
+- **AJ9 · high, older.** `backend/engine/getitune_portable.py` 43–48, `getitune_detection.py` 381–391 and `finished_model.py` 72–82. The test graph emits one box with NaN confidence on dark photos and valid boxes on bright defects. The threshold filter drops every NaN. The check sees ordinary empty predictions on the good photos, with zero misses and zero rejected goods. I expected unusable output to leave a warning. `test_nonfinite_box_on_a_validation_photo` uses a real ONNX detector. AJ8 and AJ9 are controlled numeric faults. They do not measure how frequently an actual training produces one.
+
+- **AJ10 · high, older aggregate limitation extended to the new reason.** `backend/api/v2/inspection.py` 2741–2752 and 2844–2854, `held_now.py` 3–18, 269–301 and 495–523. Store one model-only pass, then mark the model. With both locks open, the current photo, ledger and report say 재검 with learning_check_failed. The inspection summary still says one 합격. The same discrepancy occurs for a stat error, a missing folder or an old record without a model fingerprint. I expected zero current passes and one re-check. The closed release holds the whole group, so the discrepancy disappears. The group summary considers a narrower set of conditions than the individual record. The separate model-level work item is not subtracted from that total. The suite already calls this limitation open for whole-period stops at `test_one_verdict_at_every_exit.py` 799–801 and 915–929. The new strict `test_earlier_photo` cases check the individual exits and copies before exposing the count. This discrepancy does not itself hand out a pass.
+
+- **AJ11 · medium, older, distinct from the automatic GPU plan.** `backend/engine/getitune_fit.py` 359–370 and 447–448, installed engine `backend/lightning/engine.py` 1054–1062 and `callbacks/adaptive_train_scheduling.py` 50–70, 83–104 and 154–170. Choose patience 1 and 36 epochs. With 100 batches per epoch the callback stays at 1. With seven batches the installed scheduler changes the interval to four epochs and patience to five validation checks. At training end it restores 1, the value read into the saved settings. I expected the chosen wait to apply or the adjustment to be shown. `test_one_round_chosen_in_the_settings` validates the advanced request and runs the installed engine's callback configuration, start and end hooks in its separate CPU interpreter, with controlled trainer lengths. This is a callback test, not a timed training. The adjustment depends on the interval and applies independently of device.
+
+### What counts as a completed check
+
+For classification, a missing row element raises and a provider exception in scoring normally ends training. The class comes from an argmax over the model vocabulary. That is no guarantee of finite evidence (AJ8). For detection, an evaluation exception reaches `require_learned` and a legitimate empty set has no maximum confidence. An invalid score can give the same empty set (AJ9, YOLOX and its rotated head). The native rotated decoder has a separate sigmoid and top-k path, where NaN also lacks an explicit finite check. I exercised only YOLOX. For segmentation, `segmentation_geometry.run_mask` 144–148 refuses nonfinite probabilities. `segmentation_runtime._rows` propagates failures before the check, and `compare` uses zero for no predicted region. That zero is a miss on a defective photo. For patches, a missing verdict key raises, but the routine failure path supplies a verdict (AJ7). For anomaly, `finished_model._anomaly` now checks every validation score for finite numeric membership in [0,1] whenever there is a validation defect. Without any defect it still returns None first, including when a good photo lacks a score. That is a deliberate no-comparison case. Held-out test scores do not decide it.
+
+### Order of training and evaluation
+
+The ordinary v2 classification snapshot has a saved assignment for each file. `dataset_loaders.ClassificationDataset` 463–487 and 517–540 reads class folders by file name and filters the saved splits. `getitune_adapter.in_draw_order` 63–80 and 152–158 then orders within each split and class by digest, with a file hash on a miss. Name and path break equal-byte ties. `getitune_fit` 141–165 appends the rows as given. `frozen_classifier_fit` 50–83 uses that order for extraction and folds, with the group digest from `splits.part_groups`. `dense_patch_fit` 191, 420 and 492 iterates recipe rows. Enhancement also numbers them in that order. I found no second sort by name in those consumers.
+
+Two limits remain. Without a saved split the standalone loader sorts file names then shuffles per class at 549–570, before the adapter sees the rows. A digest sort afterwards cannot repair membership. The v2 start writes its split at `routes.py` 2920. At a move, `automatic_training.rows_after_a_move` 228–265 first proves the file set, classes and splits, then `in_own_order` ranks by the final folder and file pair from the recorded recipe, preserving even an old order. Missing or incomplete recipes fall back to the folder reader's order. The ordinary unchanged evaluation uses the recipe directly. Search candidates use the separate held-out manifest path at `routes.py` 3556–3578, and a saved evaluation can be returned without recomputation. Equality concerns the ordered answers and metrics, excluding time and relocated paths.
+
+### Patience and retry
+
+`getitune_fit.py` 76–84 and 359–370 set the callback. An explicit value wins at setup, including 1 and 200 for detection. During fitting the engine can adjust it (AJ11). When the interval changes, the active patience is max(floor(configured patience / interval), 5) validation checks, after warmup. This explains why the stored value alone cannot establish the effective wait. Otherwise a scratch detector without a warm start waits its epoch limit, including an automatic GPU plan that initially said 15. A weighted or warm start keeps the recipe's patience or the engine's default. A named advanced model disables the automatic plan. The engine recipes use 10 for the detector, 5 for classification. An automatic CPU plan has no override. A weighted automatic GPU plan has 15 (AJ6). Split-only options also retain the automatic plan. The scratch learning-rate scheduler is a separate setting. Patches have their own range, and the native rotated model has no such field. The limit is a patience setting, not a guarantee that every round runs. The time budget can stop the trainer at validation (`getitune_fit.py` 293–298), as can cancellation or error. The best monitored recall checkpoint is retained.
+
+The failure card calls `begin()` (`TrainScreen.tsx` 335–355 and 548–560). It requests the current speed, size and device, or an automatic candidate budget. It does not restore an earlier advanced patience, warm start or model choice. The number from a previous advanced run therefore makes no prediction for this button. The Korean warning is conditional on leaving photos, labels and training conditions unchanged. It promises no improvement.
+
+### Pages, acceptance and tests
+
+The photo and conditions use “이 모델은 학습 성과를 자동으로 확인하지 못했습니다. 합격 후보는 사람이 확인합니다. 다시 학습하십시오.” The work list directs a person to designate a retrained model. The models panel, model standing and result line give the warning and ask for manual inspection. `pass_progress.build` 307–319 returns empty conditions and the release reason when closed. The open calculation adds a blocked other row at 150. The author's conditions test calls the inner function directly. The failure and pre-drawing notices say “사진·이름표·학습 조건을 바꾸지 않으면 다시 학습해도 결과가 거의 달라지지 않습니다.” The wording in the three manuals and update notes is formal and I found no promise of a pass. Read the maximum-round wording subject to the time limit above, and the dated warning about older detectors subject to whether a mark exists.
+
+The journey's published models predate the check. Its original automatic passes have no fingerprint, so the photo, rows, CSV, ledger, search and queue use the earlier `model_files_unconfirmed` rule. The counts, home and trends derive totals from that same set. The forecast hides the open conditions in this release. I found no fourth reason exception required for that snapshot. `another_photo` in continue compares its three fields with each other and requires nonempty text. Only the old STOP also requires the precise STOP sentence. A marked model's new sentence is not independently verified there. `held_details` checks notice detail against product wording. The check on the folder has the scope limitation in AJ5.
+
+In the customer comparator, a fixed false for learningCheckFailed became a match to the mark. The notice and photo rules became stricter, subject to AJ5. In the backend and web test diff against the first parent, the one loss of assertion coverage is in `test_same_photos_same_input_2026_12_31.given`. Even the unchanged-name case now replaces every display name with a common token. A mismatched display name alone could escape the old full-recipe comparison. It still compares ordered file content, labels and splits and adds renamed inputs and two families. The five strict marks removed were AJ1, AJ3 and the three AJ2 rename parameters. AJ1 and AJ3 lost only their decorators. AJ2's by_name helper became one generator over all six kinds with the same comparisons, inputs and exception. The comparison fixture adds a data root. Field tally, timing and shared-round guards add the reason. The exit matrix adds states and applicability. The browser width assertion moved intact into `look.ts` with both sizes and extra capture variants. Other new API, browser and unit assertions add coverage. The new open-door line assertion is conditional on a successful line control. The ten journey users are enumerated by the author's AST guard. The bypass replaces the worker's check with a no-op, leaving no mark. The guard recognizes the specified direct names and literal requests, without proving anything about indirect dynamic aliases.
+
+### The joined conditions and the exits
+
+`pass_stops.CONDITIONS` 956–975 asks model_files before learning_check, then line and the evidence questions. After rejected_elsewhere it asks completion_signal, release and finally line_offered. Learning applies to an own pass on both routes. It does not revoke a person's pass. Completion applies to the photo route's own pass. Both `learning_check_failed` and `no_completion_signal` occur in `upgrade_comparison.TOLD` 78–79. The latter set recognizes the reasons when comparing what a model would have said.
+
+The new-photo controls use the designated detector fixture. The network gives controlled boxes, the stored evaluation has 40 detected defects out of 40 and five goods, field evidence has 97 confirmed finds and there is no audit draw. A release opened here means exactly the two flags of `opened_release`. The reused product fixture would also open `line_answers.PASS_RELEASED`. I explicitly restore that third switch to False. The shipped line refuses a key with HTTP 403 `line_not_offered`. With only the two locks open a production line still withholds a pass as `line_pass_not_released` (`line_inference.py` 893–896). The model's failed check precedes that switch. Do not infer a shipped line pass from a browser or upload result.
+
+For the table, **review** means the photo, list and single prediction give REVIEW, counts have one re-check and no pass, the CSV current column, ledger, copies and current report give 재검. **Pass** means OK, one pass and no re-check, and 합격 at those exits. The fresh cases exercise the upload, counts, CSV, ledger, single, watched folder, copies and line. The retained cases use the full shown and handout sets of `test_one_verdict_at_every_exit`, including report, both CSVs, notices, three copy readers and the count. The single-photo route and a new line request make a new decision, so they do not re-read a historical record. A retained pass held today keeps 합격 only in its historical field. The report for a fresh photo is inferred from the same stored-verdict path. Two exceptions to that shorthand matter. In the shipped unmarked control the upload and watch return pass_candidate_held, but the single-photo request returns unverified_empty_detection. Both mean 재검, and the mark replaces both reasons. In the four AJ10 rows below, only the count still says 합격. For an unreadable stop the notice waits while the copies go to 재검.
+
+| Model or record | Shipped photo exits | Open photo exits | Open production line for a new photo |
+| --- | --- | --- | --- |
+| Successful check, no mark, current evidence | Review, pass_candidate_held | Pass | 재검, line_pass_not_released |
+| Check raised and the mark exists | Review, learning_check_failed | Review, learning_check_failed | 재검, learning_check_failed |
+| Published-style model, no check, presently evaluated and bound | Review, pass_candidate_held | Pass, AJ4 | 재검, line_pass_not_released |
+| Journey-style bypass, same prerequisites | Review, pass_candidate_held | Pass, AJ4 | 재검, line_pass_not_released |
+| Failed check, mark later gone or dangling | Review, pass_candidate_held | Pass, AJ4 | 재검, line_pass_not_released |
+| Earlier own pass with binding and no mark | Review, automatic_pass_not_offered | Pass | New judgment as above |
+| Earlier own pass with binding, now marked | Review, learning_check_failed | Review, learning_check_failed (count AJ10) | New judgment as above |
+| Earlier record without model fingerprint, even if marked | Review, model_files_unconfirmed | Review, model_files_unconfirmed (count AJ10) | New judgment as above |
+| Earlier own pass, model folder gone or identity unavailable | Review, model_files_unconfirmed | Review, model_files_unconfirmed (count AJ10) | No usable model |
+| Earlier own pass, stat of mark fails with a non-ENOENT error | Review, pass_unconfirmed | Review, pass_unconfirmed (count AJ10) | No successful recording |
+| A person gave the pass, model marked afterwards | Pass | Pass | No pass delivered on a production line |
+| Warning write itself failed | No new model available | No new model available | No such operating model |
+
+By reading, unreadable file contents do not matter to `os.stat`. Existence is enough. No file, a missing parent or a dangling target returns None to the learning condition alone. Missing model files independently block the old record at `model_binding.pass_stop` 470–479. A previously latched change gives model_files_changed. A non-ENOENT error is caught on a retained record by `Stops._asked` 387–394. On a new photo an unreadable model can prevent starting or loading altogether. A later stat error propagates from `inspection.hold_pass` to the worker's stop or failure handling (1765–1815), out of single scoring (`routes.py` 4121), or to HTTP 503 decision_pending while recording a line result (1256–1265). These are failures to produce a verdict, with no pass count, CSV, report, ledger verdict or copy from that attempt. The earlier model remains separate. A mark that could never be saved now escapes `require_learned` as a write failure, unlike a mark lost later. The ENOSPC case exercises the writer. The worker and history mapping to failed and “서버 저장 공간이 부족했습니다.”, or the unexpected-error sentence for an unclassified error, are by reading.
+
+The restore cases use the real importer and frozen split manifest, rebasing the receipt and list to an earlier path. They compare every recovered row with the adapter recipe for classification, frozen features and patches. For the two classifier cases they also compare the evaluation records with a deterministic prediction, excluding elapsed time. No production server was restored. All three restore cases passed. The earlier AJ1, AJ2 and AJ3 cases all passed without their old strict marks.
+
+### Second reading run record
+
+All counts below are development server `mvr` counts. The four columns are passed, failed, strict expected failures and skipped. Files are under `backend/tests/` with the `.py` suffix omitted. A selection names the guard tested, and an unqualified row covers the whole file. One pytest at a time, with the installed environment and GPU visibility disabled.
+
+Run 1 on 23f58d03ed started at load 23.74 with 305 GiB free on the data volume. **335 / 0 / 0 / 0**.
+
+| File and selection | Passed | Failed | Expected | Skipped |
+| --- | ---: | ---: | ---: | ---: |
+| test_learning_check_holds_passes_2026_12_31 | 23 | 0 | 0 | 0 |
+| test_completion_signal_before_the_lock_2026_12_31 | 5 | 0 | 0 | 0 |
+| test_release_lock_exits, lock is last and applies only to own passes | 1 | 0 | 0 | 0 |
+| test_every_shared_reason_ends_in_a_round_2026_12_25 | 62 | 0 | 0 | 0 |
+| test_line_timing, reason placement and rewriting guards | 2 | 0 | 0 | 0 |
+| test_one_verdict_at_every_exit, applicability of every condition | 24 | 0 | 0 | 0 |
+| test_field_tally_2026_12_24, placement of every code | 1 | 0 | 0 | 0 |
+| test_upgrade_comparison | 98 | 0 | 0 | 0 |
+| test_crosscheck_comparison_2026_12_30 | 67 | 0 | 0 | 0 |
+| test_upgrade_report_words_2026_12_30 | 4 | 0 | 0 | 0 |
+| test_yolox_scratch_start | 1 | 0 | 0 | 0 |
+| test_finished_model | 30 | 0 | 0 | 0 |
+| test_same_photos_same_input_2026_12_31 | 17 | 0 | 0 | 0 |
+
+Run 2 on b75ca8285 started at load 23.20 with 304 GiB free. **262 / 9 / 11 / 0**.
+
+| File and selection | Passed | Failed | Expected | Skipped |
+| --- | ---: | ---: | ---: | ---: |
+| test_crosscheck_anomalyjob_second_2027_01_01 | 15 | 9 | 11 | 0 |
+| test_crosscheck_anomalyjob_2026_12_31 | 35 | 0 | 0 | 0 |
+| test_dense_auto | 26 | 0 | 0 | 0 |
+| test_v2_training_options, displayed patience | 3 | 0 | 0 | 0 |
+| test_label_save_form_2026_12_29 | 2 | 0 | 0 | 0 |
+| test_every_test_has_a_lane_2026_12_30 | 22 | 0 | 0 | 0 |
+| test_repository_checks | 20 | 0 | 0 | 0 |
+| test_opened_server | 4 | 0 | 0 | 0 |
+| test_service_text_encoding | 5 | 0 | 0 | 0 |
+| test_release_gate | 59 | 0 | 0 | 0 |
+| test_site_time_guard | 71 | 0 | 0 | 0 |
+
+Five failures were my incorrect assumption about identical reason codes for uploads and single photos in the closed release. I now assert both exact answers. Four found AJ10. I put strict marks restricted to a stale pass count on those four, with the count exception raised only after testing every individual exit and copy.
+
+- `backend/tests/test_crosscheck_anomalyjob_second_2027_01_01.py::test_a_new_photo[legacy-False]`
+- `backend/tests/test_crosscheck_anomalyjob_second_2027_01_01.py::test_a_new_photo[dangling-False]`
+- `backend/tests/test_crosscheck_anomalyjob_second_2027_01_01.py::test_a_new_photo[lost-False]`
+- `backend/tests/test_crosscheck_anomalyjob_second_2027_01_01.py::test_a_new_photo[checked-False]`
+- `backend/tests/test_crosscheck_anomalyjob_second_2027_01_01.py::test_a_new_photo[bypassed-False]`
+- `backend/tests/test_crosscheck_anomalyjob_second_2027_01_01.py::test_earlier_photo[unreadable-True]`
+- `backend/tests/test_crosscheck_anomalyjob_second_2027_01_01.py::test_earlier_photo[failed-True]`
+- `backend/tests/test_crosscheck_anomalyjob_second_2027_01_01.py::test_earlier_photo[folder gone-True]`
+- `backend/tests/test_crosscheck_anomalyjob_second_2027_01_01.py::test_earlier_photo[legacy record-True]`
+
+Run 3 on 206321cf2 started at load 11.84 with 305 GiB free. With `-p no:mv_free_apps`, `test_crosscheck_anomalyjob_second_2027_01_01` **20 / 0 / 15 / 0**. AJ4 accounts for four open cases (legacy, bypassed, lost, dangling), AJ5 for three comparator answers, AJ6–AJ9 for one each, and AJ10 for four retained totals. The same discrepancies reproduced. The changed assertions account for the nine ordinary failures in run 2. I found no difference attributable to the cleanup plugin.
+
+Run 4 on 3a7555d07 started at load 20.60 with 305 GiB free. **22 / 0 / 1 / 0**.
+
+| File | Passed | Failed | Expected | Skipped |
+| --- | ---: | ---: | ---: | ---: |
+| test_crosscheck_anomalyjob_patience_2027_01_01 | 0 | 0 | 1 | 0 |
+| test_every_test_has_a_lane_2026_12_30 | 22 | 0 | 0 | 0 |
+
+The last result of each selected file or guard totals **602 / 0 / 16 / 0** across both sets of controls and the new tests. This total excludes the superseded run of the second reading file and the repeated lane guard.
+
+I did not run a full backend suite, hosted workflow, GPU fit, browser, web unit suite, full customer journey, interrupted training or real server upgrade. I read the screens and messages in source. I changed no product or existing test. The checkout and temporary-directory inventory was empty after pytest, the test applications and the isolated engine processes exited. No process was detached or left to stop. `mvr --drop` removed the server checkout and temporary directory.

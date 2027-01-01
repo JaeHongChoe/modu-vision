@@ -17,7 +17,7 @@ const sizes = [
 ];
 const number = (page: Page) => page.locator('.review h2 .mono');
 /** 저장하지 못했거나, 저장되었는지 모르는 판정의 안내 */
-const failed = (page: Page) => page.locator('.unsaved-decisions:not(:empty)');
+const failed = (page: Page) => page.locator('.unsaved-decisions[role="status"]:not(:empty)');
 const attempts = (page: Page) =>
   page.evaluate(() => window.runFaults.asked.decideInspection.length);
 const capture = async (page: Page, state: string) => {

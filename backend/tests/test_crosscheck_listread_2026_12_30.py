@@ -985,7 +985,7 @@ def test_preparation_eventually_finishes(project, monkeypatch):
         try:
             answer = read(project, limit=20)
         except ApiV2Error as exc:
-            assert (exc.status, exc.code) == (503, "records_preparing")
+            assert (exc.status, exc.code) == (503, "page_not_in_time")
         else:
             assert len(answer["items"]) == 20
             return

@@ -267,3 +267,144 @@ Development server only (mvr), code through `9e66a58a27`. No test started above 
 - The first browser setup attempt lacked web dependencies and collected no tests. Installed the locked packages in the development checkout before the runs above. No hosted dispatch, whole backend, full line matrix, full web unit suite or full customer life in this round. No changes to product, screen or workflow files.
 - A disposable Playwright probe at initial load 27.46 passed 1/1. A synthetic failed job response retained its ID, failure code and model ID separately from the test and after-failure model-list reads. The log omitted the synthetic file field and was silent on success.
 - All runs took their turn through mvr. No detached measurements. Removed the probes. The pytest workers, gateway and PLC processes, web toolchain, team servers, receiver, browser, HTTP servers and training jobs exited with their commands. A final check of process working directories and commands found only the checking shell and its own filter, with no listener on the four preview and team ports. Dropped the checkout and temporary tree.
+
+## 11 continued · third list · remaining 20 setups
+
+**TEST.** Scope is the original 20 rows at `c3a5ef77c8`. Two rows each cover an in-process gateway and the same gateway launched separately. The following table gives the original external launch contracts first. A port configured in advance does not establish who actually bound it.
+
+| Original setup | Can the child choose zero and publish the result? | Test-side handling |
+| --- | --- | --- |
+| `test_acceptance_rollback_2026_12_22.py:37–39,94` | Yes. `backend/team_server.py:821,984` forwards zero to Uvicorn. The installed `uvicorn/server.py:211,214–215` reads the bound port and logs “Uvicorn running on …”. Both streams go to the scratch service log. | The upgrade controller cannot use that zero. `backend/upgrade_return.py:2477–2495` takes the port from the real process arguments. Give it a positive number. The scratch service manager starts up to three times on distinct numbers only after Uvicorn exits with its own pre-ready address-in-use line. Retain each attempt and its output, and read the current banner for the health probe and derived upgrade browser. |
+| `test_server_care_systemd_2026_12_22.py:51,75–90` | Same server, normally in the journal. `deploy/run:10–19` checks the supplied port. The installer itself requires a positive argument even with no start. | Hold a bound, non-listening socket during installation. Change only the private test unit to start on zero and write stderr to its own truncated file. Discover the actual port again after backup. |
+| `test_backup_restore_review_2026_12_22.py:170` | No. The Python stand-in discarded output. | Share the inherited socket below. |
+| `test_installer_first_day.py:457` | No. The stand-in ran a background listener with redirected output. | `install_answering_service` binds zero before calling the installer and passes the same descriptor through the manager. The child calls listen on enable. The parent keeps the descriptor until the installer finishes. This preserves both the no-existing-listener check (`deploy/check-other-installation:93–116`) and the connection check (`deploy/install-service:298`). |
+| `test_site_zone_installation_2026_12_24.py:352–355,489` | No. Its stand-in read a number from the environment and discarded output. | Same inherited socket and manager enable step. |
+| `test_crosscheck.py:423–427` | No discovery in this interface. The external controller takes a number and both streams were discarded. | Capture both streams and require the child itself to own the TCP listener. |
+| `test_rtsp.py:78–92` | No discovery in this configuration. The camera server has warning-level logging, a configured address and no management API. | Same child check. The intentional restart after readiness keeps its fixed address. |
+| `linesim.py:746,843–844,1042–1067`, separate gateway | No. `integrations/gateway/gateway.py:146,180` rejects zero for both ports. `_run_links:1996–2016` reports the mode or link error and reconnects internally. There is no selected-port announcement. | Left the separate program's number selection unchanged per the product-change exception. These two paths still have a reservation gap. |
+
+For the two optional tools the repository supplies neither binary nor a versioned port-announcement contract. The observations above concern the invocations in this tree. `bound_listeners.start_external` uses the same ten-second startup budget across at most three distinct numbers. A child that exits before readiness with an explicit address-in-use diagnostic can be started on a new number. A timeout, an unrelated exit or a deliberate restart cannot. A failed startup includes the attempt numbers, ports and child diagnostics. The process check avoids treating the competitor's successful connection as proof of readiness.
+
+The 13 in-process paths (including the two mixed rows) bind once. The TLS stub, commissioning Modbus server and doctor read the number from their own socket. For APIs taking a number, `bound_listeners.hand_over` passes the already bound socket to the matching asyncio listener call. This covers the broker even while still offline, three certificate cases and the manual install session, three protocol setups, and the TCP and UDP gateway endpoints of the in-process soak and receipt tests. Other loop calls pass through. Fixed ports, free-port checks and intentional refusals retain their previous meaning.
+
+## 12 continued · third list · tracing a failed exchange
+
+**UNKNOWN for hosted 52438842525.** The following evidence was absent from that log. No change to a watchdog, expected answer, wait, exemption, gateway file or other product code.
+
+- Test PLC in `integrations/tests/linesim.py` — `Ladder._heartbeat`, `send`, `status` and `cycle` at 1163, 1170, 1189 and 1254, using `ClientPlc.write/read` at 828 and 844. A write attempt and its confirmation are separate events. Read and write errors carry their exception class.
+- Test TCP relay in the same file — `FaultProxy._pump/_send` at 442 and 501, after the chosen fault, including both directions and individual fragments. The trace decodes complete frames on failure. Connection, transaction and function identify a forwarded exchange. The command in a complete multiple-register write comes from the forwarded bytes.
+- Gateway register image — `integrations/gateway/protocols.py:78–87,147–151`. The real server installs the device of `LocalModbus`. The installed protocol library calls `async_setValues` in `pymodbus/pdu/register_message.py:260–268`, delegating to `ModbusDeviceContext.setValues` in `pymodbus/datastore/context.py:53,126–135` for PLC writes. The cycle reads through `LocalModbus.read` (function 3). `LocalModbus.write` updates the opposite status bank. The test launcher `proven_gateway.py:27–28` installs `modbus_trace.watch_registers` on that device only in traced children. The wrapper calls the original setter, reads the resulting words and returns the original result.
+- For a Modbus server line using the test evidence stand-in, `Line.story` merges the child's temporary register log with in-memory events on a common monotonic nanosecond clock. A cycle selects idle through trigger lowering for the named part. The assertion supplies the story only on failure. No capture file has to survive the run.
+
+### Third list · mvr baselines and contention controls
+
+- At initial load 29.81, the six original backend files in the inventory passed 176, skipped 2. At 35.62 the eight original integration files passed 198, skipped 29. No failure.
+- At 34.05, three simultaneous pytest processes. The remaining original upgrade browser file passed 35/35. Soak, received-result and the exact F48 node passed 120/120, no repeat. The changed broker, OPC UA and protocol files passed 46/46. No failures or skips.
+- In the same run 12/12 disposable backend controls passed. A rival bound the old TLS number just before the real serve call, winning 3/3. The repaired TLS listener owned the address 3/3. The rival took the old installer number without listening, before installation. The original child's own address-in-use error was visible 3/3 when its stderr was retained and its failure propagated. The repaired installer refused the rival bind and answered 3/3.
+- Also 12/12 disposable external controls passed with a real Python child standing in for each single-listener executable. The old launch lost 3/3. With the new helper the child started on its second number 3/3. Three competing binds exhausted three starts and preserved all three errors 3/3. An unrelated startup error ended after one launch 3/3.
+
+### F48 controls on mvr
+
+One probe per side in the four-process run at initial load 31.15. Both yielded recheck. The following rows are excerpts from the assertion text, in monotonic nanoseconds, event, sequence, heartbeat, phase order. The PLC pause was 560 ms immediately after the trigger. No new write was even attempted between confirmation of beat 5 and the attempt at beat 6.
+
+```text
+5508412246248634 write 1 5 1
+5508412246297432 proxy-up/conn=2/tx=5/fc=16 1 5 1
+5508412246363439 register 1 5 1
+5508412246433163 proxy-down/conn=2/tx=5/fc=16 1 5 1
+5508412246472585 confirmed 1 5 1
+5508412806748895 write 1 6 1
+5508412807252013 proxy-up/conn=2/tx=7/fc=16 1 6 1
+5508412807344515 register 1 6 1
+5508412807449845 confirmed 1 6 1
+5508412814880623 lowered 1 6 3
+```
+
+The gateway pause was 560 ms at `Part.waits_for("record")`. Beat 7 was attempted within 39 ms of confirmation of beat 6. A read failed, then that write failed. The next confirmed write used a different connection. The earlier trace has no such attempt or exchange failure in the gap.
+
+```text
+5508414574607260 write 1 6 1
+5508414574663289 proxy-up/conn=2/tx=5/fc=16 1 6 1
+5508414574732035 register 1 6 1
+5508414574836814 proxy-down/conn=2/tx=5/fc=16 1 6 1
+5508414574878449 confirmed 1 6 1
+5508414613149021 write 1 7 1
+5508414886033655 read-failed/ModbusIOException 1 7 1
+5508415114786578 write-failed/ModbusIOException 1 7 1
+5508415165104745 write 1 8 1
+5508415266119175 proxy-up/conn=4/tx=1/fc=16 1 8 1
+5508415266285726 register 1 8 1
+5508415266447387 confirmed 1 8 1
+5508415311785005 read-failed/ModbusIOException 1 8 1
+5508415437200054 lowered 1 9 3
+```
+
+**TEST** would require a gap already at the simulated PLC (no attempt with no earlier exchange blocked) or a write demonstrably withheld by the test relay while the gateway kept polling.
+**PRODUCT** would require timely, changing heartbeats confirmed at the gateway's register image while the gateway reported an unchanged beat, or an acknowledged command demonstrably absent from that image. A client timeout or an unacknowledged proxy send alone remains inconclusive.
+
+### Corrections during verification
+
+Mvr at initial load 31.15 on `dc5c4cb810`, four processes. Commission passed 62/62, no repeat. The other nine integration files and the F48 node gave 252 passed, 29 skipped and four teardown failures. The two backend service files gave 2 passed and 1 failed. The two pause probes passed. To reach the optional manual setup I also downloaded the hash-locked wheels into the worker's temporary tree. Both the original manual command and the first edit failed before opening the OPC UA listener.
+
+| Exact failed node | Finding and correction |
+| --- | --- |
+| `integrations/tests/test_soak.py::test_soak` | The PLC end stopped before the gateway's transport exited. My first handover closed the socket twice. Only the event loop closes a transferred socket now. |
+| `integrations/tests/test_soak.py::test_a_pass_reaches_the_plc_only_with_the_echo_of_the_read_code[same]` | Same teardown. |
+| `integrations/tests/test_soak.py::test_a_pass_reaches_the_plc_only_with_the_echo_of_the_read_code[other]` | Same teardown. |
+| `integrations/tests/test_soak.py::test_a_pass_reaches_the_plc_only_with_the_echo_of_the_read_code[none]` | Same teardown. |
+| `backend/tests/test_acceptance_rollback_2026_12_22.py::test_the_command_of_the_document_starts_the_previous_release_with_its_own_data` | The fixture reached the real zero-selected listener, but the upgrade probe tried the literal zero from the command line until the 240 s subprocess timeout. Use the positive argument and bounded handling above. |
+| `integrations/tests/test_watch_install_before.py::test_manual_commands_run_as_written` (disposable copy of original) and `integrations/tests/test_install.py::test_manual_commands_run_as_written` | The clean manual environment had no connection to the user service manager. The doctor reported unknown gateway status and refused to open the PLC (`doctor.py:150–164,565–568`). Give the isolated install a manager answering inactive for the two service state queries. The real PLC connection check and subsequent certificate session still run. |
+
+Mvr at 34.87, three processes with `-p no:mv_free_apps`. The original manual copy failed again 1/1 with that exact status, the corrected manual passed 1/1. Soak passed 5/5, rollback passed 1/1. A disposable forced competing listener on the actual rollback start produced Uvicorn's own bind diagnostic, a second number and a successful health answer, 1/1. No third start. No evidence of a plugin-dependent outcome. After the earlier timeout a check of the worker's processes found only the checking shell and filter.
+
+### Third list · final checks on mvr
+
+Changes in `dc5c4cb810` and `e7e4d9b11f`. All final checks used the latter code, four pytest processes in each run, one queued run at a time. No run started above load 40.
+
+| Initial load | Whole files or named node | Passed | Skipped | Failed |
+| --- | --- | ---: | ---: | ---: |
+| 35.11 | Six backend files in the inventory and the eight standing files listed under the first checks | 363 | 2 | 0 |
+| 35.11 | `test_upgrade_return_2026_12_22.py`, all functions including parametrizations split three ways (11, 11, 13) | 35 | 0 | 0 |
+| 23.57 | `test_commission.py` | 62 | 0 | 0 |
+| 23.57 | `test_soak.py`, `test_received_result.py`, `test_faults.py::test_reordered_packets_do_not_invent_a_pass[modbus-server]` | 120 | 0 | 0 |
+| 23.57 | `test_install.py` with the locked wheels, including offline and manual installs | 10 | 0 | 0 |
+| 23.57 | `test_doctor.py`, `test_mqtt_output.py`, `test_opcua_security.py`, `test_protocols.py`, `test_crosscheck.py`, `test_rtsp.py` | 128 | 27 | 0 |
+| | **Final total** | **718** | **29** | **0** |
+
+No fault-matrix or commissioning attempt repeated. The two backend skips were the hosted-only image build and a command already present. The other skips were two optional camera checks, 15 external cross-checks and ten streaming cases. No direct run of the optional external controller or streaming binary, Windows, whole suite or hosted job. No detached measurements. Only tests and this report changed. Pytest workers, installer children, TLS and service processes, PLC and proxy listeners, camera and inference stand-ins and gateways ended with the runs. The final process list by working directory and command showed only the checking shell and filter. Removed disposable probes and dropped the server checkout, temporary environment, wheel cache and traces.
+
+## After the listener change: the ninth installation (R835)
+
+The six setup errors in R832 came from asking for a port before startup. `dc5c4cb810` removed `Site.port`.
+Since `e7e4d9b11f` the controller chooses a positive port on each start and can retry a bind conflict.
+After the certificate-checked health answer, the fixture now requires a single listener on the port Uvicorn
+reported and checks its PID against the one the controller wrote. A missing listener or a different owner
+stops setup before the fixture reads the records.
+
+All code changes are in `ninth_installation` in `backend/tests/test_crosscheck_life_2026_12_30.py` (`bab78fe94`).
+The six case bodies, parameters and strict marks are unchanged. I found no other reader of the removed port
+under `backend/tests`. Lines 2113 and 2120 create and use their own port.
+
+| Line | Change |
+| --- | --- |
+| 2392 on `dc92dcc8ad` | Removed the pre-start `ss` check of `site.port`. |
+| 2396 | Explained which process must own the listener. |
+| 2397 | Read the port from `site.address`. |
+| 2398 | Read the controller's PID file. |
+| 2399 | Asked `ss -Hltnp` for the listeners on that port. |
+| 2400 | Required one row containing the exact `pid=<number>,` field. |
+
+Development server (`mvr`), one pytest process at a time. The first six are also in the whole file.
+
+| Selection | Initial load | Passed | Failed | Expected failures | Skipped | Setup errors |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Four K124 cases, K125 and K128 | 27.09 | 0 | 0 | 6 | 0 | 0 |
+| `test_crosscheck_life_2026_12_30.py` | 35.16 | 181 | 0 | 18 | 0 | 0 |
+| `test_upgrade_return_2026_12_22.py` alone, once | 19.48 | 35 | 0 | 0 | 0 | 0 |
+| Preview comparison, three homeload files, kept figures leave, one exit rights, fourth security review | 34.41 | 65 | 0 | 10 | 0 | 0 |
+| All 13 `test_review_security_third*` files | 24.31 | 34 | 0 | 2 | 0 | 0 |
+| **22 whole files, counted once** | | **315** | **0** | **30** | **0** | **0** |
+
+I did not force a port collision or run the hosted life, a browser or the whole backend suite. All five pytest
+processes ended. The final process list showed no process in the checkout or scratch folder. I removed both
+with `mvr --drop`.

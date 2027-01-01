@@ -645,6 +645,7 @@ export type CarriedDecision = {
 
 export type CatalogueModel = {
   fromNothing?: ScratchChoice | null;
+  patienceWithWeights?: number | null;
   parameterScope?: "training" | "recipe" | null;
   exclusiveMinimums?: Array<string> | null;
   parameterLengths?: {
@@ -4265,6 +4266,7 @@ export type PassCopyIssue = {
   file?: string | null;
   path?: string | null;
   folderChanged?: boolean;
+  passFolderMissing?: boolean;
   warnsPhoto: boolean;
   inPassFolder?: boolean;
   place?: string | null;
@@ -4287,6 +4289,7 @@ export type PassCopyIssues = {
   unlisted?: number;
   noted?: number;
   folderChanged?: number;
+  passFolderMissing?: number;
   warnsPhoto: number;
   inPassFolder?: number;
   moved?: number;
@@ -5799,7 +5802,7 @@ export type ReviewQueueView = {
     [key: string]: Array<ReviewItem>;
   };
   unavailable?: {
-    [key: string]: "review_origin_missing" | "upgrade_check_running" | "records_preparing" | "unavailable";
+    [key: string]: "review_origin_missing" | "upgrade_check_running" | "records_preparing" | "page_not_in_time" | "unavailable";
   };
   readAt?: {
     [key: string]: string;
@@ -6004,10 +6007,32 @@ export type SessionReuse = {
   checkedAt?: string | null;
 };
 
+export type Settings_Input = {
+  key?: string | null;
+  model?: "gpt-4.1-mini" | "gpt-4.1";
+  provider?: "openai" | "local";
+  local_url?: string | null;
+  local_model?: string | null;
+  local_key?: string | null;
+  reuse_local_key?: boolean;
+  local_ca?: string | null;
+  allow_filenames?: boolean;
+  steps?: number;
+  tokens?: number;
+  seconds?: number;
+};
+
 export type Settings_Output = {
   secondCheckPercent: number;
   secondCheckBlind?: boolean | null;
   partCheckAllowed?: boolean | null;
+};
+
+export type SettingsChange = {
+  secondCheckPercent?: number | null;
+  secondCheckBlind?: boolean | null;
+  partCheckAllowed?: boolean | null;
+  expected?: SettingsRead | null;
 };
 
 export type SettingsForecast = {
@@ -6019,6 +6044,12 @@ export type SettingsForecast = {
   testCounts?: {
     [key: string]: number;
   } | null;
+};
+
+export type SettingsRead = {
+  secondCheckPercent?: number | null;
+  secondCheckBlind?: boolean | null;
+  partCheckAllowed?: boolean | null;
 };
 
 export type Settlement = {
@@ -6975,7 +7006,7 @@ export type UpgradeReport = {
   release: string;
   at: string;
   result: "passed" | "blocked" | "overridden";
-  outcome?: "opened" | "returned" | "kept" | "return_failed" | "returned_by_person" | null;
+  outcome?: "stopped" | "opened" | "returned" | "kept" | "return_failed" | "returned_by_person" | null;
   models: Array<UpgradeModelCheck>;
   findings: Array<UpgradeFinding>;
   findingsTotal: number;
@@ -7355,12 +7386,6 @@ export type backend__api__v2__response_models__FieldEvidence = {
   lastChange: string | null;
 };
 
-export type backend__api__v2__review_queue__Settings = {
-  secondCheckPercent: number;
-  secondCheckBlind?: boolean | null;
-  partCheckAllowed?: boolean | null;
-};
-
 export type backend__api__v2__routing_forecast__FieldEvidence = {
   confirmed: number;
   missed: number;
@@ -7380,21 +7405,6 @@ export type backend__assistant__api__Decision = {
   requestId: string;
   approve: boolean;
   visibleMs?: number | null;
-};
-
-export type backend__assistant__api__Settings = {
-  key?: string | null;
-  model?: "gpt-4.1-mini" | "gpt-4.1";
-  provider?: "openai" | "local";
-  local_url?: string | null;
-  local_model?: string | null;
-  local_key?: string | null;
-  reuse_local_key?: boolean;
-  local_ca?: string | null;
-  allow_filenames?: boolean;
-  steps?: number;
-  tokens?: number;
-  seconds?: number;
 };
 
 export interface Operations {
@@ -7474,7 +7484,7 @@ export interface Operations {
     };
   };
   "PUT /api/v2/assistant/settings": {
-    body: backend__assistant__api__Settings;
+    body: Settings_Input;
     responses: {
       "200": AssistantSettingsResponse;
       "422": AssistantLocalFailure;
@@ -10634,7 +10644,7 @@ export interface Operations {
     path: {
       project_id: string;
     };
-    body: backend__api__v2__review_queue__Settings;
+    body: SettingsChange;
     responses: {
       "200": Settings_Output;
       "422": HTTPValidationError;

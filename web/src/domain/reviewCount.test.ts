@@ -61,7 +61,7 @@ const OTHER_MEANING: Record<string, number> = {
   'messages.access.ts': 1,
   'messages.adminSetup.ts': 2,
   'messages.assistantLocal.ts': 1,
-  'messages.evalcharts.ts': 3,
+  'messages.evalcharts.ts': 1,
   'messages.home.ts': 2,
   'messages.inspect.ts': 2,
   'messages.lineOriginals.ts': 1,

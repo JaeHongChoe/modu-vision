@@ -48,6 +48,7 @@ export function useAskedQuestion(listed: boolean) {
   return {
     asked: asked && data ? { project: asked.project, item: data } : null,
     preparing: preparingRecords(failureReason),
+    failureReason,
   };
 }
 

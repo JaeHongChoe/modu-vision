@@ -425,7 +425,12 @@ export function useDecisions(
       closeMutation
         .mutateAsync({ rowId: row.id, note })
         .then(onClosed, (e: unknown) =>
-          settleFailure(row, { revision: row.decisionRevision, choice: null }, e, onClosed, note),
+          settleFailure(
+            row,
+            { revision: row.decisionRevision, choice: null, closureReason: note },
+            e,
+            onClosed,
+          ),
         );
     },
     [closeMutation, sorting, forget, settleFailure],

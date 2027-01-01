@@ -352,6 +352,8 @@ def test_two_told_passes_when_the_first_comparison_never_finishes_successfully(s
         assert stopped_now(site, part)["reason"] == unstarted.START
         for path in ("/api/v2/home", "/api/v2/projects", site.other.base + "/operations-status"):
             assert api.get(path).status_code == 200
+        # The second notice came 4.1 to 4.3 s after the folder in 3 of 25 runs held here (R804).
+        until(lambda: all(len(receiver.verdicts(run)) > n for run, n in zip((part.run, extra), lengths)), 30)
         heard = [receiver.verdicts(run)[n:] for run, n in zip((part.run, extra), lengths)]
     until(lambda: stopped_now(site, part) is None and site.folder(part) == "합격", 45)
     check(heard == [["재검"], ["재검"]], heard)

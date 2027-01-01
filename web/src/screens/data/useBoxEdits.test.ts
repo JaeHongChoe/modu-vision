@@ -599,3 +599,53 @@ describe('답을 잃은 뒤 다시 보낸 저장이 거절될 때', () => {
     },
   );
 });
+
+/** 내 저장의 답이 붙잡힌 사이에 다른 사람이 같은 사진을 저장했고, 그 목록을 읽은 뒤에 내 답이 왔다 (R822). */
+describe('다른 사람의 저장보다 늦게 온 내 저장의 답', () => {
+  async function overtaken(theirs: Annotation) {
+    let go = () => {};
+    const page = open();
+    page.server.fate = [{ answeredAfter: new Promise<void>((resolve) => (go = resolve)) }];
+    page.edits.change('a', mine);
+    await vi.advanceTimersByTimeAsync(SAVE_DELAY_MS);
+    // 목록에는 이미 다른 사람의 저장(2번)이 있다. 내 저장(1번)의 답은 그 뒤에 온다.
+    (h.qc as QueryClient).setQueryData<DetectionDataset>(keys.dataset('p'), (d) => ({
+      ...d!,
+      annotations: { ...d!.annotations, a: theirs },
+    }));
+    await soon();
+    go();
+    await soon();
+    page.server.saved.a = structuredClone(theirs);
+    return page;
+  }
+  const theirs = (reviewed = false): Annotation => ({ reviewed, revision: 2, boxes: others });
+
+  it('목록에는 새것이 남고, 화면은 내 박스를 그대로 두며 확인한 사진으로 보이지 않는다', async () => {
+    const page = await overtaken(theirs(true));
+    expect(page.onScreen()).toMatchObject({ revision: 2, boxes: others });
+    expect(page.edits.boxesOf('a')).toEqual(mine);
+    expect(page.edits.behind('a')).toBe(true);
+    expect(page.edits.reviewedOf('a')).toBe(false);
+    page.edits.showStored('a');
+    await soon();
+    expect(page.edits.boxesOf('a')).toEqual(others);
+    expect(page.edits.reviewedOf('a')).toBe(true);
+  });
+
+  it('이어서 확인하면 저장하지 않고 충돌로 말한 뒤 바뀐 박스를 보인다', async () => {
+    const page = await overtaken(theirs());
+    await page.edits.confirm('a', 'boxes');
+    await soon();
+    expect(page.server.puts).toEqual(['a0', 'a1']);
+    expect(page.edits.conflicted('a')).toBe(true);
+    expect(page.edits.boxesOf('a')).toEqual(others);
+    expect(page.server.saved.a).toMatchObject({ revision: 2, reviewed: false });
+  });
+
+  it('박스가 같으면 말할 것이 없으므로 서버의 상태를 보인다', async () => {
+    const page = await overtaken({ reviewed: true, revision: 2, boxes: mine });
+    expect(page.edits.behind('a')).toBe(false);
+    expect(page.edits.reviewedOf('a')).toBe(true);
+  });
+});

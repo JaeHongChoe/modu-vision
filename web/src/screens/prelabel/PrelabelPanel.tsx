@@ -19,6 +19,7 @@ import { modelInputBlocked } from '../../domain/tasks';
 import { prelabelPanel as P } from '../../messages.editor';
 import { proposalMaking as N } from '../../messages.proposals';
 import { prelabel as M } from '../../messages.site';
+import { trainingState } from '../../messages.trainingState';
 
 /** 검출 프로젝트의 사전 박스 시작·진행·중지. 학습을 마친 모델이 있을 때만 보인다. */
 export function PrelabelPanel({ project, targets }: { project: Project; targets: number | null }) {
@@ -175,7 +176,10 @@ export function PrelabelPanel({ project, targets }: { project: Project; targets:
             {startButton && <div className="row">{startButton}</div>}
             {warning}
             {!rows.some((r) => r.threshold != null) ? (
-              <p className="prelabel-note warn">{P.noProposals}</p>
+              <div className="prelabel-note warn">
+                <p>{P.noProposals}</p>
+                <p>{trainingState.sameAgain}</p>
+              </div>
             ) : (
               chosen && (
                 <p className="small muted">

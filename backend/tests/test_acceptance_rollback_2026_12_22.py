@@ -10,7 +10,6 @@ touched.
 import os
 import re
 import shutil
-import socket
 import ssl
 import subprocess
 import sys
@@ -34,10 +33,34 @@ if [[ $1 == stop && -f $SERVICE_PID ]]; then
     for _ in {1..300}; do kill -0 "$pid" 2>/dev/null || break; sleep .1; done
     rm -f "$SERVICE_PID"
 elif [[ $1 == start ]]; then
-    MV_RUNNING_REVISION=$(git rev-parse HEAD) .team-backend/bin/python -m backend.team_server serve --data "$MV_DATA" --port "$SERVICE_PORT" \\
-        --origin "https://localhost:$SERVICE_PORT" --cert "$MV_DATA/tls/server.crt" --key "$MV_DATA/tls/server.key" \\
-        > "$SERVICE_LOG.server" 2>&1 < /dev/null &
-    echo $! > "$SERVICE_PID"
+    # upgrade_return._health reads --port from the running process, so it needs
+    # the actual number in argv. Only a bind refusal before readiness can retry.
+    : > "$SERVICE_LOG.server"
+    ports=()
+    for attempt in 1 2 3; do
+        port=$(python3 -c 'import socket, sys
+while True:
+    with socket.socket() as s:
+        s.bind(("localhost", 0))
+        if str(s.getsockname()[1]) not in sys.argv:
+            print(s.getsockname()[1])
+            break' "${ports[@]}") || exit 1
+        ports+=("$port")
+        echo "start $attempt port $port" >> "$SERVICE_LOG.server"
+        first=$((1 + $(wc -l < "$SERVICE_LOG.server")))
+        MV_RUNNING_REVISION=$(git rev-parse HEAD) .team-backend/bin/python -m backend.team_server serve --data "$MV_DATA" --port "$port" \\
+            --origin "https://localhost:$port" --cert "$MV_DATA/tls/server.crt" --key "$MV_DATA/tls/server.key" \\
+            >> "$SERVICE_LOG.server" 2>&1 < /dev/null &
+        pid=$!
+        echo "$pid" > "$SERVICE_PID"
+        while kill -0 "$pid" 2>/dev/null; do
+            grep -q "Uvicorn running on " "$SERVICE_LOG.server" && exit 0
+            sleep .05
+        done
+        grep -q "Uvicorn running on " "$SERVICE_LOG.server" && break
+        tail -n +"$first" "$SERVICE_LOG.server" | grep -qi 'error while attempting to bind.*address already in use' || break
+    done
+    cat "$SERVICE_LOG.server" >&2
 fi
 """
 
@@ -89,14 +112,11 @@ class Site:
             script(tools / name, "#!/bin/sh\nexit 0\n")
         script(tools / "systemctl", "#!/bin/sh\nexit 0\n")  # no unit is installed: the usual settings file counts
         script(tools / "node", "#!/bin/sh\necho 24\n")
-        with socket.socket() as probe:
-            probe.bind(("127.0.0.1", 0))
-            self.port = probe.getsockname()[1]
         kept = {name: os.environ[name] for name in ("PYTHONPATH", "TMPDIR", "LD_LIBRARY_PATH") if name in os.environ}
         self.env = {**kept, "PATH": f"{tools}:/usr/bin:/bin", "HOME": str(home), "LANG": "C.UTF-8",
                     "GIT_CONFIG_GLOBAL": os.devnull, "MV_DATA": str(self.data), "MV_DEVICE": "cpu",
                     "CUDA_VISIBLE_DEVICES": "", "OMP_NUM_THREADS": "1", "OPENBLAS_NUM_THREADS": "1",
-                    "SERVICE_LOG": str(self.log), "SERVICE_PID": str(self.pid), "SERVICE_PORT": str(self.port)}
+                    "SERVICE_LOG": str(self.log), "SERVICE_PID": str(self.pid)}
         shutil.copytree(REPO / "backend", self.checkout / "backend",
                         ignore=shutil.ignore_patterns("tests", "__pycache__"))
         shutil.copytree(REPO / "deploy", self.checkout / "deploy")
@@ -147,12 +167,21 @@ class Site:
         self.run("git", "checkout", "-q", "--detach", self.previous)
         return release
 
+    @property
+    def address(self):
+        # Every service start can publish a different port.
+        log = Path(f"{self.log}.server").read_text(errors="replace")
+        found = re.search(r"Uvicorn running on https://[^ ]+:(\d+)", log)
+        if not found:
+            raise OSError("waiting for the listener")
+        return f"https://localhost:{found[1]}"
+
     def health(self):
         """The status of /health over the certificate the installation had from the start; None when nothing serves."""
         context = ssl.create_default_context(cadata=self.certificate.decode())
         for _ in range(120):
             try:
-                with urllib.request.urlopen(f"https://localhost:{self.port}/health", context=context, timeout=5) as reply:
+                with urllib.request.urlopen(self.address + "/health", context=context, timeout=5) as reply:
                     return reply.status
             except (urllib.error.URLError, OSError):
                 try:

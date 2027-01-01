@@ -994,7 +994,7 @@ def test_the_two_words_are_never_seen_before_their_marks(tmp_path, mode):
     """The PLC changes its block in the order of the manual, one word after the other, each with a transfer of its own.
     Whatever moment the gateway reads at, it gets the block before or the block after."""
     async def run():
-        end = await plc_end(mode).start()
+        end = await plc_end(mode, in_process=True).start()
         host, port = end.gateway_endpoint()
         cfg = gateway.Config(mode, host, port, "https://localhost", spool=str(tmp_path), **getattr(end, "gateway_settings", dict)())
         old, new = [7, 0, 3, 9, 2, 4, 4, 0, 1], [7, 0, 3, 9, 3, 5, 5, 2, 1]

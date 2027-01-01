@@ -19,7 +19,7 @@ import { missCounts as MC, training as M } from '../messages';
 import { classReview } from '../messages.routing';
 import { modelName, optionValueLabel } from './modelNames';
 import { ownReviews, reviewText } from './reviewCount';
-import { by, unsure } from './comparisonOrder';
+import { byUnsure } from './comparisonOrder';
 
 /**
  * 사전 학습 없이 시작하면서 직접 넣은 회차가 서버가 요구하는 최소 단계보다 짧은가. 한 단계는 배치 하나이고, 한 회차는
@@ -414,11 +414,7 @@ export function buildAdvanced(
 export function sortComparison<T extends CandidateValidation>(models: readonly T[]): T[] {
   return [...models].sort((a, b) => {
     const first = (m: CandidateValidation) => (m.missed === null ? (m.wrong ?? 0) : m.missed);
-    return (
-      first(a) - first(b) ||
-      by(unsure(a), unsure(b)) ||
-      (a.falseRejects ?? 0) - (b.falseRejects ?? 0)
-    );
+    return first(a) - first(b) || byUnsure(a, b) || (a.falseRejects ?? 0) - (b.falseRejects ?? 0);
   });
 }
 
@@ -444,7 +440,8 @@ export function bestMarks<T extends CandidateValidation>(
   }
   for (const m of tied) marks.set(m.modelId, 'tied');
   const second = tied[1];
-  if (second && tied.every((m) => unsure(m) !== Infinity) && unsure(top) < unsure(second))
+  const counted = (m: CandidateValidation) => (ownReviews(m) ?? m.review) != null;
+  if (second && tied.every(counted) && byUnsure(top, second) < 0)
     marks.set(top.modelId, 'tiedFirst');
   return marks;
 }
@@ -740,6 +737,21 @@ export function listedFigures(item: ModelListItem) {
 }
 
 /** 카탈로그의 기본값을 칸에 보일 문장으로. 서버가 정하는 값(null)이나 없는 값은 null이다. */
+/**
+ * 처음부터 학습하는 검출 모델은 찾은 것이 없는 동안 멈추지 않도록 최대 회차까지 기다린다
+ * (backend/engine/getitune_fit.py의 default_patience). 최대 회차를 직접 넣으면 그 값을 따른다.
+ */
+export function defaultPatience(
+  model: Pick<CatalogueModel, 'defaults' | 'patienceWithWeights'>,
+  fromNothing: boolean,
+  epochs: string | undefined,
+): DefaultValue | undefined {
+  if (model.patienceWithWeights == null) return model.defaults?.patience;
+  if (!fromNothing) return model.patienceWithWeights;
+  const typed = Number(epochs?.trim() || NaN);
+  return Number.isInteger(typed) && typed > 0 ? typed : model.defaults?.epochs;
+}
+
 export function defaultText(key: string, value: DefaultValue | undefined): string | null {
   if (value === undefined || value === null) return null;
   if (Array.isArray(value)) return settingValue(key, value);

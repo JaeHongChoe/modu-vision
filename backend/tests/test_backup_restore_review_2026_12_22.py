@@ -16,7 +16,7 @@ import pytest
 
 from backend import backup_schedule, server_settings, team_restore
 from backend.tests.test_crosscheck_security_2026_12_17 import rewrite_archive
-from backend.tests.test_installer_first_day import MANAGER, free_port, run as install, site, stand_in  # noqa: F401
+from backend.tests.test_installer_first_day import LISTEN, MANAGER, install_answering_service, run as install, site, stand_in  # noqa: F401
 from backend.tests.test_server_care_2026_12_22 import (  # noqa: F401
     archive, backed_up, finished, PASSWORD, server, shown, succeeded, success, timer, units, with_photo,
 )
@@ -167,13 +167,8 @@ def test_the_installer_ends_with_its_own_status_when_a_reboot_leaves_the_service
     shutil.copy2(REPO / "deploy" / "teamctl", root / "deploy" / "teamctl")
     stand_in(site, "loginctl", f"echo {linger}")
     assert install(site, "install").returncode == 0
-    port = free_port()
-    # The installer requires a real connection after enable. Answer once and close.
-    listen = (f"{sys.executable} -c 'import socket; s = socket.create_server((\"127.0.0.1\", {port})); "
-              "s.settimeout(20); s.accept()[0].close(); s.close()' >/dev/null 2>&1 &")
     manager = MANAGER.replace("*enable*)", "*is-enabled*) echo enabled;;\n    *enable*)")
-    stand_in(site, "systemctl", manager.format(started=listen, state="active", step=0))
-    done = install(site, "install-service", "--port", port, "--self-signed")
+    port, done = install_answering_service(site, manager.format(started=LISTEN, state="active", step=0))
     assert done.returncode == code, done.stdout + done.stderr
     assert ("재부팅한 뒤에는 서비스와 예약 백업이 자동으로 시작되지 않습니다" in done.stderr) == (code == 3)
     assert f"접속 주소: https://localhost:{port}" in done.stdout, "the service was installed and started either way"

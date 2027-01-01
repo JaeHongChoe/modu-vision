@@ -3,9 +3,10 @@ import { join, resolve } from 'node:path';
 import { QueryClient, QueryClientProvider, type UseQueryResult } from '@tanstack/react-query';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { MemoryRouter } from 'react-router-dom';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { ApiProvider, type Api, type ModelList, type ModelListItem, type Project } from '../../api';
 import { routingForecastKey } from '../../api/routingForecast';
+import { ModelStanding } from '../../components/ModelStanding';
 import { denseReading, type DenseReading } from '../../domain/denseReading';
 import { decisionLimits, inspectionBlock, pretrainedForbids } from '../../domain/nextStep';
 import { decisionVerdict } from '../../domain/resultDecision';
@@ -313,7 +314,9 @@ it('모델 목록의 상태도 같은 순서로 하나를 고른다', () => {
       .slice(1)
       .map((part) => plain('<i ' + part.split('</span>')[0]!).trim());
     const said = one.standing === two.standing ? [one.says, two.says] : [top.says];
-    expect(said, `${one.says} + ${two.says}: ${pills.join()}`).toContain(pills[0]);
+    // 지금의 상태를 묻지 않는 줄은 저장한 평가의 판단이라고 적는다 (V46)
+    const told = pills[0]?.replace(/^저장한 평가 · /, '');
+    expect(said, `${one.says} + ${two.says}: ${pills.join()}`).toContain(told);
     expect(pills).toHaveLength(1);
     expect(passes(html), `${one.says} + ${two.says}`).toBe(false);
   }
@@ -665,6 +668,44 @@ describe('한 상태는 모든 자리에서 같은 말과 같은 색이다 (V44)
     for (const [place, html] of Object.entries({ ...operating, ...model }))
       for (const word of state.never) expect(plain(html), `${place}: ${word}`).not.toContain(word);
   });
+});
+
+it.each([
+  ['아무도 묻지 않은 후보', undefined, ['저장한 평가 · 평가 통과', 'none']],
+  [
+    '결과 화면이 가림 보류를 읽은 후보',
+    { regionHold: 'inspection_region_hidden' },
+    ['확인 필요', 'warn'],
+  ],
+  [
+    '결과 화면이 걸리는 것 없음을 읽은 후보',
+    { modelUse: judged },
+    ['저장한 평가 · 평가 통과', 'none'],
+  ],
+])('다른 모델이 운영 중인 프로젝트의 후보 줄은 초록이 아니다 (V46): %s', (_, answer, wanted) => {
+  const asked = vi.fn(() => new Promise(() => {}));
+  const client = cache();
+  if (answer)
+    client.setQueryData(routingForecastKey('p', 'm'), { modelId: 'm', held: true, ...answer });
+  const project = {
+    id: 'p',
+    task: 'detection',
+    activeModelId: 'other',
+    latestModelId: 'm',
+  } as unknown as Project;
+  const html = draw(
+    client,
+    <ModelStanding
+      project={project}
+      modelId="m"
+      item={listedItem({ modelUse: judged }) as never}
+      operating={false}
+    />,
+    { routingForecast: asked },
+  );
+  expect(shownPill(html)).toEqual(wanted);
+  // 후보마다 서버에 묻지 않는다
+  expect(asked).not.toHaveBeenCalled();
 });
 
 /** 상태의 낱말과 합격의 초록은 domain/modelStanding에서만 나온다. */

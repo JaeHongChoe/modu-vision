@@ -210,16 +210,56 @@ test('학습 중에 이름표를 고치고, 사용 중인 모델의 기록과 �
   await expect(history.getByRole('row').nth(1)).toContainText(`정답 ${total - wrong} / ${total}장`);
 
   // 저장 기록을 받지 못해도 재평가 요청을 보내지 않고 읽기만 다시 시도합니다.
+  // 예상량도 답을 받은 뒤 같은 기록을 스스로 읽는다. 그 답을 붙잡아, 누를 때까지 단추가 있는 때와 누르기 전에 기록이
+  // 오는 때를 나누어 본다 (R823).
   const endpoint = `**/models/${first}/evaluations`;
-  await page.route(endpoint, (r) => r.abort('connectionreset'));
-  await page.goto(`/p/${projectId}/result`);
-  await expect(changeNotice).toContainText('다시 평가한 기록을 불러오지 못했습니다.');
-  await expect(changeNotice).not.toContainText('정답 ');
-  await page.unroute(endpoint);
-  const refreshed = page.waitForRequest(endpoint);
-  await changeNotice.getByRole('button', { name: '저장한 기록 다시 불러오기' }).click();
-  expect((await refreshed).method()).toBe('GET');
+  const forecast = '**/routing-forecast*';
+  const asked: string[] = [];
+  /** 읽기가 아닌 모든 요청: 어느 쪽에서도 이 화면은 읽기만 한다 */
+  const sent: string[] = [];
+  page.on('request', (r) => {
+    if (r.method() !== 'GET') sent.push(`${r.method()} ${new URL(r.url()).pathname}`);
+    if (new URL(r.url()).pathname.endsWith(`/models/${first}/evaluations`)) asked.push(r.method());
+  });
+  const openUnread = async () => {
+    let release = () => {};
+    const held = new Promise<void>((resolve) => (release = resolve));
+    await page.route(forecast, async (r) => {
+      await held;
+      await r.fallback();
+    });
+    await page.route(endpoint, (r) => r.abort('connectionreset'));
+    await page.goto(`/p/${projectId}/result`);
+    await expect(changeNotice).toContainText('다시 평가한 기록을 불러오지 못했습니다.');
+    await expect(changeNotice).not.toContainText('정답 ');
+    await page.unroute(endpoint);
+    asked.length = 0;
+    return async () => {
+      release();
+      await page.unroute(forecast);
+    };
+  };
+  const again = changeNotice.getByRole('button', { name: '저장한 기록 다시 불러오기' });
+  const answer = await openUnread();
+  // 읽지 못한 채로 두면 되풀이해 묻지 않고 단추도 그대로 있다.
+  await page.waitForTimeout(3000);
+  expect(asked).toEqual([]);
+  await again.click();
   await expect(changeNotice).toContainText(`정답 ${total - wrong} / ${total}장`);
+  expect(asked).toEqual(['GET']);
+  expect(sent).toEqual([]);
+  await answer();
+  // 누르기 전에 예상량의 읽기가 기록을 받으면, 실패했다는 문장과 단추 대신 그 기록이 나온다.
+  const answerFirst = await openUnread();
+  await expect(again).toBeEnabled();
+  await answerFirst();
+  await expect(changeNotice).toContainText(`정답 ${total - wrong} / ${total}장`);
+  await expect(changeNotice).not.toContainText('불러오지 못했습니다');
+  await expect(again).toHaveCount(0);
+  await page.waitForTimeout(3000);
+  expect(asked.length).toBeLessThanOrEqual(3);
+  expect(new Set(asked)).toEqual(new Set(['GET']));
+  expect(sent).toEqual([]);
   expect(await api<unknown[]>(`/projects/${projectId}/models/${first}/evaluations`)).toEqual(saved);
 
   // 두 모델 비교: 같은 시험 사진이면 한 문장으로 그 상태를 말한다

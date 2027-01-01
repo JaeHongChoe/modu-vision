@@ -77,6 +77,8 @@ export interface StandingInput {
    * 모델(운영 모델도 결과 화면의 모델도 아닌 것)이다.
    */
   holds: RoutingForecast | 'loading' | 'failed' | 'unasked';
+  /** 이 자리가 지금의 상태를 묻는가. 묻지 않으면 보류가 없다는 말도 하지 않고, 저장한 평가의 판단이라고 적는다 (V46) */
+  asked: boolean;
   operating: boolean;
   /** 지정한 뒤 파일이 바뀌었거나 읽을 수 없어 판정을 멈춘 운영 모델 */
   stopped: boolean;
@@ -118,7 +120,7 @@ const heldNow = (
  * 그린다. 어느 자리도 한 값만 보고 낱말이나 색을 고르지 않는다 (V28, V30).
  */
 export function modelStanding(input: StandingInput): ShownStanding {
-  const { needs, holds, operating, stopped } = input;
+  const { needs, holds, asked, operating, stopped } = input;
   const item = (input.model ?? undefined) as Item | undefined;
   const forecast = typeof holds === 'string' ? null : holds;
   const unsure =
@@ -161,6 +163,14 @@ export function modelStanding(input: StandingInput): ShownStanding {
   // 지금의 보류를 아직 모르면 저장한 평가의 합격도 주의도 지금의 말이 아니다. 이미 아는 금지와 보류와 제한은 그대로 말한다.
   if ('title' in unsure && (standing === 'warned' || standing === 'clear'))
     return { standing: 'warned', word: D.checkingBadge, title: unsure.title };
+  // 지금의 상태를 묻지 않은 후보에게 저장한 평가의 이름은 지금의 말이 아니다: 그 평가라고 적고 초록을 두지 않는다.
+  if (!asked && use && (reason ? reason.text === use.name && standing === 'warned' : true))
+    return {
+      standing,
+      word: M.state.stored(use.name),
+      title: use.sentence,
+      ...(reason ? {} : { unsure: true }),
+    };
   if (reason) return { standing, word: reason.text, title: reason.title };
   if (use) return { standing, word: use.name, title: use.sentence };
   // 서버가 사용 판단을 내지 않은 것과 평가한 기록이 없는 것은 다르다.

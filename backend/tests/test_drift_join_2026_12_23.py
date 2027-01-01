@@ -1,8 +1,10 @@
 """The drift watch beside what the joined branch built: every project starts by itself, one record that cannot be read
 stops no look, and a watch that says nothing for a moment changes nothing that was given."""
+import dataclasses
 import json
 import sqlite3
 import tarfile
+import threading
 import time
 from contextlib import closing
 from datetime import datetime
@@ -12,9 +14,9 @@ from types import SimpleNamespace
 import pytest
 from fastapi.testclient import TestClient
 
-from backend import team_restore
-from backend.api.v2 import carried, decision_records as ledger, drift, drift_gate, drift_watch as watch, live_copies
-from backend.api.v2 import inspection, notice_follow, pass_stops, store, unstarted
+from backend import release_gate, team_restore
+from backend.api.v2 import carried, decision_records as ledger, drift, drift_gate, drift_watch as watch, field_evidence, live_copies
+from backend.api.v2 import inspection, line_answers, line_inference, notice_follow, pass_stops, store, unstarted, verdicts
 from backend.tests import drift_seed
 from backend.tests.test_carried_decisions import run_id
 from backend.tests.test_copy_folders_follow_2026_12_23 import PASS, REVIEW, a_round_of_the_loop, floor  # noqa: F401  (fixture)
@@ -26,10 +28,11 @@ from backend.tests.test_drift_gate import reason, watched
 from backend.tests.test_crosscheck_verdict_second_2026_12_19 import reviewers  # noqa: F401  (fixture)
 from backend.tests.test_line_prerequisites_2026_12_22 import own_pass, recorded  # noqa: F401  (own_pass: fixture)
 from backend.tests.test_notice_follow_2026_12_23 import (  # noqa: F401  (line: fixture)
-    OWN, a_defect_was_missed, announced, drain, line, many, rejected_elsewhere, told,
+    OWN, a_defect_was_missed, announced, drain, line, line_pass, many, rejected_elsewhere, the_only_sender, told,
 )
 from backend.tests.test_team_server import team  # noqa: F401  (fixture of ``floor``)
 from backend.tests.test_unreadable_files_2026_12_24 import WAYS, a_folder
+from backend.tests.test_waiting_pass_outputs_2026_12_22 import Receiver
 
 TICK = watch.tick   # the shipped one: ``model_copy`` puts it out of work
 
@@ -326,6 +329,20 @@ def test_a_look_that_keeps_raising_is_no_moment_behind_a_link_either(floor, mode
 
 
 @pytest.mark.usefixtures("opened_release")
+def test_a_moment_of_the_watch_is_one_while_the_photo_orientations_are_checked_too(floor, model_copy, monkeypatch):  # noqa: F811
+    """The comparison asks with other questions then (``live_copies._now``: ``but``). About the watch they answer the same."""
+    from backend.api.v2 import evaluation_orientation
+
+    part, project = model_copy, floor.project
+    monkeypatch.setattr(evaluation_orientation, "checking", lambda *_: True)
+    _age(project, drift_gate.STALL + 5)
+    a_round_of_the_loop(project)
+    assert watch.momentary(store.metadata(project)[0], watch.FAILED) and floor.files(part.run) == [(part.pid, PASS)]
+    a_round_of_the_loop(project)
+    assert not watch.momentary(store.metadata(project)[0], watch.FAILED) and floor.files(part.run) == [(part.pid, REVIEW)]
+
+
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("earlier", (0, 1))
 def test_a_silent_watch_does_not_keep_a_file_that_a_person_rejected_elsewhere(floor, model_copy, monkeypatch, earlier):  # noqa: F811
     """``earlier``: a file of a version that kept no list. It returns by no comparison, and leaves by every one."""
@@ -473,6 +490,143 @@ def test_a_silent_watch_excuses_no_line_pass_that_a_person_rejected_elsewhere(ow
     assert said and not momentary
 
 
+def behind(moment, source):
+    """The conditions that stand after this one in the list and are asked of a pass the model gave of its own."""
+    asked = [one.name for one in pass_stops.CONDITIONS if (source, pass_stops.OWN) in one.asked_of]
+    return asked[asked.index(moment) + 1:]
+
+
+# (which condition has only a moment, of which kind of record). The evidence is counted for photos alone.
+MOMENTS = {("change_watch", pass_stops.PHOTO): OWN, ("change_watch", pass_stops.LINE): line_pass, ("field_evidence", pass_stops.PHOTO): OWN}
+
+
+@pytest.mark.usefixtures("opened_release")
+@pytest.mark.parametrize("moment,source", MOMENTS)
+def test_a_moment_hides_no_condition_behind_it(reviewers, line, monkeypatch, moment, source):  # noqa: F811
+    """BF1: the conditions are asked in the order of a list. One that cannot answer just now ends no pass, and what stands
+    behind it was not asked at all until it could."""
+    case, shipped = MOMENTS[moment, source](reviewers, line, monkeypatch), pass_stops.CONDITIONS
+    with ledger.connection(case.receiver.directory) as db:
+        record = json.loads(db.execute("select body from mes.decisions where id=?", (case.record_id,)).fetchone()[0])
+    if moment == "change_watch":
+        silent(case)
+    names = behind(moment, source)
+    assert names and {"rejected_elsewhere", "release"} <= set(names)
+    for objecting in (None, *names):
+        def ask(one):
+            if one.name == objecting:
+                return dataclasses.replace(one, ask=lambda stops, given: "objects")
+            if one.name == moment == "field_evidence":
+                return dataclasses.replace(one, ask=lambda stops, given: field_evidence.CHECK_RUNNING)
+            return one
+        monkeypatch.setattr(pass_stops, "CONDITIONS", tuple(map(ask, shipped)))
+        with ledger.connection(case.receiver.directory) as db:
+            stops = pass_stops.Stops(case.project, store.metadata(case.project)[0], db)
+            why = stops.reason(record)
+            said = why, stops.momentary(record, why)
+        waits = watch.FAILED if moment == "change_watch" else field_evidence.CHECK_RUNNING
+        assert said == (("objects", False) if objecting else (waits, True)), objecting
+
+
+@pytest.mark.usefixtures("opened_release")
+def test_a_release_closed_while_the_watch_is_silent_ends_the_pass_in_that_turn(floor, model_copy, monkeypatch):  # noqa: F811
+    """BF1: the copy and the receiver both, with the ground of the release. The second silent round changes nothing more."""
+    part, project = model_copy, floor.project
+    case = SimpleNamespace(receiver=Receiver(monkeypatch, project), record_id=run_id(part.run) + "-1")
+    ledger.announce(case.receiver.directory, case.record_id)
+    before = announced(case)
+    monkeypatch.setattr(notice_follow, "ROLL_SECONDS", 0)
+    monkeypatch.setattr(release_gate, "AUTOMATIC_PASS", False)
+    _age(project, drift_gate.STALL + 5)
+    a_round_of_the_loop(project)
+    assert watch.momentary(store.metadata(project)[0], watch.FAILED)   # the first silent round
+    drain(case)
+    assert floor.files(part.run) == [(part.pid, REVIEW)] and told(case, before) == [REVIEW]
+    assert case.receiver.sent[-1]["reasons"] == [release_gate.AUTOMATIC_PASS_CODE]
+    a_round_of_the_loop(project)
+    drain(case)
+    assert not watch.momentary(store.metadata(project)[0], watch.FAILED)
+    assert floor.files(part.run) == [(part.pid, REVIEW)] and told(case, before) == [REVIEW]
+
+
+def person(decision, act="decision"):
+    return dict(revision=1, act=act, decision=decision, reviewer="another", at="2026-12-31T00:00:00+00:00")
+
+
+# Every ground by which the line's present answer (``line_inference.current_answer``) is no pass while the record says one.
+OTHER_GROUNDS = {
+    "the first answer was a reject": dict(initialVerdict="불합격", initialReasons=["low_confidence"], overrideHistory=[person("OK")]),
+    "nobody knows the first answer": dict(overrideHistory=[person("OK")]),
+    "a person rejected it": dict(initialVerdict=PASS, initialReasons=[], overrideHistory=[person("NG")]),
+    "it is not proven which part it shows": {verdicts.CAPTURE_FIELD: True},
+    "a value that nobody can read": dict(reasons={"code": "OK"}),
+}
+
+
+@pytest.mark.usefixtures("opened_release")
+@pytest.mark.parametrize("ground", OTHER_GROUNDS)
+@pytest.mark.parametrize("heard", ("nothing", "the pass"))
+def test_a_silent_watch_holds_no_answer_that_is_no_pass_for_another_reason(reviewers, line, monkeypatch, ground, heard):  # noqa: F811
+    """R813: the first four are stored on the record by the answer itself, so the watch is not asked any more and the notice only
+    gets its next number. A value that nobody can read ends the pass before the watch is asked."""
+    case = line_pass(reviewers, line, monkeypatch)
+    directory, before = case.receiver.directory, announced(case) if heard == "the pass" else 0
+    silent(case)
+    with the_only_sender(case), ledger.connection(directory) as db:
+        db.execute("delete from mes.outbox")
+        body = json.loads(db.execute("select body from mes.decisions where id='line-pass'").fetchone()[0])
+        db.execute("update mes.decisions set body=? where id='line-pass'",
+                   (json.dumps(dict(body, **OTHER_GROUNDS[ground]), ensure_ascii=False),))
+    assert watch.momentary(store.metadata(case.project)[0], watch.FAILED)
+    ledger.announce(directory, "line-pass")
+    drain(case)
+    with ledger.connection(directory) as db:
+        assert db.execute("select id,held,body from mes.outbox").fetchall() == []   # none waits for a later turn
+    said = [notice for notice in case.receiver.sent if notice.get("decisionId") == "line-pass"][before:]
+    assert len(said) == 1 and said[0]["verdict"] != PASS and watch.FAILED not in said[0]["reasons"], said
+
+
+@pytest.mark.usefixtures("opened_release")
+@pytest.mark.parametrize("heard", ("nothing", "the pass"))
+def test_an_answer_with_a_reason_of_its_own_does_not_wait_for_the_watch(reviewers, line, monkeypatch, heard):  # noqa: F811
+    """R813: the answer says no pass and the record still says one. No record that was tried comes to this: the answer stores
+    what it found, or the record is unreadable for the stops as well. So the first answer is made unknown here."""
+    case = line_pass(reviewers, line, monkeypatch)
+    before = announced(case) if heard == "the pass" else 0
+    silent(case)
+    monkeypatch.setattr(line_answers, "first_answer", lambda item: None)
+    ledger.announce(case.receiver.directory, "line-pass")
+    drain(case)
+    said = [notice for notice in case.receiver.sent if notice.get("decisionId") == "line-pass"][before:]
+    assert [(notice["verdict"], notice["reasons"]) for notice in said] == [(REVIEW, [line_inference.STOP_UNCONFIRMED])]
+
+
+@pytest.mark.usefixtures("opened_release")
+def test_an_answer_that_only_misses_the_watch_waits_with_it(reviewers, line, monkeypatch):  # noqa: F811
+    """No answer of a resend says so today. If one does, a moment of the watch corrects nothing there either."""
+    case = line_pass(reviewers, line, monkeypatch)
+    before = announced(case)
+    silent(case)
+    monkeypatch.setattr(line_inference, "current_answer", lambda project, first, **_: dict(
+        first, verdict=REVIEW, reasons=[watch.FAILED], reasonDetails=[]))
+    ledger.announce(case.receiver.directory, "line-pass")
+    drain(case)
+    assert told(case, before) == []
+
+
+@pytest.mark.usefixtures("opened_release")
+def test_a_line_pass_waits_for_a_silent_watch(reviewers, line, monkeypatch):  # noqa: F811
+    case = line_pass(reviewers, line, monkeypatch)
+    silent(case)
+    drain(case)
+    assert told(case) == [] and watch.momentary(store.metadata(case.project)[0], watch.FAILED)
+    silent(case, answers=True)
+    with ledger.connection(case.receiver.directory) as db:
+        assert db.execute("update mes.outbox set due=0 where held>0").rowcount == 1
+    drain(case)
+    assert told(case) == [PASS]
+
+
 def left(case):
     """What the comparison has still to do: how many noted pictures, and the change it is at."""
     with ledger.connection(case.receiver.directory) as db:
@@ -508,10 +662,38 @@ def test_what_waits_for_a_file_to_open_stays_to_be_compared(reviewers, line, mon
         back()
 
 
+def seen_only_with_the_watch(monkeypatch):
+    """What the conditions behind the watch say shows only when the watch answers again (``shows.set()``). While it shows, it
+    ends a pass although the watch is silent (BF1)."""
+    shows, shipped = threading.Event(), pass_stops.CONDITIONS
+    behind = [one.name for one in shipped].index("change_watch") + 1
+    monkeypatch.setattr(pass_stops, "CONDITIONS", (*shipped[:behind], *(
+        dataclasses.replace(one, ask=lambda stops, given, ask=one.ask: ask(stops, given) if shows.is_set() else None)
+        for one in shipped[behind:])))
+    return shows
+
+
+@pytest.mark.usefixtures("opened_release")
+def test_what_changed_while_the_watch_is_silent_is_told_at_once_when_it_ends_the_pass(reviewers, line, monkeypatch):  # noqa: F811
+    """BF1: the evidence stands behind the watch in the list. It does not wait for it."""
+    case = OWN(reviewers, line, monkeypatch)
+    before = announced(case)
+    no_slow_round(case)
+    silent(case)
+    a_defect_was_missed(case)
+    case.settings(autoPassMinimumDefects=40)
+    noted(case)
+    drain(case)
+    assert told(case, before) == [REVIEW] and left(case) == (0, None)
+    silent(case, answers=True)
+    drain(case)
+    assert told(case, before) == [REVIEW]
+
+
 @pytest.mark.usefixtures("opened_release")
 def test_what_changed_while_the_watch_was_silent_is_told_when_it_answers(reviewers, line, monkeypatch):  # noqa: F811
     """A changed setting and a noted picture stay to be compared: nothing but the watch could be asked meanwhile."""
-    case = OWN(reviewers, line, monkeypatch)
+    case, shows = OWN(reviewers, line, monkeypatch), seen_only_with_the_watch(monkeypatch)
     before = announced(case)
     no_slow_round(case)
     silent(case)
@@ -521,6 +703,7 @@ def test_what_changed_while_the_watch_was_silent_is_told_when_it_answers(reviewe
     for _ in range(3):
         drain(case)
     assert told(case, before) == [] and left(case)[0] == 1 and left(case)[1]
+    shows.set()
     silent(case, answers=True)
     drain(case)
     assert told(case, before) == [REVIEW] and left(case) == (0, None)
@@ -529,7 +712,7 @@ def test_what_changed_while_the_watch_was_silent_is_told_when_it_answers(reviewe
 @pytest.mark.usefixtures("opened_release")
 def test_the_comparison_of_a_change_goes_on_from_the_first_record_that_waited(reviewers, line, monkeypatch):  # noqa: F811
     """Several steps of records: those of a person are told at once, and the change ends with the whole number."""
-    case = OWN(reviewers, line, monkeypatch)
+    case, shows = OWN(reviewers, line, monkeypatch), seen_only_with_the_watch(monkeypatch)
     announced(case)
     ids = many(case, 9)
     no_slow_round(case)
@@ -540,6 +723,7 @@ def test_the_comparison_of_a_change_goes_on_from_the_first_record_that_waited(re
     start = len(case.receiver.sent)
     drain(case)
     assert not case.receiver.sent[start:]
+    shows.set()
     silent(case, answers=True)
     drain(case)
     said = [notice["decisionId"] for notice in case.receiver.sent[start:] if notice.get("decisionId")]

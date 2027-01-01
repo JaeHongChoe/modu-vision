@@ -19,12 +19,13 @@ env:
   HF_DATASETS_OFFLINE: '1'
 
 jobs:
-  root-static:
-    name: root typecheck, renderer tests, build
+  web:
+    name: web typecheck, lint, unit tests, build
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
-    env:
-      ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: web
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -33,12 +34,16 @@ jobs:
         with:
           node-version: '24'
           cache: npm
+          cache-dependency-path: web/package-lock.json
       - run: npm ci
       - name: Typecheck
         run: npm run typecheck
-      - name: Renderer tests
+      - name: Lint
         if: ${{ !cancelled() }}
-        run: npm run test:renderer
+        run: npm run lint
+      - name: Unit tests
+        if: ${{ !cancelled() }}
+        run: npm test
       - name: Build
         if: ${{ !cancelled() }}
         run: npm run build

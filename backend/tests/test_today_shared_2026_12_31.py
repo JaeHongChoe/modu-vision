@@ -73,6 +73,7 @@ def test_a_right_that_changes_while_today_is_computed_is_followed(plant, monkeyp
     whole(plant.project)
     rights, went = ["before"], []
     monkeypatch.setattr(shared_cards, "_rights", lambda actor, project: rights[0])
+    monkeypatch.setattr(shared_cards, "_as_text", lambda settings, actor: rights[0])   # what the settings say that were read for it
     read = review_queue._today
 
     def reads(*args):

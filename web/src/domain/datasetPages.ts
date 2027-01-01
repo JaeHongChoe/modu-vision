@@ -56,8 +56,21 @@ function mergeLabels<T extends { revision?: number }>(
   return merged;
 }
 
-/** 이어 받은 한 쪽을 지금의 목록에 붙인다. 같은 커서의 쪽을 두 번 붙이지 않는다(그대로 돌려준다). */
-export function appendPage<T extends Dataset>(current: T, cursor: string, page: DatasetPage): T {
+function withDuplicateCount<T extends Dataset>(dataset: T, page: DatasetPage): T {
+  const count = page.dataset.duplicateCount;
+  return count === undefined ? dataset : { ...dataset, duplicateCount: count };
+}
+
+/**
+ * 이어 받은 한 쪽을 지금의 목록에 붙인다. 같은 커서의 쪽을 두 번 붙이지 않는다(그대로 돌려준다). latest가 거짓이면 쪽을 물은 뒤에
+ * 저장이 있었으므로 쪽에 실려 온 전체 집계(readiness)는 쓰지 않는다.
+ */
+export function appendPage<T extends Dataset>(
+  current: T,
+  cursor: string,
+  page: DatasetPage,
+  latest = true,
+): T {
   if (!isPaged(current) || current.more?.cursor !== cursor || page.dataset.kind !== current.kind)
     return current;
   const fresh = current.photos.slice(0, page.restarted ? 0 : current.more.fresh);
@@ -71,7 +84,7 @@ export function appendPage<T extends Dataset>(current: T, cursor: string, page: 
     (page.total !== current.more.total || (!page.next && head.length !== page.total))
   ) {
     return {
-      ...current,
+      ...withDuplicateCount(current, page),
       more: {
         cursor: '0',
         total: page.total,
@@ -98,7 +111,8 @@ export function appendPage<T extends Dataset>(current: T, cursor: string, page: 
       ? withPhotos(
           {
             ...current,
-            readiness: (page.dataset as DetectionDataset).readiness ?? current.readiness,
+            readiness:
+              (latest && (page.dataset as DetectionDataset).readiness) || current.readiness,
           },
           photos,
           {
@@ -110,12 +124,15 @@ export function appendPage<T extends Dataset>(current: T, cursor: string, page: 
           more,
         )
       : withPhotos(
-          { ...current, readiness: (page.dataset as SegmentationDataset).readiness },
+          {
+            ...current,
+            readiness: latest ? (page.dataset as SegmentationDataset).readiness : current.readiness,
+          },
           photos,
           { masks: mergeLabels(current.masks, (page.dataset as SegmentationDataset).masks) },
           more,
         );
-  return merged as T;
+  return withDuplicateCount(merged, page) as T;
 }
 
 /**
@@ -230,22 +247,24 @@ export function insertWindow(current: Dataset, offset: number, page: DatasetPage
     ahead,
     previous: reset ? current.more.ahead : current.more.previous,
   };
-  return current.kind === 'detection'
-    ? withPhotos(
-        current,
-        photos,
-        {
-          annotations: mergeLabels(
-            current.annotations,
-            (page.dataset as DetectionDataset).annotations,
-          ),
-        },
-        more,
-      )
-    : withPhotos(
-        current,
-        photos,
-        { masks: mergeLabels(current.masks, (page.dataset as SegmentationDataset).masks) },
-        more,
-      );
+  const merged =
+    current.kind === 'detection'
+      ? withPhotos(
+          current,
+          photos,
+          {
+            annotations: mergeLabels(
+              current.annotations,
+              (page.dataset as DetectionDataset).annotations,
+            ),
+          },
+          more,
+        )
+      : withPhotos(
+          current,
+          photos,
+          { masks: mergeLabels(current.masks, (page.dataset as SegmentationDataset).masks) },
+          more,
+        );
+  return withDuplicateCount(merged, page);
 }

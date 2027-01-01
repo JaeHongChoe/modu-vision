@@ -127,13 +127,23 @@ def test_manual_commands_run_as_written(tmp_path):
     import asyncio
     from asyncua import Client, ua
     from asyncua.crypto.security_policies import SecurityPolicyBasic256Sha256
-    from protocols import NAMESPACE, transport
+    from protocols import NAMESPACE
     from test_doctor import LineServer, Plc, toml
-    from test_opcua_security import _key_and_cert, _port
+    from test_opcua_security import _key_and_cert, _port, serving
 
     home, tools = tmp_path / "home", tmp_path / "bin"
     home.mkdir()
     tools.mkdir()
+    # The isolated install has no running services. The doctor's decision to
+    # inspect the PLC must not depend on the account's service manager.
+    manager = tools / "systemctl"
+    manager.write_text("""#!/bin/sh
+case "$*" in
+    "--user show modu-line.service --property=ActiveState --value"|"--user show modu-collector.service --property=ActiveState --value") echo inactive ;;
+    *) exit 1 ;;
+esac
+""")
+    manager.chmod(0o755)
     (tools / "python3.13").symlink_to(getattr(sys, "_base_executable", sys.executable))
     env = {"PATH": f"{tools}{os.pathsep}{os.environ['PATH']}", "HOME": str(home), "WHEELS": WHEELS,
            "LANG": os.environ.get("LANG", "C.UTF-8"), "TMPDIR": str(tmp_path)}
@@ -181,12 +191,11 @@ def test_manual_commands_run_as_written(tmp_path):
     client_key.rename(tmp_path / "plc-key.pem")   # only certificates stay in the trust folder
 
     async def session():
-        port = _port()
         os.environ["MODU_LINE_PLC_PASSWORD"] = "manual-password"
         try:
             trust = sorted(str(p) for p in (cfg / "opcua/trusted").glob("*.pem") if "-key" not in p.name)
-            async with transport("opcua-server", "127.0.0.1", port, certificate=str(certificate),
-                                 private_key=str(key), trusted_clients=trust) as link:
+            async with serving(certificate=str(certificate),
+                               private_key=str(key), trusted_clients=trust) as (port, link):
                 client = Client(f"opc.tcp://127.0.0.1:{port}/modu/", timeout=3)
                 client.set_user("plc")
                 client.set_password("manual-password")

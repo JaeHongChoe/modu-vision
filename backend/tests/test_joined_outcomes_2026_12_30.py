@@ -395,17 +395,38 @@ def test_every_line_of_the_list_has_one_reason(tmp_path, text):
 
 
 def test_every_test_on_the_list_is_there_and_is_skipped(tmp_path):
-    """On this machine, without an engine and without the weights that its home may hold. The joined result of the full regression says the same for all lanes."""
+    """Use the history of the backend lane, even when the developer has unpublished revisions (R808)."""
+    from backend.tests.test_published_receipts import FIRST, SECOND, NO_FETCH
+
     listed = {test: why for test, why in outcomes.known().items() if test.startswith("backend/")}
     env = {key: value for key, value in os.environ.items()
            if not key.startswith(("MODU_", "MV_", "PYTEST_", "TORCH_HOME", "HF_", "XDG_CACHE", "VISION_QA_", "VISION_AI_STUDIO_REAL"))}
     (tmp_path / "home").mkdir()
-    done = subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", f"--basetemp={tmp_path / 't'}", *listed,
+    # Give the nested tests just HEAD and the public commits the lane fetched.
+    # Keep the working files (including local edits) and the developer's git history untouched.
+    history = tmp_path / "history"
+    public = [(ROOT / "scripts/acceptance/published_version").read_text().strip(), FIRST, SECOND]
+    here = [rev for rev in public if not subprocess.run(
+        ["git", "cat-file", "-e", rev + "^{commit}"], cwd=ROOT, capture_output=True).returncode]
+    if subprocess.check_output(["git", "rev-parse", "--is-shallow-repository"], cwd=ROOT).strip() == b"false":
+        subprocess.run(["git", "init", "-q", "--bare", str(history)], check=True)
+        subprocess.run(["git", "fetch", "--quiet", "--depth=1", "--no-tags", str(ROOT),
+                        "HEAD:refs/heads/lane", *here], cwd=history, check=True)
+        subprocess.run(["git", "symbolic-ref", "HEAD", "refs/heads/lane"], cwd=history, check=True)
+        env.update(GIT_DIR=str(history), GIT_WORK_TREE=str(ROOT))
+    writers = "backend/tests/test_published_receipts.py::test_each_published_first_notice"
+    done = subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", f"--basetemp={tmp_path / 't'}", *listed, writers,
                            "-p", "scripts.ci.record", "--record", str(tmp_path / "0.xml")], cwd=ROOT,
                           env=dict(env, CUDA_VISIBLE_DEVICES="", HOME=str(tmp_path / "home")),
                           capture_output=True, encoding="utf-8", errors="replace")
     assert done.returncode in (0, 5), done.stdout[-3000:] + done.stderr[-3000:]
     seen = outcomes.read([tmp_path / "0.xml"])
+    for name, rev in (("December 4", FIRST), ("December 17", SECOND)):
+        result, = seen.pop(f"{writers}[{name}]")
+        if rev in here:
+            assert result == ("passed", "")
+        else:
+            assert env.get("RECEIPT_FETCH_FAILED") == "1" and result == ("skipped", NO_FETCH)
     assert {test for test, states in seen.items() if {state for state, _ in states} != {"skipped"}} == set()
     assert seen.keys() == listed.keys()
     # The other lanes can stop at a second need. The list holds both then.
@@ -470,12 +491,17 @@ def test_windows(): pytest.skip(r'no C:\\Users\\private name\\tool')
 
 
 def test_the_backend_lane_has_what_its_tests_would_skip_for():
-    """The published version and Python 3.10. Without them 26 tests skip on every hosted machine."""
+    """The published versions and Python 3.10 must be available before the suite starts."""
     steps = workflow("ci.yml")["jobs"]["backend"]["steps"]
     tests = next(at for at, step in enumerate(steps) if "scripts.ci.suite backend" in step.get("run", ""))
     fetch, = [step for step in steps[:tests] if "git fetch" in step.get("run", "")]
-    assert fetch["run"].splitlines() == ["version=$(cat scripts/acceptance/published_version)", 'git fetch --no-tags --depth=1 origin "$version"',
-                                         'git cat-file -e "$version^{commit}"']
+    from backend.tests.test_published_receipts import FIRST, SECOND
+    assert fetch["run"].splitlines() == [
+        "version=$(cat scripts/acceptance/published_version)", f"first={FIRST}", f"second={SECOND}",
+        'git fetch --no-tags --depth=1 origin "$version"', 'git cat-file -e "$version^{commit}"',
+        'if git fetch --no-tags --depth=1 origin "$first" "$second"; then',
+        '  git cat-file -e "$first^{commit}"', '  git cat-file -e "$second^{commit}"', 'else',
+        "  echo 'RECEIPT_FETCH_FAILED=1' >> \"$GITHUB_ENV\"", 'fi']
     assert fetch.keys() == {"name", "run"}, "it runs always, and its failure ends the job"
     assert {"python-version": "3.10", "architecture": "x64", "update-environment": False} in [step.get("with") for step in steps[:tests]]
 

@@ -184,7 +184,7 @@ def test_short_commit_at_the_end_of_a_real_refill(reviewers, monkeypatch, opened
             roles.setattr(unstarted, "_role", lambda *_: (False, None))
             refused = case.api.get("/api/v2/home")
         writer.rollback()
-        assert refused.status_code == 503 and refused.json()["code"] == "records_preparing", refused.text
+        assert refused.status_code == 503 and refused.json()["code"] == "page_not_in_time", refused.text
         assert first_page(case) == expected
 
 

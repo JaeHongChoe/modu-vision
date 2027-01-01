@@ -13,6 +13,7 @@ and counts at once."""
 from __future__ import annotations
 
 import errno
+import itertools
 import json
 import logging
 import os
@@ -28,7 +29,7 @@ from typing import Literal
 
 from pydantic import BaseModel
 
-from . import at_rest, record_wait
+from . import at_rest, record_wait, shared_cards
 from . import pass_stops, store
 from .errors import ApiV2Error, record_in_use
 
@@ -64,11 +65,15 @@ STOPPED = ("다른 프로그램이 검사 파일을 사용하고 있거나 서�
 UNREADABLE = (sqlite3.Error, ValueError, TypeError, AttributeError, KeyError)
 _CLOSED = ("unable to open", "disk i/o", "readonly", "read-only")   # it is there and does not open (rights, a folder in its place)
 ROUNDS = 2                # in how many rounds of the loop in a row a file did not open before it counts as unreadable
+BUSY_SECONDS = 10         # so long at most a pass stands that cannot be asked, because somebody writes its inspection
+BUSY_LOOKS = 3            # and not before so many looks in a row met a writer
+LOOK_APART = 1            # seconds: looks that are closer together are one
+BUSY_FORGOTTEN = 600      # after so many seconds without a look nobody asks about the photo any more (``forget_photos``)
 ROOM_BYTES = 1 << 20      # what has to fit beside an inspection file before a full disk counts as over (``require_room``)
 CORRECTION_SECONDS = 60   # how long a project whose ledger is back waits at most for the corrections of its told passes
 SAY_AGAIN_SECONDS = 600    # after this a wait that goes on is in the log again, then after twice as long, and so on
 CHECK_SECONDS = 60        # not oftener than this is a whole ledger read for damage (``look_at_ledger``)
-_ROLE_KEYS = ("projectRoles", "projectOwner", "created_by", "accessMode", "teamDefaultRole")
+_ROLE_KEYS = ("projectRoles", "projectOwner", "created_by", "accessMode", "teamDefaultRole", "stateRevision")
 
 _guard = threading.Lock()
 _starts = {}        # project store -> dict(project=, at=, error=): its start raised
@@ -76,6 +81,8 @@ _since = {}         # project store -> when a request first found its settings u
 _inspections = {}   # project store -> {inspection: when its file was found unreadable}
 _looked = {}        # that file -> its time and size when the follow-up loop read it last: it is read again when it changes
 _waiting = {}       # project store -> {inspection: [since when its file does not open, in how many rounds]}
+_busy = {}          # project store -> {(inspection, photo): ``Met``}
+_looks = itertools.count(1)
 _unwritten = {}     # project store -> {inspection: dict(since=, reason=, say=, pause=): it cannot store what it judges (``wait``)}
 _nameless = {}      # project store -> in how many rounds its ``project.json`` could not be read (``project_of``)
 _ledgers = {}       # project store -> dict(rounds=, stamp=): its decision ledger cannot be read
@@ -156,11 +163,13 @@ def roles(project):
     list over all projects asks this of each and opens none of them for it."""
     key, now = _key(project), catalogue_state(project)
     with _guard:
-        if now and _read.get(key) == now and key in _roles:
-            return _roles[key]
+        kept = _roles.get(key) if now and _read.get(key) == now else None
+    if kept is not None:
+        shared_cards.settings_read(key, kept)
+        return kept
+    # A concurrent reader may finish an earlier reading after ours. Return the settings of this read.
     state = settings(project)
-    with _guard:
-        return _roles.get(key, state)   # the few settings alone: who keeps them keeps no list of photos
+    return {name: state[name] for name in _ROLE_KEYS if name in state}
 
 
 def settings(project):
@@ -193,7 +202,11 @@ def _role(project, actor):
     if not actor or actor["administrator"]:
         return True, "admin"
     try:
-        return True, role(settings(project), actor)
+        state = settings(project)
+        assigned = role(state, actor)
+        if assigned:
+            shared_cards.named(project, actor, state)
+        return True, assigned
     except (ApiV2Error, *UNREADABLE):
         # Never identify a stopped project by the role a reader used to have.
         return False, None
@@ -280,7 +293,7 @@ def forget(app):
     """A start of the service begins: nothing of an earlier one in this process counts."""
     root = Path(app.state.project_dir).resolve()
     with _guard:
-        for known in (_resume, _omitted, _summary_faults, _starts, _since, _inspections, _waiting, _unwritten, _nameless,
+        for known in (_resume, _omitted, _summary_faults, _starts, _since, _inspections, _waiting, _busy, _unwritten, _nameless,
                       _ledgers, _suspects, _checked, _corrected, _roles, _read, _marks):
             for key in [key for key in known if Path(key).resolve().is_relative_to(root)]:
                 known.pop(key)
@@ -495,6 +508,7 @@ def start_again(app, directory):
 def suspect(directory, exc):
     """Something in this project met damage and cannot say in which file: the loop reads the whole ledger once for it."""
     if isinstance(exc, sqlite3.Error) and damage(exc):
+        shared_cards.damaged(Path(directory).parent)
         with _guard:
             _suspects.setdefault(str(directory), _checked.get(str(directory), 0))
 
@@ -543,6 +557,7 @@ def look_at_ledger(directory):
         with _guard:
             _suspects.pop(key, None)
             found = _ledgers[key] = dict(rounds=ROUNDS if damaged else (kept or {}).get("rounds", 0) + 1, stamp=stamp, damaged=damaged)
+        shared_cards.damaged(directory.parent)
         if found["rounds"] >= ROUNDS and not held(directory.parent):
             try:
                 from backend.api.routes_project import _load_project_unfenced
@@ -684,6 +699,117 @@ def waited_for(project, run):
     """The file of this inspection does not open, and the round it is waited for is not over: nothing is concluded yet."""
     with _guard:
         return run in _waiting.get(_key(project), {})
+
+
+class Met(list):
+    """What is known of a photo whose inspection somebody was writing: when the first of the looks in a row was, how many
+    they were, when the last was. ``look``: the number of the newest of all looks that met a writer (``look``), and
+    ``answered``: when the file was first read after that one. ``over``: the pass ended at the limit."""
+    answered, look, over = None, 0, False
+
+
+def look():
+    """The number of a look at a file, taken before it is opened. Of two looks the one with the higher number began later:
+    a clock can give both the same time."""
+    return next(_looks)
+
+
+def busy(project, run, pid):
+    """Somebody writes the file of this inspection at this moment (``record_wait.busy``: a lock that a later try can outlast,
+    never a file that is lost, damaged or does not open), so that the pass of this photo cannot be compared with it. True:
+    that says nothing about the pass, and it is asked again. False: ``BUSY_LOOKS`` looks at this photo in a row met a writer,
+    the first of them ``BUSY_SECONDS`` ago or longer, and a pass that nobody can confirm for so long is a re-check. Looks
+    that are closer together than ``LOOK_APART`` can have met the same write and count as one. Two that lie far apart met
+    two writers, whatever was between them."""
+    now = time.monotonic()
+    with _guard:
+        kept = _busy.setdefault(_key(project), {}).setdefault((run, pid), Met([now, 0, None]))
+        kept.look, kept.answered = look(), None
+        if kept[2] is None or now - kept[2] >= LOOK_APART:
+            kept[1], kept[2] = kept[1] + 1, now
+        kept.over = kept.over or kept[1] >= BUSY_LOOKS and now - kept[0] >= BUSY_SECONDS
+        return not kept.over
+
+
+def busy_photos(project):
+    """The identifiers of the photos whose last look met a writer. They are looked at again in every round of the loop, also after
+    the limit: the copy and the receivers are asked about one after the other, and each has to see that the pass ended and when
+    the file is free again."""
+    with _guard:
+        return [f"{run}-{pid}" for run, pid in _busy.get(_key(project), {})]
+
+
+def forget_photos(project):
+    """After a round looked at them: the photos whose record is gone or says no pass any more, and those that no look has met
+    for ``BUSY_FORGOTTEN`` seconds, because neither a copy nor a receiver holds their pass."""
+    from . import decision_records, stored_values
+
+    key, now = _key(project), time.monotonic()
+    with _guard:
+        known = {f"{run}-{pid}": (run, pid) for run, pid in _busy.get(key, {})}
+    if not known:
+        return
+    with decision_records.connection(store.v2_dir(project)) as db:
+        passes = {identifier for identifier, verdict in db.execute(
+            """select id,case when json_valid(body) then json_extract(body,'$.verdict') end from mes.decisions
+               where id in (select value from json_each(?))""", (json.dumps(list(known)),)) if verdict in stored_values.PASS}
+    with _guard:
+        kept = _busy.get(key, {})
+        for identifier, photo in known.items():
+            if photo in kept and (identifier not in passes or now - kept[photo][2] >= BUSY_FORGOTTEN):
+                kept.pop(photo)
+
+
+def removed(project):
+    """The project is deleted: nobody looks at its photos any more."""
+    with _guard:
+        _busy.pop(_key(project), None)
+
+
+def file_answered(project, run, number):
+    """The file of this inspection was read by the look with this ``number`` (``look``). It says nothing of a writer that a
+    later look met, however late it is told."""
+    now = time.monotonic()
+    with _guard:
+        for (one, _), kept in _busy.get(_key(project), {}).items():
+            if one == run and number > kept.look and kept.answered is None:
+                kept.answered = now
+
+
+def _free(kept):
+    """Whether nobody waits for this file any more. A pass that ended because its file was busy comes back only after the file
+    answered for ``BUSY_SECONDS`` without a look that met a writer: a file that is written again and again takes a pass back once
+    and gives it once, however often it is free in between."""
+    return kept.answered is not None and (not kept.over or time.monotonic() - kept.answered >= BUSY_SECONDS)
+
+
+def not_busy(project, run, pid):
+    """The photo could be asked. If its file is free (``_free``), the next writer is another one."""
+    with _guard:
+        known = _busy.get(_key(project), {})
+        if (kept := known.get((run, pid))) is not None and _free(kept):
+            known.pop((run, pid))
+
+
+def unsteady(project, run, pid):
+    """The pass of this photo ended because its file was busy, and the file does not answer for long enough yet."""
+    with _guard:
+        kept = _busy.get(_key(project), {}).get((run, pid))
+        return kept is not None and kept.over and not _free(kept)
+
+
+def inspection_gone(project, run):
+    """The inspection is deleted: there is no file to wait for any more."""
+    with _guard:
+        known = _busy.get(_key(project), {})
+        for photo in [photo for photo in known if photo[0] == run]:
+            known.pop(photo)
+
+
+def no_pass(project, run, pid):
+    """The photo is no pass any more, whatever its file says: nobody waits for that."""
+    with _guard:
+        _busy.get(_key(project), {}).pop((run, pid), None)
 
 
 def wait(project, run, exc):

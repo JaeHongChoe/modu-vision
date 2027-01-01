@@ -15,7 +15,7 @@ from pydantic import BaseModel, Field
 from backend.api.routes_project import _load_project_unfenced
 from backend.assistant.catalogue import policy
 from . import access, evaluation_jobs, inspection, listed_files, model_binding, model_description, photo_pages, release_answers, review_counts, routes, store
-from .errors import ApiV2Error, NotKnownYet
+from .errors import ApiV2Error, NotKnownYet, page_not_in_time
 from . import line_keys, operations_status, record_wait, shared_cards, unstarted
 
 router = APIRouter()
@@ -445,7 +445,8 @@ def _item(page, project, actor):
 @router.get("/home", openapi_extra=policy("read"))
 @line_keys.input_page()
 def home_summary(request: Request, limit: Limit = 100, offset: Offset = 0) -> HomeSummary:
-    return shared_cards.one_answer(request, ("home", limit, offset), WAIT_SECONDS, lambda: _summary(request, limit, offset))
+    return shared_cards.one_answer(request, ("home", limit, offset), WAIT_SECONDS, lambda: _summary(request, limit, offset),
+                                   render=lambda value: HomeSummary.model_validate(value).model_dump_json(by_alias=True))
 
 
 def _summary(request, limit, offset):
@@ -470,14 +471,16 @@ def _summary(request, limit, offset):
                 item = _item(page, project, actor)
             except shared_cards.NotInTime:
                 item = None
-                if access.role(unstarted.roles(project), actor):
+                if access.role(settings := unstarted.roles(project), actor):
+                    shared_cards.named(project, actor, settings)
                     uncounted.append(dict(projectId=project["id"], name=project["name"]))
             except ApiV2Error as error:
                 if error.code not in ("settings_changing", "records_preparing"):
                     raise
                 # A settings change or a refill affects this project alone. Do not publish a zero.
                 item = None
-                if access.role(store.metadata(project)[0], actor):
+                if access.role(settings := store.metadata(project)[0], actor):
+                    shared_cards.named(project, actor, settings)
                     uncounted.append(dict(projectId=project["id"], name=project["name"]))
         except Exception as exc:
             if isinstance(exc, shared_cards.Gone) or getattr(exc, "code", None) in (CHECK_RUNNING, "records_preparing"):
@@ -508,8 +511,7 @@ def _summary(request, limit, offset):
     # Keep the other projects available when the notice names the busy one.
     # If its role cannot be confirmed now, neither disclose it nor drop it silently.
     if busy_projects.difference(row.projectId for row in stopped):
-        from .held_now import PREPARING
-        raise ApiV2Error(503, "records_preparing", PREPARING)
+        raise page_not_in_time()
     # The device is shown on the home screen only when training cannot start because of it.
     return {"places": places, "items": items, "uncounted": uncounted, "trainingDevice": training_device.problem(request), "storageWarning": warning,
             "stoppedProjects": stopped}

@@ -5,7 +5,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 import { ApiProvider, type Api, type Project } from '.';
 import { useApplyCalibration } from './calibration';
-import { beginRequest, storeRead, storeWrite } from './cacheWrite';
+import { beginRequest, extendRead, saysNothing, storeRead, storeWrite } from './cacheWrite';
 import {
   useCancelInspection,
   useDecideInspection,
@@ -16,6 +16,7 @@ import {
   useResolveWrongPhoto,
   useReviewThreshold,
   useSaveAnnotation,
+  useSaveMask,
   useSaveFieldSettings,
   useSetActiveModel,
   useSetNormalLabel,
@@ -480,7 +481,8 @@ describe('저장이 틀리게 만든 목록은 새 목록이 올 때까지 읽�
 });
 
 /** 할 일을 세거나 없다고 말하는 목록의 열쇠 */
-const WAITING = /'review-queue'|keys\.inspections\(|'inspections'|\['home'|'fieldPending'|'trends'/;
+const WAITING =
+  /'review-queue'|keys\.inspections\(|'inspections'|\['home'|'fieldPending'|'trends'|'label-checks-waiting'|'second-check-raise'/;
 const NOT_ON_OPEN = /refetchOnMount: false|staleTime: (?:[1-9]|Infinity)/;
 /** useWaitingQuery 밖에서 그 열쇠를 읽는 곳과 까닭 */
 const OUTSIDE: Record<string, string> = {
@@ -609,6 +611,8 @@ it('할 일을 세거나 없다고 말하는 목록은 한 훅으로만 읽는�
   expect(outside).toEqual(OUTSIDE);
   expect(inside.sort()).toEqual([
     'api/trendsHooks.ts',
+    'screens/access/LabelChecksWaiting.tsx',
+    'screens/access/ProjectSettings.tsx',
     'screens/access/ProjectSettings.tsx',
     'screens/access/TodayQueue.tsx',
     'screens/field/CandidateReview.tsx',
@@ -649,6 +653,143 @@ it('요청은 브라우저의 오프라인 표시를 기다리지 않는다 (LG2
     expect(readFileSync(join(SRC, path), 'utf8'), path).not.toMatch(
       /networkMode: '(online|offlineFirst)'/,
     );
+});
+
+describe('사진 한 장의 답에 실려 온 전체 집계는 요청의 차례로 정한다 (V45)', () => {
+  const key = ['dataset', 'p'];
+  const kinds = {
+    박스: {
+      kind: 'detection',
+      part: 'annotations',
+      save: 'saveAnnotation',
+      answer: (revision: number, reviewed: number) => ({
+        annotation: { revision, reviewed: true, boxes: [] },
+        readiness: { reviewed },
+      }),
+      useSave: () => useSaveAnnotation('p') as never,
+      send: (id: string) => ({
+        photo: { id },
+        annotation: { revision: 0, reviewed: true, boxes: [] },
+        onLate: () => {},
+      }),
+    },
+    마스크: {
+      kind: 'segmentation',
+      part: 'masks',
+      save: 'saveMask',
+      answer: (revision: number, reviewed: number) => ({
+        mask: { revision, reviewed: true, classes: [] },
+        readiness: { reviewed },
+      }),
+      useSave: () => useSaveMask('p') as never,
+      send: (photoId: string) => ({ photoId, edit: { revision: 0, reviewed: true, strokes: [] } }),
+    },
+  } as const;
+  type Kept = { readiness: { reviewed: number } } & Record<string, Record<string, unknown>>;
+  const setup = async (name: keyof typeof kinds) => {
+    const { kind, part, save, answer, useSave, send } = kinds[name];
+    const client = new QueryClient({ defaultOptions: queryDefaults });
+    const read = (reviewed: number, ids: string[]) =>
+      client.fetchQuery({
+        queryKey: key,
+        queryFn: async () => ({
+          kind,
+          [part]: Object.fromEntries(ids.map((id) => [id, { revision: 1, reviewed: true }])),
+          readiness: { reviewed },
+        }),
+      });
+    await read(0, []);
+    return {
+      client,
+      read,
+      now: () => client.getQueryData<Kept>(key)!,
+      again: () => client.getQueryState(key)?.isInvalidated,
+      ids: () => Object.keys(client.getQueryData<Kept>(key)![part]!),
+      send: async (id: string, revision: number, reviewed: number) => {
+        const held = hold<object>();
+        const run = mount(client, { [save]: () => held.answer }, useSave);
+        const done = run(send(id) as never);
+        await settle();
+        return () => (held.release(answer(revision, reviewed)), done);
+      },
+    };
+  };
+  const names = Object.keys(kinds) as (keyof typeof kinds)[];
+
+  it.each(names)('%s: 앞선 저장의 늦은 답은 그 사진만 바꾸고 집계는 다시 읽는다', async (name) => {
+    const s = await setup(name);
+    const first = await s.send('a', 1, 1);
+    const second = await s.send('b', 1, 2);
+    await second();
+    expect(s.now().readiness.reviewed).toBe(2);
+    await first();
+    expect(s.ids().sort()).toEqual(['a', 'b']);
+    expect(s.now().readiness.reviewed).toBe(2);
+    expect(s.again()).toBe(true);
+  });
+  it.each(names)('%s: 저장하는 동안 새로 읽은 집계를 저장의 답이 되돌리지 않는다', async (name) => {
+    const s = await setup(name);
+    const first = await s.send('a', 1, 1);
+    await s.read(2, ['a', 'b']);
+    await first();
+    expect(s.now().readiness.reviewed).toBe(2);
+    expect(s.again()).toBe(true);
+  });
+  it.each(names)(
+    '%s: 나중에 보낸 저장의 답이 뒤에 오면 그 집계를 쓰고 한 번 더 읽는다',
+    async (name) => {
+      const s = await setup(name);
+      const first = await s.send('a', 1, 1);
+      const second = await s.send('b', 1, 2);
+      await first();
+      await second();
+      expect(s.now().readiness.reviewed).toBe(2);
+      expect(s.again()).toBe(true);
+    },
+  );
+  it.each(names)('%s: 차례로 보낸 저장은 다시 읽지 않고 저마다의 집계를 쓴다', async (name) => {
+    const s = await setup(name);
+    for (const [id, n] of [
+      ['a', 1],
+      ['b', 2],
+    ] as const) {
+      await (
+        await s.send(id, 1, n)
+      )();
+      expect(s.now().readiness.reviewed).toBe(n);
+      expect(s.again()).toBe(false);
+    }
+  });
+  it.each([
+    ['저장보다 먼저 물은 쪽의 집계는 넣지 않는다', false],
+    ['마지막 답 뒤에 물은 쪽의 집계는 넣는다', true],
+  ])('이어 받기: %s', async (_, after) => {
+    const s = await setup('박스');
+    const more = ['datasetMore', 'p', 'c'];
+    const page = () => s.client.fetchQuery({ queryKey: more, queryFn: async () => 'page' });
+    if (!after) await page();
+    await (
+      await s.send('a', 1, 1)
+    )();
+    if (after) await page();
+    const put = vi.fn((d: Kept) => d);
+    extendRead<Kept>(s.client, key, more, put);
+    expect(put).toHaveBeenCalledWith(expect.anything(), after);
+  });
+});
+
+it('센 수가 모두 0인 답도 없다는 답이다 (V48)', () => {
+  for (const nothing of [{ labels: 0, imported: 0 }, { waiting: { photos: 0, records: 0 } }])
+    expect(saysNothing(nothing)).toBe(true);
+  for (const said of [
+    { labels: 1, imported: 0 },
+    { secondCheckPercent: 0, secondCheckBlind: true },
+    { progress: 0, status: 'running' },
+    { waiting: { photos: 2 }, items: 0 },
+    {},
+    0,
+  ])
+    expect(saysNothing(said)).toBe(false);
 });
 
 describe('예상량은 답이 말하는 근거로만 지금의 답이 된다 (V29)', () => {

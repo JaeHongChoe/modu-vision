@@ -3,6 +3,7 @@ import { useId, useState, type ReactNode } from 'react';
 import {
   ApiError,
   isSelectionChanged,
+  readAlready,
   saidInOutcome,
   useApi,
   useAssignablePeople,
@@ -38,7 +39,12 @@ export interface PhotoWork {
   busy: boolean;
   progress: string | null;
   /** 고른 사진을 바로 제외하고 `되돌리기` 알림을 띄운다 */
-  exclude: (ids: string[], revisions: Record<string, number>, after?: () => void) => void;
+  exclude: (
+    ids: string[],
+    revisions: Record<string, number>,
+    after?: () => void,
+    afterLoss?: () => void,
+  ) => void;
   /** 조건에 맞는 사진 모두를 확인한 뒤 제외한다 */
   excludeMatches: (selection: PhotoSelection, count: number) => void;
   /** 맡기기 창을 연다 */
@@ -78,6 +84,7 @@ export function usePhotoWork(
     selection: PhotoSelection & { revisions?: Record<string, number> },
     count: number,
     after?: () => void,
+    afterLoss?: () => void,
   ) => {
     if (busy || count === 0) return;
     if ((selection.ids?.length ?? 0) > MAX_IDS) return toast(W.bulk.excludeTooMany(MAX_IDS));
@@ -101,6 +108,8 @@ export function usePhotoWork(
           });
         },
         onError: (err) => {
+          // 제외 성공을 단정하지 않고 같은 사진들의 현재 수만 확인한다.
+          if (readAlready(err)) afterLoss?.();
           if (!saidInOutcome(err)) toast(errorText(err, W.bulk.excludeFailed));
         },
       },
@@ -122,7 +131,8 @@ export function usePhotoWork(
     canAssign: manage && Boolean(list && list.length > 0),
     busy,
     progress: pending ? W.bulk.progress[pending.task](pending.count) : null,
-    exclude: (ids, revisions, after) => exclude({ ids, revisions }, ids.length, after),
+    exclude: (ids, revisions, after, afterLoss) =>
+      exclude({ ids, revisions }, ids.length, after, afterLoss),
     excludeMatches: (selection, count) => {
       if (busy) return;
       if (count > MAX_IDS) return toast(W.bulk.excludeTooMany(MAX_IDS));

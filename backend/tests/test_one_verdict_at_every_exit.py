@@ -37,6 +37,7 @@ from backend.api.v2 import (
 )
 from backend.api.v2.decision_reasons import reason_message
 from backend.api.v2.errors import ApiV2Error
+from backend.engine import finished_model
 from backend.tests import test_crosscheck_verdict as stand
 from backend.tests.photo_shown import settled_line
 from backend.tests.evaluation_record import with_measured_files
@@ -340,6 +341,11 @@ def other_model_files(case):
     (model_binding.folder(case.project, "model") / "weights.bin").write_bytes(b"other files")
 
 
+def never_checked(case):
+    """The end of the training could not check whether the model tells a defect from a good part (AJ1)."""
+    (model_binding.folder(case.project, "model") / finished_model.CHECK_FAILED).touch()
+
+
 def model_change_recorded(case):
     """Another photo found other files; the old ones are back by now."""
     with store.transaction(case.project) as state:
@@ -357,6 +363,8 @@ def without_model_files(case):
 
 STATES = {
     "the model's pass": (Case.automatic, None, (PASS, PASS, None)),
+    "a model whose learning was never checked": (Case.automatic, never_checked, (REVIEW, REVIEW, pass_stops.LEARNING_UNCHECKED)),
+    "a person's pass on a photo of such a model": (Case.by_person, never_checked, (PASS, PASS, None)),
     "held by the drift watch": (Case.automatic, lambda case: hold(case.project), (REVIEW, REVIEW, "drift_hold")),
     "held and released since it arrived": (Case.automatic, released_hold, (REVIEW, REVIEW, "drift_hold")),
     "the drift watch has no reference": (Case.automatic, no_reference, (REVIEW, REVIEW, "drift_no_reference")),
@@ -375,6 +383,8 @@ STATES = {
     "other model files": (Case.automatic, other_model_files, (REVIEW, REVIEW, model_binding.REASON)),
     "a change of the model files on record": (Case.automatic, model_change_recorded, (REVIEW, REVIEW, model_binding.REASON)),
     "no model files kept": (Case.automatic, without_model_files, (REVIEW, REVIEW, model_binding.UNCONFIRMED)),
+    "no model files kept, and never checked": (
+        Case.automatic, lambda case: (without_model_files(case), never_checked(case)), (REVIEW, REVIEW, model_binding.UNCONFIRMED)),
     "a person's pass, other model files": (Case.by_person, other_model_files, (PASS, PASS, None)),
     "the evaluation no longer allows it": (Case.automatic, not_evaluated, (REVIEW, REVIEW, "pass_candidate_held")),
     "no basis kept": (Case.automatic, without_basis, (REVIEW, REVIEW, pass_stops.BASIS_UNKNOWN)),
@@ -2500,6 +2510,7 @@ NOT_ASKED = {
     "refused": {**REPEATS, photo_own: NOTHING_NAMED, photo_person: NOTHING_NAMED},
     "line_basis": {**REPEATS, line_person: WHEN_THE_LINE_ASKS, photo_own: OF_THE_LINE, photo_person: OF_THE_LINE},
     "model_files": {**REPEATS, line_person: WHEN_THE_LINE_ASKS, photo_person: LOOKED},
+    "learning_check": {**REPEATS, line_person: LOOKED, photo_person: LOOKED},
     "line": {**REPEATS, line_person: LOOKED, photo_own: OF_THE_LINE, photo_person: OF_THE_LINE},
     "change_watch": {**REPEATS, line_person: WHEN_THE_LINE_ASKS, photo_person: LOOKED},
     "being_written": {**REPEATS, line_person: WHEN_THE_LINE_ASKS, photo_own: BEFORE_ITS_COPY, photo_person: LOOKED},

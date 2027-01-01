@@ -606,7 +606,7 @@ export function SecondInspectionCheck({
       <div className="stack">
         <strong>{M.heading}</strong>
         {delayed ? (
-          <PreparingRecords />
+          <PreparingRecords error={advance.error} />
         ) : advance.isError ? (
           <>
             {line}
@@ -637,7 +637,11 @@ export function SecondInspectionCheck({
     <div className="stack check-panel">
       {(preparing ||
         preparingRecords(upcoming.failureReason) ||
-        (save.isPending && preparingRecords(advance.error))) && <PreparingRecords />}
+        (save.isPending && preparingRecords(advance.error))) && (
+        <PreparingRecords
+          error={preparing ? queue.failureReason : (upcoming.failureReason ?? advance.error)}
+        />
+      )}
       <div className="stack check-ask">
         <p className="row between">
           <strong>{M.heading}</strong>

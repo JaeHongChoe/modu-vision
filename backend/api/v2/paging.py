@@ -106,6 +106,7 @@ def visible_projects(request):
                     raise shared_cards.Gone   # nobody waits for the rest of the projects
                 directory = root / path
                 if directory.parent != root or os.path.islink(directory) or not store.is_v2_project(directory):
+                    shared_cards.gone(directory)
                     continue
                 with ExitStack() as card:
                     project, shown = None, False

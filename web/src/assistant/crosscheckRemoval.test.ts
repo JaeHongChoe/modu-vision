@@ -93,3 +93,23 @@ it('W43: 승인한 프로젝트를 삭제하는 동안 그 사실을 화면에 �
   if (!mutation) return; // 이름이 바뀌면 이 시험이 실패한다
   expect(start).toMatch(new RegExp(`\\b${mutation}\\.(isPending|status|isIdle)\\b`));
 });
+
+// 여덟째 검토.
+const webhook = readFileSync(
+  resolve(import.meta.dirname, '../screens/admin/WebhookPanel.tsx'),
+  'utf8',
+);
+
+it.fails('W50: 수신 주소를 저장할 수 없을 때 할 일을 알린다', () => {
+  const said = webhook.split('{state.data.failedCount === null && (')[1]?.split('</p>')[0];
+  if (!said) return; // 자리가 옮겨지면 이 시험이 실패한다
+  expect(said).toContain('저장할 수 없습니다');
+  expect(said).toMatch(/백업|복원|관리자/);
+});
+
+it.fails('W52: 삭제 결과를 받지 못했을 때 삭제가 아직 진행 중일 수 있음을 알린다', () => {
+  const said = start.split('{receipt?.lostId && (')[1]?.split('<p role="alert">')[0];
+  if (!said) return; // 자리가 옮겨지면 이 시험이 실패한다
+  expect(said).toContain('다시 읽은 목록에 프로젝트가 있습니다');
+  expect(said).toMatch(/삭제 중|진행 중|끝나지 않|다시 읽기|refetch/);
+});

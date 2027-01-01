@@ -13,7 +13,7 @@ written down first, with the hashes of the photos, the model files and the crite
 
 ``--cause FILE``: check, capture and compare write there why they failed, and ``missing`` puts it into the report.
 
-Exit status: 0 goes on, 4 blocks the switch, 5 stops without offering approval (busy or duplicate project folders).
+Exit status: 0 goes on, 4 blocks the switch, 5 stops without offering approval (busy or project folders that need repair).
 
 What is compared is the model's answer under the criterion in force: verdict, score, and reasons that come from the
 picture. Holds are set aside, because after an upgrade the watch on input change may hold every input until it has seen
@@ -42,9 +42,11 @@ import time
 
 if __package__:
     from . import data_names
+    from .team_upgrade_precheck import shown_name
     from .kept_line_photos import kept_photo, which_kept
 else:  # the new release's comparison tools run beside an older installation
     import data_names
+    from team_upgrade_precheck import shown_name
     from kept_line_photos import kept_photo, which_kept
 
 REPORTS = Path("backups") / "upgrades"      # a return leaves the backups folder alone, so reports survive it
@@ -76,7 +78,7 @@ TOLD = {
     "no_independent_defect_check", "insufficient_good_score_variation", "calibration_defect_missed",
     "calibration_processing_failed", "stored_evaluation_required", "automatic_pass_suspended",
     "automatic_pass_override_revoked", "automatic_pass_not_offered", "line_not_offered", "pass_candidate_held", "no_completion_signal", "unverifiable_inputs",
-    "redesignation_confirmation_required", "confirmed_pass_miss", "unmeasured_pass_miss", "overdue_audit",
+    "learning_check_failed", "redesignation_confirmation_required", "confirmed_pass_miss", "unmeasured_pass_miss", "overdue_audit",
     "inspection_region_changed", "inspection_region_incomplete", "inspection_region_missed",
     "inspection_region_normal_changed"}
 # Answers about the picture itself: no model verdict can exist, in any release.
@@ -124,7 +126,10 @@ def write_json(path, value, data=None):
 
 def _report(data, name):
     """A report or an approval as it lies in the data folder, where the service may write."""
-    return json.loads(data_names.read(data, REPORTS / name))
+    result = json.loads(data_names.read(data, REPORTS / name))
+    if not name.endswith(".approval.json"):
+        _display_names(result)  # Older reports can still be opened at the terminal and on the card.
+    return result
 
 
 def readonly(path):
@@ -141,14 +146,26 @@ def tables(db):
 DAMAGED = (OSError, sqlite3.Error, ValueError, KeyError, TypeError, AttributeError)
 
 
+def _display_names(report):
+    """Only after the raw folder has served to find files. Leave identifiers and the evidence untouched."""
+    for section in ("models", "unread", "blocks", "rows"):
+        for row in report.get(section) or ():
+            for field in ("projectName", "modelName", "name", "folder"):
+                if isinstance(row.get(field), str):
+                    row[field] = shown_name(row[field])
+    for section in ("notices", "duplicateProjects", "invalidProjects"):
+        if report.get(section):
+            report[section] = [shown_name(text) for text in report[section]]
+
+
 def _project_name(project, folder):
     name = project.get("name")
     if name is None or name == "":
-        return project.get("id") or folder.name
+        return shown_name(project.get("id") or folder.name)
     if isinstance(name, str) and name.strip():
         try:
             name.encode("utf-8")
-            return name
+            return shown_name(name)
         except UnicodeError:
             pass
     return None
@@ -163,23 +180,53 @@ class DuplicateProject(ValueError):
                          "이 상태에서는 승인할 수 없습니다.")
 
 
-def _projects(data, failed, copies=None):
+class InvalidProject(ValueError):
+    def __init__(self, folders):
+        self.folders = folders
+        names = ", ".join(f"‘{name}’" for name in folders)
+        super().__init__(f"{data_names.PROJECT_UNREADABLE} 프로젝트 폴더 {names}의 project.json에서 프로젝트 번호와 "
+                         "등록 위치를 확인하고 누락되거나 손상된 파일을 복구한 뒤 업그레이드를 다시 실행하십시오. "
+                         "백업할 수 없는 상태에서는 승인할 수 없습니다.")
+
+
+def approval_problem(report):
+    """The same stop for the tool, the card and both approval paths. Report duplicates first."""
+    if report.get("duplicateProjects"):
+        return DuplicateProject(report["duplicateProjects"])
+    if report.get("invalidProjects"):
+        return InvalidProject(report["invalidProjects"])
+    return None
+
+
+def _projects(data, failed, copies=None, invalid=None):
     """Check identity before looking up even the first operating model. A copy can be inactive."""
     projects = data / "projects"
     groups = {}
     for folder in sorted(projects.iterdir()) if projects.is_dir() else ():
-        if folder.is_symlink() or not (folder / "project.json").is_file():
+        if not folder.is_dir():
             continue
         try:
-            project = json.loads(data_names.read(data, folder.relative_to(data) / "project.json"))
+            manifest = data_names.web_manifest(folder)
+            if manifest:
+                project = data_names.project_info(data, manifest)
+            elif (folder / "project.json").is_file():
+                # Also find an inactive copy without a web catalogue.
+                project = data_names.project_info(data, folder / "project.json", registered=False)
+            else:
+                continue
             groups.setdefault(project["id"], []).append((folder, project))
         except DAMAGED as exc:
-            failed.append((folder.name, type(exc).__name__))
-    duplicates = [folder.name for group in groups.values() if len(group) > 1 for folder, _ in group]
-    if duplicates:
-        if copies is None:
-            raise DuplicateProject(duplicates)
+            failed.append((shown_name(folder.name), type(exc).__name__))
+    duplicates = [shown_name(folder.name) for group in groups.values() if len(group) > 1 for folder, _ in group]
+    broken = [name for name, _ in failed]
+    if copies is not None:
         copies.extend(duplicates)
+    if invalid is not None:
+        invalid.extend(broken)
+    problem = approval_problem(dict(duplicateProjects=duplicates if copies is None else [],
+                                    invalidProjects=broken if invalid is None else []))
+    if problem:
+        raise problem
     return [group[0] for group in groups.values() if len(group) == 1]
 
 
@@ -197,22 +244,24 @@ def _operating(folder, project):
         state = json.loads(legacy.read_text(encoding="utf-8"))
     if state.get("activeModelId") and not legacy.is_file():
         raise ValueError("state.json")
-    return dict(project=project["id"], name=_project_name(project, folder) or folder.name, folder=folder, task=project.get("task"),
+    return dict(project=project["id"], name=_project_name(project, folder) or shown_name(folder.name), folder=folder, task=project.get("task"),
                 model=state["activeModelId"], state=state) if state.get("activeModelId") else None
 
 
-def in_use(data, unread=None, *, copies=None):
+def in_use(data, unread=None, *, copies=None, invalid=None):
     """[{project, name, folder, task, model, state}] of every project with an operating model.
 
     Every project whose settings cannot be read is named: in ``unread``, the list of a caller that goes on without it,
     or in the ValueError that stops a comparison, which must not leave out a model in use.
     Only the overview supplies ``copies``: duplicate folders cannot be pinned or approved, even if readable."""
     found, failed = [], []
-    for folder, project in _projects(data, failed, copies):
+    if unread is not None and invalid is None:
+        invalid = []
+    for folder, project in _projects(data, failed, copies, invalid):
         try:
             target = _operating(folder, project)
         except DAMAGED as exc:
-            failed.append((folder.name, type(exc).__name__))
+            failed.append((shown_name(folder.name), type(exc).__name__))
             continue
         if target:
             found.append(target)
@@ -439,7 +488,7 @@ def select(data):
 
 def block(kind, target, photo=None, before=None, after=None):
     return dict(kind=kind, project=target["project"], projectName=target["name"], model=target["model"],
-                **({"photo": photo["sha256"], "name": photo["name"]} if photo else {}),
+                **({"photo": photo["sha256"], "name": shown_name(photo["name"])} if photo else {}),
                 **({"before": before, "after": after} if before or after else {}))
 
 
@@ -714,8 +763,8 @@ def recount_notices(data, pending=None):
         project = json.loads(data_names.read(data, folder.relative_to(data) / "project.json"))
         name = _project_name(project, folder)
         if name is None:
-            yield f"프로젝트 폴더 ‘{folder.name}’에서 프로젝트 이름을 읽을 수 없습니다. 프로젝트 설정을 확인하십시오."
-        name = " ".join((name or folder.name).split())
+            yield f"프로젝트 폴더 ‘{shown_name(folder.name)}’에서 프로젝트 이름을 읽을 수 없습니다. 프로젝트 설정을 확인하십시오."
+        name = name or shown_name(folder.name)
         directory = folder / "v2"
         if not os.path.lexists(directory / decision_records.FILE):
             inspections = directory / "inspections"
@@ -757,8 +806,8 @@ def _model_name(folder, target):
         if entry.get("displayName") is not None:
             name = ModelDescription(name=entry["displayName"]).name
             name.encode("utf-8")  # JSON can contain a lone surrogate.
-            return name.strip() or None
-        return model_name(target["task"], entry)
+            return shown_name(name.strip()) or None
+        return shown_name(model_name(target["task"], entry))
     except (*DAMAGED, OverflowError, RecursionError):
         # Only the label is optional. The checks of model availability and its answers run separately.
         return None
@@ -794,7 +843,7 @@ def compare(data, before):
             # hide a new pass, a different label, a low score or a missing answer.
             if (what == "lost_pass" and old.get("candidate") is True and new.get("candidate") is True
                     and new.get("verdict") == "REVIEW" and old.get("label") == new.get("label")
-                    and new.get("reason") in ("automatic_pass_not_offered", "pass_candidate_held")):
+                    and new.get("reason") in ("automatic_pass_not_offered", "pass_candidate_held", "learning_check_failed")):
                 held_candidates += 1
                 what = "same"
             counts[what] += 1
@@ -807,7 +856,7 @@ def compare(data, before):
                 blocks.append(block(what, target, photo, shown(old), shown(new)))
             if what != "same":
                 rows.append(dict(what=what, project=target["project"], projectName=target["name"], photo=photo["sha256"],
-                                 name=photo["name"], before=old, after=new, stored=photo["stored"]))
+                                 name=shown_name(photo["name"]), before=old, after=new, stored=photo["stored"]))
         if target["photos"] and judged_both < LEAST * len(target["photos"]):
             blocks.append(block("too_few", target))
         name = _model_name(folder, target)
@@ -947,7 +996,7 @@ def _differences(found, blocks, facts, identifier="보고서번호", *, limits=.
         row = current.get(pair, {})
         compared = row.get("judged", 0)
         missing = row.get("photos", 0) - compared
-        label = f"{row.get('name') or name or '이전 프로젝트'} · {row.get('modelName') or display or '운영 모델'}"
+        label = shown_name(f"{row.get('name') or name or '이전 프로젝트'} · {row.get('modelName') or display or '운영 모델'}")
         if compared < minimum:
             yield f"{label}에서 대조한 사진이 승인 당시 {minimum:,}장에서 {compared:,}장으로 줄었습니다."
         if missing > maximum:
@@ -974,15 +1023,15 @@ def approval_for(data, following, blocks, *, facts=None, changes=None, notices=N
     return accepted
 
 
-def finish(data, following, facts):
+def finish(data, following, facts, *, receipt=None):
     """Write the report and say what it means. Returns the exit status."""
     folder = data / REPORTS
     identifier = f"{datetime.now(timezone.utc):%Y%m%dT%H%M%S%fZ}-{following[:12]}"
     changes, notices = [], []
-    duplicates = facts.get("duplicateProjects")
-    approval = None if duplicates else approval_for(
+    problem = approval_problem(facts)
+    approval = None if problem else approval_for(
         data, following, facts["blocks"], facts=facts, changes=changes, notices=notices, identifier=identifier)
-    blocked = duplicates or facts["blocks"] or unread_records(facts)
+    blocked = problem or facts["blocks"] or unread_records(facts)
     if approval:
         changes.clear()
     if blocked and approval:
@@ -992,10 +1041,14 @@ def finish(data, following, facts):
         result = "blocked" if blocked or changes else "passed"
     facts = dict(facts)
     pending = facts.pop("_recounted", ())
-    report = dict(facts, version=1, id=identifier, next=following, at=now(), result=result, outcome=None,
+    # No switch has been confirmed yet. Only this run's note can replace the provisional outcome.
+    report = dict(facts, version=1, id=identifier, next=following, at=now(), result=result, outcome="stopped",
                   notices=[*RELEASE_NOTICES, *facts.get("notices", ()), *notices, *changes],
                   approval={name: approval[name] for name in ("by", "at", "reason", "report")} if approval else None)
+    _display_names(report)
     write_json(folder / f"{identifier}.json", report, data)
+    if receipt:
+        receipt.write_text(identifier, encoding="ascii")
     # A failed report must not consume the notice. Leave the count itself available to later starts.
     if pending:
         from backend.api.v2 import decision_records, field_evidence
@@ -1009,8 +1062,8 @@ def finish(data, following, facts):
         data_names.remove(data, REPORTS / old.name)
     print("\n".join(summary(report)))
     if result == "blocked":
-        print(f"보고서: {folder / (identifier + '.json')}")
-    if duplicates:
+        print(f"보고서: {shown_name(str(folder / (identifier + '.json')))}")
+    if problem:
         return NOT_APPROVABLE
     return BLOCKED if result == "blocked" else 0
 
@@ -1038,7 +1091,7 @@ def basis_text(model):
 def summary(report):
     warning = " · 장치 확인 필요" if any(line.startswith(DEVICE_WARNING) for line in report.get("notices", ())) else ""
     lines = [f"업그레이드 전후 판정 대조 · {report['next'][:12]}{warning}"]
-    if not report["models"] and not report["blocks"] and not report.get("duplicateProjects"):
+    if not report["models"] and not report["blocks"] and not approval_problem(report):
         lines.append("운영 모델을 지정한 프로젝트가 없어 대조할 판정이 없습니다.")
     for row in report.get("unread") or ():
         lines.append(f"- {row['name']} · {records_text(row['records'])}")
@@ -1092,7 +1145,7 @@ def summary(report):
             lines.append("어느 프로젝트의 판정도 대조하지 않았습니다. 합격으로 바뀐 사진이 있는지 알 수 없습니다.")
     elif report["result"] == "passed" and report["models"]:
         lines.append("불합격이나 재검이던 사진 가운데 합격으로 바뀐 사진이 없습니다.")
-    return lines
+    return [shown_name(line) for line in lines]
 
 
 def without_comparison(report):
@@ -1121,7 +1174,7 @@ def recent(data):
     for path in report_files(data):
         try:
             found.append(_report(data, path.name))
-        except (OSError, ValueError):
+        except DAMAGED:
             continue
     return found
 
@@ -1134,8 +1187,8 @@ def approval(data, identifier):
 
 
 def _check_projects(data, report):
-    if report.get("duplicateProjects"):
-        raise DuplicateProject(report["duplicateProjects"])
+    if problem := approval_problem(report):
+        raise problem
     _projects(data, [])  # Also refuse an older report while a copy is present.
 
 
@@ -1276,7 +1329,7 @@ def environment(data, checkout):
 def cause_of(exc):
     """One line for the report. The message of a plain ValueError is this file's own and says enough."""
     text = " ".join(str(exc).split()) if type(exc) is ValueError else " ".join(f"{type(exc).__name__}: {exc}".split())
-    return "".join(ch if ch.isprintable() else "?" for ch in text)[:500]
+    return shown_name(text)[:500]
 
 
 def main():
@@ -1285,8 +1338,13 @@ def main():
     parser.add_argument("data", type=Path)
     parser.add_argument("rest", nargs="+")
     parser.add_argument("--cause", type=Path)
+    parser.add_argument("--report-id", type=Path)
     args = parser.parse_args()
     os.umask(0o077)
+
+    def publish(following, facts):
+        return finish(data, following, facts, receipt=args.report_id)
+
     data, rest = args.data.resolve(), args.rest
     try:
         if args.action == "compare":
@@ -1300,12 +1358,12 @@ def main():
                 if target["unread"] or not blocks:
                     print(f"대조할 사진 · {target['name']} · {basis_text(dict(target, photos=len(target['photos'])))}")
             if blocks:
-                return finish(data, rest[0], dict(models=[], blocks=blocks, rows=[], rowsTotal=0,
-                                                  unread=unread_records(dict(models=chosen))))
+                return publish(rest[0], dict(models=[], blocks=blocks, rows=[], rowsTotal=0,
+                                              unread=unread_records(dict(models=chosen))))
         elif args.action == "capture":
             write_json(Path(rest[1]), capture(data, rest[0]))
         elif args.action == "compare":
-            return finish(data, before["next"], compare(data, before))
+            return publish(before["next"], compare(data, before))
         elif args.action == "missing":
             _projects(data, [])
             try:
@@ -1313,22 +1371,25 @@ def main():
             except (AttributeError, FileNotFoundError):  # no such option, or a run that was ended from outside
                 cause = "대조 도구가 이유를 남기지 않고 끝났습니다. 업그레이드 출력을 확인하십시오."
             blocks = [dict(kind=rest[1], project=None, projectName="전체 프로젝트", model=None, cause=cause)]
-            return finish(data, rest[0], dict(models=[], blocks=blocks, rows=[], rowsTotal=0))
+            return publish(rest[0], dict(models=[], blocks=blocks, rows=[], rowsTotal=0))
         elif args.action == "note":
-            for report in recent(data):
+            # An automatic return belongs only to this invocation. A busy check has no receipt.
+            reports = [load(data, args.report_id.read_text(encoding="ascii"))] if args.report_id else recent(data)
+            for report in reports:
                 if report["next"] == rest[0]:
                     write_json(data / REPORTS / f"{report['id']}.json",
                                dict(report, outcome=rest[1], outcomeAt=now()), data)
                     break
         else:
             approve_in_terminal(data, rest[0])
-    except DuplicateProject as exc:
+    except (DuplicateProject, InvalidProject) as exc:
         if args.action == "approve":
             print(exc, file=sys.stderr)
             return NOT_APPROVABLE
         following = before["next"] if args.action == "compare" else rest[0]
-        return finish(data, following, dict(models=[], blocks=[], rows=[], rowsTotal=0,
-                                            duplicateProjects=exc.folders, notices=[str(exc)]))
+        field = "duplicateProjects" if isinstance(exc, DuplicateProject) else "invalidProjects"
+        return publish(following, dict(models=[], blocks=[], rows=[], rowsTotal=0,
+                                       notices=[str(exc)], **{field: exc.folders}))
     except Exception as exc:
         if args.cause and args.action != "missing":
             args.cause.write_text(cause_of(exc), encoding="utf-8")
