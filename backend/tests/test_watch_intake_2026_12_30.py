@@ -479,9 +479,12 @@ def test_the_first_page_names_the_watch_whose_oldest_photo_waits_longest(tmp_pat
                                    json={"folder": name, "quietSeconds": .3, "maxAttempts": 2}).raise_for_status().json()["id"]
                     for name in folders}
 
-            def behind():
+            def shown():
                 item, = api.get("/api/v2/home").raise_for_status().json()["items"]
-                return item["watchBehind"]
+                return item
+
+            def behind():
+                return shown()["watchBehind"]
 
             def publish(name, number):
                 (folders[name] / "next.tmp").write_bytes(picture(number))
@@ -499,7 +502,9 @@ def test_the_first_page_names_the_watch_whose_oldest_photo_waits_longest(tmp_pat
             told = until(lambda: (found := behind())["count"] == 2 and found)
             assert (told["inputId"], told["inputName"], told["oldestWaitingAt"]) == (runs["two"], "two", oldest)
             late[0] = 0
-            assert behind() is None, "photos wait, and for less than the limit"
+            # A project whose files are busy is shown as it was a moment ago, and the page says so (``readAt``): by the other clock.
+            now = until(lambda: (item := shown()).get("readAt") is None and item)
+            assert now["watchBehind"] is None, "photos wait, and for less than the limit"
             go.set()
             late[0] = 400
             until(lambda: behind() is None)
@@ -839,6 +844,32 @@ def test_the_same_bytes_written_again_and_bytes_put_behind_a_whole_photo_are_no_
     idle(live)
     told = live.shown()[1]
     assert (told["seen"], told["lost"], told["lostUnknown"]) == (1, 0, 0)
+
+
+@pytest.mark.parametrize("then", ["more bytes behind it", "another photo"])
+def test_a_file_that_changes_between_its_listing_and_its_reading(live, monkeypatch, then):
+    """A look lists the file, the sender writes, and then the look compares. What the file holds by then says whether the photo is
+    gone: one that only got more bytes was told as lost."""
+    live.start(quietSeconds=3)
+    ready(live)
+    path, data, read, late = live.folder / "part.bmp", picture(1), watch.digest_now, []
+    write_over(path, data)
+    until(lambda: live.shown()[1]["unsecured"] == 1)
+    time.sleep(4 * LOOK)   # the whole photo is on record
+
+    def digest_now(*args, first=None):
+        if first is not None and not late:
+            late.append(first)
+            write_over(path, data + b"tag" if then == "more bytes behind it" else picture(2))
+        return read(*args, first=first)
+
+    monkeypatch.setattr(watch, "digest_now", digest_now)
+    write_over(path, data)
+    until(lambda: late and live.judged)
+    idle(live)
+    told = live.shown()[1]
+    # Of another photo: the first one is lost, and nobody read what stood there when it was listed.
+    assert (told["seen"], told["lost"], told["lostUnknown"]) == ((1, 0, 0) if then == "more bytes behind it" else (2, 1, 1))
 
 
 UNREADABLE_ENDS = {

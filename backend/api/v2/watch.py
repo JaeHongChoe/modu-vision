@@ -13,7 +13,7 @@ import threading
 import time
 from time import monotonic
 import uuid
-from contextlib import closing, contextmanager, nullcontext
+from contextlib import closing, contextmanager, nullcontext, suppress
 from dataclasses import dataclass
 from typing import Literal
 
@@ -1733,8 +1733,11 @@ def _scan(root, db, folder, options, suffixes, byte_limit, dir_fd, may_admit, re
             read_now = {}   # {so many first bytes: their digest}, so that no look reads a file twice
 
             def first_bytes(size):
-                read_now[size] = digest_now(fd, name, sig, byte_limit, first=size)
-                return read_now[size]
+                if (found := digest_now(fd, name, sig, byte_limit, first=size)) is not None:
+                    read_now[size] = found
+                    return found
+                with suppress(OSError):   # it changed after it was listed: the bytes it has now say as well whether the photo is there
+                    return digest_now(fd, name, signature(os.stat(name, dir_fd=fd, follow_symlinks=False)), byte_limit, first=size)
 
             if (changed and not atomic and row and not row["done"] and not row["returned"] and row["signature"]
                     and (_gone_before_secured(row, sig, quiet)
